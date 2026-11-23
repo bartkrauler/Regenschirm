@@ -92,6 +92,9 @@ msgstr "Standort nicht verfügbar. Wähle eine Stadt in den Einstellungen."
 msgid "Location services are disabled. Enable them in the system settings or choose a city."
 msgstr "Standortdienste sind deaktiviert. Aktiviere sie in den Systemeinstellungen oder wähle eine Stadt."
 
+msgid "Location estimated from your IP address"
+msgstr "Standort anhand der IP-Adresse geschätzt"
+
 msgid "Mon"
 msgstr "Mo"
 

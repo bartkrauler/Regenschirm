@@ -92,6 +92,9 @@ msgstr ""
 msgid "Location services are disabled. Enable them in the system settings or choose a city."
 msgstr ""
 
+msgid "Location estimated from your IP address"
+msgstr ""
+
 msgid "Mon"
 msgstr ""
 

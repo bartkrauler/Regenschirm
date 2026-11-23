@@ -4,24 +4,40 @@ use crate::api::{user_agent, ApiResult};
 use serde::Deserialize;
 use std::time::Duration;
 
-/// Ask the location portal once. The callback runs on the GTK main loop.
-pub fn locate_async(callback: impl FnOnce(Result<(f64, f64), String>) + 'static) {
+/// Result of a location lookup. `ip` marks the approximate IP fallback.
+#[derive(Debug, Clone)]
+pub struct Location {
+    pub lat: f64,
+    pub lon: f64,
+    pub city: Option<String>,
+    pub ip: bool,
+}
+
+/// Ask the location portal once, falling back to an IP-based estimate. The
+/// callback runs on the GTK main loop.
+pub fn locate_async(callback: impl FnOnce(Result<Location, String>) + 'static) {
     let (tx, rx) = futures_channel::oneshot::channel();
     glib::MainContext::default().spawn_local(async move {
         if let Ok(res) = rx.await { callback(res); }
     });
     std::thread::spawn(move || {
-        let res = tokio::runtime::Builder::new_current_thread()
+        let portal = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| format!("runtime: {e}"))
             .and_then(|rt| rt.block_on(portal_location()));
+        let res = match portal {
+            Ok((lat, lon)) => Ok(Location { lat, lon, city: None, ip: false }),
+            Err(portal_err) => ip_location()
+                .map(|(lat, lon, city)| Location { lat, lon, city, ip: true })
+                .map_err(|ip_err| format!("{portal_err}; {ip_err}")),
+        };
         let _ = tx.send(res);
     });
 }
 
 async fn portal_location() -> Result<(f64, f64), String> {
-    tokio::time::timeout(Duration::from_secs(15), portal_location_inner())
+    tokio::time::timeout(Duration::from_secs(10), portal_location_inner())
         .await
         .map_err(|_| "location timed out".to_string())?
 }
@@ -50,6 +66,33 @@ fn validate(lat: f64, lon: f64) -> Result<(), String> {
     } else {
         Err("invalid coordinates".into())
     }
+}
+
+#[derive(Deserialize)]
+struct IpWhoIs {
+    success: bool,
+    latitude: Option<f64>,
+    longitude: Option<f64>,
+    city: Option<String>,
+}
+
+/// Approximate location from the public IP (only when the portal fails).
+fn ip_location() -> ApiResult<(f64, f64, Option<String>)> {
+    let config = ureq::Agent::config_builder()
+        .user_agent(user_agent())
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build();
+    let agent = ureq::Agent::new_with_config(config);
+    let mut resp = agent.get("https://ipwho.is/").call().map_err(|e| format!("ip location: {e}"))?;
+    let body = resp.body_mut().read_to_string().map_err(|e| format!("ip location read: {e}"))?;
+    let r: IpWhoIs = serde_json::from_str(&body).map_err(|e| format!("ip location parse: {e}"))?;
+    if !r.success { return Err("ip location unavailable".into()); }
+    let (lat, lon) = (
+        r.latitude.ok_or("ip location has no latitude")?,
+        r.longitude.ok_or("ip location has no longitude")?,
+    );
+    validate(lat, lon)?;
+    Ok((lat, lon, r.city))
 }
 
 #[derive(Debug, Clone)]

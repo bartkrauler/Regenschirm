@@ -300,7 +300,13 @@ impl Ctx {
         }
         let c = self.clone();
         location::locate_async(move |res| match res {
-            Ok((lat, lon)) => c.set_location(lat, lon, tr("My location")),
+            Ok(loc) => {
+                let place = loc.city.unwrap_or_else(|| tr("My location"));
+                c.set_location(loc.lat, loc.lon, place);
+                if loc.ip && explicit {
+                    c.toast(&tr("Location estimated from your IP address"));
+                }
+            }
             Err(e) => {
                 let name = c.settings.string("city-name");
                 let msg = if e.to_lowercase().contains("disabled") {
