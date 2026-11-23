@@ -67,10 +67,14 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let city_label = gtk::Label::new(Some(&tr("My location")));
     city_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
     city_label.set_max_width_chars(18);
+    let city_icon = gtk::Image::from_icon_name("mark-location-symbolic");
+    let city_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    city_box.append(&city_icon);
+    city_box.append(&city_label);
     let city_btn = gtk::MenuButton::new();
     city_btn.add_css_class("flat");
     city_btn.set_tooltip_text(Some(&tr("Choose location")));
-    city_btn.set_child(Some(&city_label));
+    city_btn.set_child(Some(&city_box));
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.set_tooltip_text(Some(&tr("Refresh")));
     let settings_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
