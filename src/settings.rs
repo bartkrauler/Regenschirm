@@ -20,4 +20,6 @@ impl Settings {
     pub fn set_string(&self, key: &str, value: &str) { let _ = self.gs.set_string(key, value); }
     pub fn double(&self, key: &str) -> f64 { self.gs.double(key) }
     pub fn set_double(&self, key: &str, value: f64) { let _ = self.gs.set_double(key, value); }
+    pub fn boolean(&self, key: &str) -> bool { self.gs.boolean(key) }
+    pub fn set_boolean(&self, key: &str, value: bool) { let _ = self.gs.set_boolean(key, value); }
 }

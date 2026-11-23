@@ -21,6 +21,12 @@ pub fn locate_async(callback: impl FnOnce(Result<(f64, f64), String>) + 'static)
 }
 
 async fn portal_location() -> Result<(f64, f64), String> {
+    tokio::time::timeout(Duration::from_secs(15), portal_location_inner())
+        .await
+        .map_err(|_| "location timed out".to_string())?
+}
+
+async fn portal_location_inner() -> Result<(f64, f64), String> {
     use ashpd::desktop::location::{Accuracy, CreateSessionOptions, LocationProxy};
     use futures_util::StreamExt;
 
@@ -30,9 +36,7 @@ async fn portal_location() -> Result<(f64, f64), String> {
         .await.map_err(|e| format!("session: {e}"))?;
     let mut stream = proxy.receive_location_updated().await.map_err(|e| format!("signal: {e}"))?;
     let _request = proxy.start(&session, None, Default::default()).await.map_err(|e| format!("start: {e}"))?;
-    let loc = tokio::time::timeout(Duration::from_secs(25), stream.next())
-        .await.map_err(|_| "location timed out".to_string())?
-        .ok_or_else(|| "no location received".to_string())?;
+    let loc = stream.next().await.ok_or_else(|| "no location received".to_string())?;
     let _ = session.close().await;
 
     let (lat, lon) = (loc.latitude(), loc.longitude());

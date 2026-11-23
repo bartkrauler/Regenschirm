@@ -23,6 +23,9 @@ msgstr "Stand {time}"
 msgid "Automatic"
 msgstr "Automatisch"
 
+msgid "Autoplay"
+msgstr "Automatisch abspielen"
+
 msgid "Choose location"
 msgstr "Standort wählen"
 
@@ -77,11 +80,17 @@ msgstr "Sprache"
 msgid "Loading…"
 msgstr "Lädt …"
 
+msgid "Locating…"
+msgstr "Standort wird ermittelt…"
+
 msgid "Location"
 msgstr "Standort"
 
 msgid "Location unavailable. Choose a city in the settings."
 msgstr "Standort nicht verfügbar. Wähle eine Stadt in den Einstellungen."
+
+msgid "Location services are disabled. Enable them in the system settings or choose a city."
+msgstr "Standortdienste sind deaktiviert. Aktiviere sie in den Systemeinstellungen oder wähle eine Stadt."
 
 msgid "Mon"
 msgstr "Mo"
@@ -116,6 +125,12 @@ msgstr "Keine Warnungen in deiner Region"
 msgid "Now"
 msgstr "Jetzt"
 
+msgid "Pause"
+msgstr "Pause"
+
+msgid "Play"
+msgstr "Abspielen"
+
 msgid "Peak precipitation {peak} · temperature {min} to {max}"
 msgstr "Höchster Niederschlag {peak} · Temperatur {min} bis {max}"
 
@@ -127,6 +142,9 @@ msgstr "Niederschlag (1 h)"
 
 msgid "Precipitation radar"
 msgstr "Niederschlagsradar"
+
+msgid "Radar"
+msgstr "Radar"
 
 msgid "Pressure"
 msgstr "Luftdruck"
@@ -163,6 +181,9 @@ msgstr "Schneeregen"
 
 msgid "Snow"
 msgstr "Schnee"
+
+msgid "Start the radar loop automatically"
+msgstr "Radar-Animation automatisch starten"
 
 msgid "Sun"
 msgstr "So"

@@ -23,6 +23,9 @@ msgstr ""
 msgid "Automatic"
 msgstr ""
 
+msgid "Autoplay"
+msgstr ""
+
 msgid "Choose location"
 msgstr ""
 
@@ -77,10 +80,16 @@ msgstr ""
 msgid "Loading…"
 msgstr ""
 
+msgid "Locating…"
+msgstr ""
+
 msgid "Location"
 msgstr ""
 
 msgid "Location unavailable. Choose a city in the settings."
+msgstr ""
+
+msgid "Location services are disabled. Enable them in the system settings or choose a city."
 msgstr ""
 
 msgid "Mon"
@@ -116,6 +125,12 @@ msgstr ""
 msgid "Now"
 msgstr ""
 
+msgid "Pause"
+msgstr ""
+
+msgid "Play"
+msgstr ""
+
 msgid "Peak precipitation {peak} · temperature {min} to {max}"
 msgstr ""
 
@@ -126,6 +141,9 @@ msgid "Precipitation (1 h)"
 msgstr ""
 
 msgid "Precipitation radar"
+msgstr ""
+
+msgid "Radar"
 msgstr ""
 
 msgid "Pressure"
@@ -162,6 +180,9 @@ msgid "Sleet"
 msgstr ""
 
 msgid "Snow"
+msgstr ""
+
+msgid "Start the radar loop automatically"
 msgstr ""
 
 msgid "Sun"

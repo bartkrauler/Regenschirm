@@ -46,6 +46,7 @@ struct Ctx {
     map: MapSection,
     win: adw::ApplicationWindow,
     city_label: gtk::Label,
+    toast: adw::ToastOverlay,
     debounce: Rc<Cell<u64>>,
 }
 
@@ -70,7 +71,6 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     city_btn.add_css_class("flat");
     city_btn.set_tooltip_text(Some(&tr("Choose location")));
     city_btn.set_child(Some(&city_label));
-    city_btn.set_popover(Some(&location_popover(&settings)));
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.set_tooltip_text(Some(&tr("Refresh")));
     let settings_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
@@ -84,6 +84,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let daily = DailySection::new();
     let alerts = AlertsSection::new();
     let map = MapSection::new(&settings.string("tile-url"));
+    map.set_autoplay(settings.boolean("autoplay"));
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 24);
     content.set_margin_top(12);
@@ -111,9 +112,12 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     scrolled.set_hscrollbar_policy(gtk::PolicyType::Never);
     scrolled.set_child(Some(&clamp));
 
+    let toast = adw::ToastOverlay::new();
+    toast.set_child(Some(&scrolled));
+
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&scrolled));
+    toolbar.set_content(Some(&toast));
     win.set_content(Some(&toolbar));
 
     let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 500sp").unwrap());
@@ -140,8 +144,16 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         current, hourly, daily, alerts, map,
         win: win.clone(),
         city_label: city_label.clone(),
+        toast: toast.clone(),
         debounce: Rc::new(Cell::new(0)),
     };
+
+    {
+        let c = ctx.clone();
+        let on_auto = { let c = c.clone(); move || c.use_my_location() };
+        let on_city = { let c = c.clone(); move || c.schedule_resolve() };
+        city_btn.set_popover(Some(&location_popover(&settings, on_auto, on_city)));
+    }
 
     {
         let c = ctx.clone();
@@ -160,8 +172,8 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 c.render_all();
             } else if key == "color-scheme" {
                 apply_color_scheme(&c.settings);
-            } else if key == "location-mode" || key == "city-lat" || key == "city-lon" {
-                c.schedule_resolve();
+            } else if key == "autoplay" {
+                c.map.set_autoplay(c.settings.boolean("autoplay"));
             }
         });
     }
@@ -176,7 +188,13 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     win
 }
 
-fn location_popover(settings: &Settings) -> gtk::Popover {
+fn location_popover(
+    settings: &Settings,
+    on_auto: impl Fn() + 'static,
+    on_city: impl Fn() + 'static,
+) -> gtk::Popover {
+    let on_auto = Rc::new(on_auto);
+    let on_city = Rc::new(on_city);
     let popover = gtk::Popover::new();
     let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
     content.set_size_request(300, -1);
@@ -211,20 +229,21 @@ fn location_popover(settings: &Settings) -> gtk::Popover {
             if query.trim().is_empty() { return; }
             let s = s.clone();
             let popover = popover.clone();
+            let on_city = on_city.clone();
             super::location_picker::search_into(query, lang, &results, move |p| {
                 s.set_string("city-name", &p.name);
                 s.set_double("city-lat", p.lat);
                 s.set_double("city-lon", p.lon);
                 s.set_string("location-mode", "city");
+                on_city();
                 popover.popdown();
             });
         });
     }
     {
-        let s = settings.clone();
         let popover = popover.clone();
         auto.connect_clicked(move |_| {
-            s.set_string("location-mode", "auto");
+            on_auto();
             popover.popdown();
         });
     }
@@ -242,7 +261,12 @@ fn apply_color_scheme(settings: &Settings) {
 
 impl Ctx {
     fn open_settings(&self) {
-        settings_window::build(&self.settings, &self.win).present();
+        let c = self.clone();
+        settings_window::build(&self.settings, &self.win, move || c.schedule_resolve()).present();
+    }
+
+    fn toast(&self, msg: &str) {
+        self.toast.add_toast(adw::Toast::new(msg));
     }
 
     fn schedule_resolve(&self) {
@@ -255,6 +279,16 @@ impl Ctx {
     }
 
     fn resolve_location(&self) {
+        self.locate(false);
+    }
+
+    fn use_my_location(&self) {
+        self.settings.set_string("location-mode", "auto");
+        self.city_label.set_text(&tr("Locating…"));
+        self.locate(true);
+    }
+
+    fn locate(&self, explicit: bool) {
         let mode = self.settings.string("location-mode");
         let name = self.settings.string("city-name");
         let lat = self.settings.double("city-lat");
@@ -267,17 +301,24 @@ impl Ctx {
         let c = self.clone();
         location::locate_async(move |res| match res {
             Ok((lat, lon)) => c.set_location(lat, lon, tr("My location")),
-            Err(_) => {
+            Err(e) => {
                 let name = c.settings.string("city-name");
-                if !name.is_empty() {
-                    c.set_location(c.settings.double("city-lat"), c.settings.double("city-lon"), name);
+                let msg = if e.to_lowercase().contains("disabled") {
+                    tr("Location services are disabled. Enable them in the system settings or choose a city.")
                 } else {
-                    let cc = c.clone();
-                    c.current.section.error(
-                        &tr("Location unavailable. Choose a city in the settings."),
-                        move || cc.open_settings(),
-                    );
-                    c.open_settings();
+                    tr("Location unavailable. Choose a city in the settings.")
+                };
+                if !explicit && !name.is_empty() {
+                    c.set_location(c.settings.double("city-lat"), c.settings.double("city-lon"), name);
+                    c.toast(&msg);
+                } else {
+                    if !name.is_empty() { c.city_label.set_text(&name); }
+                    c.toast(&msg);
+                    if name.is_empty() {
+                        let cc = c.clone();
+                        c.current.section.error(&msg, move || cc.open_settings());
+                        c.open_settings();
+                    }
                 }
             }
         });

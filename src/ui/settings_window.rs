@@ -4,8 +4,14 @@
 use crate::i18n::tr;
 use crate::settings::Settings;
 use adw::prelude::*;
+use std::rc::Rc;
 
-pub fn build(settings: &Settings, parent: &adw::ApplicationWindow) -> adw::PreferencesWindow {
+pub fn build(
+    settings: &Settings,
+    parent: &adw::ApplicationWindow,
+    on_location: impl Fn() + 'static,
+) -> adw::PreferencesWindow {
+    let on_location = Rc::new(on_location);
     let win = adw::PreferencesWindow::builder().title(tr("Settings")).build();
     win.set_transient_for(Some(parent));
     win.set_modal(true);
@@ -22,8 +28,10 @@ pub fn build(settings: &Settings, parent: &adw::ApplicationWindow) -> adw::Prefe
     auto.set_active(settings.string("location-mode") == "auto");
     {
         let s = settings.clone();
+        let on_location = on_location.clone();
         auto.connect_active_notify(move |r| {
             s.set_string("location-mode", if r.is_active() { "auto" } else { "city" });
+            on_location();
         });
     }
     loc.add(&auto);
@@ -50,6 +58,7 @@ pub fn build(settings: &Settings, parent: &adw::ApplicationWindow) -> adw::Prefe
             let s = s.clone();
             let auto = auto.clone();
             let city = city_row.clone();
+            let on_location = on_location.clone();
             crate::ui::location_picker::search_into(query, lang, &results, move |p| {
                 s.set_string("city-name", &p.name);
                 s.set_double("city-lat", p.lat);
@@ -57,6 +66,7 @@ pub fn build(settings: &Settings, parent: &adw::ApplicationWindow) -> adw::Prefe
                 s.set_string("location-mode", "city");
                 auto.set_active(false);
                 city.set_text(&p.name);
+                on_location();
             });
         });
     }
@@ -87,6 +97,20 @@ pub fn build(settings: &Settings, parent: &adw::ApplicationWindow) -> adw::Prefe
     appearance.add(&combo(settings, "color-scheme", &tr("Color scheme"),
         &[("System", "system"), ("Light", "light"), ("Dark", "dark")]));
     page.add(&appearance);
+
+    // ---- Radar ----
+    let radar = adw::PreferencesGroup::new();
+    radar.set_title(&tr("Radar"));
+    let autoplay = adw::SwitchRow::new();
+    autoplay.set_title(&tr("Autoplay"));
+    autoplay.set_subtitle(&tr("Start the radar loop automatically"));
+    autoplay.set_active(settings.boolean("autoplay"));
+    {
+        let s = settings.clone();
+        autoplay.connect_active_notify(move |r| s.set_boolean("autoplay", r.is_active()));
+    }
+    radar.add(&autoplay);
+    page.add(&radar);
 
     win.add(&page);
     win

@@ -234,7 +234,10 @@ pub struct MapSection {
     radar_layer: shumate::MapLayer,
     marker_layer: Rc<RefCell<Option<shumate::MarkerLayer>>>,
     slider: gtk::Scale,
+    play_btn: gtk::Button,
     time_label: gtk::Label,
+    playing: Rc<Cell<bool>>,
+    autoplay: Rc<Cell<bool>>,
     grids: Rc<RefCell<Vec<Arc<RadarGrid>>>>,
     timestamps: Rc<RefCell<Vec<String>>>,
 }
@@ -281,18 +284,30 @@ impl MapSection {
         map_card.append(&simple_map);
         section.content.append(&map_card);
 
-        // Time slider.
+        // Playbar: play/pause, seek slider, current frame time.
+        let play_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
+        play_btn.add_css_class("flat");
+        play_btn.add_css_class("circular");
+        play_btn.set_valign(gtk::Align::Center);
+        play_btn.set_tooltip_text(Some(&tr("Play")));
+        play_btn.set_sensitive(false);
+
         let slider = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 24.0, 1.0);
         slider.set_hexpand(true);
         slider.set_draw_value(false);
         slider.set_sensitive(false);
+
         let time_label = gtk::Label::new(Some(&tr("No radar data")));
         time_label.add_css_class("caption");
-        time_label.set_halign(gtk::Align::Start);
-        let slider_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        slider_row.append(&slider);
-        section.content.append(&slider_row);
-        section.content.append(&time_label);
+        time_label.set_halign(gtk::Align::End);
+        time_label.set_xalign(1.0);
+        time_label.set_width_chars(14);
+
+        let playbar = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        playbar.append(&play_btn);
+        playbar.append(&slider);
+        playbar.append(&time_label);
+        section.content.append(&playbar);
 
         // Legend + coverage note.
         section.content.append(&legend());
@@ -306,22 +321,64 @@ impl MapSection {
         let grids: Rc<RefCell<Vec<Arc<RadarGrid>>>> = Rc::new(RefCell::new(Vec::new()));
         let timestamps: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         let marker_layer: Rc<RefCell<Option<shumate::MarkerLayer>>> = Rc::new(RefCell::new(None));
+        let playing = Rc::new(Cell::new(false));
+        let autoplay = Rc::new(Cell::new(false));
 
         {
             let this = Self {
                 section: section.clone(), simple_map: simple_map.clone(), osm: osm.clone(),
                 radar_grid: radar_grid.clone(),
                 radar_layer: radar_layer.clone(), marker_layer: marker_layer.clone(),
-                slider: slider.clone(), time_label: time_label.clone(),
+                slider: slider.clone(), play_btn: play_btn.clone(), time_label: time_label.clone(),
+                playing: playing.clone(), autoplay: autoplay.clone(),
                 grids: grids.clone(), timestamps: timestamps.clone(),
             };
-            slider.connect_value_changed(move |s| {
-                let idx = s.value() as usize;
-                this.select_frame(idx);
+            slider.connect_value_changed({
+                let this = this.clone();
+                move |s| this.select_frame(s.value() as usize)
+            });
+            slider.connect_change_value({
+                let this = this.clone();
+                move |_, _, _| {
+                    this.set_playing(false);
+                    glib::Propagation::Proceed
+                }
+            });
+            play_btn.connect_clicked({
+                let this = this.clone();
+                move |_| {
+                    if this.playing.get() {
+                        this.set_playing(false);
+                    } else {
+                        let n = this.grids.borrow().len();
+                        if n > 0 && this.slider.value() as usize + 1 >= n {
+                            this.slider.set_value(0.0);
+                        }
+                        this.set_playing(true);
+                    }
+                }
+            });
+            glib::timeout_add_local(Duration::from_millis(400), {
+                let this = this.clone();
+                move || {
+                    if this.playing.get() {
+                        let n = this.grids.borrow().len();
+                        if n == 0 {
+                            this.set_playing(false);
+                        } else {
+                            let next = (this.slider.value() as usize + 1) % n;
+                            this.slider.set_value(next as f64);
+                        }
+                    }
+                    glib::ControlFlow::Continue
+                }
             });
         }
 
-        Self { section, simple_map, osm, radar_grid, radar_layer, marker_layer, slider, time_label, grids, timestamps }
+        Self {
+            section, simple_map, osm, radar_grid, radar_layer, marker_layer,
+            slider, play_btn, time_label, playing, autoplay, grids, timestamps,
+        }
     }
 
     /// Swap the base tiles for their darkened variant. The renderer is rebuilt
@@ -339,6 +396,22 @@ impl MapSection {
 
     pub fn map_widget(&self) -> &shumate::SimpleMap { &self.simple_map }
 
+    fn set_playing(&self, on: bool) {
+        self.playing.set(on);
+        self.play_btn.set_icon_name(if on { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" });
+        self.play_btn.set_tooltip_text(Some(&tr(if on { "Pause" } else { "Play" })));
+    }
+
+    pub fn set_autoplay(&self, on: bool) {
+        self.autoplay.set(on);
+        if !on {
+            self.set_playing(false);
+        } else if !self.grids.borrow().is_empty() && !self.playing.get() {
+            self.slider.set_value(0.0);
+            self.set_playing(true);
+        }
+    }
+
     pub fn set_location(&self, lat: f64, lon: f64) {
         self.simple_map.map().unwrap().go_to_full(lat, lon, 8.0);
         let viewport = self.simple_map.viewport().unwrap();
@@ -354,6 +427,7 @@ impl MapSection {
 
     /// frames: (timestamp, grid) pairs, already decoded on a worker thread.
     pub fn update(&self, frames: Vec<(String, RadarGrid)>) {
+        let first = self.grids.borrow().is_empty();
         let grids: Vec<Arc<RadarGrid>> = frames.iter().map(|(_, g)| Arc::new(g.clone())).collect();
         let timestamps: Vec<String> = frames.iter().map(|(t, _)| t.clone()).collect();
         *self.grids.borrow_mut() = grids;
@@ -361,7 +435,9 @@ impl MapSection {
 
         let n = self.grids.borrow().len();
         if n == 0 {
+            self.set_playing(false);
             self.slider.set_sensitive(false);
+            self.play_btn.set_sensitive(false);
             self.time_label.set_text(&tr("No radar data"));
             *self.radar_grid.lock().unwrap() = None;
             self.radar_layer.refresh();
@@ -370,16 +446,25 @@ impl MapSection {
         }
         self.slider.set_range(0.0, (n - 1) as f64);
         self.slider.set_sensitive(true);
+        self.play_btn.set_sensitive(true);
 
-        // Select the frame closest to "now".
+        // Select the frame closest to "now"; autoplay starts the loop at the
+        // oldest frame so the first pass shows the full two hours.
         let now = chrono::Local::now();
         let idx = self.timestamps.borrow().iter().enumerate()
             .filter_map(|(i, t)| crate::api::parse_ts(t).map(|ts| (i, (ts - now.with_timezone(&ts.timezone())).num_seconds().abs())))
             .min_by_key(|(_, d)| *d)
             .map(|(i, _)| i)
             .unwrap_or(0);
-        self.slider.set_value(idx as f64);
-        self.select_frame(idx);
+        let auto_start = first && self.autoplay.get();
+        if !self.playing.get() {
+            let start = if auto_start { 0 } else { idx };
+            self.slider.set_value(start as f64);
+            self.select_frame(start);
+        }
+        if auto_start {
+            self.set_playing(true);
+        }
         self.section.show();
     }
 

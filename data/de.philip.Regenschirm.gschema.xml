@@ -84,6 +84,10 @@
       <default>"system"</default>
       <summary>Color scheme</summary>
     </key>
+    <key name="autoplay" type="b">
+      <default>false</default>
+      <summary>Start the radar loop automatically</summary>
+    </key>
     <key name="tile-url" type="s">
       <default>"https://tile.openstreetmap.org/{z}/{x}/{y}.png"</default>
       <summary>OSM raster tile URL template</summary>
