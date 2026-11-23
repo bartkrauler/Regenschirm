@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <g transform="translate(64 61) scale(1.15) translate(-64 -64)">
   <!-- Papirus-style drop shadow: black 20 %, offset down -->
   <path fill="#000000" opacity="0.2" transform="translate(0,2)"
         d="M 12 68 C 14 44, 36 30, 64 30 C 92 30, 114 44, 116 68
@@ -20,5 +21,6 @@
     <line x1="64" y1="18" x2="64" y2="30" stroke-width="7"/>
     <line x1="64" y1="66" x2="64" y2="106"/>
     <path d="M 64 106 A 9 9 0 0 1 46 106"/>
+  </g>
   </g>
 </svg>
