@@ -2,7 +2,6 @@
 //! the main window reacts to the changed signals.
 
 use crate::i18n::tr;
-use crate::location;
 use crate::settings::Settings;
 use adw::prelude::*;
 
@@ -43,44 +42,21 @@ pub fn build(settings: &Settings, parent: &adw::ApplicationWindow) -> adw::Prefe
 
     {
         let s = settings.clone();
-        let lang = settings.string("language");
+        let lang = if settings.string("language") == "de" { "de" } else { "en" };
         let city_row = city.clone();
         city.connect_apply(move |entry| {
             let query = entry.text().to_string();
             if query.trim().is_empty() { return; }
-            let lang = if lang == "de" { "de" } else { "en" };
-            let results = results.clone();
             let s = s.clone();
             let auto = auto.clone();
             let city = city_row.clone();
-            glib::MainContext::default().spawn_local(async move {
-                let res = gio::spawn_blocking(move || location::search_city(&query, lang)).await;
-                let places = match res { Ok(Ok(p)) => p, _ => Vec::new() };
-                while let Some(c) = results.first_child() { results.remove(&c); }
-                if places.is_empty() {
-                    let row = adw::ActionRow::new();
-                    row.set_title(&tr("No results"));
-                    results.append(&row);
-                }
-                for p in places {
-                    let row = adw::ActionRow::new();
-                    row.set_title(&p.name);
-                    row.set_subtitle(&format!("{:.3}, {:.3}", p.lat, p.lon));
-                    row.set_activatable(true);
-                    let s = s.clone();
-                    let auto = auto.clone();
-                    let city = city.clone();
-                    row.connect_activated(move |_| {
-                        s.set_string("city-name", &p.name);
-                        s.set_double("city-lat", p.lat);
-                        s.set_double("city-lon", p.lon);
-                        s.set_string("location-mode", "city");
-                        auto.set_active(false);
-                        city.set_text(&p.name);
-                    });
-                    results.append(&row);
-                }
-                results.set_visible(true);
+            crate::ui::location_picker::search_into(query, lang, &results, move |p| {
+                s.set_string("city-name", &p.name);
+                s.set_double("city-lat", p.lat);
+                s.set_double("city-lon", p.lon);
+                s.set_string("location-mode", "city");
+                auto.set_active(false);
+                city.set_text(&p.name);
             });
         });
     }

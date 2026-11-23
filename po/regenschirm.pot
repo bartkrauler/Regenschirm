@@ -23,6 +23,9 @@ msgstr ""
 msgid "Automatic"
 msgstr ""
 
+msgid "Choose location"
+msgstr ""
+
 msgid "City"
 msgstr ""
 
@@ -149,6 +152,9 @@ msgstr ""
 msgid "Sat"
 msgstr ""
 
+msgid "Search city"
+msgstr ""
+
 msgid "Settings"
 msgstr ""
 
@@ -189,6 +195,9 @@ msgid "Unknown"
 msgstr ""
 
 msgid "Use the device location"
+msgstr ""
+
+msgid "Use my location"
 msgstr ""
 
 msgid "Visibility"

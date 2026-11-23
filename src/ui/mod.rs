@@ -2,6 +2,7 @@ pub mod alerts;
 pub mod current;
 pub mod daily;
 pub mod hourly;
+pub mod location_picker;
 pub mod map;
 pub mod section;
 pub mod settings_window;

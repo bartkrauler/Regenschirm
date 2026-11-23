@@ -23,6 +23,9 @@ msgstr "Stand {time}"
 msgid "Automatic"
 msgstr "Automatisch"
 
+msgid "Choose location"
+msgstr "Standort wählen"
+
 msgid "City"
 msgstr "Stadt"
 
@@ -149,6 +152,9 @@ msgstr "SW"
 msgid "Sat"
 msgstr "Sa"
 
+msgid "Search city"
+msgstr "Stadt suchen"
+
 msgid "Settings"
 msgstr "Einstellungen"
 
@@ -190,6 +196,9 @@ msgstr "Unbekannt"
 
 msgid "Use the device location"
 msgstr "Gerätestandort verwenden"
+
+msgid "Use my location"
+msgstr "Meinen Standort verwenden"
 
 msgid "Visibility"
 msgstr "Sicht"

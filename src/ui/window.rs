@@ -45,6 +45,7 @@ struct Ctx {
     alerts: AlertsSection,
     map: MapSection,
     win: adw::ApplicationWindow,
+    city_label: gtk::Label,
     debounce: Rc<Cell<u64>>,
 }
 
@@ -62,10 +63,19 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     win.set_size_request(360, 320);
 
     let header = adw::HeaderBar::new();
+    let city_label = gtk::Label::new(Some(&tr("My location")));
+    city_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    city_label.set_max_width_chars(18);
+    let city_btn = gtk::MenuButton::new();
+    city_btn.add_css_class("flat");
+    city_btn.set_tooltip_text(Some(&tr("Choose location")));
+    city_btn.set_child(Some(&city_label));
+    city_btn.set_popover(Some(&location_popover(&settings)));
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.set_tooltip_text(Some(&tr("Refresh")));
     let settings_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
     settings_btn.set_tooltip_text(Some(&tr("Settings")));
+    header.pack_start(&city_btn);
     header.pack_start(&refresh_btn);
     header.pack_end(&settings_btn);
 
@@ -108,6 +118,8 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
 
     let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 500sp").unwrap());
     bp.add_setter(map.map_widget(), "height-request", Some(&glib::Value::from(300)));
+    bp.add_setter(&header, "show-title", Some(&glib::Value::from(false)));
+    bp.add_setter(&city_label, "max-width-chars", Some(&glib::Value::from(12)));
     win.add_breakpoint(bp);
 
     apply_color_scheme(&settings);
@@ -127,6 +139,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         settings: settings.clone(),
         current, hourly, daily, alerts, map,
         win: win.clone(),
+        city_label: city_label.clone(),
         debounce: Rc::new(Cell::new(0)),
     };
 
@@ -161,6 +174,61 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     ctx.resolve_location();
 
     win
+}
+
+fn location_popover(settings: &Settings) -> gtk::Popover {
+    let popover = gtk::Popover::new();
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    content.set_size_request(300, -1);
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+
+    let entry = gtk::SearchEntry::new();
+    entry.set_placeholder_text(Some(&tr("Search city")));
+    content.append(&entry);
+
+    let results = gtk::ListBox::new();
+    results.set_selection_mode(gtk::SelectionMode::None);
+    results.add_css_class("boxed-list");
+    results.set_visible(false);
+    content.append(&results);
+
+    let auto = gtk::Button::with_label(&tr("Use my location"));
+    auto.add_css_class("flat");
+    auto.set_halign(gtk::Align::Start);
+    content.append(&auto);
+    popover.set_child(Some(&content));
+
+    {
+        let s = settings.clone();
+        let lang = if settings.string("language") == "de" { "de" } else { "en" };
+        let results = results.clone();
+        let popover = popover.clone();
+        entry.connect_activate(move |entry| {
+            let query = entry.text().to_string();
+            if query.trim().is_empty() { return; }
+            let s = s.clone();
+            let popover = popover.clone();
+            super::location_picker::search_into(query, lang, &results, move |p| {
+                s.set_string("city-name", &p.name);
+                s.set_double("city-lat", p.lat);
+                s.set_double("city-lon", p.lon);
+                s.set_string("location-mode", "city");
+                popover.popdown();
+            });
+        });
+    }
+    {
+        let s = settings.clone();
+        let popover = popover.clone();
+        auto.connect_clicked(move |_| {
+            s.set_string("location-mode", "auto");
+            popover.popdown();
+        });
+    }
+    popover
 }
 
 fn apply_color_scheme(settings: &Settings) {
@@ -215,12 +283,17 @@ impl Ctx {
         });
     }
 
+    fn set_place(&self, place: &str) {
+        self.current.set_place(place);
+        self.city_label.set_text(place);
+    }
+
     fn set_location(&self, lat: f64, lon: f64, place: String) {
         {
             let mut s = self.state.borrow_mut();
             s.lat = lat; s.lon = lon; s.place = place.clone(); s.have_location = true;
         }
-        self.current.set_place(&place);
+        self.set_place(&place);
         self.map.set_location(lat, lon);
         self.refresh_all();
     }
@@ -256,7 +329,7 @@ impl Ctx {
             self.daily.update(&w.weather, &units);
         }
         if let Some(a) = &s.alerts { self.alerts.update(a, de); }
-        self.current.set_place(&s.place);
+        self.set_place(&s.place);
     }
 
     fn fetch_current(&self) {
@@ -332,7 +405,7 @@ impl Ctx {
                         s.t_alerts = Some(Instant::now());
                         (s.units, s.place.clone())
                     };
-                    c.current.set_place(&place);
+                    c.set_place(&place);
                     c.alerts.update(&resp, units.comma);
                 }
                 _ => {
