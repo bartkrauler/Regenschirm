@@ -23,6 +23,7 @@ const TIME_Y: f64 = 214.0;
 pub struct HourlySection {
     pub section: Section,
     area: gtk::DrawingArea,
+    icons: gtk::Box,
     summary: gtk::Label,
     data: Rc<RefCell<Vec<WeatherRecord>>>,
     units: Rc<RefCell<Units>>,
@@ -40,11 +41,19 @@ impl HourlySection {
         area.set_content_height(H as i32);
         area.set_content_width((48.0 * COL_W) as i32);
 
+        // Icon strip above the chart, one cell per hour, same 56 px pitch as
+        // the columns in the Cairo chart.
+        let icons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        icons.set_halign(gtk::Align::Start);
+        let canvas = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        canvas.append(&icons);
+        canvas.append(&area);
+
         let scrolled = gtk::ScrolledWindow::new();
         scrolled.set_hscrollbar_policy(gtk::PolicyType::Automatic);
         scrolled.set_vscrollbar_policy(gtk::PolicyType::Never);
         scrolled.set_propagate_natural_height(true);
-        scrolled.set_child(Some(&area));
+        scrolled.set_child(Some(&canvas));
         section.content.append(&scrolled);
 
         let summary = gtk::Label::new(None);
@@ -63,7 +72,7 @@ impl HourlySection {
             });
         }
 
-        Self { section, area, summary, data, units, now_x }
+        Self { section, area, icons, summary, data, units, now_x }
     }
 
     pub fn update(&self, records: &[WeatherRecord], units: &Units) {
@@ -82,6 +91,18 @@ impl HourlySection {
         *self.now_x.borrow_mut() = nx;
 
         self.area.set_content_width((records.len() as f64 * COL_W).max(COL_W) as i32);
+
+        while let Some(c) = self.icons.first_child() { self.icons.remove(&c); }
+        for r in &records {
+            let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            cell.set_size_request(COL_W as i32, 30);
+            let icon = gtk::Image::from_icon_name(super::weather_icon(r.icon.as_deref()));
+            icon.set_pixel_size(20);
+            icon.set_halign(gtk::Align::Center);
+            icon.set_valign(gtk::Align::Center);
+            cell.append(&icon);
+            self.icons.append(&cell);
+        }
 
         let max_p = records.iter().filter_map(|r| r.precipitation).fold(0.0_f64, f64::max);
         let temps: Vec<f64> = records.iter().filter_map(|r| r.temperature).collect();
