@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <clipPath id="canopy">
+      <path d="M 14 66 C 16 34, 38 16, 64 16 C 90 16, 112 34, 114 66
+               Q 105.667 54, 97.333 66 Q 89 54, 80.667 66 Q 72.333 54, 64 66
+               Q 55.667 54, 47.333 66 Q 39 54, 30.667 66 Q 22.333 54, 14 66 Z"/>
+    </clipPath>
+    <path id="drop" d="M 0 0 C -1 4 -6 8 -6 12 A 6 6 0 0 0 6 12 C 6 8 1 4 0 0 Z"/>
+  </defs>
+
+  <!-- rainbow canopy, no background -->
+  <g clip-path="url(#canopy)">
+    <rect x="14"     y="10" width="16.667" height="60" fill="#e01b24"/>
+    <rect x="30.667" y="10" width="16.666" height="60" fill="#ff7800"/>
+    <rect x="47.333" y="10" width="16.667" height="60" fill="#f6d32d"/>
+    <rect x="64"     y="10" width="16.667" height="60" fill="#33d17a"/>
+    <rect x="80.667" y="10" width="16.666" height="60" fill="#3584e4"/>
+    <rect x="97.333" y="10" width="16.667" height="60" fill="#9141ac"/>
+    <ellipse cx="64" cy="27" rx="42" ry="12" fill="#ffffff" opacity="0.18"/>
+  </g>
+
+  <!-- ferrule, shaft and hook -->
+  <g stroke="#5e5c64" stroke-width="5" stroke-linecap="round" fill="none">
+    <line x1="64" y1="9" x2="64" y2="16"/>
+    <line x1="64" y1="64" x2="64" y2="100"/>
+    <path d="M 64 100 A 6 6 0 0 1 52 100"/>
+  </g>
+
+  <!-- raindrops -->
+  <g fill="#3584e4">
+    <use href="#drop" transform="translate(28,72)"/>
+    <use href="#drop" transform="translate(44,80)"/>
+    <use href="#drop" transform="translate(96,74)"/>
+  </g>
+  <g fill="#99c1f1">
+    <circle cx="26" cy="84" r="1.6"/>
+    <circle cx="42" cy="92" r="1.6"/>
+    <circle cx="94" cy="86" r="1.6"/>
+  </g>
+</svg>

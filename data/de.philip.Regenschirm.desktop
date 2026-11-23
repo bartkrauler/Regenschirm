@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Regenschirm
+GenericName=Weather
+Comment=Weather forecast with rain radar
+Exec=regenschirm
+Icon=de.philip.Regenschirm
+Terminal=false
+Categories=GNOME;GTK;Utility;
+Keywords=weather;rain;radar;forecast;Wetter;Regen;
+StartupNotify=true
+DBusActivatable=false

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="regenschirm">
+  <schema id="de.philip.Regenschirm" path="/de/philip/Regenschirm/">
+    <key name="location-mode" type="s">
+      <choices>
+        <choice value="auto"/>
+        <choice value="city"/>
+      </choices>
+      <default>"auto"</default>
+      <summary>How the location is determined</summary>
+    </key>
+    <key name="city-name" type="s">
+      <default>""</default>
+      <summary>Manually chosen city name</summary>
+    </key>
+    <key name="city-lat" type="d">
+      <default>0.0</default>
+      <summary>Latitude of the chosen city</summary>
+    </key>
+    <key name="city-lon" type="d">
+      <default>0.0</default>
+      <summary>Longitude of the chosen city</summary>
+    </key>
+    <key name="language" type="s">
+      <choices>
+        <choice value="system"/>
+        <choice value="de"/>
+        <choice value="en"/>
+      </choices>
+      <default>"system"</default>
+      <summary>UI language (applied after restart)</summary>
+    </key>
+    <key name="unit-temperature" type="s">
+      <choices>
+        <choice value="c"/>
+        <choice value="f"/>
+        <choice value="k"/>
+      </choices>
+      <default>"c"</default>
+      <summary>Temperature unit</summary>
+    </key>
+    <key name="unit-wind" type="s">
+      <choices>
+        <choice value="kmh"/>
+        <choice value="ms"/>
+        <choice value="mph"/>
+        <choice value="kn"/>
+        <choice value="bft"/>
+      </choices>
+      <default>"kmh"</default>
+      <summary>Wind speed unit</summary>
+    </key>
+    <key name="unit-pressure" type="s">
+      <choices>
+        <choice value="hpa"/>
+        <choice value="mmhg"/>
+        <choice value="inhg"/>
+      </choices>
+      <default>"hpa"</default>
+      <summary>Pressure unit</summary>
+    </key>
+    <key name="unit-precipitation" type="s">
+      <choices>
+        <choice value="mm"/>
+        <choice value="in"/>
+      </choices>
+      <default>"mm"</default>
+      <summary>Precipitation unit</summary>
+    </key>
+    <key name="unit-visibility" type="s">
+      <choices>
+        <choice value="m"/>
+        <choice value="km"/>
+      </choices>
+      <default>"m"</default>
+      <summary>Visibility unit</summary>
+    </key>
+    <key name="color-scheme" type="s">
+      <choices>
+        <choice value="system"/>
+        <choice value="light"/>
+        <choice value="dark"/>
+      </choices>
+      <default>"system"</default>
+      <summary>Color scheme</summary>
+    </key>
+    <key name="tile-url" type="s">
+      <default>"https://tile.openstreetmap.org/{z}/{x}/{y}.png"</default>
+      <summary>OSM raster tile URL template</summary>
+    </key>
+  </schema>
+</schemalist>

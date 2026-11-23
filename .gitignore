@@ -1,0 +1,7 @@
+/target
+/vendor
+/.flatpak-builder
+/build-dir
+/repo
+*.mo
+__pycache__/

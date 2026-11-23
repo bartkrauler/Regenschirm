@@ -1,0 +1,220 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: regenschirm 0.1.0\n"
+"Report-Msgid-Bugs-To: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: de\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "+{m} min"
+msgstr "+{m} min"
+
+msgid "Appearance"
+msgstr "Darstellung"
+
+msgid "Applies after restart"
+msgstr "Wirkt nach Neustart"
+
+msgid "As of {time}"
+msgstr "Stand {time}"
+
+msgid "Automatic"
+msgstr "Automatisch"
+
+msgid "City"
+msgstr "Stadt"
+
+msgid "Cloud cover"
+msgstr "Bewölkung"
+
+msgid "Color scheme"
+msgstr "Farbschema"
+
+msgid "Could not load current weather"
+msgstr "Aktuelles Wetter konnte nicht geladen werden"
+
+msgid "Could not load the forecast"
+msgstr "Vorhersage konnte nicht geladen werden"
+
+msgid "Could not load warnings"
+msgstr "Warnungen konnten nicht geladen werden"
+
+msgid "Data: Deutscher Wetterdienst (DWD) via Bright Sky"
+msgstr "Daten: Deutscher Wetterdienst (DWD) über Bright Sky"
+
+msgid "Dew point"
+msgstr "Taupunkt"
+
+msgid "Dry"
+msgstr "Trocken"
+
+msgid "E"
+msgstr "O"
+
+msgid "Fog"
+msgstr "Nebel"
+
+msgid "Fri"
+msgstr "Fr"
+
+msgid "Gusts"
+msgstr "Böen"
+
+msgid "Hail"
+msgstr "Hagel"
+
+msgid "Humidity"
+msgstr "Luftfeuchte"
+
+msgid "Language"
+msgstr "Sprache"
+
+msgid "Loading…"
+msgstr "Lädt …"
+
+msgid "Location"
+msgstr "Standort"
+
+msgid "Location unavailable. Choose a city in the settings."
+msgstr "Standort nicht verfügbar. Wähle eine Stadt in den Einstellungen."
+
+msgid "Mon"
+msgstr "Mo"
+
+msgid "My location"
+msgstr "Mein Standort"
+
+msgid "N"
+msgstr "N"
+
+msgid "NE"
+msgstr "NO"
+
+msgid "NW"
+msgstr "NW"
+
+msgid "Next 48 hours"
+msgstr "Nächste 48 Stunden"
+
+msgid "Next days"
+msgstr "Nächste Tage"
+
+msgid "No radar data"
+msgstr "Keine Radardaten"
+
+msgid "No results"
+msgstr "Keine Ergebnisse"
+
+msgid "No warnings in your region"
+msgstr "Keine Warnungen in deiner Region"
+
+msgid "Now"
+msgstr "Jetzt"
+
+msgid "Peak precipitation {peak} · temperature {min} to {max}"
+msgstr "Höchster Niederschlag {peak} · Temperatur {min} bis {max}"
+
+msgid "Precipitation"
+msgstr "Niederschlag"
+
+msgid "Precipitation (1 h)"
+msgstr "Niederschlag (1 h)"
+
+msgid "Precipitation radar"
+msgstr "Niederschlagsradar"
+
+msgid "Pressure"
+msgstr "Luftdruck"
+
+msgid "Radar covers Germany and nearby areas only"
+msgstr "Radar deckt nur Deutschland und Umgebung ab"
+
+msgid "Rain"
+msgstr "Regen"
+
+msgid "Refresh"
+msgstr "Aktualisieren"
+
+msgid "S"
+msgstr "S"
+
+msgid "SE"
+msgstr "SO"
+
+msgid "SW"
+msgstr "SW"
+
+msgid "Sat"
+msgstr "Sa"
+
+msgid "Settings"
+msgstr "Einstellungen"
+
+msgid "Sleet"
+msgstr "Schneeregen"
+
+msgid "Snow"
+msgstr "Schnee"
+
+msgid "Sun"
+msgstr "So"
+
+msgid "Sunshine (1 h)"
+msgstr "Sonne (1 h)"
+
+msgid "Temperature"
+msgstr "Temperatur"
+
+msgid "Thu"
+msgstr "Do"
+
+msgid "Thunderstorm"
+msgstr "Gewitter"
+
+msgid "Today"
+msgstr "Heute"
+
+msgid "Try again"
+msgstr "Erneut versuchen"
+
+msgid "Tue"
+msgstr "Di"
+
+msgid "Units"
+msgstr "Einheiten"
+
+msgid "Unknown"
+msgstr "Unbekannt"
+
+msgid "Use the device location"
+msgstr "Gerätestandort verwenden"
+
+msgid "Visibility"
+msgstr "Sicht"
+
+msgid "W"
+msgstr "W"
+
+msgid "Warnings"
+msgstr "Warnungen"
+
+msgid "Wed"
+msgstr "Mi"
+
+msgid "Wind"
+msgstr "Wind"
+
+msgid "from {time}"
+msgstr "ab {time}"
+
+msgid "now"
+msgstr "jetzt"
+
+msgid "until {time}"
+msgstr "bis {time}"
+
+msgid "−{m} min"
+msgstr "−{m} min"
+

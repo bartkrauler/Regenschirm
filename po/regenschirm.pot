@@ -1,0 +1,220 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: regenschirm 0.1.0\n"
+"Report-Msgid-Bugs-To: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: \n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "+{m} min"
+msgstr ""
+
+msgid "Appearance"
+msgstr ""
+
+msgid "Applies after restart"
+msgstr ""
+
+msgid "As of {time}"
+msgstr ""
+
+msgid "Automatic"
+msgstr ""
+
+msgid "City"
+msgstr ""
+
+msgid "Cloud cover"
+msgstr ""
+
+msgid "Color scheme"
+msgstr ""
+
+msgid "Could not load current weather"
+msgstr ""
+
+msgid "Could not load the forecast"
+msgstr ""
+
+msgid "Could not load warnings"
+msgstr ""
+
+msgid "Data: Deutscher Wetterdienst (DWD) via Bright Sky"
+msgstr ""
+
+msgid "Dew point"
+msgstr ""
+
+msgid "Dry"
+msgstr ""
+
+msgid "E"
+msgstr ""
+
+msgid "Fog"
+msgstr ""
+
+msgid "Fri"
+msgstr ""
+
+msgid "Gusts"
+msgstr ""
+
+msgid "Hail"
+msgstr ""
+
+msgid "Humidity"
+msgstr ""
+
+msgid "Language"
+msgstr ""
+
+msgid "Loading…"
+msgstr ""
+
+msgid "Location"
+msgstr ""
+
+msgid "Location unavailable. Choose a city in the settings."
+msgstr ""
+
+msgid "Mon"
+msgstr ""
+
+msgid "My location"
+msgstr ""
+
+msgid "N"
+msgstr ""
+
+msgid "NE"
+msgstr ""
+
+msgid "NW"
+msgstr ""
+
+msgid "Next 48 hours"
+msgstr ""
+
+msgid "Next days"
+msgstr ""
+
+msgid "No radar data"
+msgstr ""
+
+msgid "No results"
+msgstr ""
+
+msgid "No warnings in your region"
+msgstr ""
+
+msgid "Now"
+msgstr ""
+
+msgid "Peak precipitation {peak} · temperature {min} to {max}"
+msgstr ""
+
+msgid "Precipitation"
+msgstr ""
+
+msgid "Precipitation (1 h)"
+msgstr ""
+
+msgid "Precipitation radar"
+msgstr ""
+
+msgid "Pressure"
+msgstr ""
+
+msgid "Radar covers Germany and nearby areas only"
+msgstr ""
+
+msgid "Rain"
+msgstr ""
+
+msgid "Refresh"
+msgstr ""
+
+msgid "S"
+msgstr ""
+
+msgid "SE"
+msgstr ""
+
+msgid "SW"
+msgstr ""
+
+msgid "Sat"
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "Sleet"
+msgstr ""
+
+msgid "Snow"
+msgstr ""
+
+msgid "Sun"
+msgstr ""
+
+msgid "Sunshine (1 h)"
+msgstr ""
+
+msgid "Temperature"
+msgstr ""
+
+msgid "Thu"
+msgstr ""
+
+msgid "Thunderstorm"
+msgstr ""
+
+msgid "Today"
+msgstr ""
+
+msgid "Try again"
+msgstr ""
+
+msgid "Tue"
+msgstr ""
+
+msgid "Units"
+msgstr ""
+
+msgid "Unknown"
+msgstr ""
+
+msgid "Use the device location"
+msgstr ""
+
+msgid "Visibility"
+msgstr ""
+
+msgid "W"
+msgstr ""
+
+msgid "Warnings"
+msgstr ""
+
+msgid "Wed"
+msgstr ""
+
+msgid "Wind"
+msgstr ""
+
+msgid "from {time}"
+msgstr ""
+
+msgid "now"
+msgstr ""
+
+msgid "until {time}"
+msgstr ""
+
+msgid "−{m} min"
+msgstr ""
+
