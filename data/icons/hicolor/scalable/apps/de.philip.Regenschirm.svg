@@ -1,26 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <g transform="translate(64 61) scale(1.15) translate(-64 -64)">
   <!-- Papirus-style drop shadow: black 20 %, offset down -->
   <path fill="#000000" opacity="0.2" transform="translate(0,2)"
-        d="M 12 68 C 14 44, 36 30, 64 30 C 92 30, 114 44, 116 68
-           Q 107.333 56, 98.667 68 Q 90 56, 81.333 68 Q 72.667 56, 64 68
-           Q 55.333 56, 46.667 68 Q 38 56, 29.333 68 Q 20.667 56, 12 68 Z"/>
+        d="M 6 64 C 8 34, 34 12, 64 12 C 94 12, 120 34, 122 64
+           Q 112.333 52, 102.667 64 Q 93 52, 83.333 64 Q 73.667 52, 64 64
+           Q 54.333 52, 44.667 64 Q 35 52, 25.333 64 Q 15.667 52, 6 64 Z"/>
 
-  <!-- Six equal-area rainbow panels, flat canopy. Each seam is a horizontal
-       scaling of the dome edge about the centre. No background, no highlights. -->
-  <path fill="#e05252" d="M 64 30 C 36 30, 14 44, 12 68 Q 20.667 56, 29.333 68 C 30.667 44, 45.333 30, 64 30 Z"/>
-  <path fill="#f0913f" d="M 64 30 C 45.333 30, 30.667 44, 29.333 68 Q 38 56, 46.667 68 C 47.333 44, 54.667 30, 64 30 Z"/>
-  <path fill="#f2c14e" d="M 64 30 C 54.667 30, 47.333 44, 46.667 68 Q 55.333 56, 64 68 L 64 30 Z"/>
-  <path fill="#57b660" d="M 64 30 L 64 68 Q 72.667 56, 81.333 68 C 80.667 44, 73.333 30, 64 30 Z"/>
-  <path fill="#4a90d9" d="M 64 30 C 73.333 30, 80.667 44, 81.333 68 Q 90 56, 98.667 68 C 97.333 44, 82.667 30, 64 30 Z"/>
-  <path fill="#9163cb" d="M 64 30 C 82.667 30, 97.333 44, 98.667 68 Q 107.333 56, 116 68 C 114 44, 92 30, 64 30 Z"/>
+  <!-- Six equal-area rainbow panels. Taller dome reaching the vertical middle;
+       each seam is a horizontal scaling of the dome edge about the centre.
+       No background, no highlights. -->
+  <path fill="#e05252" d="M 64 12 C 34 12, 8 34, 6 64 Q 15.667 52, 25.333 64 C 26.667 34, 44 12, 64 12 Z"/>
+  <path fill="#f0913f" d="M 64 12 C 44 12, 26.667 34, 25.333 64 Q 35 52, 44.667 64 C 45.333 34, 54 12, 64 12 Z"/>
+  <path fill="#f2c14e" d="M 64 12 C 54 12, 45.333 34, 44.667 64 Q 54.333 52, 64 64 L 64 12 Z"/>
+  <path fill="#57b660" d="M 64 12 L 64 64 Q 73.667 52, 83.333 64 C 82.667 34, 74 12, 64 12 Z"/>
+  <path fill="#4a90d9" d="M 64 12 C 74 12, 82.667 34, 83.333 64 Q 93 52, 102.667 64 C 101.333 34, 84 12, 64 12 Z"/>
+  <path fill="#9163cb" d="M 64 12 C 84 12, 101.333 34, 102.667 64 Q 112.333 52, 122 64 C 120 34, 94 12, 64 12 Z"/>
 
   <!-- ferrule, shaft and hook (bold) -->
   <g stroke="#4f4f4f" stroke-width="8" stroke-linecap="round" fill="none">
-    <line x1="64" y1="18" x2="64" y2="30" stroke-width="7"/>
-    <line x1="64" y1="66" x2="64" y2="106"/>
-    <path d="M 64 106 A 9 9 0 0 1 46 106"/>
-  </g>
+    <line x1="64" y1="6" x2="64" y2="12" stroke-width="7"/>
+    <line x1="64" y1="62" x2="64" y2="111"/>
+    <path d="M 64 111 A 9 9 0 0 1 46 111"/>
   </g>
 </svg>
