@@ -112,6 +112,25 @@ pub fn build(
     radar.add(&autoplay);
     page.add(&radar);
 
+    // ---- About ----
+    let about_group = adw::PreferencesGroup::new();
+    let about_row = adw::ActionRow::new();
+    about_row.set_title(&tr("About Regenschirm"));
+    about_row.set_subtitle(&format!("Version {}", env!("CARGO_PKG_VERSION")));
+    about_row.set_activatable(true);
+    let app_icon = gtk::Image::from_icon_name("de.philip.Regenschirm");
+    app_icon.set_pixel_size(32);
+    about_row.add_prefix(&app_icon);
+    about_row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    {
+        let parent = win.clone();
+        about_row.connect_activated(move |_| {
+            crate::ui::about::build(&parent).present();
+        });
+    }
+    about_group.add(&about_row);
+    page.add(&about_group);
+
     win.add(&page);
     win
 }

@@ -8,6 +8,9 @@ msgstr ""
 "Language: \n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+msgid "About Regenschirm"
+msgstr ""
+
 msgid "+{m} min"
 msgstr ""
 
@@ -24,6 +27,9 @@ msgid "Automatic"
 msgstr ""
 
 msgid "Autoplay"
+msgstr ""
+
+msgid "Built with"
 msgstr ""
 
 msgid "Choose location"
@@ -62,6 +68,9 @@ msgstr ""
 msgid "Fog"
 msgstr ""
 
+msgid "First release: current conditions, 48-hour forecast with icons, 10-day outlook, DWD warnings, rain radar with playback, dark mode and switchable units."
+msgstr ""
+
 msgid "Fri"
 msgstr ""
 
@@ -93,6 +102,9 @@ msgid "Location services are disabled. Enable them in the system settings or cho
 msgstr ""
 
 msgid "Location estimated from your IP address"
+msgstr ""
+
+msgid "Maps"
 msgstr ""
 
 msgid "Mon"
@@ -233,7 +245,13 @@ msgstr ""
 msgid "Warnings"
 msgstr ""
 
+msgid "Weather data"
+msgstr ""
+
 msgid "Wed"
+msgstr ""
+
+msgid "Weather forecast and rain radar for Germany, using DWD data via Bright Sky."
 msgstr ""
 
 msgid "Wind"

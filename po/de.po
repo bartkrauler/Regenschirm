@@ -8,6 +8,9 @@ msgstr ""
 "Language: de\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+msgid "About Regenschirm"
+msgstr "Über Regenschirm"
+
 msgid "+{m} min"
 msgstr "+{m} min"
 
@@ -25,6 +28,9 @@ msgstr "Automatisch"
 
 msgid "Autoplay"
 msgstr "Automatisch abspielen"
+
+msgid "Built with"
+msgstr "Erstellt mit"
 
 msgid "Choose location"
 msgstr "Standort wählen"
@@ -62,6 +68,9 @@ msgstr "O"
 msgid "Fog"
 msgstr "Nebel"
 
+msgid "First release: current conditions, 48-hour forecast with icons, 10-day outlook, DWD warnings, rain radar with playback, dark mode and switchable units."
+msgstr "Erste Version: aktuelle Werte, 48-Stunden-Vorhersage mit Icons, 10-Tage-Ausblick, DWD-Warnungen, Regenradar mit Wiedergabe, Dunkelmodus und umschaltbare Einheiten."
+
 msgid "Fri"
 msgstr "Fr"
 
@@ -94,6 +103,9 @@ msgstr "Standortdienste sind deaktiviert. Aktiviere sie in den Systemeinstellung
 
 msgid "Location estimated from your IP address"
 msgstr "Standort anhand der IP-Adresse geschätzt"
+
+msgid "Maps"
+msgstr "Karten"
 
 msgid "Mon"
 msgstr "Mo"
@@ -233,8 +245,14 @@ msgstr "W"
 msgid "Warnings"
 msgstr "Warnungen"
 
+msgid "Weather data"
+msgstr "Wetterdaten"
+
 msgid "Wed"
 msgstr "Mi"
+
+msgid "Weather forecast and rain radar for Germany, using DWD data via Bright Sky."
+msgstr "Wettervorhersage und Regenradar für Deutschland, mit DWD-Daten über Bright Sky."
 
 msgid "Wind"
 msgstr "Wind"
