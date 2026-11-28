@@ -1,0 +1,70 @@
+name: Flatpak repository
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install GitHub CLI
+        run: dnf install -y gh
+
+      - name: Build Flatpak and repository
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: io.github.bartkrauler.Regenschirm.json
+          bundle: Regenschirm-${{ github.ref_name }}-x86_64.flatpak
+          repo-dir: public/repo
+          cache: true
+
+      - name: Update repository metadata
+        run: |
+          flatpak build-update-repo public/repo
+          touch public/.nojekyll
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages site
+        id: deployment
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Publish GitHub Pages site
+        uses: actions/deploy-pages@v4
+
+      - name: Attach bundle to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bundle="Regenschirm-${GITHUB_REF_NAME}-x86_64.flatpak"
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Regenschirm ${GITHUB_REF_NAME#v}" "$bundle"
+          else
+            gh release upload "$GITHUB_REF_NAME" "$bundle" --clobber
+          fi

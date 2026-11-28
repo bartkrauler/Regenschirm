@@ -1,6 +1,14 @@
+<p align="center">
+  <img src="data/icons/hicolor/scalable/apps/io.github.bartkrauler.Regenschirm.svg" width="128" alt="Regenschirm icon">
+</p>
+
 # Regenschirm
 
 A native GNOME (GTK4 / libadwaita) weather app for Germany written in Rust.
+
+![Regenschirm showing current weather, hourly and daily forecasts, warnings, and rain radar](data/screenshot.png)
+
+> This project was developed with AI assistance. Releases are distributed directly from this GitHub repository rather than through Flathub.
 
 ## Features
 
@@ -14,9 +22,21 @@ A native GNOME (GTK4 / libadwaita) weather app for Germany written in Rust.
 
 ## Installation
 
+### From the GitHub Flatpak repository (with automatic updates)
+
+The repository is hosted on [GitHub Pages](https://bartkrauler.github.io/Regenschirm/). It uses the GNOME 51 runtime from Flathub, so add that runtime repository if you have not already:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak remote-add --user --if-not-exists --no-gpg-verify regenschirm https://bartkrauler.github.io/Regenschirm/repo/
+flatpak install --user regenschirm io.github.bartkrauler.Regenschirm
+```
+
+Afterwards, `flatpak update` or GNOME Software installs new releases automatically.
+
 ### From a GitHub Release (Flatpak bundle)
 
-Download `Regenschirm-0.9.0-x86_64.flatpak` from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
+Download the latest `Regenschirm-<version>-x86_64.flatpak` file from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
 
 ```sh
 flatpak install --user Regenschirm-0.9.0-x86_64.flatpak
@@ -24,7 +44,7 @@ flatpak install --user Regenschirm-0.9.0-x86_64.flatpak
 
 ### Build from source (Flatpak)
 
-Requires `flatpak-builder`, `org.gnome.Sdk//51`, and `org.freedesktop.Sdk.Extension.rust-stable//25.08` (or matching runtime SDK extension):
+Requires `flatpak-builder`, `org.gnome.Sdk//51`, and `org.freedesktop.Sdk.Extension.rust-stable//26.08`:
 
 ```sh
 flatpak-builder --user --install --force-clean build-dir io.github.bartkrauler.Regenschirm.json

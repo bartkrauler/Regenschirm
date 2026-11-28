@@ -1,0 +1,8 @@
+[Flatpak Repo]
+Version=1
+Url=https://bartkrauler.github.io/Regenschirm/repo/
+Title=Regenschirm
+DefaultBranch=master
+Homepage=https://github.com/bartkrauler/Regenschirm
+Icon=https://raw.githubusercontent.com/bartkrauler/Regenschirm/main/data/icons/hicolor/scalable/apps/io.github.bartkrauler.Regenschirm.svg
+Comment=Official Flatpak repository for Regenschirm, hosted on GitHub Pages
