@@ -1,28 +1,91 @@
+mod air;
 mod api;
+mod background;
 mod i18n;
 mod location;
+mod pressure;
 mod radar;
 mod settings;
+mod sun;
 mod ui;
 mod units;
 
 use gio::prelude::*;
 use gtk::prelude::*;
 use settings::{Settings, APP_ID};
+use std::cell::Cell;
+use std::rc::Rc;
 
 fn main() {
     // Language must be chosen before gettext / GTK initialisation.
     let language = Settings::new().string("language");
     i18n::init(&language);
 
+    let background_mode = std::env::args().any(|a| a == "--background");
+    let settings = Settings::new();
+    // A stale autostart entry must not keep a hidden process alive.
+    if background_mode && !settings.notifications_enabled() {
+        return;
+    }
+
     let app = adw::Application::builder().application_id(APP_ID).build();
-    app.connect_activate(|app| {
-        if let Some(win) = app.active_window() {
-            win.present();
-            return;
+    app.add_main_option(
+        "background",
+        glib::Char::from(b'\0'),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Start hidden and check for notifications",
+        None,
+    );
+    app.connect_handle_local_options(|app, opts| {
+        if opts.contains("background") {
+            let _ = app.register(None::<&gio::Cancellable>);
+            // Avoid activating an already-running instance and popping its window open.
+            if app.is_remote() {
+                return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
+            }
         }
-        let win = ui::window::build(app);
-        win.present();
+        std::ops::ControlFlow::Continue(())
     });
+
+    let show = gio::SimpleAction::new("show", None);
+    show.connect_activate({
+        let app = app.clone();
+        move |_, _| app.activate()
+    });
+    app.add_action(&show);
+    let quit = gio::SimpleAction::new("quit", None);
+    quit.connect_activate({
+        let app = app.clone();
+        move |_, _| app.quit()
+    });
+    app.add_action(&quit);
+    app.set_accels_for_action("app.quit", &["<Control>q"]);
+
+    // Autostart launches the app hidden; the first activation belongs to that
+    // launch and must not open a window. The next one (app icon) does.
+    let skip_first = Rc::new(Cell::new(background_mode));
+    app.connect_activate({
+        let skip_first = skip_first.clone();
+        move |app| {
+            let existing = app.windows().into_iter()
+                .find_map(|w| w.downcast::<adw::ApplicationWindow>().ok());
+            if let Some(win) = existing {
+                win.present();
+                return;
+            }
+            if skip_first.replace(false) { return; }
+            let win = ui::window::build(app);
+            win.present();
+        }
+    });
+
+    {
+        let settings = settings.clone();
+        app.connect_startup(move |app| {
+            background::start(app, settings.clone(), background_mode);
+        });
+    }
+
     let _ = app.run();
 }

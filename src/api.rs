@@ -10,11 +10,9 @@ pub const BASE: &str = "https://api.brightsky.dev";
 
 pub type ApiResult<T> = Result<T, String>;
 
-/// OSM's tile policy wants a contact, but a placeholder like example.org gets
-/// served "Access blocked" tiles. The app id identifies us until a public
-/// contact exists; add a real URL or mail here before publishing.
+/// User agent sent to weather, tile and geocoding APIs.
 pub fn user_agent() -> String {
-    format!("Regenschirm/{} (de.philip.Regenschirm)", env!("CARGO_PKG_VERSION"))
+    format!("Regenschirm/{} (+https://github.com/bartkrauler/Regenschirm)", env!("CARGO_PKG_VERSION"))
 }
 
 pub fn parse_ts(s: &str) -> Option<DateTime<FixedOffset>> {
@@ -22,17 +20,26 @@ pub fn parse_ts(s: &str) -> Option<DateTime<FixedOffset>> {
 }
 
 fn get_json<T: DeserializeOwned>(path: &str, params: &[(&str, String)]) -> ApiResult<T> {
+    get_json_url(&format!("{}{}", BASE, path), params)
+}
+
+fn get_body(url: &str, params: &[(&str, String)]) -> Result<String, ureq::Error> {
     let config = ureq::Agent::config_builder()
         .user_agent(user_agent())
         .timeout_global(Some(Duration::from_secs(30)))
         .build();
     let agent = ureq::Agent::new_with_config(config);
-    let mut req = agent.get(format!("{}{}", BASE, path));
+    let mut req = agent.get(url);
     for (k, v) in params {
         req = req.query(k, v);
     }
-    let mut resp = req.call().map_err(|e| format!("request failed: {e}"))?;
-    let body = resp.body_mut().read_to_string().map_err(|e| format!("read failed: {e}"))?;
+    let mut resp = req.call()?;
+    resp.body_mut().read_to_string()
+}
+
+/// GET a JSON document from any host with the app's user agent.
+pub fn get_json_url<T: DeserializeOwned>(url: &str, params: &[(&str, String)]) -> ApiResult<T> {
+    let body = get_body(url, params).map_err(|e| format!("request failed: {e}"))?;
     serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
 }
 
@@ -61,7 +68,12 @@ pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz:
     p.push(("format", "compressed".to_string()));
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
-    get_json("/radar", &p)
+    match get_body(&format!("{BASE}/radar"), &p) {
+        Ok(body) => serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}")),
+        // Bright Sky returns 404 outside radar coverage; keep the base map visible.
+        Err(ureq::Error::StatusCode(404)) => Ok(RadarResponse { radar: Vec::new(), bbox: None, latlon_position: None }),
+        Err(e) => Err(format!("request failed: {e}")),
+    }
 }
 
 // ---- response types ----
@@ -132,6 +144,9 @@ pub struct Alert {
 }
 
 impl Alert {
+    pub fn event(&self, de: bool) -> String {
+        pick(&self.event_de, &self.event_en, de)
+    }
     pub fn headline(&self, de: bool) -> String {
         pick(&self.headline_de, &self.headline_en, de)
     }

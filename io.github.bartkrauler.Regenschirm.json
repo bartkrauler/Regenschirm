@@ -1,0 +1,94 @@
+{
+  "app-id": "io.github.bartkrauler.Regenschirm",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "51",
+  "sdk": "org.gnome.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "command": "regenschirm",
+  "finish-args": [
+    "--share=network",
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/regenschirm/cargo"
+    }
+  },
+  "cleanup": [
+    "/include",
+    "/lib/pkgconfig",
+    "/share/doc",
+    "/share/gtk-doc",
+    "/share/man",
+    "*.a",
+    "*.la"
+  ],
+  "modules": [
+    {
+      "name": "protobuf-c",
+      "buildsystem": "autotools",
+      "config-opts": [
+        "--disable-protoc"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://github.com/protobuf-c/protobuf-c/releases/download/v1.5.0/protobuf-c-1.5.0.tar.gz",
+          "sha256": "7b404c63361ed35b3667aec75cc37b54298d56dd2bcf369de3373212cc06fd98"
+        }
+      ]
+    },
+    {
+      "name": "libshumate",
+      "buildsystem": "meson",
+      "config-opts": [
+        "-Dgir=false",
+        "-Dvapi=false",
+        "-Dgtk_doc=false",
+        "-Ddemos=false",
+        "-Dsysprof=disabled"
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://gitlab.gnome.org/GNOME/libshumate.git",
+          "commit": "e345c805a0dfc46cdbff46cac287b0b60a386f36"
+        }
+      ]
+    },
+    {
+      "name": "regenschirm",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo build --release --offline",
+        "cargo test --release --offline",
+        "install -Dm755 target/release/regenschirm /app/bin/regenschirm",
+        "install -Dm644 data/io.github.bartkrauler.Regenschirm.gschema.xml /app/share/glib-2.0/schemas/io.github.bartkrauler.Regenschirm.gschema.xml",
+        "glib-compile-schemas /app/share/glib-2.0/schemas",
+        "install -Dm644 data/io.github.bartkrauler.Regenschirm.desktop /app/share/applications/io.github.bartkrauler.Regenschirm.desktop",
+        "install -Dm644 data/io.github.bartkrauler.Regenschirm.metainfo.xml /app/share/metainfo/io.github.bartkrauler.Regenschirm.metainfo.xml",
+        "install -Dm644 data/icons/hicolor/scalable/apps/io.github.bartkrauler.Regenschirm.svg /app/share/icons/hicolor/scalable/apps/io.github.bartkrauler.Regenschirm.svg",
+        "install -Dm644 data/icons/hicolor/scalable/actions/pressure-symbolic.svg /app/share/icons/hicolor/scalable/actions/pressure-symbolic.svg",
+        "install -Dm644 data/icons/hicolor/scalable/actions/humidity-symbolic.svg /app/share/icons/hicolor/scalable/actions/humidity-symbolic.svg",
+        "install -Dm644 data/icons/hicolor/scalable/actions/air-quality-symbolic.svg /app/share/icons/hicolor/scalable/actions/air-quality-symbolic.svg",
+        "install -Dm644 data/icons/hicolor/scalable/actions/particles-symbolic.svg /app/share/icons/hicolor/scalable/actions/particles-symbolic.svg",
+        "install -Dm644 data/icons/hicolor/scalable/actions/gas-symbolic.svg /app/share/icons/hicolor/scalable/actions/gas-symbolic.svg",
+        "gtk-update-icon-cache -f -t /app/share/icons/hicolor",
+        "msgfmt -o /app/share/locale/de/LC_MESSAGES/regenschirm.mo po/de.po"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "."
+        },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

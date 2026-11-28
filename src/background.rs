@@ -1,0 +1,251 @@
+//! Background checks for new DWD warnings and rain nowcasts. Runs while the
+//! app is open and, after the background portal granted autostart, after login.
+
+use crate::api::{self, Alert, AlertsResponse};
+use crate::i18n::{tr, tr_fmt};
+use crate::location;
+use crate::radar::{self, Nowcast};
+use crate::settings::Settings;
+use crate::units::Units;
+use chrono::{Datelike, Timelike};
+use gio::prelude::*;
+use gtk::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn start(app: &adw::Application, settings: Settings, background_mode: bool) {
+    let busy = Rc::new(Cell::new(false));
+    // Keep the process alive for background checks, but only while they are on.
+    let hold: Rc<RefCell<Option<gio::ApplicationHoldGuard>>> = Rc::new(RefCell::new(None));
+    if background_mode {
+        *hold.borrow_mut() = Some(app.hold());
+    }
+
+    // React immediately when a notification switch is turned on. In background
+    // mode the last switch off also ends the process.
+    settings.raw().connect_changed(None, {
+        let app = app.clone();
+        let settings = settings.clone();
+        let busy = busy.clone();
+        let hold = hold.clone();
+        move |s, key| {
+            if key != "notify-warnings" && key != "notify-rain" { return; }
+            if s.boolean("notify-warnings") || s.boolean("notify-rain") {
+                if background_mode && hold.borrow().is_none() {
+                    *hold.borrow_mut() = Some(app.hold());
+                }
+                check(&app, &settings, &busy);
+            } else if background_mode {
+                // Release the hold so closing the window quits later; if no
+                // window is open right now, the background process ends here.
+                *hold.borrow_mut() = None;
+                if !app.windows().iter().any(|w| w.is_visible()) {
+                    app.quit();
+                }
+            }
+        }
+    });
+
+    // Give the session network a moment after login, then check every 15 min.
+    {
+        let app = app.clone();
+        let settings = settings.clone();
+        let busy = busy.clone();
+        glib::timeout_add_seconds_local_once(30, move || check(&app, &settings, &busy));
+    }
+    let app = app.clone();
+    let settings = settings.clone();
+    let busy = busy.clone();
+    glib::timeout_add_seconds_local(15 * 60, move || {
+        check(&app, &settings, &busy);
+        glib::ControlFlow::Continue
+    });
+}
+
+/// Snapshot of the location settings, to drop results that belong to an
+/// earlier location after the user has changed it.
+#[derive(Clone, PartialEq)]
+struct LocKey {
+    mode: String,
+    lat: f64,
+    lon: f64,
+}
+
+fn loc_key(settings: &Settings) -> LocKey {
+    LocKey {
+        mode: settings.string("location-mode"),
+        lat: settings.double("city-lat"),
+        lon: settings.double("city-lon"),
+    }
+}
+
+fn check(app: &adw::Application, settings: &Settings, busy: &Rc<Cell<bool>>) {
+    if busy.get() || !settings.notifications_enabled() { return; }
+    busy.set(true);
+
+    let name = settings.string("city-name");
+    let lat = settings.double("city-lat");
+    let lon = settings.double("city-lon");
+    let key = loc_key(settings);
+    if settings.string("location-mode") == "city" {
+        if !name.is_empty() || lat != 0.0 || lon != 0.0 {
+            fetch(app.clone(), settings.clone(), busy.clone(), lat, lon, key);
+        } else {
+            // Automatic is off and no city is chosen: do not locate behind
+            // the user's back.
+            busy.set(false);
+        }
+        return;
+    }
+
+    let app = app.clone();
+    let settings = settings.clone();
+    let busy = busy.clone();
+    location::locate_async(move |res| match res {
+        Ok(loc) => fetch(app, settings, busy, loc.lat, loc.lon, key),
+        Err(_) => busy.set(false),
+    });
+}
+
+fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f64, lon: f64, key: LocKey) {
+    let want_alerts = settings.boolean("notify-warnings");
+    let want_rain = settings.boolean("notify-rain");
+    let tz = {
+        let id = glib::TimeZone::local().identifier().to_string();
+        if id.is_empty() { "Etc/UTC".to_string() } else { id }
+    };
+    let now = chrono::Local::now();
+    let date = (now - chrono::Duration::minutes(15)).to_rfc3339();
+    let last = (now + chrono::Duration::hours(2)).to_rfc3339();
+
+    glib::MainContext::default().spawn_local(async move {
+        let (alerts, nowcast) = gio::spawn_blocking(move || {
+            let alerts = if want_alerts { api::alerts(lat, lon, &tz).ok() } else { None };
+            // A small 20 km radar crop is enough for a point nowcast and keeps
+            // the background request tiny.
+            let nowcast = if want_rain {
+                api::radar(lat, lon, 20_000, &date, &last, &tz).ok()
+                    .and_then(|resp| radar::decode_all(&resp).ok())
+                    .and_then(|frames| radar::nowcast(&frames, lat, lon, chrono::Utc::now()))
+            } else { None };
+            (alerts, nowcast)
+        }).await.unwrap_or((None, None));
+        busy.set(false);
+
+        // The user may have changed the location while the request ran; the
+        // results (and notifications) would belong to the old place.
+        if loc_key(&settings) != key { return; }
+
+        if let Some(resp) = alerts {
+            if settings.boolean("notify-warnings") {
+                notify_alerts(&app, &settings, &resp);
+            }
+        }
+        if let Some(nc) = nowcast {
+            if settings.boolean("notify-rain") {
+                notify_rain(&app, &settings, &nc);
+            }
+        }
+    });
+}
+
+fn alert_key(a: &Alert) -> String {
+    // A severity upgrade is worth a second notification for the same alert.
+    format!("{}:{}", a.id, a.severity.as_deref().unwrap_or(""))
+}
+
+fn notify_alerts(app: &adw::Application, settings: &Settings, resp: &AlertsResponse) {
+    let seen = settings.strv("notified-alerts");
+    let current: Vec<String> = resp.alerts.iter().map(alert_key).collect();
+    let new: Vec<&Alert> = resp.alerts.iter()
+        .filter(|a| !seen.contains(&alert_key(a)))
+        .collect();
+    // Keep only active alerts so the list cannot grow forever.
+    settings.set_strv("notified-alerts", &current);
+    if new.is_empty() || window_active(app) { return; }
+
+    let de = Units::from_settings(settings).comma;
+    for a in new {
+        let mut title = a.event(de);
+        if title.is_empty() { title = a.headline(de); }
+        if title.is_empty() { title = tr("Weather warning"); }
+
+        let n = gio::Notification::new(&title);
+        let mut body = a.headline(de);
+        if body.is_empty() { body = a.description(de); }
+        if let Some(ts) = a.expires.as_deref().and_then(api::parse_ts) {
+            let time = format!("{} {}", crate::ui::weekday_short(ts.weekday()), ts.format("%H:%M"));
+            let until = tr_fmt("until {time}", &[("time", &time)]);
+            body = if body.is_empty() { until } else { format!("{}\n{}", body, until) };
+        }
+        if !body.is_empty() { n.set_body(Some(&body)); }
+        n.set_default_action("app.show");
+        if matches!(a.severity.as_deref(), Some("severe") | Some("extreme")) {
+            n.set_priority(gio::NotificationPriority::High);
+        }
+        app.send_notification(Some(&format!("alert-{}", a.id)), &n);
+    }
+}
+
+fn notify_rain(app: &adw::Application, settings: &Settings, nc: &Nowcast) {
+    let Nowcast::Starting { starts_in_min, ends_at } = *nc else { return; };
+    if starts_in_min > 60 { return; }
+
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    if !rain_notify_allowed(chrono::Local::now().hour(), settings.int64("last-rain-notify"), now) {
+        return;
+    }
+    if window_active(app) { return; }
+    settings.set_int64("last-rain-notify", now);
+
+    let title = if starts_in_min <= 5 {
+        tr("Rain in the next few minutes")
+    } else {
+        tr_fmt("Rain in about {minutes} minutes", &[("minutes", &starts_in_min.to_string())])
+    };
+    let n = gio::Notification::new(&title);
+    if let Some(end) = ends_at {
+        let time = end.format("%H:%M").to_string();
+        n.set_body(Some(&tr_fmt("Rain until about {time}", &[("time", &time)])));
+    }
+    n.set_default_action("app.show");
+    app.send_notification(Some("rain"), &n);
+}
+
+fn window_active(app: &adw::Application) -> bool {
+    app.active_window().map(|w| w.is_active()).unwrap_or(false)
+}
+
+/// Rain at 3 a.m. helps nobody (warnings still go out at night), and an event
+/// should not re-notify on every 15-minute check.
+fn rain_notify_allowed(hour: u32, last_notify: i64, now: i64) -> bool {
+    (7..22).contains(&hour) && now - last_notify >= 2 * 60 * 60
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alert_key_changes_with_severity() {
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../tests/fixtures/alerts.json")).unwrap();
+        let alert = resp.alerts.remove(0);
+        let base = alert_key(&alert);
+        assert!(base.contains(&alert.id.to_string()));
+        let mut upgraded = alert.clone();
+        upgraded.severity = Some("severe".into());
+        assert_ne!(base, alert_key(&upgraded));
+    }
+
+    #[test]
+    fn rain_quiet_hours_and_cooldown() {
+        assert!(!rain_notify_allowed(6, 0, 100_000));
+        assert!(rain_notify_allowed(7, 0, 100_000));
+        assert!(rain_notify_allowed(21, 0, 100_000));
+        assert!(!rain_notify_allowed(22, 0, 100_000));
+        assert!(!rain_notify_allowed(12, 100_000, 100_000 + 3_600));
+        assert!(rain_notify_allowed(12, 100_000, 100_000 + 7_200));
+    }
+}

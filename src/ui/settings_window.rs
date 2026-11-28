@@ -3,7 +3,9 @@
 
 use crate::i18n::tr;
 use crate::settings::Settings;
+use crate::units::Units;
 use adw::prelude::*;
+use std::cell::Cell;
 use std::rc::Rc;
 
 pub fn build(
@@ -14,6 +16,9 @@ pub fn build(
     let on_location = Rc::new(on_location);
     let win = adw::PreferencesWindow::builder().title(tr("Settings")).build();
     win.set_transient_for(Some(parent));
+    // Associate with the app so the Quit row works and the window counts as
+    // active (notifications should stay quiet while Settings is focused).
+    win.set_application(parent.application().as_ref());
     win.set_modal(true);
 
     let page = adw::PreferencesPage::new();
@@ -50,7 +55,8 @@ pub fn build(
 
     {
         let s = settings.clone();
-        let lang = if settings.string("language") == "de" { "de" } else { "en" };
+        // comma marks a German UI, including via the system language.
+        let lang = if Units::from_settings(settings).comma { "de" } else { "en" };
         let city_row = city.clone();
         city.connect_apply(move |entry| {
             let query = entry.text().to_string();
@@ -112,13 +118,56 @@ pub fn build(
     radar.add(&autoplay);
     page.add(&radar);
 
+    // ---- Notifications ----
+    let notifications = adw::PreferencesGroup::new();
+    notifications.set_title(&tr("Notifications"));
+    notifications.set_description(Some(
+        &tr("Regenschirm checks every 15 minutes while it runs in the background. Warnings and radar cover Germany only."),
+    ));
+
+    let status_row = adw::ActionRow::new();
+    status_row.set_title(&tr("Background checks"));
+    status_row.set_activatable(false);
+    let update_status: Rc<dyn Fn()> = Rc::new({
+        let settings = settings.clone();
+        let row = status_row.clone();
+        move || {
+            row.set_subtitle(&tr(if !settings.notifications_enabled() {
+                "Off"
+            } else if settings.boolean("background-granted") {
+                "Active"
+            } else {
+                "Only while the app is open"
+            }));
+        }
+    });
+    update_status();
+    let requesting = Rc::new(Cell::new(false));
+
+    let warnings = notify_switch(
+        settings, "notify-warnings",
+        &tr("Weather warnings"),
+        &tr("Notify me about new DWD warnings"),
+        &status_row, &update_status, &requesting,
+    );
+    let rain = notify_switch(
+        settings, "notify-rain",
+        &tr("Rain in the next hour"),
+        &tr("Notify me when rain is expected within the next hour"),
+        &status_row, &update_status, &requesting,
+    );
+    notifications.add(&warnings);
+    notifications.add(&rain);
+    notifications.add(&status_row);
+    page.add(&notifications);
+
     // ---- About ----
     let about_group = adw::PreferencesGroup::new();
     let about_row = adw::ActionRow::new();
     about_row.set_title(&tr("About Regenschirm"));
     about_row.set_subtitle(&format!("Version {}", env!("CARGO_PKG_VERSION")));
     about_row.set_activatable(true);
-    let app_icon = gtk::Image::from_icon_name("de.philip.Regenschirm");
+    let app_icon = gtk::Image::from_icon_name(crate::settings::APP_ID);
     app_icon.set_pixel_size(32);
     about_row.add_prefix(&app_icon);
     about_row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
@@ -131,8 +180,94 @@ pub fn build(
     about_group.add(&about_row);
     page.add(&about_group);
 
+    // ---- Quit ----
+    let app_group = adw::PreferencesGroup::new();
+    let quit_row = adw::ActionRow::new();
+    quit_row.set_title(&tr("Quit Regenschirm"));
+    quit_row.set_activatable(true);
+    quit_row.add_prefix(&gtk::Image::from_icon_name("application-exit-symbolic"));
+    {
+        let win = win.clone();
+        quit_row.connect_activated(move |_| {
+            if let Some(app) = win.application() { app.quit(); }
+        });
+    }
+    app_group.add(&quit_row);
+    page.add(&app_group);
+
     win.add(&page);
     win
+}
+
+fn notify_switch(
+    settings: &Settings,
+    key: &str,
+    title: &str,
+    subtitle: &str,
+    status_row: &adw::ActionRow,
+    update_status: &Rc<dyn Fn()>,
+    requesting: &Rc<Cell<bool>>,
+) -> adw::SwitchRow {
+    let row = adw::SwitchRow::new();
+    row.set_title(title);
+    row.set_subtitle(subtitle);
+    row.set_active(settings.boolean(key));
+    let s = settings.clone();
+    let key = key.to_string();
+    let status_row = status_row.clone();
+    let update = update_status.clone();
+    let requesting = requesting.clone();
+    row.connect_active_notify(move |r| {
+        s.set_boolean(&key, r.is_active());
+        update();
+        if r.is_active() {
+            ensure_background(&s, &status_row, &update, &requesting);
+        }
+    });
+    row
+}
+
+fn ensure_background(
+    settings: &Settings,
+    status_row: &adw::ActionRow,
+    update_status: &Rc<dyn Fn()>,
+    requesting: &Rc<Cell<bool>>,
+) {
+    if settings.boolean("background-granted") || requesting.get() { return; }
+    requesting.set(true);
+    status_row.set_subtitle(&tr("Enabling…"));
+    let reason = tr("Check for weather warnings and rain in the background");
+
+    let (tx, rx) = futures_channel::oneshot::channel();
+    let settings = settings.clone();
+    let update = update_status.clone();
+    let requesting = requesting.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let granted = rx.await.unwrap_or(false);
+        settings.set_boolean("background-granted", granted);
+        requesting.set(false);
+        update();
+    });
+    std::thread::spawn(move || {
+        let granted = request_background(&reason).unwrap_or(false);
+        let _ = tx.send(granted);
+    });
+}
+
+/// Ask the background portal to autostart Regenschirm at login. Only works
+/// inside the Flatpak sandbox; everywhere else notifications stay session-only.
+fn request_background(reason: &str) -> Option<bool> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+    rt.block_on(async {
+        use ashpd::desktop::background::Background;
+        let response = Background::request()
+            .reason(reason)
+            .auto_start(true)
+            .command(["regenschirm", "--background"])
+            .send().await.ok()?
+            .response().ok()?;
+        Some(response.run_in_background() && response.auto_start())
+    })
 }
 
 fn combo(settings: &Settings, key: &str, title: &str, opts: &[(&str, &str)]) -> adw::ComboRow {

@@ -11,6 +11,9 @@ msgstr ""
 msgid "About Regenschirm"
 msgstr ""
 
+msgid "Air quality"
+msgstr ""
+
 msgid "+{m} min"
 msgstr ""
 
@@ -44,16 +47,28 @@ msgstr ""
 msgid "Color scheme"
 msgstr ""
 
+msgid "Could not load air quality"
+msgstr ""
+
 msgid "Could not load current weather"
 msgstr ""
 
 msgid "Could not load the forecast"
 msgstr ""
 
+msgid "Could not load the sun and moon data"
+msgstr ""
+
+msgid "Could not load the radar"
+msgstr ""
+
 msgid "Could not load warnings"
 msgstr ""
 
-msgid "Data: Deutscher Wetterdienst (DWD) via Bright Sky"
+msgid "Dark"
+msgstr ""
+
+msgid "Day length"
 msgstr ""
 
 msgid "Dew point"
@@ -65,13 +80,25 @@ msgstr ""
 msgid "E"
 msgstr ""
 
+msgid "Extremely poor"
+msgstr ""
+
 msgid "Fog"
 msgstr ""
 
-msgid "First release: current conditions, 48-hour forecast with icons, 10-day outlook, DWD warnings, rain radar with playback, dark mode and switchable units."
+msgid "Fair"
+msgstr ""
+
+msgid "First quarter"
 msgstr ""
 
 msgid "Fri"
+msgstr ""
+
+msgid "Full moon"
+msgstr ""
+
+msgid "Good"
 msgstr ""
 
 msgid "Gusts"
@@ -84,6 +111,12 @@ msgid "Humidity"
 msgstr ""
 
 msgid "Language"
+msgstr ""
+
+msgid "Last quarter"
+msgstr ""
+
+msgid "Light"
 msgstr ""
 
 msgid "Loading…"
@@ -107,7 +140,13 @@ msgstr ""
 msgid "Maps"
 msgstr ""
 
+msgid "Moderate"
+msgstr ""
+
 msgid "Mon"
+msgstr ""
+
+msgid "Moon"
 msgstr ""
 
 msgid "My location"
@@ -122,10 +161,16 @@ msgstr ""
 msgid "NW"
 msgstr ""
 
+msgid "New moon"
+msgstr ""
+
 msgid "Next 48 hours"
 msgstr ""
 
 msgid "Next days"
+msgstr ""
+
+msgid "Nitrogen dioxide"
 msgstr ""
 
 msgid "No radar data"
@@ -140,10 +185,16 @@ msgstr ""
 msgid "Now"
 msgstr ""
 
+msgid "Ozone"
+msgstr ""
+
 msgid "Pause"
 msgstr ""
 
 msgid "Play"
+msgstr ""
+
+msgid "Poor"
 msgstr ""
 
 msgid "Peak precipitation {peak} · temperature {min} to {max}"
@@ -200,10 +251,22 @@ msgstr ""
 msgid "Start the radar loop automatically"
 msgstr ""
 
+msgid "Sun and moon"
+msgstr ""
+
+msgid "Sunrise"
+msgstr ""
+
+msgid "Sunset"
+msgstr ""
+
 msgid "Sun"
 msgstr ""
 
 msgid "Sunshine (1 h)"
+msgstr ""
+
+msgid "System"
 msgstr ""
 
 msgid "Temperature"
@@ -236,13 +299,37 @@ msgstr ""
 msgid "Use my location"
 msgstr ""
 
+msgid "Very poor"
+msgstr ""
+
 msgid "Visibility"
 msgstr ""
 
 msgid "W"
 msgstr ""
 
+msgid "Waning crescent"
+msgstr ""
+
+msgid "Waning gibbous"
+msgstr ""
+
 msgid "Warnings"
+msgstr ""
+
+msgid "Waxing crescent"
+msgstr ""
+
+msgid "Waxing gibbous"
+msgstr ""
+
+msgid "Crescent"
+msgstr ""
+
+msgid "Gibbous"
+msgstr ""
+
+msgid "Quarter"
 msgstr ""
 
 msgid "Weather data"
@@ -269,3 +356,407 @@ msgstr ""
 msgid "−{m} min"
 msgstr ""
 
+msgid "Active"
+msgstr ""
+
+msgid "Background checks"
+msgstr ""
+
+msgid "Check for weather warnings and rain in the background"
+msgstr ""
+
+msgid "Enabling…"
+msgstr ""
+
+msgid "Extreme"
+msgstr ""
+
+msgid "High"
+msgstr ""
+
+msgid "Low"
+msgstr ""
+
+msgid "Notifications"
+msgstr ""
+
+msgid "Notify me about new DWD warnings"
+msgstr ""
+
+msgid "Notify me when rain is expected within the next hour"
+msgstr ""
+
+msgid "Off"
+msgstr ""
+
+msgid "Only while the app is open"
+msgstr ""
+
+msgid "Quit Regenschirm"
+msgstr ""
+
+msgid "Rain in about {minutes} minutes"
+msgstr ""
+
+msgid "Rain in the next few minutes"
+msgstr ""
+
+msgid "Rain in the next hour"
+msgstr ""
+
+msgid "Rain until about {time}"
+msgstr ""
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. Warnings and radar cover Germany only."
+msgstr ""
+
+msgid "OpenStreetMap contributors"
+msgstr ""
+
+msgid "UV index"
+msgstr ""
+
+msgid "Very high"
+msgstr ""
+
+msgid "Weather warning"
+msgstr ""
+
+msgid "Weather warnings"
+msgstr ""
+
+msgid "DWD via Bright Sky"
+msgstr ""
+
+msgid "Sources: {links}"
+msgstr ""
+
+msgid "Show details"
+msgstr ""
+
+msgid "Current value"
+msgstr ""
+
+msgid "What does it mean?"
+msgstr ""
+
+msgid "Colors and limits"
+msgstr ""
+
+msgid "Good to know"
+msgstr ""
+
+msgid "Data source"
+msgstr ""
+
+msgid "{hours} h {minutes} min"
+msgstr ""
+
+msgid "Wind is the average movement of air near the ground over the past ten minutes. The direction names where the wind comes from: a westerly wind blows from west to east."
+msgstr ""
+
+msgid "Gusts are short-lived peaks in wind speed that can be much stronger than the average wind. The value is the strongest gust of the past ten minutes."
+msgstr ""
+
+msgid "Air pressure is the weight of the atmosphere at sea level. High and low describe relative pressure distributions, not two fixed values. The trend over about three hours shows whether pressure is rising, falling or almost steady."
+msgstr ""
+
+msgid "Visibility is the distance at which distant objects can still be clearly recognised. Fog, rain, snow and dust can reduce it."
+msgstr ""
+
+msgid "Relative humidity says how much water vapour the air holds compared with the maximum possible at its current temperature. Warm air can hold much more moisture than cold air."
+msgstr ""
+
+msgid "The dew point is the temperature to which air must cool for its water vapour to condense. Unlike relative humidity, it directly reflects the absolute amount of moisture in the air."
+msgstr ""
+
+msgid "Cloud cover is the proportion of the sky covered by clouds. It does not by itself say whether rain will fall."
+msgstr ""
+
+msgid "Precipitation is the amount measured during the past 60 minutes, not a forecast for the next hour."
+msgstr ""
+
+msgid "Sunshine is the number of minutes with direct sunlight during the past hour. Day length and UV intensity are separate values."
+msgstr ""
+
+msgid "Sunrise is the local time at which the upper edge of the sun appears on the horizon. Times are calculated for the selected location."
+msgstr ""
+
+msgid "Sunset is the local time at which the upper edge of the sun disappears below the horizon. Times are calculated for the selected location."
+msgstr ""
+
+msgid "Day length is the time between sunrise and sunset. It changes with the season and depends on latitude; the gold intensity merely visualises this variation."
+msgstr ""
+
+msgid "The European Air Quality Index summarises several pollutants into one value. Higher values mean worse air quality."
+msgstr ""
+
+msgid "The UV index measures the strength of sunburn-effective ultraviolet radiation. Higher values require more protection; it is not the same as temperature or sunshine duration."
+msgstr ""
+
+msgid "PM2.5 denotes fine particles with an aerodynamic diameter of up to 2.5 micrometres. They can penetrate deep into the respiratory tract; higher concentrations are less favourable."
+msgstr ""
+
+msgid "PM10 denotes particles with an aerodynamic diameter of up to 10 micrometres, including dust and pollen-sized particles."
+msgstr ""
+
+msgid "Ground-level ozone is an air pollutant and should not be confused with the stratospheric ozone layer that protects us from UV radiation."
+msgstr ""
+
+msgid "Nitrogen dioxide mainly forms during combustion, especially in road traffic. Higher concentrations indicate more polluted air."
+msgstr ""
+
+msgid "The moon phase describes the shape of the illuminated part as seen from Earth. Its illumination is independent of cloud cover and therefore not the same as visibility."
+msgstr ""
+
+msgid "The colour scale is a rough orientation for everyday wind speeds, not an official warning level."
+msgstr ""
+
+msgid "A high average wind speed is not required for strong gusts; short peaks can occur even in a moderate breeze."
+msgstr ""
+
+msgid "The regional classification is model-based and deliberately leaves uncertain transition situations uncoloured."
+msgstr ""
+
+msgid "A high value is generally favourable; the cause of poor visibility can vary greatly."
+msgstr ""
+
+msgid "The colour scale is a rough outdoor-comfort orientation. Indoor or health assessments need more context."
+msgstr ""
+
+msgid "A high dew point can make heat feel more oppressive because sweat evaporates more slowly."
+msgstr ""
+
+msgid "A completely overcast sky can be dry, while rain can also occur where there are gaps in the clouds."
+msgstr ""
+
+msgid "A short heavy shower can produce more water in one hour than steady light rain over a whole day."
+msgstr ""
+
+msgid "Even without sunshine, UV radiation can be strong enough to require protection."
+msgstr ""
+
+msgid "Atmospheric refraction and the local horizon can shift the visible time slightly."
+msgstr ""
+
+msgid "Short and long days are a natural seasonal effect, not a quality rating."
+msgstr ""
+
+msgid "Individual pollutants can differ from the overall index; the separate pollutant tiles show more detail."
+msgstr ""
+
+msgid "UV can be high even when it is cool or partly cloudy. Shade does not replace sun protection."
+msgstr ""
+
+msgid "The colour bands are a simplified app scale, not a complete official EEA pollutant table."
+msgstr ""
+
+msgid "Ozone levels often peak on sunny afternoons because sunlight drives their formation."
+msgstr ""
+
+msgid "Concentrations are usually higher near busy roads than in open countryside."
+msgstr ""
+
+msgid "A full moon can be hidden by clouds, while a thin crescent is easy to see in a clear sky."
+msgstr ""
+
+msgid "DWD via Bright Sky; regional analysis: DWD ICON via Open-Meteo"
+msgstr ""
+
+msgid "The illuminated fraction describes the phase, but not whether the moon is visible through clouds."
+msgstr ""
+
+msgid "The current time is {value}."
+msgstr ""
+
+msgid "The current value is {value}."
+msgstr ""
+
+msgid "The current value falls in the range {range}: {meaning}."
+msgstr ""
+
+msgid "No regional pressure analysis is available right now. The value above is the current measured pressure."
+msgstr ""
+
+msgid "High-pressure influence."
+msgstr ""
+
+msgid "Low-pressure influence."
+msgstr ""
+
+msgid "The regional pressure field is not clearly assignable to a high or a low."
+msgstr ""
+
+msgid "The location is {delta} below the regional median."
+msgstr ""
+
+msgid "The location is {delta} above the regional median."
+msgstr ""
+
+msgid "The pressure has risen by {delta} over about three hours."
+msgstr ""
+
+msgid "The pressure has fallen by {delta} over about three hours."
+msgstr ""
+
+msgid "The pressure has changed very little over about three hours."
+msgstr ""
+
+msgid "The pressure trend is currently unavailable."
+msgstr ""
+
+msgid "Blue"
+msgstr ""
+
+msgid "Red"
+msgstr ""
+
+msgid "No tint"
+msgstr ""
+
+msgid "High-pressure influence"
+msgstr ""
+
+msgid "Low-pressure influence"
+msgstr ""
+
+msgid "Transitional or uncertain pressure situation"
+msgstr ""
+
+msgid "little wind"
+msgstr ""
+
+msgid "fresh wind"
+msgstr ""
+
+msgid "strong wind"
+msgstr ""
+
+msgid "very strong wind"
+msgstr ""
+
+msgid "little gusts"
+msgstr ""
+
+msgid "fresh gusts"
+msgstr ""
+
+msgid "strong gusts"
+msgstr ""
+
+msgid "very strong gusts"
+msgstr ""
+
+msgid "excellent visibility"
+msgstr ""
+
+msgid "good visibility"
+msgstr ""
+
+msgid "limited visibility"
+msgstr ""
+
+msgid "poor visibility"
+msgstr ""
+
+msgid "very dry"
+msgstr ""
+
+msgid "rather dry"
+msgstr ""
+
+msgid "usually comfortable"
+msgstr ""
+
+msgid "rather humid"
+msgstr ""
+
+msgid "very humid"
+msgstr ""
+
+msgid "increasingly humid"
+msgstr ""
+
+msgid "often muggy"
+msgstr ""
+
+msgid "very muggy"
+msgstr ""
+
+msgid "cloudless light grey to overcast dark grey, with a continuous transition"
+msgstr ""
+
+msgid "almost cloudless"
+msgstr ""
+
+msgid "mostly clear"
+msgstr ""
+
+msgid "partly cloudy"
+msgstr ""
+
+msgid "mostly cloudy"
+msgstr ""
+
+msgid "completely overcast"
+msgstr ""
+
+msgid "The sky is {meaning} with {value} cloud cover."
+msgstr ""
+
+msgid "dry"
+msgstr ""
+
+msgid "light precipitation"
+msgstr ""
+
+msgid "moderate precipitation"
+msgstr ""
+
+msgid "heavy precipitation"
+msgstr ""
+
+msgid "no sunshine"
+msgstr ""
+
+msgid "little sunshine"
+msgstr ""
+
+msgid "some sunshine"
+msgstr ""
+
+msgid "much sunshine"
+msgstr ""
+
+msgid "short day"
+msgstr ""
+
+msgid "medium-length day"
+msgstr ""
+
+msgid "long day"
+msgstr ""
+
+msgid "low pollution"
+msgstr ""
+
+msgid "moderate pollution"
+msgstr ""
+
+msgid "high pollution"
+msgstr ""
+
+msgid "very high pollution"
+msgstr ""
+
+msgid "extremely high pollution"
+msgstr ""
+
+msgid "< {hours} h"
+msgstr ""
+
+msgid "{from} – < {to} h"
+msgstr ""
+
+msgid "≥ {hours} h"
+msgstr ""

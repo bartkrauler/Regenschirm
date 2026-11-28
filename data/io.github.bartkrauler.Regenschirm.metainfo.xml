@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.bartkrauler.Regenschirm</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Regenschirm</name>
+  <summary>Weather forecast and rain radar for Germany</summary>
+  <summary xml:lang="de">Wettervorhersage und Regenradar für Deutschland</summary>
+
+  <developer id="io.github.bartkrauler">
+    <name>Philip</name>
+  </developer>
+
+  <description>
+    <p>
+      Regenschirm is a GTK4 and libadwaita weather app using Deutscher Wetterdienst (DWD)
+      data via Bright Sky, air quality from Open-Meteo (CAMS), and sun and moon data from
+      sunrise-sunset.org.
+    </p>
+    <p xml:lang="de">
+      Regenschirm ist eine Wetter-App auf Basis von GTK4 und libadwaita mit Daten des
+      Deutschen Wetterdienstes (DWD) über Bright Sky, Luftqualität von Open-Meteo (CAMS)
+      sowie Sonnen- und Monddaten von sunrise-sunset.org.
+    </p>
+    <ul>
+      <li>Current conditions, 48-hour chart and 10-day outlook</li>
+      <li>Interactive 5-minute rain radar with playback and 2-hour nowcast</li>
+      <li>Official DWD weather warnings and optional background notifications</li>
+      <li>Air quality, UV index, regional air-pressure analysis and explained metric tiles</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.bartkrauler.Regenschirm.desktop</launchable>
+
+  <url type="homepage">https://github.com/bartkrauler/Regenschirm</url>
+  <url type="bugtracker">https://github.com/bartkrauler/Regenschirm/issues</url>
+  <url type="vcs-browser">https://github.com/bartkrauler/Regenschirm</url>
+
+  <content_rating type="oars-1.1"/>
+
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+
+  <releases>
+    <release version="0.9.0" date="2026-11-28">
+      <description>
+        <p>First public pre-release with tinted metric tiles, detail popups, air quality, regional pressure analysis, sun and moon data, and background notifications.</p>
+      </description>
+    </release>
+  </releases>
+</component>

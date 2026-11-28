@@ -64,6 +64,9 @@ impl Units {
         if self.comma { s.replace('.', ",") } else { s }
     }
 
+    /// Raw number with the selected decimal separator.
+    pub fn number(&self, x: f64, dec: usize) -> String { self.num(x, dec) }
+
     pub fn temperature(&self, c: f64) -> String {
         match self.temp {
             TempUnit::C => format!("{} °C", self.num(c, 1)),
@@ -103,6 +106,16 @@ impl Units {
         }
     }
 
+    /// Unsigned pressure *difference* with sub-hPa precision.
+    pub fn pressure_magnitude(&self, hpa: f64) -> String {
+        let value = hpa.abs();
+        match self.pressure {
+            PressureUnit::Hpa => format!("{} hPa", self.num(value, 1)),
+            PressureUnit::Mmhg => format!("{} mmHg", self.num(value * 0.750062, 1)),
+            PressureUnit::Inhg => format!("{} inHg", self.num(value * 0.029530, 2)),
+        }
+    }
+
     pub fn precip(&self, mm: f64) -> String {
         match self.precip {
             PrecipUnit::Mm => format!("{} mm", self.num(mm, 1)),
@@ -118,6 +131,7 @@ impl Units {
     }
 
     pub fn percent(&self, p: f64) -> String { format!("{} %", self.num(p, 0)) }
+    pub fn concentration(&self, ug: f64) -> String { format!("{} µg/m³", self.num(ug, 1)) }
     pub fn minutes(&self, min: f64) -> String { format!("{} min", self.num(min, 0)) }
 }
 
@@ -138,10 +152,18 @@ pub fn direction(deg: f64) -> String {
     gettext(key)
 }
 
+fn is_de(vars: [Option<&str>; 3]) -> bool {
+    vars.into_iter()
+        .flatten()
+        .find(|l| !l.is_empty())
+        .map(|l| l.starts_with("de"))
+        .unwrap_or(false)
+}
+
 fn system_lang_de() -> bool {
-    std::env::var("LANG").map(|l| l.starts_with("de")).unwrap_or(false)
-        || std::env::var("LC_ALL").map(|l| l.starts_with("de")).unwrap_or(false)
-        || std::env::var("LC_MESSAGES").map(|l| l.starts_with("de")).unwrap_or(false)
+    // POSIX precedence: the first non-empty variable wins, like setlocale.
+    let vars = ["LC_ALL", "LC_MESSAGES", "LANG"].map(|k| std::env::var(k).ok());
+    is_de(vars.each_ref().map(|v| v.as_deref()))
 }
 
 #[cfg(test)]
@@ -180,7 +202,7 @@ mod tests {
     fn beaufort_boundaries() {
         assert_eq!(beaufort(0.0), 0);
         assert_eq!(beaufort(1.0), 1);      // 0.28 m/s
-        assert_eq!(beaufort(12.0), 3);     // 3.33 m/s -> just above 3.3 -> 3? 3.33>3.3 so 3? check
+        assert_eq!(beaufort(12.0), 3);      // 3.33 m/s, just above the 3.3 limit
         assert_eq!(beaufort(118.0), 12);   // 32.8 m/s
         assert_eq!(beaufort(3.6 * 0.2), 0);
         assert_eq!(beaufort(3.6 * 32.6), 11);
@@ -193,6 +215,15 @@ mod tests {
         assert!(u.pressure(1013.25).starts_with("760.0"));
         u.precip = PrecipUnit::In;
         assert_eq!(u.precip(25.4), "1.00 in");
+    }
+
+    #[test]
+    fn pressure_magnitude_keeps_fraction() {
+        let mut u = units();
+        assert_eq!(u.pressure_magnitude(0.8), "0.8 hPa");
+        assert_eq!(u.pressure_magnitude(-1.24), "1.2 hPa");
+        u.comma = true;
+        assert_eq!(u.pressure_magnitude(-1.24), "1,2 hPa");
     }
 
     #[test]
@@ -210,5 +241,16 @@ mod tests {
         assert_eq!(direction(180.0), "S");
         assert_eq!(direction(270.0), "W");
         assert_eq!(direction(360.0), "N");
+    }
+
+    #[test]
+    fn locale_precedence() {
+        assert!(!is_de([Some("en_US.UTF-8"), Some("en_US.UTF-8"), Some("de_DE.UTF-8")]));
+        assert!(!is_de([None, Some("en_US.UTF-8"), Some("de_DE.UTF-8")]));
+        assert!(is_de([None, Some("de_DE.UTF-8"), Some("de_DE.UTF-8")]));
+        assert!(is_de([None, None, Some("de_DE.UTF-8")]));
+        assert!(is_de([Some(""), None, Some("de_DE.UTF-8")]));
+        assert!(!is_de([None, None, Some("")]));
+        assert!(!is_de([None, None, None]));
     }
 }

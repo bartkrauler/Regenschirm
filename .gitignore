@@ -2,6 +2,9 @@
 /vendor
 /.flatpak-builder
 /build-dir
+/build-check
 /repo
+*.flatpak
 *.mo
 __pycache__/
+androidstudyregenschirm.svg

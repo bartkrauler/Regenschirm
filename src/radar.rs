@@ -5,6 +5,7 @@
 //! (verified against the API's `latlon_position`).
 
 use base64::Engine;
+use chrono::{DateTime, FixedOffset, Utc};
 use std::io::Read;
 
 const A: f64 = 6378137.0;
@@ -76,6 +77,50 @@ impl RadarGrid {
     }
 }
 
+/// Rain at the location below this value is treated as dry so radar noise
+/// does not trigger a nowcast or a notification. 2 = 0.24 mm/h.
+pub const RAIN_THRESHOLD: i16 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Nowcast {
+    Dry,
+    Raining { ends_at: Option<DateTime<FixedOffset>> },
+    Starting { starts_in_min: i64, ends_at: Option<DateTime<FixedOffset>> },
+}
+
+/// The rain episode at a coordinate, from 5-minute radar frames. `None` when
+/// the coordinate is outside the radar grid.
+pub fn nowcast(
+    frames: &[(String, RadarGrid)],
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Option<Nowcast> {
+    let mut samples: Vec<(DateTime<FixedOffset>, i16)> = frames.iter()
+        .filter_map(|(ts, grid)| Some((crate::api::parse_ts(ts)?, grid.sample(lat, lon)?)))
+        .collect();
+    if samples.is_empty() { return None; }
+    samples.sort_by_key(|(ts, _)| *ts);
+
+    let current = samples.iter().rposition(|(ts, _)| ts.with_timezone(&Utc) <= now)?;
+    if samples[current].1 >= RAIN_THRESHOLD {
+        let ends_at = samples.iter().skip(current + 1)
+            .find(|(_, v)| *v < RAIN_THRESHOLD)
+            .map(|(ts, _)| *ts);
+        return Some(Nowcast::Raining { ends_at });
+    }
+
+    let start = (current + 1..samples.len())
+        .find(|&i| samples[i].1 >= RAIN_THRESHOLD);
+    let Some(start) = start else { return Some(Nowcast::Dry) };
+
+    let starts_in_min = (samples[start].0.with_timezone(&Utc) - now).num_minutes().max(0);
+    let ends_at = samples.iter().skip(start + 1)
+        .find(|(_, v)| *v < RAIN_THRESHOLD)
+        .map(|(ts, _)| *ts);
+    Some(Nowcast::Starting { starts_in_min, ends_at })
+}
+
 /// Web-Mercator inverse: a pixel inside tile (z,x,y) -> (lat, lon).
 pub fn tile_pixel_latlon(z: u32, x: u32, y: u32, px: f64, py: f64, size: f64) -> (f64, f64) {
     let n = 2f64.powi(z as i32);
@@ -99,6 +144,7 @@ pub fn color_for(value: i16) -> [u8; 4] {
 
 /// Decode every frame of a radar response into (timestamp, grid) pairs.
 pub fn decode_all(resp: &crate::api::RadarResponse) -> Result<Vec<(String, RadarGrid)>, String> {
+    if resp.radar.is_empty() { return Ok(Vec::new()); }
     let bbox = resp.bbox.as_deref().ok_or("radar response has no bbox")?;
     let mut out = Vec::with_capacity(resp.radar.len());
     for f in &resp.radar {
@@ -182,5 +228,61 @@ mod tests {
         let g = RadarGrid { values: vec![50; 4], width: 2, height: 2, top: 0, left: 0 };
         let png = render_tile(&g, 8, 137, 86, 32).unwrap();
         assert_eq!(&png[0..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    }
+
+    const TEST_LAT: f64 = 52.52;
+    const TEST_LON: f64 = 13.405;
+
+    fn at(min: i64) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339("2026-11-23T13:00:00+01:00").unwrap()
+            + chrono::Duration::minutes(min)
+    }
+
+    fn test_frame(min: i64, value: i16) -> (String, RadarGrid) {
+        let (cf, rf) = full_pixel(TEST_LAT, TEST_LON);
+        let (c, r) = (cf.round() as i32, rf.round() as i32);
+        let grid = RadarGrid {
+            values: vec![value; 9], width: 3, height: 3,
+            top: r - 1, left: c - 1,
+        };
+        (at(min).to_rfc3339(), grid)
+    }
+
+    #[test]
+    fn nowcast_starts_and_ends() {
+        let frames = vec![
+            test_frame(20, 0), test_frame(25, 0), test_frame(30, 0),
+            test_frame(35, 2), test_frame(40, 9), test_frame(45, 1),
+        ];
+        let nc = nowcast(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
+        assert_eq!(nc, Some(Nowcast::Starting {
+            starts_in_min: 5,
+            ends_at: Some(at(45)),
+        }));
+    }
+
+    #[test]
+    fn nowcast_already_raining() {
+        let frames = vec![
+            test_frame(20, 4), test_frame(25, 3), test_frame(30, 2),
+            test_frame(35, 1), test_frame(40, 0),
+        ];
+        let nc = nowcast(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
+        assert_eq!(nc, Some(Nowcast::Raining { ends_at: Some(at(35)) }));
+    }
+
+    #[test]
+    fn nowcast_dry_and_coverage() {
+        let frames = vec![test_frame(25, 0), test_frame(30, 1), test_frame(35, 0)];
+        let nc = nowcast(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
+        assert_eq!(nc, Some(Nowcast::Dry));
+
+        // Test grid is around Berlin; the origin is outside it.
+        assert_eq!(nowcast(&frames, 0.0, 0.0, at(30).with_timezone(&Utc)), None);
+        // No frame at or before "now".
+        assert_eq!(nowcast(&frames[2..], TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        // Out-of-coverage 404 yields an empty RadarResponse without bbox.
+        let empty = crate::api::RadarResponse { radar: Vec::new(), bbox: None, latlon_position: None };
+        assert!(decode_all(&empty).unwrap().is_empty());
     }
 }

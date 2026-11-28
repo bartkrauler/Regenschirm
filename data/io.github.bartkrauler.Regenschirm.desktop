@@ -2,11 +2,14 @@
 Type=Application
 Name=Regenschirm
 GenericName=Weather
+GenericName[de]=Wetter
 Comment=Weather forecast with rain radar
+Comment[de]=Wettervorhersage mit Regenradar
 Exec=regenschirm
-Icon=de.philip.Regenschirm
+Icon=io.github.bartkrauler.Regenschirm
 Terminal=false
 Categories=GNOME;GTK;Utility;
 Keywords=weather;rain;radar;forecast;Wetter;Regen;
 StartupNotify=true
 DBusActivatable=false
+X-GNOME-UsesNotifications=true

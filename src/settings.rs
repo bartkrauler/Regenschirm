@@ -2,7 +2,7 @@
 
 use gio::prelude::*;
 
-pub const APP_ID: &str = "de.philip.Regenschirm";
+pub const APP_ID: &str = "io.github.bartkrauler.Regenschirm";
 
 #[derive(Clone)]
 pub struct Settings {
@@ -22,4 +22,16 @@ impl Settings {
     pub fn set_double(&self, key: &str, value: f64) { let _ = self.gs.set_double(key, value); }
     pub fn boolean(&self, key: &str) -> bool { self.gs.boolean(key) }
     pub fn set_boolean(&self, key: &str, value: bool) { let _ = self.gs.set_boolean(key, value); }
+    pub fn int64(&self, key: &str) -> i64 { self.gs.int64(key) }
+    pub fn set_int64(&self, key: &str, value: i64) { let _ = self.gs.set_int64(key, value); }
+    pub fn strv(&self, key: &str) -> Vec<String> {
+        self.gs.strv(key).iter().map(|s| s.to_string()).collect()
+    }
+    pub fn set_strv(&self, key: &str, value: &[String]) {
+        let _ = self.gs.set_strv(key, value);
+    }
+
+    pub fn notifications_enabled(&self) -> bool {
+        self.boolean("notify-warnings") || self.boolean("notify-rain")
+    }
 }

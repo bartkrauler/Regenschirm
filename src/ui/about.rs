@@ -8,10 +8,13 @@ pub fn build(parent: &impl IsA<gtk::Window>) -> adw::AboutWindow {
     about.set_transient_for(Some(parent));
     about.set_modal(true);
     about.set_application_name("Regenschirm");
-    about.set_application_icon("de.philip.Regenschirm");
+    about.set_application_icon(crate::settings::APP_ID);
     about.set_version(env!("CARGO_PKG_VERSION"));
     about.set_developer_name("Philip");
     about.set_developers(&["Philip"]);
+    about.set_license_type(gtk::License::Gpl30);
+    about.set_website("https://github.com/bartkrauler/Regenschirm");
+    about.set_issue_url("https://github.com/bartkrauler/Regenschirm/issues");
     about.set_comments(&tr(
         "Weather forecast and rain radar for Germany, using DWD data via Bright Sky.",
     ));
@@ -19,6 +22,8 @@ pub fn build(parent: &impl IsA<gtk::Window>) -> adw::AboutWindow {
 
     about.add_link("Deutscher Wetterdienst (DWD)", "https://www.dwd.de");
     about.add_link("Bright Sky", "https://brightsky.dev");
+    about.add_link("Open-Meteo (CAMS)", "https://open-meteo.com");
+    about.add_link("sunrise-sunset.org", "https://sunrise-sunset.org");
     about.add_link("OpenStreetMap", "https://www.openstreetmap.org/copyright");
     about.add_link("ipwho.is", "https://ipwho.is");
 
@@ -27,8 +32,16 @@ pub fn build(parent: &impl IsA<gtk::Window>) -> adw::AboutWindow {
         &["Deutscher Wetterdienst (DWD)", "Bright Sky"],
     );
     about.add_acknowledgement_section(
+        Some(&tr("Air quality")),
+        &["Open-Meteo", "Copernicus Atmosphere Monitoring Service (CAMS)"],
+    );
+    about.add_acknowledgement_section(
+        Some(&tr("Sun and moon")),
+        &["sunrise-sunset.org"],
+    );
+    about.add_acknowledgement_section(
         Some(&tr("Maps")),
-        &["OpenStreetMap contributors", "libshumate"],
+        &[&tr("OpenStreetMap contributors"), "libshumate"],
     );
     about.add_acknowledgement_section(
         Some(&tr("Location")),
@@ -38,11 +51,6 @@ pub fn build(parent: &impl IsA<gtk::Window>) -> adw::AboutWindow {
         Some(&tr("Built with")),
         &["GTK", "libadwaita", "Rust", "Cairo"],
     );
-
-    about.set_release_notes_version(env!("CARGO_PKG_VERSION"));
-    about.set_release_notes(&tr(
-        "First release: current conditions, 48-hour forecast with icons, 10-day outlook, DWD warnings, rain radar with playback, dark mode and switchable units.",
-    ));
 
     about
 }

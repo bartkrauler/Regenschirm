@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const TILE: u32 = 256;
+const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
 // ---------------- OSM data source (custom UA + file cache) ----------------
 
@@ -101,7 +102,7 @@ fn fetch_osm_tile(url_template: &str, cache_dir: &Path, x: i32, y: i32, z: i32, 
             .and_then(|m| m.elapsed().ok())
             .map(|d| d.as_secs() < 7 * 24 * 3600)
             .unwrap_or(false);
-        if fresh { std::fs::read(&path).ok() } else { None }
+        if fresh { std::fs::read(&path).ok().filter(|b| b.starts_with(PNG_MAGIC)) } else { None }
     } else { None };
     let raw = match raw {
         Some(bytes) => bytes,
@@ -117,6 +118,8 @@ fn fetch_osm_tile(url_template: &str, cache_dir: &Path, x: i32, y: i32, z: i32, 
             let agent = ureq::Agent::new_with_config(config);
             let mut resp = agent.get(&url).call().map_err(|e| format!("tile: {e}"))?;
             let bytes = resp.body_mut().read_to_vec().map_err(|e| format!("tile read: {e}"))?;
+            // Never cache error pages; they would poison the cache for a week.
+            if !bytes.starts_with(PNG_MAGIC) { return Err("tile: not a PNG".into()); }
             std::fs::create_dir_all(cache_dir).ok();
             std::fs::write(&path, &bytes).ok();
             bytes
@@ -238,6 +241,7 @@ pub struct MapSection {
     time_label: gtk::Label,
     playing: Rc<Cell<bool>>,
     autoplay: Rc<Cell<bool>>,
+    timer: Rc<RefCell<Option<glib::SourceId>>>,
     grids: Rc<RefCell<Vec<Arc<RadarGrid>>>>,
     timestamps: Rc<RefCell<Vec<String>>>,
 }
@@ -323,6 +327,7 @@ impl MapSection {
         let marker_layer: Rc<RefCell<Option<shumate::MarkerLayer>>> = Rc::new(RefCell::new(None));
         let playing = Rc::new(Cell::new(false));
         let autoplay = Rc::new(Cell::new(false));
+        let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
 
         {
             let this = Self {
@@ -330,7 +335,7 @@ impl MapSection {
                 radar_grid: radar_grid.clone(),
                 radar_layer: radar_layer.clone(), marker_layer: marker_layer.clone(),
                 slider: slider.clone(), play_btn: play_btn.clone(), time_label: time_label.clone(),
-                playing: playing.clone(), autoplay: autoplay.clone(),
+                playing: playing.clone(), autoplay: autoplay.clone(), timer: timer.clone(),
                 grids: grids.clone(), timestamps: timestamps.clone(),
             };
             slider.connect_value_changed({
@@ -358,26 +363,16 @@ impl MapSection {
                     }
                 }
             });
-            glib::timeout_add_local(Duration::from_millis(400), {
+            // Stop the playback timer when the window hides in the background.
+            simple_map.connect_unmap({
                 let this = this.clone();
-                move || {
-                    if this.playing.get() {
-                        let n = this.grids.borrow().len();
-                        if n == 0 {
-                            this.set_playing(false);
-                        } else {
-                            let next = (this.slider.value() as usize + 1) % n;
-                            this.slider.set_value(next as f64);
-                        }
-                    }
-                    glib::ControlFlow::Continue
-                }
+                move |_| this.set_playing(false)
             });
         }
 
         Self {
             section, simple_map, osm, radar_grid, radar_layer, marker_layer,
-            slider, play_btn, time_label, playing, autoplay, grids, timestamps,
+            slider, play_btn, time_label, playing, autoplay, timer, grids, timestamps,
         }
     }
 
@@ -400,6 +395,25 @@ impl MapSection {
         self.playing.set(on);
         self.play_btn.set_icon_name(if on { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" });
         self.play_btn.set_tooltip_text(Some(&tr(if on { "Pause" } else { "Play" })));
+        if on {
+            if self.timer.borrow().is_none() {
+                let this = self.clone();
+                let id = glib::timeout_add_local(Duration::from_millis(400), move || {
+                    let n = this.grids.borrow().len();
+                    if !this.playing.get() || !this.simple_map.is_mapped() || n == 0 {
+                        *this.timer.borrow_mut() = None;
+                        if this.playing.get() { this.set_playing(false); }
+                        return glib::ControlFlow::Break;
+                    }
+                    let next = (this.slider.value() as usize + 1) % n;
+                    this.slider.set_value(next as f64);
+                    glib::ControlFlow::Continue
+                });
+                *self.timer.borrow_mut() = Some(id);
+            }
+        } else if let Some(id) = self.timer.borrow_mut().take() {
+            id.remove();
+        }
     }
 
     pub fn set_autoplay(&self, on: bool) {

@@ -83,6 +83,10 @@ fn card(a: &Alert, de: bool) -> gtk::Box {
     expander.set_expanded(false);
 
     let header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    // Breathing room inside the card; the stripe stays flush on the left.
+    header.set_margin_top(10);
+    header.set_margin_bottom(10);
+    header.set_margin_end(12);
     let (r, g, b) = severity_color(a.severity.as_deref());
     let stripe = gtk::DrawingArea::new();
     stripe.set_content_width(4);

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="regenschirm">
-  <schema id="de.philip.Regenschirm" path="/de/philip/Regenschirm/">
+  <schema id="io.github.bartkrauler.Regenschirm" path="/io/github/bartkrauler/Regenschirm/">
     <key name="location-mode" type="s">
       <choices>
         <choice value="auto"/>
@@ -91,6 +91,26 @@
     <key name="tile-url" type="s">
       <default>"https://tile.openstreetmap.org/{z}/{x}/{y}.png"</default>
       <summary>OSM raster tile URL template</summary>
+    </key>
+    <key name="notify-warnings" type="b">
+      <default>false</default>
+      <summary>Notify about new DWD weather warnings</summary>
+    </key>
+    <key name="notify-rain" type="b">
+      <default>false</default>
+      <summary>Notify when rain starts within the next hour</summary>
+    </key>
+    <key name="background-granted" type="b">
+      <default>false</default>
+      <summary>Autostart permission was granted by the background portal</summary>
+    </key>
+    <key name="notified-alerts" type="as">
+      <default>[]</default>
+      <summary>Alert keys that have already been notified</summary>
+    </key>
+    <key name="last-rain-notify" type="x">
+      <default>0</default>
+      <summary>Unix time of the last rain notification</summary>
     </key>
   </schema>
 </schemalist>
