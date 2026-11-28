@@ -17,26 +17,21 @@ concurrency:
 
 jobs:
   build:
-    name: Build and publish
+    name: Build Flatpak
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
-      - name: Install GitHub CLI
-        run: dnf install -y gh
 
       - name: Build Flatpak and repository
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: io.github.bartkrauler.Regenschirm.json
           bundle: Regenschirm-${{ github.ref_name }}-x86_64.flatpak
+          artifact-name: bundle
           repo-dir: public/repo
           cache: true
 
@@ -49,13 +44,27 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Upload GitHub Pages site
-        id: deployment
         uses: actions/upload-pages-artifact@v3
         with:
           path: public
 
+  publish:
+    name: Publish Pages and Release
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Publish GitHub Pages site
+        id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Download bundle
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/download-artifact@v4
+        with:
+          name: bundle
 
       - name: Attach bundle to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
