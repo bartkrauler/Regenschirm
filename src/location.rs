@@ -2,7 +2,38 @@
 
 use crate::api::{user_agent, ApiResult};
 use serde::Deserialize;
+use std::future::Future;
+use std::sync::LazyLock;
 use std::time::Duration;
+
+/// Single long-lived Tokio runtime for all `ashpd` portal calls. `ashpd` caches
+/// one global D-Bus connection whose driver task lives on the runtime that
+/// created it; a per-call runtime would kill that connection after the first call.
+static PORTAL_RT: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let _ = tx.send(rt.handle().clone());
+        rt.block_on(std::future::pending::<()>());
+    });
+    rx.recv().expect("portal runtime thread")
+});
+
+/// Run an async portal future on the shared runtime and block until it finishes.
+pub fn run_portal<F, T>(fut: F) -> T
+where
+    F: Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    PORTAL_RT.spawn(async move {
+        let _ = tx.send(fut.await);
+    });
+    rx.recv().expect("portal runtime stopped")
+}
 
 /// Result of a location lookup. `ip` marks the approximate IP fallback.
 #[derive(Debug, Clone)]
@@ -21,11 +52,7 @@ pub fn locate_async(callback: impl FnOnce(Result<Location, String>) + 'static) {
         if let Ok(res) = rx.await { callback(res); }
     });
     std::thread::spawn(move || {
-        let portal = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| format!("runtime: {e}"))
-            .and_then(|rt| rt.block_on(portal_location()));
+        let portal = run_portal(portal_location());
         let res = match portal {
             Ok((lat, lon)) => Ok(Location { lat, lon, city: None, ip: false }),
             Err(portal_err) => ip_location()

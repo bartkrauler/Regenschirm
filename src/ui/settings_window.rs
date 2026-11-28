@@ -238,36 +238,19 @@ fn ensure_background(
     status_row.set_subtitle(&tr("Enabling…"));
     let reason = tr("Check for weather warnings and rain in the background");
 
-    let (tx, rx) = futures_channel::oneshot::channel();
     let settings = settings.clone();
     let update = update_status.clone();
     let requesting = requesting.clone();
     glib::MainContext::default().spawn_local(async move {
-        let granted = rx.await.unwrap_or(false);
+        let granted = gio::spawn_blocking(move || crate::background::request_permission(reason))
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(false);
         settings.set_boolean("background-granted", granted);
         requesting.set(false);
         update();
     });
-    std::thread::spawn(move || {
-        let granted = request_background(&reason).unwrap_or(false);
-        let _ = tx.send(granted);
-    });
-}
-
-/// Ask the background portal to autostart Regenschirm at login. Only works
-/// inside the Flatpak sandbox; everywhere else notifications stay session-only.
-fn request_background(reason: &str) -> Option<bool> {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-    rt.block_on(async {
-        use ashpd::desktop::background::Background;
-        let response = Background::request()
-            .reason(reason)
-            .auto_start(true)
-            .command(["regenschirm", "--background"])
-            .send().await.ok()?
-            .response().ok()?;
-        Some(response.run_in_background() && response.auto_start())
-    })
 }
 
 fn combo(settings: &Settings, key: &str, title: &str, opts: &[(&str, &str)]) -> adw::ComboRow {

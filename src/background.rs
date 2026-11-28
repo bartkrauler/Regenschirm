@@ -14,12 +14,44 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Ask the background portal for permission to run in the background and
+/// autostart at login. Only works inside the Flatpak sandbox.
+pub fn request_permission(reason: String) -> Option<bool> {
+    location::run_portal(async move {
+        use ashpd::desktop::background::Background;
+        let response = Background::request()
+            .reason(reason.as_str())
+            .auto_start(true)
+            .command(["regenschirm", "--background"])
+            .send().await.ok()?
+            .response().ok()?;
+        Some(response.run_in_background())
+    })
+}
+
 pub fn start(app: &adw::Application, settings: Settings, background_mode: bool) {
     let busy = Rc::new(Cell::new(false));
     // Keep the process alive for background checks, but only while they are on.
     let hold: Rc<RefCell<Option<gio::ApplicationHoldGuard>>> = Rc::new(RefCell::new(None));
     if background_mode {
         *hold.borrow_mut() = Some(app.hold());
+    }
+
+    // Re-sync background permission at startup if notifications are already on
+    // (e.g. after an earlier failed portal call).
+    if settings.notifications_enabled() && !settings.boolean("background-granted") {
+        let settings = settings.clone();
+        let reason = tr("Check for weather warnings and rain in the background");
+        glib::MainContext::default().spawn_local(async move {
+            let granted = gio::spawn_blocking(move || request_permission(reason))
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(false);
+            if granted {
+                settings.set_boolean("background-granted", true);
+            }
+        });
     }
 
     // React immediately when a notification switch is turned on. In background
