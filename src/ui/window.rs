@@ -146,7 +146,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let hourly = HourlySection::new(units);
     let daily = DailySection::new();
     let alerts = AlertsSection::new();
-    let map = MapSection::new(&settings.string("tile-url"));
+    let map = MapSection::new(&settings.string("tile-url"), units.comma);
     map.set_autoplay(settings.boolean("autoplay"));
 
     let left = gtk::Box::new(gtk::Orientation::Vertical, 24);

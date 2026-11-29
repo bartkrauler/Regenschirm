@@ -356,7 +356,7 @@ fn assessment(detail: &MetricDetail, units: Units) -> String {
         );
     }
     if matches!(detail.kind, MetricKind::Sunrise | MetricKind::Sunset) {
-        return tr_fmt("The current time is {value}.", &[("value", &detail.value)]);
+        return tr_fmt("The calculated time is {value}.", &[("value", &detail.value)]);
     }
     let Some(raw) = detail.raw else {
         return tr_fmt("The current value is {value}.", &[("value", &detail.value)]);

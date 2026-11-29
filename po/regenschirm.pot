@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: regenschirm 0.1.0\n"
-"Report-Msgid-Bugs-To: \n"
+"Project-Id-Version: regenschirm 0.9.4\n"
+"Report-Msgid-Bugs-To: https://github.com/bartkrauler/Regenschirm/issues\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
@@ -566,7 +566,7 @@ msgstr ""
 msgid "The illuminated fraction describes the phase, but not whether the moon is visible through clouds."
 msgstr ""
 
-msgid "The current time is {value}."
+msgid "The calculated time is {value}."
 msgstr ""
 
 msgid "The current value is {value}."

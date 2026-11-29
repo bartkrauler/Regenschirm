@@ -1,11 +1,14 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: regenschirm 0.1.0\n"
-"Report-Msgid-Bugs-To: \n"
+"Project-Id-Version: regenschirm 0.9.4\n"
+"Report-Msgid-Bugs-To: https://github.com/bartkrauler/Regenschirm/issues\n"
+"PO-Revision-Date: 2026-11-29 16:30+0100\n"
+"Last-Translator: Philip\n"
+"Language-Team: German\n"
+"Language: de\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Language: de\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 msgid "About Regenschirm"
@@ -497,7 +500,7 @@ msgid "PM10 denotes particles with an aerodynamic diameter of up to 10 micrometr
 msgstr "PM10 bezeichnet Partikel mit einem aerodynamischen Durchmesser von bis zu 10 Mikrometern, darunter Staub und Partikel in Pollengröße."
 
 msgid "Ground-level ozone is an air pollutant and should not be confused with the stratospheric ozone layer that protects us from UV radiation."
-msgstr "Bodennahles Ozon ist ein Luftschadstoff und darf nicht mit der stratosphärischen Ozonschicht verwechselt werden, die uns vor UV-Strahlung schützt."
+msgstr "Bodennahes Ozon ist ein Luftschadstoff und darf nicht mit der stratosphärischen Ozonschicht verwechselt werden, die uns vor UV-Strahlung schützt."
 
 msgid "Nitrogen dioxide mainly forms during combustion, especially in road traffic. Higher concentrations indicate more polluted air."
 msgstr "Stickstoffdioxid entsteht vor allem bei Verbrennungsprozessen, insbesondere im Straßenverkehr. Höhere Konzentrationen weisen auf stärker belastete Luft hin."
@@ -562,7 +565,7 @@ msgstr "DWD über Bright Sky; regionale Analyse: DWD ICON über Open-Meteo"
 msgid "The illuminated fraction describes the phase, but not whether the moon is visible through clouds."
 msgstr "Der beleuchtete Anteil beschreibt die Mondphase, aber nicht, ob der Mond durch Wolken sichtbar ist."
 
-msgid "The current time is {value}."
+msgid "The calculated time is {value}."
 msgstr "Die berechnete Uhrzeit ist {value}."
 
 msgid "The current value is {value}."

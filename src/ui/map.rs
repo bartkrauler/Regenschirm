@@ -253,7 +253,7 @@ pub struct MapSection {
 use super::section::Section;
 
 impl MapSection {
-    pub fn new(tile_url: &str) -> Self {
+    pub fn new(tile_url: &str, comma: bool) -> Self {
         let section = Section::new(&tr("Precipitation radar"));
         let simple_map = shumate::SimpleMap::new();
         simple_map.set_show_zoom_buttons(true);
@@ -265,8 +265,9 @@ impl MapSection {
         // OSM base layer.
         let cache_dir = glib::user_cache_dir().join("regenschirm").join("tiles");
         let osm = OsmSource::new(tile_url.to_string(), cache_dir);
+        let osm_license = format!("© {}", tr("OpenStreetMap contributors"));
         let base = shumate::RasterRenderer::new_full(
-            "osm", "OpenStreetMap", "© OpenStreetMap contributors",
+            "osm", "OpenStreetMap", &osm_license,
             "https://www.openstreetmap.org/copyright",
             0, 19, TILE, shumate::MapProjection::Mercator, &osm,
         );
@@ -345,7 +346,7 @@ impl MapSection {
         section.content.append(&playbar);
 
         // Legend + coverage note.
-        section.content.append(&legend());
+        section.content.append(&legend(comma));
         let note = gtk::Label::new(Some(&tr("Radar covers Germany and nearby areas only")));
         note.add_css_class("caption");
         note.add_css_class("dim-label");
@@ -415,8 +416,9 @@ impl MapSection {
     pub fn set_dark(&self, dark: bool) {
         if self.osm.is_dark() == dark { return; }
         self.osm.set_dark(dark);
+        let osm_license = format!("© {}", tr("OpenStreetMap contributors"));
         let base = shumate::RasterRenderer::new_full(
-            "osm", "OpenStreetMap", "© OpenStreetMap contributors",
+            "osm", "OpenStreetMap", &osm_license,
             "https://www.openstreetmap.org/copyright",
             0, 19, TILE, shumate::MapProjection::Mercator, &self.osm,
         );
@@ -629,7 +631,7 @@ fn draw_bolt(cr: &gtk::cairo::Context, cx: f64, cy: f64, scale: f64) {
     let _ = cr.fill();
 }
 
-fn legend() -> gtk::Widget {
+fn legend(comma: bool) -> gtk::Widget {
     let flow = gtk::FlowBox::new();
     flow.set_selection_mode(gtk::SelectionMode::None);
     flow.set_max_children_per_line(6);
@@ -637,8 +639,8 @@ fn legend() -> gtk::Widget {
     flow.set_column_spacing(10);
     flow.set_row_spacing(4);
     let items: [([u8; 3], &str); 6] = [
-        ([0x99, 0xc1, 0xf1], "<0.5"),
-        ([0x35, 0x84, 0xe4], "0.5–2"),
+        ([0x99, 0xc1, 0xf1], if comma { "<0,5" } else { "<0.5" }),
+        ([0x35, 0x84, 0xe4], if comma { "0,5–2" } else { "0.5–2" }),
         ([0x33, 0xd1, 0x7a], "2–5"),
         ([0xf6, 0xd3, 0x2d], "5–10"),
         ([0xff, 0x78, 0x00], "10–20"),

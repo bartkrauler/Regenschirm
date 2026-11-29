@@ -49,6 +49,11 @@
   </supports>
 
   <releases>
+    <release version="0.9.4" date="2026-11-29">
+      <description>
+        <p>Bundle translations directly inside the Flatpak app and fix German phrasing, locale precedence and map legend formatting.</p>
+      </description>
+    </release>
     <release version="0.9.3" date="2026-11-29">
       <description>
         <p>Show DWD thunderstorm cells and lightning forecast areas on the radar map.</p>

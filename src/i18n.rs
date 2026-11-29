@@ -12,6 +12,20 @@ pub fn init(language: &str) {
     }
     // SAFETY: same as above; setlocale is required before gettext.
     unsafe { setlocale(LocaleCategory::LcAll, ""); }
+    // GNU gettext ignores LANGUAGE in the C/POSIX locale; switch LC_MESSAGES
+    // so an explicit non-English language choice still loads translations.
+    if language != "system" && language != "en" {
+        let cur = unsafe { setlocale(LocaleCategory::LcMessages, "") }
+            .and_then(|b| String::from_utf8(b).ok())
+            .unwrap_or_default();
+        if matches!(cur.as_str(), "" | "C" | "POSIX") || cur.starts_with("C.") {
+            for loc in ["de_DE.UTF-8", "de_DE.utf8", "en_US.UTF-8", "en_US.utf8"] {
+                if unsafe { setlocale(LocaleCategory::LcMessages, loc) }.is_some() {
+                    break;
+                }
+            }
+        }
+    }
     let dir = std::env::var("REGENSCHIRM_LOCALEDIR")
         .unwrap_or_else(|_| "/app/share/locale".to_string());
     let _ = bindtextdomain(DOMAIN, &dir);
