@@ -16,6 +16,7 @@ A native GNOME (GTK4 / libadwaita) weather app for Germany written in Rust.
 - **Interactive rain radar** (2 hours back, 2 hours ahead in 5-minute steps) with DWD thunderstorm cells & lightning areas, playback, dark-mode map tiles and a title-bar umbrella indicator
 - **Official DWD weather warnings** sorted by severity
 - **Optional background notifications** for new DWD warnings and rain starting within the next hour (via the XDG Background Portal)
+- **Optional GNOME Notification Center widget** replacing the built-in GNOME Weather widget with current weather, 24-hour range, wind/gusts, DWD warnings, 5-minute rain radar nowcast, 5-hour forecast with rain probability, sun times and elevated UV/AQI — toggleable in Settings and runs independently even when Regenschirm is closed
 - **Tinted metric tiles with explanations:** wind, gusts, visibility, humidity, dew point, cloud cover, precipitation, sunshine, regional air-pressure high/low analysis, air quality & UV index, sunrise/sunset, day length and moon phase
 - **Automatic or manual location** (XDG Location Portal, IP fallback, OpenStreetMap Nominatim search)
 - **German & English UI**, switchable units (°C/°F/K, km/h–Bft, hPa/mmHg/inHg, mm/in, m/km) and light/dark/system theme
@@ -39,7 +40,7 @@ Afterwards, `flatpak update` or GNOME Software installs new releases automatical
 Download the latest `Regenschirm-<version>-x86_64.flatpak` file from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
 
 ```sh
-flatpak install --user Regenschirm-0.9.4-x86_64.flatpak
+flatpak install --user Regenschirm-1.0.0-x86_64.flatpak
 ```
 
 ### Build from source (Flatpak)

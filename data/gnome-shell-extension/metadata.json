@@ -1,0 +1,8 @@
+{
+  "uuid": "regenschirm@bartkrauler.github.io",
+  "name": "Regenschirm Weather Widget",
+  "description": "Replaces the GNOME Weather widget in the notification center with Regenschirm (DWD forecasts, rain radar nowcast, and warnings).",
+  "url": "https://github.com/bartkrauler/Regenschirm",
+  "shell-version": ["48", "49", "50", "51"],
+  "version": 1
+}

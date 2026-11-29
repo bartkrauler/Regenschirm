@@ -27,6 +27,7 @@
       <li>Current conditions, 48-hour chart and 10-day outlook</li>
       <li>Interactive 5-minute rain radar with playback and 2-hour nowcast</li>
       <li>Official DWD weather warnings and optional background notifications</li>
+      <li>Optional GNOME Notification Center widget replacing GNOME Weather</li>
       <li>Air quality, UV index, regional air-pressure analysis and explained metric tiles</li>
     </ul>
   </description>
@@ -49,6 +50,11 @@
   </supports>
 
   <releases>
+    <release version="1.0.0" date="2026-11-29">
+      <description>
+        <p>Add an optional standalone GNOME Notification Center widget replacing GNOME Weather with current conditions, 24-hour range, wind/gusts, DWD warnings, 5-minute rain radar nowcast, 5-hour precipitation probability, sun times and elevated UV/AQI.</p>
+      </description>
+    </release>
     <release version="0.9.4" date="2026-11-29">
       <description>
         <p>Bundle translations directly inside the Flatpak app and fix German phrasing, locale precedence and map legend formatting.</p>

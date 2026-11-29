@@ -1,0 +1,160 @@
+/* Regenschirm notification-center widget styling.
+ * Builds on GNOME Shell's native .weather-button classes so dark, light and
+ * high-contrast themes work without duplicating shell chrome rules.
+ */
+
+.regenschirm-box {
+    spacing: 8px;
+}
+
+.regenschirm-stamp {
+    font-size: 0.818em;
+    opacity: 0.7;
+    font-feature-settings: "tnum";
+}
+
+.regenschirm-status {
+    font-size: 0.9em;
+    opacity: 0.75;
+    padding: 4px 0;
+}
+
+.regenschirm-hero {
+    spacing: 10px;
+}
+
+.regenschirm-hero-icon {
+    icon-size: 36px;
+}
+
+.regenschirm-hero-temp {
+    font-size: 1.45em;
+    font-weight: 700;
+    font-feature-settings: "tnum";
+}
+
+.regenschirm-range {
+    font-size: 0.9em;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+
+.regenschirm-dim {
+    font-size: 0.818em;
+    opacity: 0.75;
+    font-feature-settings: "tnum";
+}
+
+.regenschirm-alert {
+    spacing: 6px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    border-left: 3px solid #3584e4;
+    background-color: rgba(53, 132, 228, 0.18);
+    font-size: 0.818em;
+}
+
+.regenschirm-alert.severity-minor {
+    border-left-color: #3584e4;
+    background-color: rgba(53, 132, 228, 0.18);
+}
+
+.regenschirm-alert.severity-moderate {
+    border-left-color: #f6d32d;
+    background-color: rgba(246, 211, 45, 0.22);
+}
+
+.regenschirm-alert.severity-severe {
+    border-left-color: #ff7800;
+    background-color: rgba(255, 120, 0, 0.22);
+}
+
+.regenschirm-alert.severity-extreme {
+    border-left-color: #e01b24;
+    background-color: rgba(224, 27, 36, 0.25);
+}
+
+.regenschirm-alert-text {
+    font-weight: 600;
+}
+
+.regenschirm-alert-extra {
+    font-weight: 700;
+    opacity: 0.85;
+    font-feature-settings: "tnum";
+}
+
+.regenschirm-nowcast {
+    spacing: 6px;
+    font-size: 0.818em;
+    opacity: 0.8;
+}
+
+.regenschirm-nowcast-rain {
+    opacity: 1;
+    padding: 4px 8px;
+    border-radius: 8px;
+    background-color: rgba(53, 132, 228, 0.2);
+    font-weight: 600;
+}
+
+.regenschirm-grid {
+    spacing-rows: 3px;
+    spacing-columns: 6px;
+}
+
+.regenschirm-grid .weather-forecast-time {
+    padding-top: 2px;
+    padding-bottom: 2px;
+    opacity: 0.78;
+}
+
+.regenschirm-grid .weather-forecast-icon {
+    icon-size: 1.75em;
+    margin-bottom: 1px;
+}
+
+.regenschirm-forecast-prob {
+    font-size: 0.75em;
+    font-weight: 600;
+    color: #62a0ea;
+    font-feature-settings: "tnum";
+}
+
+.regenschirm-forecast-prob-empty {
+    font-size: 0.75em;
+    opacity: 0.35;
+}
+
+.regenschirm-meta {
+    spacing: 8px;
+    padding-top: 2px;
+}
+
+.regenschirm-sun-box {
+    spacing: 5px;
+}
+
+.regenschirm-badges {
+    spacing: 6px;
+}
+
+.regenschirm-badge {
+    font-size: 0.75em;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-feature-settings: "tnum";
+}
+
+.regenschirm-badge-warn {
+    background-color: rgba(246, 211, 45, 0.24);
+}
+
+.regenschirm-badge-high {
+    background-color: rgba(255, 120, 0, 0.24);
+}
+
+.regenschirm-badge-danger {
+    background-color: rgba(224, 27, 36, 0.28);
+}

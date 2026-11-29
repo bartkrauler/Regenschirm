@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: regenschirm 0.9.4\n"
+"Project-Id-Version: regenschirm 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/bartkrauler/Regenschirm/issues\n"
 "PO-Revision-Date: 2026-11-29 16:30+0100\n"
 "Last-Translator: Philip\n"
@@ -765,4 +765,37 @@ msgstr "Gewitterzelle"
 
 msgid "Lightning area"
 msgstr "Blitzgebiet"
+
+msgid "GNOME Notification Center"
+msgstr "GNOME-Benachrichtigungszentrale"
+
+msgid "Replaces the built-in GNOME Weather widget with DWD forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed."
+msgstr "Ersetzt das eingebaute GNOME-Wetter-Widget durch DWD-Vorhersagen, Regenradar-Nowcast und Warnungen. Funktioniert auch bei geschlossener App."
+
+msgid "Replace GNOME Weather widget"
+msgstr "GNOME-Wetter-Widget ersetzen"
+
+msgid "Show Regenschirm in the GNOME notification center"
+msgstr "Regenschirm in der GNOME-Benachrichtigungszentrale anzeigen"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Log out and back in to activate"
+msgstr "Zum Aktivieren ab- und wieder anmelden"
+
+msgid "GNOME extensions are disabled"
+msgstr "GNOME-Erweiterungen sind deaktiviert"
+
+msgid "Disabled in GNOME Extensions"
+msgstr "In GNOME-Erweiterungen deaktiviert"
+
+msgid "Only available on GNOME Shell"
+msgstr "Nur unter GNOME Shell verfügbar"
+
+msgid "Extension error"
+msgstr "Erweiterungsfehler"
+
+msgid "Could not install extension"
+msgstr "Erweiterung konnte nicht installiert werden"
 

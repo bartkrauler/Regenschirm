@@ -112,5 +112,13 @@
       <default>0</default>
       <summary>Unix time of the last rain notification</summary>
     </key>
+    <key name="shell-widget" type="b">
+      <default>false</default>
+      <summary>Replace the GNOME Weather widget in the notification center</summary>
+    </key>
+    <key name="shell-widget-pending-enable" type="b">
+      <default>false</default>
+      <summary>Enable the GNOME Shell extension once GNOME Shell loads it after login</summary>
+    </key>
   </schema>
 </schemalist>

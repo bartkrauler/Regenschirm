@@ -289,6 +289,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 let units = Units::from_settings(&c.settings);
                 c.state.borrow_mut().units = units;
                 c.render_all();
+                c.sync_widget_config();
             } else if key == "color-scheme" {
                 apply_color_scheme(&c.settings);
             } else if key == "autoplay" {
@@ -297,6 +298,8 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 c.win.set_hide_on_close(
                     c.settings.notifications_enabled() && c.settings.boolean("background-granted"),
                 );
+            } else if key == "language" || key == "location-mode" || key.starts_with("city-") {
+                c.sync_widget_config();
             }
         });
     }
@@ -541,8 +544,15 @@ impl Ctx {
             s.lat = lat; s.lon = lon; s.place = place.clone(); s.have_location = true;
         }
         self.set_place(&place);
+        self.sync_widget_config();
         self.map.set_location(lat, lon);
         self.refresh_all();
+    }
+
+    fn sync_widget_config(&self) {
+        let s = self.state.borrow();
+        let last = s.have_location.then_some((s.lat, s.lon, s.place.as_str()));
+        crate::widget::write_config(&self.settings, last);
     }
 
     fn refresh_all(&self) {
@@ -726,6 +736,7 @@ impl Ctx {
                         (s.units, s.place.clone())
                     };
                     c.set_place(&place);
+                    c.sync_widget_config();
                     c.alerts.update(&resp, units.comma);
                 }
                 _ => {

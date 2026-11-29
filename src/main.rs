@@ -10,6 +10,7 @@ mod storms;
 mod sun;
 mod ui;
 mod units;
+mod widget;
 
 use gio::prelude::*;
 use gtk::prelude::*;
@@ -85,6 +86,7 @@ fn main() {
         let settings = settings.clone();
         app.connect_startup(move |app| {
             background::start(app, settings.clone(), background_mode);
+            widget::sync_on_startup(&settings);
         });
     }
 

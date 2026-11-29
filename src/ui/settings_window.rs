@@ -4,6 +4,7 @@
 use crate::i18n::tr;
 use crate::settings::Settings;
 use crate::units::Units;
+use crate::widget::{self, ExtensionStatus};
 use adw::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -161,6 +162,9 @@ pub fn build(
     notifications.add(&status_row);
     page.add(&notifications);
 
+    // ---- GNOME Notification Center ----
+    page.add(&shell_widget_group(settings));
+
     // ---- About ----
     let about_group = adw::PreferencesGroup::new();
     let about_row = adw::ActionRow::new();
@@ -270,4 +274,115 @@ fn combo(settings: &Settings, key: &str, title: &str, opts: &[(&str, &str)]) -> 
         if let Some(k) = keys.get(r.selected() as usize) { s.set_string(&key, k); }
     });
     row
+}
+
+fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&tr("GNOME Notification Center"));
+    group.set_description(Some(&tr(
+        "Replaces the built-in GNOME Weather widget with DWD forecasts, rain radar nowcast and warnings. Works even when Regenschirm is closed.",
+    )));
+
+    let toggle = adw::SwitchRow::new();
+    toggle.set_title(&tr("Replace GNOME Weather widget"));
+    toggle.set_subtitle(&tr("Show Regenschirm in the GNOME notification center"));
+    toggle.set_active(settings.boolean("shell-widget"));
+
+    let status_row = adw::ActionRow::new();
+    status_row.set_title(&tr("Status"));
+    status_row.set_activatable(false);
+    status_row.set_subtitle(&tr(if settings.boolean("shell-widget") { "Active" } else { "Off" }));
+
+    let op_gen = Rc::new(Cell::new(0u64));
+
+    // Initial live check against GNOME Shell.
+    {
+        let toggle = toggle.clone();
+        let status_row = status_row.clone();
+        let settings = settings.clone();
+        let op_gen = op_gen.clone();
+        let generation = op_gen.get();
+        glib::MainContext::default().spawn_local(async move {
+            let status = gio::spawn_blocking(widget::query_status)
+                .await
+                .unwrap_or(ExtensionStatus::Unavailable);
+            if op_gen.get() != generation { return; }
+            let enabled = settings.boolean("shell-widget");
+            if status == ExtensionStatus::Unavailable && !enabled {
+                toggle.set_sensitive(false);
+            }
+            status_row.set_subtitle(&widget_status_text(enabled, &status));
+        });
+    }
+
+    {
+        let settings = settings.clone();
+        let status_row = status_row.clone();
+        let op_gen = op_gen.clone();
+        toggle.connect_active_notify(move |r| {
+            let active = r.is_active();
+            let generation = op_gen.get() + 1;
+            op_gen.set(generation);
+            settings.set_boolean("shell-widget", active);
+
+            if active {
+                widget::write_config(&settings, None);
+                status_row.set_subtitle(&tr("Enabling…"));
+                let settings = settings.clone();
+                let status_row = status_row.clone();
+                let op_gen = op_gen.clone();
+                glib::MainContext::default().spawn_local(async move {
+                    let res = gio::spawn_blocking(widget::enable_extension_blocking)
+                        .await
+                        .unwrap_or_else(|_| Err("worker failed".into()));
+                    if op_gen.get() != generation { return; }
+                    match res {
+                        Ok(status) => {
+                            settings.set_boolean(
+                                "shell-widget-pending-enable",
+                                status == ExtensionStatus::NeedsRelogin,
+                            );
+                            status_row.set_subtitle(&widget_status_text(true, &status));
+                        }
+                        Err(_) => {
+                            status_row.set_subtitle(&tr("Could not install extension"));
+                        }
+                    }
+                });
+            } else {
+                settings.set_boolean("shell-widget-pending-enable", false);
+                status_row.set_subtitle(&tr("Off"));
+                let status_row = status_row.clone();
+                let op_gen = op_gen.clone();
+                glib::MainContext::default().spawn_local(async move {
+                    let status = gio::spawn_blocking(widget::disable_extension_blocking)
+                        .await
+                        .unwrap_or(ExtensionStatus::Unavailable);
+                    if op_gen.get() != generation { return; }
+                    status_row.set_subtitle(&widget_status_text(false, &status));
+                });
+            }
+        });
+    }
+
+    group.add(&toggle);
+    group.add(&status_row);
+    group
+}
+
+fn widget_status_text(enabled: bool, status: &ExtensionStatus) -> String {
+    if !enabled {
+        return match status {
+            ExtensionStatus::Unavailable => tr("Only available on GNOME Shell"),
+            _ => tr("Off"),
+        };
+    }
+    match status {
+        ExtensionStatus::Active => tr("Active"),
+        ExtensionStatus::NeedsRelogin => tr("Log out and back in to activate"),
+        ExtensionStatus::UserExtensionsDisabled => tr("GNOME extensions are disabled"),
+        ExtensionStatus::Inactive => tr("Disabled in GNOME Extensions"),
+        ExtensionStatus::Unavailable => tr("Only available on GNOME Shell"),
+        ExtensionStatus::Error(_) => tr("Extension error"),
+    }
 }
