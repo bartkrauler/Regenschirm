@@ -39,7 +39,7 @@ Afterwards, `flatpak update` or GNOME Software installs new releases automatical
 Download the latest `Regenschirm-<version>-x86_64.flatpak` file from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
 
 ```sh
-flatpak install --user Regenschirm-0.9.0-x86_64.flatpak
+flatpak install --user Regenschirm-0.9.2-x86_64.flatpak
 ```
 
 ### Build from source (Flatpak)

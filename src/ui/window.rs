@@ -145,17 +145,30 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let map = MapSection::new(&settings.string("tile-url"));
     map.set_autoplay(settings.boolean("autoplay"));
 
+    let left = gtk::Box::new(gtk::Orientation::Vertical, 24);
+    left.set_hexpand(true);
+    left.set_valign(gtk::Align::Start);
+    left.append(&hourly.section.root);
+    left.append(&daily.section.root);
+
+    let right = gtk::Box::new(gtk::Orientation::Vertical, 24);
+    right.set_hexpand(true);
+    right.set_valign(gtk::Align::Start);
+    right.append(&map.section.root);
+    right.append(&alerts.section.root);
+
+    let columns = gtk::Box::new(gtk::Orientation::Vertical, 24);
+    columns.append(&left);
+    columns.append(&right);
+
     let content = gtk::Box::new(gtk::Orientation::Vertical, 24);
     content.set_margin_top(12);
     content.set_margin_bottom(12);
     content.set_margin_start(12);
     content.set_margin_end(12);
     content.append(&current.section.root);
-    content.append(&hourly.section.root);
-    content.append(&daily.section.root);
-    content.append(&alerts.section.root);
-    content.append(&map.section.root);
-    // Metric tiles live at the very bottom, below the radar.
+    content.append(&columns);
+    // Metric tiles live at the very bottom.
     content.append(&current.tiles);
     // One consolidated source list at the very bottom. The sun-times link used
     // to sit under the dashboard and duplicated sunrise-sunset.org.
@@ -202,6 +215,15 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     bp.add_setter(&header, "show-title", Some(&glib::Value::from(false)));
     bp.add_setter(&city_label, "max-width-chars", Some(&glib::Value::from(12)));
     win.add_breakpoint(bp);
+
+    let wide = adw::Breakpoint::new(adw::BreakpointCondition::parse("min-width: 1100sp").unwrap());
+    wide.add_setter(&columns, "orientation", Some(&gtk::Orientation::Horizontal.to_value()));
+    wide.add_setter(&columns, "homogeneous", Some(&glib::Value::from(true)));
+    wide.add_setter(&columns, "spacing", Some(&glib::Value::from(32)));
+    wide.add_setter(&clamp, "maximum-size", Some(&glib::Value::from(1440)));
+    wide.add_setter(&clamp, "tightening-threshold", Some(&glib::Value::from(1200)));
+    wide.add_setter(&current.tiles, "max-children-per-line", Some(&glib::Value::from(6u32)));
+    win.add_breakpoint(wide);
 
     apply_color_scheme(&settings);
     {
