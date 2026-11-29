@@ -14,6 +14,7 @@ use crate::location;
 use crate::pressure;
 use crate::radar::{self, Nowcast};
 use crate::settings::Settings;
+use crate::storms;
 use crate::sun;
 use crate::units::Units;
 use adw::prelude::*;
@@ -40,6 +41,8 @@ struct State {
     t_alerts: Option<SystemTime>,
     t_radar: Option<SystemTime>,
     t_radar_ok: Option<SystemTime>,
+    t_storms: Option<SystemTime>,
+    t_storms_ok: Option<SystemTime>,
     t_air: Option<SystemTime>,
     t_sun: Option<SystemTime>,
     t_pressure: Option<SystemTime>,
@@ -54,6 +57,7 @@ struct FetchGen {
     weather: Cell<u64>,
     alerts: Cell<u64>,
     radar: Cell<u64>,
+    storms: Cell<u64>,
     air: Cell<u64>,
     sun: Cell<u64>,
     pressure: Cell<u64>,
@@ -63,7 +67,7 @@ impl FetchGen {
     fn invalidate(&self) {
         for g in [
             &self.current, &self.weather, &self.alerts, &self.radar,
-            &self.air, &self.sun, &self.pressure,
+            &self.storms, &self.air, &self.sun, &self.pressure,
         ] {
             g.set(g.get() + 1);
         }
@@ -175,6 +179,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let source = |label: &str, url: &str| format!("<a href=\"{url}\">{label}</a>");
     let links = [
         source(&tr("DWD via Bright Sky"), "https://brightsky.dev"),
+        source("DWD GeoServer", "https://maps.dwd.de"),
         source("Open-Meteo (CAMS)", "https://open-meteo.com"),
         source("sunrise-sunset.org", "https://sunrise-sunset.org"),
         source("OpenStreetMap", "https://www.openstreetmap.org/copyright"),
@@ -239,7 +244,8 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             units, tz, current: None, weather: None, alerts: None,
             air: None, sun: None, pressure: None,
             t_current: None, t_weather: None, t_alerts: None, t_radar: None,
-            t_radar_ok: None, t_air: None, t_sun: None, t_pressure: None,
+            t_radar_ok: None, t_storms: None, t_storms_ok: None,
+            t_air: None, t_sun: None, t_pressure: None,
             air_error_shown: false, sun_error_shown: false,
         })),
         settings: settings.clone(),
@@ -515,13 +521,15 @@ impl Ctx {
             s.current = None; s.weather = None; s.alerts = None;
             s.air = None; s.sun = None; s.pressure = None;
             s.t_current = None; s.t_weather = None; s.t_alerts = None; s.t_radar = None;
-            s.t_radar_ok = None; s.t_air = None; s.t_sun = None; s.t_pressure = None;
+            s.t_radar_ok = None; s.t_storms = None; s.t_storms_ok = None;
+            s.t_air = None; s.t_sun = None; s.t_pressure = None;
             s.air_error_shown = false; s.sun_error_shown = false;
         }
         self.set_place(&tr("My location"));
         self.set_rain(None);
         self.current.clear_tiles();
         self.map.update(Vec::new());
+        self.map.update_storms(storms::StormData::default());
     }
 
     fn set_location(&self, lat: f64, lon: f64, place: String) {
@@ -542,6 +550,7 @@ impl Ctx {
         self.fetch_weather();
         self.fetch_alerts();
         self.fetch_radar();
+        self.fetch_storms();
         self.fetch_air();
         self.fetch_sun();
         self.fetch_pressure();
@@ -559,7 +568,13 @@ impl Ctx {
                 .unwrap_or(true)
         };
         let s = self.state.borrow();
-        let (c, w, a, r) = (stale(s.t_current, 600), stale(s.t_weather, 1800), stale(s.t_alerts, 600), stale(s.t_radar, 300));
+        let (c, w, a, r, st) = (
+            stale(s.t_current, 600),
+            stale(s.t_weather, 1800),
+            stale(s.t_alerts, 600),
+            stale(s.t_radar, 300),
+            stale(s.t_storms, 300),
+        );
         // Sun times go stale at local midnight, not after a fixed interval.
         // Compare the fetch time, not the API date: that date is in the
         // selected city's time zone and would flip-flop for distant cities.
@@ -577,6 +592,7 @@ impl Ctx {
         if w { self.fetch_weather(); }
         if a { self.fetch_alerts(); }
         if r { self.fetch_radar(); }
+        if st { self.fetch_storms(); }
         if air { self.fetch_air(); }
         if sun { self.fetch_sun(); }
         if pressure { self.fetch_pressure(); }
@@ -891,6 +907,44 @@ impl Ctx {
                     if first {
                         let cc = c.clone();
                         c.map.section.error(&tr("Could not load the radar"), move || cc.fetch_radar());
+                    }
+                }
+            }
+        });
+    }
+
+    fn fetch_storms(&self) {
+        let (lat, lon) = { let s = self.state.borrow(); (s.lat, s.lon) };
+        if !self.state.borrow().have_location { return; }
+        let generation = self.fetch_gen.storms.get() + 1;
+        self.fetch_gen.storms.set(generation);
+        self.state.borrow_mut().t_storms = Some(SystemTime::now());
+        let now = chrono::Utc::now();
+        let c = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let res = gio::spawn_blocking(move || storms::fetch(lat, lon, now)).await;
+            if c.fetch_gen.storms.get() != generation { return; }
+            match res {
+                Ok(Ok(data)) => {
+                    {
+                        let mut s = c.state.borrow_mut();
+                        s.t_storms = Some(SystemTime::now());
+                        s.t_storms_ok = s.t_storms;
+                    }
+                    c.map.update_storms(data);
+                }
+                _ => {
+                    let stale = {
+                        let mut s = c.state.borrow_mut();
+                        let stale = s.t_storms_ok
+                            .and_then(|t| SystemTime::now().duration_since(t).ok())
+                            .map(|age| age.as_secs() > 20 * 60)
+                            .unwrap_or(true);
+                        s.t_storms = Some(SystemTime::now());
+                        stale
+                    };
+                    if stale {
+                        c.map.update_storms(storms::StormData::default());
                     }
                 }
             }

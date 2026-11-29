@@ -760,3 +760,9 @@ msgstr ""
 
 msgid "≥ {hours} h"
 msgstr ""
+
+msgid "Thunderstorm cell"
+msgstr ""
+
+msgid "Lightning area"
+msgstr ""

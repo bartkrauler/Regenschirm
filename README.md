@@ -13,7 +13,7 @@ A native GNOME (GTK4 / libadwaita) weather app for Germany written in Rust.
 ## Features
 
 - **Current weather, 48-hour forecast & 10-day outlook** from Deutscher Wetterdienst (DWD) via [Bright Sky](https://brightsky.dev)
-- **Interactive rain radar** (2 hours back, 2 hours ahead in 5-minute steps) with playback, dark-mode map tiles and a title-bar umbrella indicator
+- **Interactive rain radar** (2 hours back, 2 hours ahead in 5-minute steps) with DWD thunderstorm cells & lightning areas, playback, dark-mode map tiles and a title-bar umbrella indicator
 - **Official DWD weather warnings** sorted by severity
 - **Optional background notifications** for new DWD warnings and rain starting within the next hour (via the XDG Background Portal)
 - **Tinted metric tiles with explanations:** wind, gusts, visibility, humidity, dew point, cloud cover, precipitation, sunshine, regional air-pressure high/low analysis, air quality & UV index, sunrise/sunset, day length and moon phase
@@ -39,7 +39,7 @@ Afterwards, `flatpak update` or GNOME Software installs new releases automatical
 Download the latest `Regenschirm-<version>-x86_64.flatpak` file from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
 
 ```sh
-flatpak install --user Regenschirm-0.9.2-x86_64.flatpak
+flatpak install --user Regenschirm-0.9.3-x86_64.flatpak
 ```
 
 ### Build from source (Flatpak)
@@ -54,7 +54,7 @@ flatpak-builder --user --install --force-clean build-dir io.github.bartkrauler.R
 
 No API keys are required.
 
-- Weather, warnings & radar: [Deutscher Wetterdienst (DWD)](https://www.dwd.de) via [Bright Sky](https://brightsky.dev)
+- Weather, warnings, radar & lightning: [Deutscher Wetterdienst (DWD)](https://www.dwd.de) via [Bright Sky](https://brightsky.dev) & [DWD GeoServer](https://maps.dwd.de)
 - Air quality & regional pressure grid: [Open-Meteo](https://open-meteo.com) (CAMS & DWD ICON, CC BY 4.0)
 - Sun & moon times: [sunrise-sunset.org](https://sunrise-sunset.org)
 - Map tiles & city search: [OpenStreetMap](https://www.openstreetmap.org/copyright) & [Nominatim](https://nominatim.org)

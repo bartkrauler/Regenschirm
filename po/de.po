@@ -757,3 +757,9 @@ msgstr "{from} – < {to} h"
 msgid "≥ {hours} h"
 msgstr "≥ {hours} h"
 
+msgid "Thunderstorm cell"
+msgstr "Gewitterzelle"
+
+msgid "Lightning area"
+msgstr "Blitzgebiet"
+

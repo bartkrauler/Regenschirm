@@ -6,6 +6,7 @@ mod location;
 mod pressure;
 mod radar;
 mod settings;
+mod storms;
 mod sun;
 mod ui;
 mod units;

@@ -21,6 +21,7 @@ pub fn build(parent: &impl IsA<gtk::Window>) -> adw::AboutWindow {
     about.set_copyright("© 2026 Philip");
 
     about.add_link("Deutscher Wetterdienst (DWD)", "https://www.dwd.de");
+    about.add_link("DWD GeoServer", "https://maps.dwd.de");
     about.add_link("Bright Sky", "https://brightsky.dev");
     about.add_link("Open-Meteo (CAMS)", "https://open-meteo.com");
     about.add_link("sunrise-sunset.org", "https://sunrise-sunset.org");
@@ -29,7 +30,7 @@ pub fn build(parent: &impl IsA<gtk::Window>) -> adw::AboutWindow {
 
     about.add_acknowledgement_section(
         Some(&tr("Weather data")),
-        &["Deutscher Wetterdienst (DWD)", "Bright Sky"],
+        &["Deutscher Wetterdienst (DWD)", "DWD GeoServer", "Bright Sky"],
     );
     about.add_acknowledgement_section(
         Some(&tr("Air quality")),

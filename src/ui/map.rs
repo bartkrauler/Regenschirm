@@ -4,6 +4,7 @@
 use crate::api::user_agent;
 use crate::i18n::{tr, tr_fmt};
 use crate::radar::{self, RadarGrid};
+use crate::storms::{self, StormData};
 use glib::subclass::prelude::*;
 use shumate::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -235,6 +236,9 @@ pub struct MapSection {
     osm: OsmSource,
     radar_grid: Arc<Mutex<Option<Arc<RadarGrid>>>>,
     radar_layer: shumate::MapLayer,
+    storm_area: gtk::DrawingArea,
+    storms: Rc<RefCell<StormData>>,
+    storm_bucket: Rc<Cell<Option<i64>>>,
     marker_layer: Rc<RefCell<Option<shumate::MarkerLayer>>>,
     slider: gtk::Scale,
     play_btn: gtk::Button,
@@ -280,12 +284,39 @@ impl MapSection {
         let radar_layer = shumate::MapLayer::new(&radar_renderer, &viewport);
         simple_map.add_overlay_layer(&radar_layer);
 
+        // Vector storm overlay (thunderstorm cells + lightning areas), drawn
+        // directly in widget coordinates so scrubbing and zooming need no HTTP.
+        let storms: Rc<RefCell<StormData>> = Rc::new(RefCell::new(StormData::default()));
+        let storm_bucket: Rc<Cell<Option<i64>>> = Rc::new(Cell::new(None));
+        let storm_area = gtk::DrawingArea::new();
+        storm_area.set_hexpand(true);
+        storm_area.set_vexpand(true);
+        storm_area.set_can_target(false);
+        storm_area.set_can_focus(false);
+        {
+            let vp = viewport.clone();
+            let storms = storms.clone();
+            let bucket = storm_bucket.clone();
+            storm_area.set_draw_func(move |area, cr, w, h| {
+                draw_storms(area, cr, w, h, &vp, &storms.borrow(), bucket.get());
+            });
+        }
+        viewport.connect_changed({
+            let storm_area = storm_area.clone();
+            move |_| storm_area.queue_draw()
+        });
+
+        let map_overlay = gtk::Overlay::new();
+        map_overlay.set_child(Some(&simple_map));
+        map_overlay.add_overlay(&storm_area);
+        map_overlay.set_measure_overlay(&storm_area, false);
+
         // Wrap in a card so the map gets the same rounded corners as the other
         // sections; overflow hidden clips the tiles to the card radius.
         let map_card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         map_card.add_css_class("card");
         map_card.set_overflow(gtk::Overflow::Hidden);
-        map_card.append(&simple_map);
+        map_card.append(&map_overlay);
         section.content.append(&map_card);
 
         // Playbar: play/pause, seek slider, current frame time.
@@ -332,8 +363,10 @@ impl MapSection {
         {
             let this = Self {
                 section: section.clone(), simple_map: simple_map.clone(), osm: osm.clone(),
-                radar_grid: radar_grid.clone(),
-                radar_layer: radar_layer.clone(), marker_layer: marker_layer.clone(),
+                radar_grid: radar_grid.clone(), radar_layer: radar_layer.clone(),
+                storm_area: storm_area.clone(), storms: storms.clone(),
+                storm_bucket: storm_bucket.clone(),
+                marker_layer: marker_layer.clone(),
                 slider: slider.clone(), play_btn: play_btn.clone(), time_label: time_label.clone(),
                 playing: playing.clone(), autoplay: autoplay.clone(), timer: timer.clone(),
                 grids: grids.clone(), timestamps: timestamps.clone(),
@@ -371,7 +404,8 @@ impl MapSection {
         }
 
         Self {
-            section, simple_map, osm, radar_grid, radar_layer, marker_layer,
+            section, simple_map, osm, radar_grid, radar_layer,
+            storm_area, storms, storm_bucket, marker_layer,
             slider, play_btn, time_label, playing, autoplay, timer, grids, timestamps,
         }
     }
@@ -439,6 +473,11 @@ impl MapSection {
         *self.marker_layer.borrow_mut() = Some(layer);
     }
 
+    pub fn update_storms(&self, data: StormData) {
+        *self.storms.borrow_mut() = data;
+        self.storm_area.queue_draw();
+    }
+
     /// frames: (timestamp, grid) pairs, already decoded on a worker thread.
     pub fn update(&self, frames: Vec<(String, RadarGrid)>) {
         let first = self.grids.borrow().is_empty();
@@ -455,6 +494,8 @@ impl MapSection {
             self.time_label.set_text(&tr("No radar data"));
             *self.radar_grid.lock().unwrap() = None;
             self.radar_layer.refresh();
+            self.storm_bucket.set(None);
+            self.storm_area.queue_draw();
             self.section.show();
             return;
         }
@@ -487,14 +528,105 @@ impl MapSection {
         *self.radar_grid.lock().unwrap() = grid;
         self.radar_layer.refresh();
         if let Some(ts) = self.timestamps.borrow().get(idx).and_then(|t| crate::api::parse_ts(t)) {
+            self.storm_bucket.set(Some(storms::bucket_epoch(ts.timestamp())));
             let now = chrono::Local::now().with_timezone(&ts.timezone());
             let mins = (ts - now).num_minutes();
             let rel = if mins.abs() < 3 { tr("now") }
                 else if mins > 0 { tr_fmt("+{m} min", &[("m", &mins.to_string())]) }
                 else { tr_fmt("−{m} min", &[("m", &(-mins).to_string())]) };
             self.time_label.set_text(&format!("{} · {}", ts.format("%H:%M"), rel));
+        } else {
+            self.storm_bucket.set(None);
         }
+        self.storm_area.queue_draw();
     }
+}
+
+fn draw_storms(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    viewport: &shumate::Viewport,
+    storms: &StormData,
+    bucket: Option<i64>,
+) {
+    if storms.is_empty() || w <= 0 || h <= 0 {
+        return;
+    }
+    let b = bucket.unwrap_or_else(|| storms::bucket_epoch(chrono::Utc::now().timestamp()));
+    let (cells, areas) = storms.at_bucket(b);
+    if cells.is_empty() && areas.is_empty() {
+        return;
+    }
+    let (wf, hf) = (w as f64, h as f64);
+
+    // Violet lightning forecast polygons underneath storm-cell bolts.
+    cr.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
+    cr.set_line_join(gtk::cairo::LineJoin::Round);
+    cr.set_line_width(1.8);
+    for poly in areas {
+        let mut any = false;
+        let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+        cr.new_path();
+        for ring in &poly.rings {
+            let mut first = true;
+            for &(lat, lon) in ring {
+                let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
+                if !x.is_finite() || !y.is_finite() { continue; }
+                min_x = min_x.min(x); max_x = max_x.max(x);
+                min_y = min_y.min(y); max_y = max_y.max(y);
+                if first {
+                    cr.move_to(x, y);
+                    first = false;
+                    any = true;
+                } else {
+                    cr.line_to(x, y);
+                }
+            }
+            if !first { cr.close_path(); }
+        }
+        if !any || max_x < -16.0 || min_x > wf + 16.0 || max_y < -16.0 || min_y > hf + 16.0 {
+            cr.new_path();
+            continue;
+        }
+        cr.set_source_rgba(0.753, 0.380, 0.796, 0.24);
+        let _ = cr.fill_preserve();
+        cr.set_source_rgba(0.753, 0.380, 0.796, 0.92);
+        let _ = cr.stroke();
+    }
+
+    for cell in cells {
+        let (x, y) = viewport.location_to_widget_coords(area, cell.lat, cell.lon);
+        if !x.is_finite() || !y.is_finite() || x < -16.0 || x > wf + 16.0 || y < -16.0 || y > hf + 16.0 {
+            continue;
+        }
+        draw_bolt(cr, x, y, 1.0);
+    }
+}
+
+fn draw_bolt(cr: &gtk::cairo::Context, cx: f64, cy: f64, scale: f64) {
+    const PTS: [(f64, f64); 6] = [
+        (1.5, -8.0),
+        (-5.0, 1.0),
+        (-0.5, 1.0),
+        (-2.0, 8.0),
+        (5.0, -1.0),
+        (0.5, -1.0),
+    ];
+    cr.new_path();
+    for (i, &(dx, dy)) in PTS.iter().enumerate() {
+        let (x, y) = (cx + dx * scale, cy + dy * scale);
+        if i == 0 { cr.move_to(x, y); } else { cr.line_to(x, y); }
+    }
+    cr.close_path();
+    cr.set_line_join(gtk::cairo::LineJoin::Round);
+    cr.set_line_width(2.4 * scale);
+    cr.set_source_rgba(0.08, 0.08, 0.10, 0.9);
+    let _ = cr.stroke_preserve();
+    cr.set_source_rgb(0.98, 0.84, 0.18);
+    let _ = cr.fill();
 }
 
 fn legend() -> gtk::Widget {
@@ -533,10 +665,49 @@ fn legend() -> gtk::Widget {
     let caption = gtk::Label::new(Some("mm/h"));
     caption.add_css_class("caption");
     caption.add_css_class("dim-label");
-    let b = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    b.append(&flow);
-    b.append(&caption);
-    b.upcast()
+    let precip_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    precip_row.append(&flow);
+    precip_row.append(&caption);
+
+    let bolt_swatch = gtk::DrawingArea::new();
+    bolt_swatch.set_content_width(16);
+    bolt_swatch.set_content_height(16);
+    bolt_swatch.set_valign(gtk::Align::Center);
+    bolt_swatch.set_draw_func(|_a, cr, w, h| {
+        draw_bolt(cr, w as f64 / 2.0, h as f64 / 2.0, 0.8);
+    });
+    let bolt_label = gtk::Label::new(Some(&tr("Thunderstorm cell")));
+    bolt_label.add_css_class("caption");
+    let bolt_item = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    bolt_item.append(&bolt_swatch);
+    bolt_item.append(&bolt_label);
+
+    let area_swatch = gtk::DrawingArea::new();
+    area_swatch.set_content_width(14);
+    area_swatch.set_content_height(14);
+    area_swatch.set_valign(gtk::Align::Center);
+    area_swatch.set_draw_func(|_a, cr, w, h| {
+        cr.rectangle(1.0, 1.0, w as f64 - 2.0, h as f64 - 2.0);
+        cr.set_source_rgba(0.753, 0.380, 0.796, 0.28);
+        let _ = cr.fill_preserve();
+        cr.set_line_width(1.6);
+        cr.set_source_rgba(0.753, 0.380, 0.796, 0.95);
+        let _ = cr.stroke();
+    });
+    let area_label = gtk::Label::new(Some(&tr("Lightning area")));
+    area_label.add_css_class("caption");
+    let area_item = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    area_item.append(&area_swatch);
+    area_item.append(&area_label);
+
+    let storm_row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    storm_row.append(&bolt_item);
+    storm_row.append(&area_item);
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    root.append(&precip_row);
+    root.append(&storm_row);
+    root.upcast()
 }
 
 #[cfg(test)]
