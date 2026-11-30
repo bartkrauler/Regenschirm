@@ -100,7 +100,7 @@ fn fetch_osm_tile(url_template: &str, cache_dir: &Path, x: i32, y: i32, z: i32, 
     let raw = if let Ok(meta) = std::fs::metadata(&path) {
         let fresh = meta.modified().ok()
             .and_then(|m| m.elapsed().ok())
-            .map(|d| d.as_secs() < 7 * 24 * 3600)
+            .map(|d| d.as_secs() < crate::cache::TILE_MAX_AGE_SECS as u64)
             .unwrap_or(false);
         if fresh { std::fs::read(&path).ok().filter(|b| b.starts_with(PNG_MAGIC)) } else { None }
     } else { None };
@@ -510,8 +510,8 @@ impl MapSection {
     /// frames: (timestamp, grid) pairs, already decoded on a worker thread.
     pub fn update(&self, frames: Vec<(String, RadarGrid)>) {
         let first = self.grids.borrow().is_empty();
-        let grids: Vec<Arc<RadarGrid>> = frames.iter().map(|(_, g)| Arc::new(g.clone())).collect();
-        let timestamps: Vec<String> = frames.iter().map(|(t, _)| t.clone()).collect();
+        let (timestamps, grids): (Vec<String>, Vec<Arc<RadarGrid>>) =
+            frames.into_iter().map(|(t, g)| (t, Arc::new(g))).unzip();
         *self.grids.borrow_mut() = grids;
         *self.timestamps.borrow_mut() = timestamps;
 

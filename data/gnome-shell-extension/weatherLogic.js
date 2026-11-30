@@ -294,7 +294,7 @@ export function pickTopAlert(alertsResp, nowMs, de) {
     };
 }
 
-function inflateZlib(compressedBytes) {
+export function inflateZlib(compressedBytes, expectedBytes) {
     const mem = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(compressedBytes));
     const decompressor = new Gio.ZlibDecompressor({
         format: Gio.ZlibCompressorFormat.ZLIB,
@@ -310,8 +310,11 @@ function inflateZlib(compressedBytes) {
         const arr = bytes.toArray();
         if (arr.length === 0)
             break;
-        chunks.push(arr);
         total += arr.length;
+        // A compression bomb must not allocate more than the grid itself.
+        if (total > expectedBytes)
+            throw new Error('radar payload too large');
+        chunks.push(arr);
     }
     const out = new Uint8Array(total);
     let offset = 0;
@@ -343,6 +346,8 @@ export function decodeRadarNowcast(radarResp, nowMs) {
         return null;
 
     const expectedBytes = width * height * 2;
+    if (!Number.isSafeInteger(expectedBytes) || expectedBytes > 8 * 1024 * 1024)
+        return null;
     const byteOffset = (row * width + col) * 2;
     const samples = [];
 
@@ -351,7 +356,7 @@ export function decodeRadarNowcast(radarResp, nowMs) {
         if (Number.isNaN(ms) || typeof f?.precipitation_5 !== 'string')
             continue;
         try {
-            const raw = inflateZlib(GLib.base64_decode(f.precipitation_5));
+            const raw = inflateZlib(GLib.base64_decode(f.precipitation_5), expectedBytes);
             if (raw.length !== expectedBytes)
                 continue;
             const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
@@ -418,8 +423,8 @@ export function buildMetaLine(sunResp, airResp, nowMs, de) {
         sun = {icon: 'daytime-sunrise-symbolic', text: formatClock(riseMs)};
     else if (!Number.isNaN(setMs) && nowMs < setMs)
         sun = {icon: 'daytime-sunset-symbolic', text: formatClock(setMs)};
-    else if (!Number.isNaN(riseMs))
-        sun = {icon: 'daytime-sunrise-symbolic', text: formatClock(riseMs)};
+    // After sunset both of today's events are past; hide instead of showing
+    // this morning's sunrise as if it were upcoming.
 
     let uv = null;
     const rawUv = airResp?.current?.uv_index;

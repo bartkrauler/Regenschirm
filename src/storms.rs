@@ -80,11 +80,7 @@ impl StormData {
 /// within ~350 km of `(lat, lon)`.
 pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
     // Both DWD layers cover Europe / the North Atlantic region only.
-    if !(-85.0..=85.0).contains(&lat)
-        || !(-180.0..=180.0).contains(&lon)
-        || !(30.0..=69.0).contains(&lat)
-        || !(-16.0..=36.0).contains(&lon)
-    {
+    if !(30.0..=69.0).contains(&lat) || !(-16.0..=36.0).contains(&lon) {
         return Ok(StormData::default());
     }
 

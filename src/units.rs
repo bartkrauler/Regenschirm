@@ -80,28 +80,26 @@ impl Units {
         }
     }
 
-    fn num(&self, x: f64, dec: usize) -> String {
+    /// Raw number with the selected decimal separator.
+    pub fn number(&self, x: f64, dec: usize) -> String {
         let s = format!("{:.*}", dec, x);
         if self.comma { s.replace('.', ",") } else { s }
     }
 
-    /// Raw number with the selected decimal separator.
-    pub fn number(&self, x: f64, dec: usize) -> String { self.num(x, dec) }
-
     pub fn temperature(&self, c: f64) -> String {
         match self.temp {
-            TempUnit::C => format!("{} °C", self.num(c, 1)),
-            TempUnit::F => format!("{} °F", self.num(c * 9.0 / 5.0 + 32.0, 1)),
-            TempUnit::K => format!("{} K", self.num(c + 273.15, 1)),
+            TempUnit::C => format!("{} °C", self.number(c, 1)),
+            TempUnit::F => format!("{} °F", self.number(c * 9.0 / 5.0 + 32.0, 1)),
+            TempUnit::K => format!("{} K", self.number(c + 273.15, 1)),
         }
     }
 
     /// Big temperature for the hero, no unit suffix clutter (unit shown small).
     pub fn temperature_value(&self, c: f64) -> String {
         match self.temp {
-            TempUnit::C => self.num(c, 1),
-            TempUnit::F => self.num(c * 9.0 / 5.0 + 32.0, 1),
-            TempUnit::K => self.num(c + 273.15, 1),
+            TempUnit::C => self.number(c, 1),
+            TempUnit::F => self.number(c * 9.0 / 5.0 + 32.0, 1),
+            TempUnit::K => self.number(c + 273.15, 1),
         }
     }
 
@@ -111,19 +109,19 @@ impl Units {
 
     pub fn wind(&self, kmh: f64) -> String {
         match self.wind {
-            WindUnit::Kmh => format!("{} km/h", self.num(kmh, 1)),
-            WindUnit::Ms => format!("{} m/s", self.num(kmh / 3.6, 1)),
-            WindUnit::Mph => format!("{} mph", self.num(kmh * 0.621371, 1)),
-            WindUnit::Kn => format!("{} kn", self.num(kmh / 1.852, 1)),
+            WindUnit::Kmh => format!("{} km/h", self.number(kmh, 1)),
+            WindUnit::Ms => format!("{} m/s", self.number(kmh / 3.6, 1)),
+            WindUnit::Mph => format!("{} mph", self.number(kmh * 0.621371, 1)),
+            WindUnit::Kn => format!("{} kn", self.number(kmh / 1.852, 1)),
             WindUnit::Bft => format!("{} Bft", beaufort(kmh)),
         }
     }
 
     pub fn pressure(&self, hpa: f64) -> String {
         match self.pressure {
-            PressureUnit::Hpa => format!("{} hPa", self.num(hpa, 0)),
-            PressureUnit::Mmhg => format!("{} mmHg", self.num(hpa * 0.750062, 1)),
-            PressureUnit::Inhg => format!("{} inHg", self.num(hpa * 0.029530, 2)),
+            PressureUnit::Hpa => format!("{} hPa", self.number(hpa, 0)),
+            PressureUnit::Mmhg => format!("{} mmHg", self.number(hpa * 0.750062, 1)),
+            PressureUnit::Inhg => format!("{} inHg", self.number(hpa * 0.029530, 2)),
         }
     }
 
@@ -131,29 +129,29 @@ impl Units {
     pub fn pressure_magnitude(&self, hpa: f64) -> String {
         let value = hpa.abs();
         match self.pressure {
-            PressureUnit::Hpa => format!("{} hPa", self.num(value, 1)),
-            PressureUnit::Mmhg => format!("{} mmHg", self.num(value * 0.750062, 1)),
-            PressureUnit::Inhg => format!("{} inHg", self.num(value * 0.029530, 2)),
+            PressureUnit::Hpa => format!("{} hPa", self.number(value, 1)),
+            PressureUnit::Mmhg => format!("{} mmHg", self.number(value * 0.750062, 1)),
+            PressureUnit::Inhg => format!("{} inHg", self.number(value * 0.029530, 2)),
         }
     }
 
     pub fn precip(&self, mm: f64) -> String {
         match self.precip {
-            PrecipUnit::Mm => format!("{} mm", self.num(mm, 1)),
-            PrecipUnit::In => format!("{} in", self.num(mm / 25.4, 2)),
+            PrecipUnit::Mm => format!("{} mm", self.number(mm, 1)),
+            PrecipUnit::In => format!("{} in", self.number(mm / 25.4, 2)),
         }
     }
 
     pub fn visibility(&self, m: f64) -> String {
         match self.vis {
-            VisUnit::M => format!("{} m", self.num(m, 0)),
-            VisUnit::Km => format!("{} km", self.num(m / 1000.0, 1)),
+            VisUnit::M => format!("{} m", self.number(m, 0)),
+            VisUnit::Km => format!("{} km", self.number(m / 1000.0, 1)),
         }
     }
 
-    pub fn percent(&self, p: f64) -> String { format!("{} %", self.num(p, 0)) }
-    pub fn concentration(&self, ug: f64) -> String { format!("{} µg/m³", self.num(ug, 1)) }
-    pub fn minutes(&self, min: f64) -> String { format!("{} min", self.num(min, 0)) }
+    pub fn percent(&self, p: f64) -> String { format!("{} %", self.number(p, 0)) }
+    pub fn concentration(&self, ug: f64) -> String { format!("{} µg/m³", self.number(ug, 1)) }
+    pub fn minutes(&self, min: f64) -> String { format!("{} min", self.number(min, 0)) }
 }
 
 /// Beaufort number from a wind speed in km/h.

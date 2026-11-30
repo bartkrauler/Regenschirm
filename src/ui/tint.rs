@@ -40,8 +40,8 @@ pub fn aqi(level: AqiLevel) -> &'static str {
 const TRAFFIC: [&str; 5] = [GREEN, YELLOW, ORANGE, RED, VIOLET];
 
 /// Five bands from four ascending limits.
-fn band4(v: f64, limits: &[f64; 4], colors: [&'static str; 5]) -> Option<&'static str> {
-    Some(if v < limits[0] {
+fn band4(v: f64, limits: &[f64; 4], colors: [&'static str; 5]) -> &'static str {
+    if v < limits[0] {
         colors[0]
     } else if v < limits[1] {
         colors[1]
@@ -51,7 +51,7 @@ fn band4(v: f64, limits: &[f64; 4], colors: [&'static str; 5]) -> Option<&'stati
         colors[3]
     } else {
         colors[4]
-    })
+    }
 }
 
 /// WHO UV index bands: low, moderate, high, very high, extreme.
@@ -158,19 +158,19 @@ pub fn cloud_cover(percent: f64) -> Option<String> {
 
 // shortcut: simplified app bands per pollutant rather than the full EEA
 // pollutant table; replace when exact AQI equivalence is needed.
-pub fn pm2_5(v: f64) -> Option<&'static str> {
+pub fn pm2_5(v: f64) -> &'static str {
     band4(v, &PM2_5_LIMITS, TRAFFIC)
 }
 
-pub fn pm10(v: f64) -> Option<&'static str> {
+pub fn pm10(v: f64) -> &'static str {
     band4(v, &PM10_LIMITS, TRAFFIC)
 }
 
-pub fn ozone(v: f64) -> Option<&'static str> {
+pub fn ozone(v: f64) -> &'static str {
     band4(v, &OZONE_LIMITS, TRAFFIC)
 }
 
-pub fn nitrogen_dioxide(v: f64) -> Option<&'static str> {
+pub fn nitrogen_dioxide(v: f64) -> &'static str {
     band4(v, &NITROGEN_DIOXIDE_LIMITS, TRAFFIC)
 }
 
@@ -268,11 +268,11 @@ mod tests {
 
     #[test]
     fn pollutant_bands() {
-        assert_eq!(pm2_5(5.0), Some(GREEN));
-        assert_eq!(pm2_5(30.0), Some(ORANGE));
-        assert_eq!(pm2_5(80.0), Some(VIOLET));
-        assert_eq!(pm10(45.0), Some(ORANGE));
-        assert_eq!(ozone(120.0), Some(ORANGE));
-        assert_eq!(nitrogen_dioxide(100.0), Some(ORANGE));
+        assert_eq!(pm2_5(5.0), GREEN);
+        assert_eq!(pm2_5(30.0), ORANGE);
+        assert_eq!(pm2_5(80.0), VIOLET);
+        assert_eq!(pm10(45.0), ORANGE);
+        assert_eq!(ozone(120.0), ORANGE);
+        assert_eq!(nitrogen_dioxide(100.0), ORANGE);
     }
 }

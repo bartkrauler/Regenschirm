@@ -138,6 +138,7 @@ class RegenschirmSection extends St.Button {
         this._ipAttempted = false;
         this._monitors = [];
         this._reloadTimerId = 0;
+        this._refreshTimerId = 0;
 
         this._data = {
             current: null,
@@ -404,6 +405,27 @@ class RegenschirmSection extends St.Button {
             this._render();
     }
 
+    _startRefreshTimer() {
+        if (this._refreshTimerId)
+            return;
+        // The calendar can stay open for hours; keep warnings, rain times and
+        // the clock current without waiting for the next map/unmap cycle.
+        this._refreshTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 60, () => {
+            if (this._destroyed)
+                return GLib.SOURCE_REMOVE;
+            this._refreshIfStale();
+            this._render();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopRefreshTimer() {
+        if (this._refreshTimerId) {
+            GLib.source_remove(this._refreshTimerId);
+            this._refreshTimerId = 0;
+        }
+    }
+
     vfunc_map() {
         super.vfunc_map();
         if (this._destroyed)
@@ -411,6 +433,12 @@ class RegenschirmSection extends St.Button {
         this._reloadConfig();
         this._refreshIfStale();
         this._render();
+        this._startRefreshTimer();
+    }
+
+    vfunc_unmap() {
+        this._stopRefreshTimer();
+        super.vfunc_unmap();
     }
 
     vfunc_clicked() {
@@ -649,6 +677,8 @@ class RegenschirmSection extends St.Button {
                         this._data.error = false;
                     })
                     .catch(() => {
+                        if (gen !== this._fetchGen)
+                            return;
                         this._data.tCurrent = Date.now() - TTL_SHORT_MS + 60_000;
                         if (!this._data.current)
                             this._data.error = true;
@@ -671,6 +701,8 @@ class RegenschirmSection extends St.Button {
                         this._data.error = false;
                     })
                     .catch(() => {
+                        if (gen !== this._fetchGen)
+                            return;
                         this._data.tWeather = Date.now() - TTL_HOURLY_MS + 60_000;
                     })
             );
@@ -689,6 +721,8 @@ class RegenschirmSection extends St.Button {
                             this._location.place = apiPlace;
                     })
                     .catch(() => {
+                        if (gen !== this._fetchGen)
+                            return;
                         this._data.tAlerts = Date.now() - TTL_SHORT_MS + 60_000;
                     })
             );
@@ -710,6 +744,8 @@ class RegenschirmSection extends St.Button {
                         this._data.tRadar = Date.now();
                     })
                     .catch(() => {
+                        if (gen !== this._fetchGen)
+                            return;
                         this._data.tRadar = Date.now() - TTL_SHORT_MS + 60_000;
                     })
             );
@@ -730,6 +766,8 @@ class RegenschirmSection extends St.Button {
                         this._data.tAir = Date.now();
                     })
                     .catch(() => {
+                        if (gen !== this._fetchGen)
+                            return;
                         this._data.tAir = Date.now() - TTL_AIR_MS + 5 * 60_000;
                     })
             );
@@ -747,6 +785,8 @@ class RegenschirmSection extends St.Button {
                         this._data.tSun = Date.now();
                     })
                     .catch(() => {
+                        if (gen !== this._fetchGen)
+                            return;
                         this._data.tSun = Date.now() - TTL_SUN_MS + 10 * 60_000;
                     })
             );
@@ -949,6 +989,7 @@ class RegenschirmSection extends St.Button {
             GLib.source_remove(this._reloadTimerId);
             this._reloadTimerId = 0;
         }
+        this._stopRefreshTimer();
         for (const m of this._monitors)
             m.cancel();
         this._monitors = [];

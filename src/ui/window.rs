@@ -1043,8 +1043,8 @@ impl Ctx {
                         let mut s = c.state.borrow_mut();
                         s.t_alerts = retry_after(600);
                         let had = s.alerts.is_some();
-                        let notify = !s.offline_toast_shown;
-                        s.offline_toast_shown = true;
+                        let notify = had && !s.offline_toast_shown;
+                        if notify { s.offline_toast_shown = true; }
                         (had, notify, s.units)
                     };
                     if had {

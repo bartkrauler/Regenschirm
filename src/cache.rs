@@ -11,6 +11,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// quickly but a day-old cached page is still better than an empty one.
 pub const MAX_AGE_SECS: i64 = 24 * 60 * 60;
 
+/// Map tiles are re-downloaded after this age, so older files are dead weight.
+pub const TILE_MAX_AGE_SECS: i64 = 7 * 24 * 60 * 60;
+
 #[derive(Serialize, Deserialize)]
 struct Entry<T> {
     saved_at: i64,
@@ -73,6 +76,28 @@ fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// Delete files the read paths already treat as stale.
+pub fn prune() {
+    let base = glib::user_cache_dir().join("regenschirm");
+    prune_dir(&base.join("data"), MAX_AGE_SECS);
+    prune_dir(&base.join("tiles"), TILE_MAX_AGE_SECS);
+}
+
+fn prune_dir(dir: &Path, max_age_secs: i64) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return; };
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else { continue; };
+        if !meta.is_file() { continue; }
+        let stale = meta.modified().ok()
+            .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+            .map(|age| age.as_secs() as i64 > max_age_secs)
+            .unwrap_or(false);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Write a file through a unique temp sibling so concurrent worker threads or
@@ -158,6 +183,22 @@ mod tests {
             .filter_map(Result::ok)
             .any(|e| e.path().extension().is_some_and(|ext| ext == "tmp"));
         assert!(!leftover_tmp);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_removes_only_stale_files() {
+        let dir = scratch("prune");
+        let old = dir.join("old.json");
+        let fresh = dir.join("fresh.json");
+        std::fs::write(&old, b"old").unwrap();
+        std::fs::write(&fresh, b"fresh").unwrap();
+        std::fs::File::options().write(true).open(&old).unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(100)))
+            .unwrap();
+        prune_dir(&dir, 60);
+        assert!(!old.exists());
+        assert!(fresh.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

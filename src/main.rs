@@ -92,6 +92,7 @@ fn main() {
     {
         let settings = settings.clone();
         app.connect_startup(move |app| {
+            std::thread::spawn(cache::prune);
             background::start(app, settings.clone(), background_mode);
             widget::sync_on_startup(&settings);
         });

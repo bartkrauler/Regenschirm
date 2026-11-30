@@ -49,7 +49,10 @@ pub struct Location {
 pub fn locate_async(callback: impl FnOnce(Result<Location, String>) + 'static) {
     let (tx, rx) = futures_channel::oneshot::channel();
     glib::MainContext::default().spawn_local(async move {
-        if let Ok(res) = rx.await { callback(res); }
+        // A panicking lookup drops the sender. Still answer, so callers reset
+        // their busy flag and show the normal error instead of hanging.
+        let res = rx.await.unwrap_or_else(|_| Err("location lookup stopped".into()));
+        callback(res);
     });
     std::thread::spawn(move || {
         let portal = run_portal(portal_location());

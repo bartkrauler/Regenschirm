@@ -165,14 +165,17 @@ impl Alert {
         pick(&self.description_de, &self.description_en, de)
     }
     pub fn instruction(&self, de: bool) -> Option<String> {
-        if de { self.instruction_de.clone().or_else(|| self.instruction_en.clone()) }
-        else { self.instruction_en.clone().or_else(|| self.instruction_de.clone()) }
+        pick_opt(&self.instruction_de, &self.instruction_en, de)
     }
 }
 
-fn pick(de: &Option<String>, en: &Option<String>, want_de: bool) -> String {
+fn pick_opt(de: &Option<String>, en: &Option<String>, want_de: bool) -> Option<String> {
     let (first, second) = if want_de { (de, en) } else { (en, de) };
-    first.clone().or_else(|| second.clone()).unwrap_or_default()
+    first.clone().or_else(|| second.clone())
+}
+
+fn pick(de: &Option<String>, en: &Option<String>, want_de: bool) -> String {
+    pick_opt(de, en, want_de).unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

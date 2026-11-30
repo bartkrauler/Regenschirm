@@ -1,0 +1,42 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust tests
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      # The manifest runs `cargo test` as part of the build, in the same
+      # GNOME 51 SDK the release uses.
+      - name: Build and test
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: io.github.bartkrauler.Regenschirm.json
+          build-bundle: false
+          cache: true
+
+  extension:
+    name: Shell widget logic
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install gjs
+        run: sudo apt-get update && sudo apt-get install -y gjs
+
+      - name: Run checks
+        run: gjs -m tests/weather_logic_test.js

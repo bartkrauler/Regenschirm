@@ -247,16 +247,16 @@ impl CurrentSection {
             uv.map(UvLevel::from_index).map(tint::uv), uv);
         add(MetricKind::Pm25, "particles-symbolic", "PM2.5",
             a.and_then(|a| a.pm2_5).map(|v| units.concentration(v)),
-            a.and_then(|a| a.pm2_5).and_then(tint::pm2_5), a.and_then(|a| a.pm2_5));
+            a.and_then(|a| a.pm2_5).map(tint::pm2_5), a.and_then(|a| a.pm2_5));
         add(MetricKind::Pm10, "particles-symbolic", "PM10",
             a.and_then(|a| a.pm10).map(|v| units.concentration(v)),
-            a.and_then(|a| a.pm10).and_then(tint::pm10), a.and_then(|a| a.pm10));
+            a.and_then(|a| a.pm10).map(tint::pm10), a.and_then(|a| a.pm10));
         add(MetricKind::Ozone, "gas-symbolic", &tr("Ozone"),
             a.and_then(|a| a.ozone).map(|v| units.concentration(v)),
-            a.and_then(|a| a.ozone).and_then(tint::ozone), a.and_then(|a| a.ozone));
+            a.and_then(|a| a.ozone).map(tint::ozone), a.and_then(|a| a.ozone));
         add(MetricKind::NitrogenDioxide, "gas-symbolic", &tr("Nitrogen dioxide"),
             a.and_then(|a| a.nitrogen_dioxide).map(|v| units.concentration(v)),
-            a.and_then(|a| a.nitrogen_dioxide).and_then(tint::nitrogen_dioxide),
+            a.and_then(|a| a.nitrogen_dioxide).map(tint::nitrogen_dioxide),
             a.and_then(|a| a.nitrogen_dioxide));
 
         if let Some(report) = pollen_report {

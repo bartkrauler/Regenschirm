@@ -48,22 +48,40 @@ pub fn full_pixel(lat: f64, lon: f64) -> (f64, f64) {
     (x / 1000.0, -y / 1000.0)
 }
 
+/// Upper bound for one decoded sub-grid. The real DWD grid is far smaller;
+/// this only stops a hostile response from exhausting memory.
+const MAX_CELLS: u64 = 4_000_000;
+
 /// Decode a base64+zlib `precipitation_5` payload into a sub-grid.
 pub fn decode(precip_b64: &str, bbox: &[i32]) -> Result<RadarGrid, String> {
     if bbox.len() != 4 { return Err("bbox must have 4 entries".into()); }
     let (top, left, bottom, right) = (bbox[0], bbox[1], bbox[2], bbox[3]);
-    let width = (right - left + 1).max(0) as usize;
-    let height = (bottom - top + 1).max(0) as usize;
+    // i64 avoids overflow on hostile bbox values.
+    let width = (right as i64 - left as i64 + 1).max(0) as u64;
+    let height = (bottom as i64 - top as i64 + 1).max(0) as u64;
+    let cells = width.checked_mul(height).ok_or("radar grid overflow")?;
+    if cells > MAX_CELLS {
+        return Err(format!("radar grid too large: {width}x{height}"));
+    }
+    let (width, height, expected) = (width as usize, height as usize, cells as usize * 2);
     let comp = base64::engine::general_purpose::STANDARD
         .decode(precip_b64).map_err(|e| format!("base64: {e}"))?;
-    let mut raw = Vec::new();
-    flate2::read::ZlibDecoder::new(&comp[..])
-        .read_to_end(&mut raw).map_err(|e| format!("zlib: {e}"))?;
-    if raw.len() != width * height * 2 {
+    let raw = inflate_capped(&comp, expected)?;
+    if raw.len() != expected {
         return Err(format!("radar size mismatch: {} bytes for {}x{}", raw.len(), width, height));
     }
     let values = raw.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
     Ok(RadarGrid { values, width, height, top, left })
+}
+
+/// Inflate at most `max` bytes (plus one to detect overflow), so a compression
+/// bomb cannot allocate more than the grid itself.
+fn inflate_capped(comp: &[u8], max: usize) -> Result<Vec<u8>, String> {
+    let mut raw = Vec::new();
+    flate2::read::ZlibDecoder::new(comp)
+        .take(max as u64 + 1)
+        .read_to_end(&mut raw).map_err(|e| format!("zlib: {e}"))?;
+    Ok(raw)
 }
 
 impl RadarGrid {
@@ -195,6 +213,25 @@ mod tests {
         assert_eq!(g.width, 21);
         assert_eq!(g.height, 21);
         assert_eq!(g.values.len(), 441);
+    }
+
+    #[test]
+    fn rejects_oversized_bbox_before_inflating() {
+        let err = decode("eF5jGAWjYBTQEQAAA3IAAQ==", &[0, 0, 100_000, 100_000])
+            .err().expect("oversized bbox");
+        assert!(err.contains("too large"), "{err}");
+        // i32 extremes overflow a u64 cell count without panicking.
+        assert!(decode("eF5jGAWjYBTQEQAAA3IAAQ==", &[i32::MIN, i32::MIN, i32::MAX, i32::MAX]).is_err());
+    }
+
+    #[test]
+    fn inflate_stops_one_byte_past_the_grid() {
+        use std::io::Write;
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&[0u8; 2000]).unwrap();
+        let comp = enc.finish().unwrap();
+        // 21x21 i16 grid expects 882 bytes; the payload holds 2000.
+        assert_eq!(inflate_capped(&comp, 882).unwrap().len(), 883);
     }
 
     #[test]

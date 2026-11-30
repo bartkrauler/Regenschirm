@@ -52,6 +52,11 @@
   </supports>
 
   <releases>
+    <release version="1.1.1" date="2026-11-30">
+      <description>
+        <p>Fix a radar decompression memory risk, keep GNOME widget warnings and rain times fresh while the calendar is open, recover from failed location lookups, prune stale map and weather caches, and run tests on every push and pull request.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-11-30">
       <description>
         <p>DWD pollen index with per-type three-day detail, saved places, feels-like temperature, a rain nowcast line, interactive hourly chart and expandable day rows. Adds an offline JSON cache, a shared HTTP agent, keyboard shortcuts, GNOME clock-format support and modern libadwaita dialogs.</p>
