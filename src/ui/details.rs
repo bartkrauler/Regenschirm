@@ -28,6 +28,7 @@ pub enum MetricKind {
     Ozone,
     NitrogenDioxide,
     Moon,
+    Pollen,
 }
 
 /// All data needed to render a tile's popup, captured at tile-build time.
@@ -37,6 +38,7 @@ pub struct MetricDetail {
     pub value: String,
     pub raw: Option<f64>,
     pub pressure: Option<Analysis>,
+    pub pollen: Option<crate::pollen::PollenReport>,
 }
 
 struct Band {
@@ -91,12 +93,10 @@ fn css(value: &str) -> Option<String> {
 
 pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units) {
     let title = kind_title(detail.kind);
-    let win = adw::PreferencesWindow::builder().title(&title).build();
-    win.set_transient_for(Some(parent));
-    win.set_application(parent.application().as_ref());
-    win.set_modal(true);
+    let win = adw::PreferencesDialog::builder().title(&title).build();
     win.set_search_enabled(false);
-    win.set_default_size(460, 580);
+    win.set_content_width(460);
+    win.set_content_height(580);
     win.set_size_request(320, 280);
 
     let page = adw::PreferencesPage::new();
@@ -110,6 +110,12 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
     row.set_subtitle(&assessment(detail, units));
     current.add(&row);
     page.add(&current);
+
+    if detail.kind == MetricKind::Pollen {
+        if let Some(report) = &detail.pollen {
+            page.add(&pollen_group(report));
+        }
+    }
 
     let meaning = adw::PreferencesGroup::new();
     meaning.set_title(&tr("What does it mean?"));
@@ -156,7 +162,7 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
     page.add(&source);
 
     win.add(&page);
-    win.present();
+    win.present(Some(parent));
 }
 
 /// Values contain comparison signs such as `<`, so ActionRow must not parse
@@ -174,6 +180,57 @@ fn text_label(text: &str) -> gtk::Label {
     label.set_margin_start(12);
     label.set_margin_end(12);
     label
+}
+
+/// One row per pollen type with today/tomorrow/day-after levels.
+fn pollen_group(report: &crate::pollen::PollenReport) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&tr("Pollen forecast"));
+    let place = [report.region.as_str(), report.partregion.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let description = if report.last_update.is_empty() {
+        place
+    } else {
+        format!(
+            "{} · {}",
+            place,
+            tr_fmt("Updated {time}", &[("time", &report.last_update)]),
+        )
+    };
+    group.set_description(Some(&description));
+
+    for (kind, series) in &report.series {
+        let row = action_row();
+        row.set_title(&kind.label());
+        row.set_subtitle(&tr_fmt(
+            "Today {today} · tomorrow {tomorrow} · day after {dayafter}",
+            &[
+                ("today", &pollen_level_text(series.today)),
+                ("tomorrow", &pollen_level_text(series.tomorrow)),
+                ("dayafter", &pollen_level_text(series.dayafter)),
+            ],
+        ));
+        let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        swatch.add_css_class("metric-swatch");
+        match series.today.and_then(tint::pollen) {
+            Some(class) => swatch.add_css_class(class),
+            None => swatch.add_css_class("metric-swatch-neutral"),
+        }
+        swatch.set_valign(gtk::Align::Center);
+        row.add_prefix(&swatch);
+        group.add(&row);
+    }
+    group
+}
+
+fn pollen_level_text(level: Option<crate::pollen::PollenLevel>) -> String {
+    match level {
+        Some(level) => level.label(),
+        None => tr("No data").to_string(),
+    }
 }
 
 fn kind_title(kind: MetricKind) -> String {
@@ -201,6 +258,7 @@ fn kind_title_key(kind: MetricKind) -> &'static str {
         MetricKind::Ozone => "Ozone",
         MetricKind::NitrogenDioxide => "Nitrogen dioxide",
         MetricKind::Moon => "Moon",
+        MetricKind::Pollen => "Pollen",
     }
 }
 
@@ -262,6 +320,9 @@ fn description(kind: MetricKind) -> String {
         }
         MetricKind::Moon => {
             "The moon phase describes the shape of the illuminated part as seen from Earth. Its illumination is independent of cloud cover and therefore not the same as visibility."
+        }
+        MetricKind::Pollen => {
+            "The DWD pollen hazard index combines the expected load for eight pollen types into seven levels, from no load to high load. It is an orientation, not a medical diagnosis."
         }
     })
 }
@@ -325,6 +386,9 @@ fn good_to_know(kind: MetricKind) -> String {
         MetricKind::Moon => {
             "A full moon can be hidden by clouds, while a thin crescent is easy to see in a clear sky."
         }
+        MetricKind::Pollen => {
+            "Allergies vary by person and by pollen type; a low overall load can still matter for a specific allergy."
+        }
     })
 }
 
@@ -342,6 +406,7 @@ fn source_text(kind: MetricKind) -> String {
         MetricKind::Sunrise | MetricKind::Sunset | MetricKind::DayLength | MetricKind::Moon => {
             "sunrise-sunset.org".to_string()
         }
+        MetricKind::Pollen => tr("Deutscher Wetterdienst (DWD)"),
         _ => tr("DWD via Bright Sky"),
     }
 }
@@ -449,7 +514,7 @@ fn scale_for(kind: MetricKind, units: Units) -> Vec<Band> {
         MetricKind::Pm10 => pollutant_scale(&tint::PM10_LIMITS, units),
         MetricKind::Ozone => pollutant_scale(&tint::OZONE_LIMITS, units),
         MetricKind::NitrogenDioxide => pollutant_scale(&tint::NITROGEN_DIOXIDE_LIMITS, units),
-        MetricKind::Sunrise | MetricKind::Sunset | MetricKind::Moon => Vec::new(),
+        MetricKind::Sunrise | MetricKind::Sunset | MetricKind::Moon | MetricKind::Pollen => Vec::new(),
     }
 }
 
@@ -980,6 +1045,7 @@ mod tests {
             precip: crate::units::PrecipUnit::Mm,
             vis: crate::units::VisUnit::M,
             comma: false,
+            clock_12h: false,
         }
     }
 
@@ -1039,6 +1105,7 @@ mod tests {
             value: "88 %".into(),
             raw: Some(88.0),
             pressure: None,
+            pollen: None,
         };
         let text = assessment(&detail, units());
         assert!(text.contains("overcast"), "{text}");

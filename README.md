@@ -15,6 +15,10 @@ A native GNOME (GTK4 / libadwaita) weather app for Germany written in Rust.
 - **Current weather, 48-hour forecast & 10-day outlook** from Deutscher Wetterdienst (DWD) via [Bright Sky](https://brightsky.dev)
 - **Interactive rain radar** (2 hours back, 2 hours ahead in 5-minute steps) with DWD thunderstorm cells & lightning areas, playback, dark-mode map tiles and a title-bar umbrella indicator
 - **Official DWD weather warnings** sorted by severity
+- **Rain nowcast in the "Now" section** (raining until, or rain in N minutes) and a clickable umbrella that jumps to the radar
+- **DWD pollen index** with per-type today/tomorrow/day-after detail and colour-coded tile
+- **Interactive forecast:** click an hour in the 48-hour chart for details, expand a day for morning/afternoon/evening and wind
+- **Saved places** in the location popover, plus feels-like temperature and a local JSON cache for offline starts
 - **Optional background notifications** for new DWD warnings and rain starting within the next hour (via the XDG Background Portal)
 - **Optional GNOME Notification Center widget** replacing the built-in GNOME Weather widget with current weather, 24-hour range, wind/gusts, DWD warnings, 5-minute rain radar nowcast, 5-hour forecast with rain probability, sun times and elevated UV/AQI — toggleable in Settings and runs independently even when Regenschirm is closed
 - **Tinted metric tiles with explanations:** wind, gusts, visibility, humidity, dew point, cloud cover, precipitation, sunshine, regional air-pressure high/low analysis, air quality & UV index, sunrise/sunset, day length and moon phase
@@ -56,6 +60,7 @@ flatpak-builder --user --install --force-clean build-dir io.github.bartkrauler.R
 No API keys are required.
 
 - Weather, warnings, radar & lightning: [Deutscher Wetterdienst (DWD)](https://www.dwd.de) via [Bright Sky](https://brightsky.dev) & [DWD GeoServer](https://maps.dwd.de)
+- Pollen: [DWD Pollenflug](https://www.dwd.de/DE/leistungen/pollenflug/pollenflug.html)
 - Air quality & regional pressure grid: [Open-Meteo](https://open-meteo.com) (CAMS & DWD ICON, CC BY 4.0)
 - Sun & moon times: [sunrise-sunset.org](https://sunrise-sunset.org)
 - Map tiles & city search: [OpenStreetMap](https://www.openstreetmap.org/copyright) & [Nominatim](https://nominatim.org)

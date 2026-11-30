@@ -13,14 +13,10 @@ pub fn build(
     settings: &Settings,
     parent: &adw::ApplicationWindow,
     on_location: impl Fn() + 'static,
-) -> adw::PreferencesWindow {
+) -> adw::PreferencesDialog {
     let on_location = Rc::new(on_location);
-    let win = adw::PreferencesWindow::builder().title(tr("Settings")).build();
-    win.set_transient_for(Some(parent));
-    // Associate with the app so the Quit row works and the window counts as
-    // active (notifications should stay quiet while Settings is focused).
-    win.set_application(parent.application().as_ref());
-    win.set_modal(true);
+    let win = adw::PreferencesDialog::builder().title(tr("Settings")).build();
+    win.set_search_enabled(false);
 
     let page = adw::PreferencesPage::new();
 
@@ -67,6 +63,11 @@ pub fn build(
             let city = city_row.clone();
             let on_location = on_location.clone();
             crate::ui::location_picker::search_into(query, lang, &results, move |p| {
+                crate::location::remember_saved(&s, crate::location::SavedLocation {
+                    name: p.name.clone(),
+                    lat: p.lat,
+                    lon: p.lon,
+                });
                 s.set_string("city-name", &p.name);
                 s.set_double("city-lat", p.lat);
                 s.set_double("city-lon", p.lon);
@@ -178,7 +179,7 @@ pub fn build(
     {
         let parent = win.clone();
         about_row.connect_activated(move |_| {
-            crate::ui::about::build(&parent).present();
+            crate::ui::about::build().present(Some(&parent));
         });
     }
     about_group.add(&about_row);
@@ -191,9 +192,9 @@ pub fn build(
     quit_row.set_activatable(true);
     quit_row.add_prefix(&gtk::Image::from_icon_name("application-exit-symbolic"));
     {
-        let win = win.clone();
+        let app = parent.application();
         quit_row.connect_activated(move |_| {
-            if let Some(app) = win.application() { app.quit(); }
+            if let Some(app) = app.clone() { app.quit(); }
         });
     }
     app_group.add(&quit_row);

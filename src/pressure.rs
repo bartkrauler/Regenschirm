@@ -5,7 +5,7 @@
 //! the last three hours to explain how the situation is developing.
 
 use crate::api::{ApiResult, get_json_url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 pub const URL: &str = "https://api.open-meteo.com/v1/dwd-icon";
@@ -19,14 +19,14 @@ const CENTER_DELTA_HPA: f64 = 0.5;
 const TREND_DELTA_HPA: f64 = 0.5;
 const EARTH_RADIUS_KM: f64 = 6371.0088;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Influence {
     High,
     Low,
     Neutral,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Trend {
     Rising,
     Falling,
@@ -34,7 +34,7 @@ pub enum Trend {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Analysis {
     pub influence: Influence,
     pub trend: Trend,

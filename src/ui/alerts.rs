@@ -4,6 +4,7 @@ use super::section::Section;
 use super::weekday_short;
 use crate::api::{self, Alert, AlertsResponse};
 use crate::i18n::{tr, tr_fmt};
+use crate::units::Units;
 use chrono::Datelike;
 use gtk::prelude::*;
 
@@ -17,7 +18,7 @@ impl AlertsSection {
         Self { section: Section::new(&tr("Warnings")) }
     }
 
-    pub fn update(&self, resp: &AlertsResponse, de: bool) {
+    pub fn update(&self, resp: &AlertsResponse, units: &Units) {
         let content = &self.section.content;
         while let Some(child) = content.first_child() { content.remove(&child); }
 
@@ -34,7 +35,7 @@ impl AlertsSection {
         alerts.sort_by_key(|a| std::cmp::Reverse(severity_rank(a.severity.as_deref())));
 
         for a in alerts {
-            content.append(&card(a, de));
+            content.append(&card(a, units));
         }
         self.section.show();
     }
@@ -60,9 +61,9 @@ fn severity_color(s: Option<&str>) -> (f64, f64, f64) {
     }
 }
 
-fn validity(a: &Alert) -> String {
+fn validity(a: &Alert, units: &Units) -> String {
     let fmt = |s: &str| -> Option<String> {
-        api::parse_ts(s).map(|ts| format!("{} {}", weekday_short(ts.weekday()), ts.format("%H:%M")))
+        api::parse_ts(s).map(|ts| format!("{} {}", weekday_short(ts.weekday()), units.clock(&ts)))
     };
     if let Some(exp) = a.expires.as_deref().and_then(fmt) {
         tr_fmt("until {time}", &[("time", &exp)])
@@ -73,7 +74,7 @@ fn validity(a: &Alert) -> String {
     }
 }
 
-fn card(a: &Alert, de: bool) -> gtk::Box {
+fn card(a: &Alert, units: &Units) -> gtk::Box {
     let wrapper = gtk::Box::new(gtk::Orientation::Vertical, 0);
     wrapper.add_css_class("card");
     wrapper.set_margin_top(2);
@@ -97,11 +98,11 @@ fn card(a: &Alert, de: bool) -> gtk::Box {
         cr.fill().ok();
     });
     let textcol = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    let headline = gtk::Label::new(Some(&a.headline(de)));
+    let headline = gtk::Label::new(Some(&a.headline(units.comma)));
     headline.set_xalign(0.0);
     headline.set_wrap(true);
     headline.add_css_class("heading");
-    let valid = gtk::Label::new(Some(&validity(a)));
+    let valid = gtk::Label::new(Some(&validity(a, units)));
     valid.set_xalign(0.0);
     valid.add_css_class("caption");
     valid.add_css_class("dim-label");
@@ -116,11 +117,11 @@ fn card(a: &Alert, de: bool) -> gtk::Box {
     body.set_margin_start(14);
     body.set_margin_end(12);
     body.set_margin_bottom(12);
-    let desc = gtk::Label::new(Some(&a.description(de)));
+    let desc = gtk::Label::new(Some(&a.description(units.comma)));
     desc.set_xalign(0.0);
     desc.set_wrap(true);
     body.append(&desc);
-    if let Some(instr) = a.instruction(de) {
+    if let Some(instr) = a.instruction(units.comma) {
         let il = gtk::Label::new(Some(&instr));
         il.set_xalign(0.0);
         il.set_wrap(true);

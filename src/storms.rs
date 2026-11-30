@@ -5,7 +5,7 @@
 //! - Now to `+2 h`: `dwd:NCEW_EU` (NowCastELEC lightning polygons, as used in
 //!   the DWD WarnWetter app)
 
-use crate::api::{parse_ts, user_agent, ApiResult};
+use crate::api::{parse_ts, ApiResult};
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
 use serde_json::Value;
@@ -127,13 +127,11 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
 }
 
 fn get_wfs(type_name: &str, properties: &str, cql: &str) -> ApiResult<String> {
-    let config = ureq::Agent::config_builder()
-        .user_agent(user_agent())
-        .timeout_global(Some(StdDuration::from_secs(15)))
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
-    let mut resp = agent
+    let mut resp = crate::api::http_agent()
         .get(WFS_URL)
+        .config()
+        .timeout_global(Some(StdDuration::from_secs(15)))
+        .build()
         .query("service", "WFS")
         .query("version", "2.0.0")
         .query("request", "GetFeature")

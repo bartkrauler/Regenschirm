@@ -4,6 +4,24 @@ use gio::prelude::*;
 
 pub const APP_ID: &str = "io.github.bartkrauler.Regenschirm";
 
+/// Makes the build.rs-compiled schema visible to development builds. Runs
+/// first in `main`, before any other thread exists.
+pub fn prepare_dev_schema() {
+    if std::env::var_os("GSETTINGS_SCHEMA_DIR").is_some()
+        || std::path::Path::new("/.flatpak-info").exists()
+    {
+        return;
+    }
+    let Some(dir) = option_env!("REGENSCHIRM_DEV_SCHEMA_DIR") else {
+        return;
+    };
+    let dir = std::path::Path::new(dir);
+    if dir.join("gschemas.compiled").is_file() {
+        // SAFETY: called at the very start of main, single-threaded.
+        unsafe { std::env::set_var("GSETTINGS_SCHEMA_DIR", dir) };
+    }
+}
+
 #[derive(Clone)]
 pub struct Settings {
     gs: gio::Settings,

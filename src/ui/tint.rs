@@ -5,6 +5,7 @@
 //! colours and explanatory thresholds cannot drift apart.
 
 use crate::air::{AqiLevel, UvLevel};
+use crate::pollen::PollenLevel;
 
 pub const GREEN: &str = "tint-green";
 pub const YELLOW: &str = "tint-yellow";
@@ -61,6 +62,16 @@ pub fn uv(level: UvLevel) -> &'static str {
         UvLevel::High => ORANGE,
         UvLevel::VeryHigh => RED,
         UvLevel::Extreme => VIOLET,
+    }
+}
+
+/// DWD pollen hazard index, a traffic-light orientation for the current day.
+pub fn pollen(level: PollenLevel) -> Option<&'static str> {
+    match level {
+        PollenLevel::None => None,
+        PollenLevel::NoneToLow | PollenLevel::Low => Some(YELLOW),
+        PollenLevel::LowToModerate | PollenLevel::Moderate => Some(ORANGE),
+        PollenLevel::ModerateToHigh | PollenLevel::High => Some(RED),
     }
 }
 
@@ -181,6 +192,14 @@ mod tests {
         assert_eq!(uv(UvLevel::High), ORANGE);
         assert_eq!(uv(UvLevel::VeryHigh), RED);
         assert_eq!(uv(UvLevel::Extreme), VIOLET);
+    }
+
+    #[test]
+    fn pollen_bands() {
+        assert_eq!(pollen(PollenLevel::None), None);
+        assert_eq!(pollen(PollenLevel::Low), Some(YELLOW));
+        assert_eq!(pollen(PollenLevel::Moderate), Some(ORANGE));
+        assert_eq!(pollen(PollenLevel::High), Some(RED));
     }
 
     #[test]

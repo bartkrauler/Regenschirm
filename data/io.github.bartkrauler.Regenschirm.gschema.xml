@@ -21,6 +21,10 @@
       <default>0.0</default>
       <summary>Longitude of the chosen city</summary>
     </key>
+    <key name="saved-locations" type="s">
+      <default>"[]"</default>
+      <summary>Saved places as JSON, newest first</summary>
+    </key>
     <key name="language" type="s">
       <choices>
         <choice value="system"/>

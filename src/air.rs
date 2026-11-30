@@ -2,7 +2,7 @@
 //! Data: CC BY 4.0, attribution to Open-Meteo and CAMS required.
 
 use crate::api::{get_json_url, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const URL: &str = "https://air-quality-api.open-meteo.com/v1/air-quality";
 
@@ -15,12 +15,12 @@ pub fn fetch(lat: f64, lon: f64) -> ApiResult<AirResponse> {
     ])
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AirResponse {
     pub current: AirCurrent,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AirCurrent {
     #[serde(default)] pub european_aqi: Option<f64>,
     #[serde(default)] pub pm2_5: Option<f64>,

@@ -3,6 +3,9 @@
 
 use crate::settings::Settings;
 use gettextrs::gettext;
+use gtk::gio;
+use gtk::gio::prelude::*;
+use chrono::Timelike;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum TempUnit { C, F, K }
@@ -24,6 +27,8 @@ pub struct Units {
     pub precip: PrecipUnit,
     pub vis: VisUnit,
     pub comma: bool,
+    /// follow the GNOME clock preference (12h vs 24h)
+    pub clock_12h: bool,
 }
 
 impl Units {
@@ -56,6 +61,22 @@ impl Units {
             },
             comma: s.string("language") == "de"
                 || (s.string("language") == "system" && system_lang_de()),
+            clock_12h: system_clock_12h(),
+        }
+    }
+
+    /// Clock time in the preference selected by the desktop.
+    pub fn clock(&self, ts: &chrono::DateTime<chrono::FixedOffset>) -> String {
+        let (hour, minute) = (ts.hour(), ts.minute());
+        if self.clock_12h {
+            let suffix = if hour < 12 { "AM" } else { "PM" };
+            let hour = match hour % 12 {
+                0 => 12,
+                other => other,
+            };
+            format!("{hour}:{minute:02} {suffix}")
+        } else {
+            format!("{hour:02}:{minute:02}")
         }
     }
 
@@ -173,13 +194,45 @@ fn system_lang_de() -> bool {
     is_de(language.as_deref(), vars.each_ref().map(|v| v.as_deref()))
 }
 
+fn system_clock_12h() -> bool {
+    let Some(source) = gio::SettingsSchemaSource::default() else {
+        return false;
+    };
+    let Some(schema) = source.lookup("org.gnome.desktop.interface", true) else {
+        return false;
+    };
+    if !schema.has_key("clock-format") {
+        return false;
+    }
+    let settings = gio::Settings::new_full(&schema, None::<&gio::SettingsBackend>, None);
+    settings.string("clock-format") == "12h"
+}
+
+/// Feels-like temperature from the current observation. Uses the Australian
+/// apparent-temperature formula when humidity is known, falls back to wind
+/// chill in cold windy weather, otherwise the measured value.
+pub fn apparent_temperature(temp_c: f64, humidity_pct: Option<f64>, wind_kmh: Option<f64>) -> f64 {
+    let wind_kmh = wind_kmh.unwrap_or(0.0).max(0.0);
+    let wind_ms = wind_kmh / 3.6;
+    if let Some(rh) = humidity_pct.filter(|rh| rh.is_finite()) {
+        let rh = rh.clamp(0.0, 100.0);
+        let vapour = (rh / 100.0) * 6.105 * ((17.27 * temp_c) / (237.7 + temp_c)).exp();
+        return temp_c + 0.33 * vapour - 0.70 * wind_ms - 4.00;
+    }
+    if temp_c <= 10.0 && wind_kmh >= 4.8 {
+        let v = wind_kmh.powf(0.16);
+        return 13.12 + 0.6215 * temp_c - 11.37 * v + 0.3965 * temp_c * v;
+    }
+    temp_c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn units() -> Units {
         Units { temp: TempUnit::C, wind: WindUnit::Kmh, pressure: PressureUnit::Hpa,
-                precip: PrecipUnit::Mm, vis: VisUnit::M, comma: false }
+                precip: PrecipUnit::Mm, vis: VisUnit::M, comma: false, clock_12h: false }
     }
 
     #[test]
@@ -265,5 +318,36 @@ mod tests {
         assert!(is_de(Some(":de"), [None, None, Some("en_US.UTF-8")]));
         assert!(!is_de(Some("de"), [None, None, Some("C.UTF-8")]));
         assert!(!is_de(Some("de"), [Some("C"), None, Some("de_DE.UTF-8")]));
+    }
+
+    #[test]
+    fn apparent_temperature_follows_heat_and_wind() {
+        // Humid heat feels warmer than the thermometer.
+        let hot = apparent_temperature(30.0, Some(80.0), Some(5.0));
+        assert!(hot > 30.0, "hot={hot}");
+
+        // Calm and dry stays close to the measured value.
+        let calm = apparent_temperature(20.0, Some(50.0), Some(0.0));
+        assert!((calm - 20.0).abs() < 3.0, "calm={calm}");
+
+        // Wind without humidity falls back to wind chill (km/h formula).
+        let chill = apparent_temperature(0.0, None, Some(30.0));
+        assert!((chill - (-6.5)).abs() < 0.2, "chill={chill}");
+        assert!(apparent_temperature(0.0, None, Some(5.0)) < 0.0);
+        assert!((apparent_temperature(15.0, None, Some(0.0)) - 15.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn clock_formats_follow_the_preference() {
+        let ts = chrono::DateTime::parse_from_rfc3339("2026-11-12T18:05:00+01:00").unwrap();
+        let mut u = units();
+        assert_eq!(u.clock(&ts), "18:05");
+        u.clock_12h = true;
+        assert_eq!(u.clock(&ts), "6:05 PM");
+
+        let midnight = chrono::DateTime::parse_from_rfc3339("2026-11-12T00:05:00+01:00").unwrap();
+        assert_eq!(u.clock(&midnight), "12:05 AM");
+        let noon = chrono::DateTime::parse_from_rfc3339("2026-11-12T12:00:00+01:00").unwrap();
+        assert_eq!(u.clock(&noon), "12:00 PM");
     }
 }

@@ -27,6 +27,8 @@
       <li>Current conditions, 48-hour chart and 10-day outlook</li>
       <li>Interactive 5-minute rain radar with playback and 2-hour nowcast</li>
       <li>Official DWD weather warnings and optional background notifications</li>
+      <li>DWD pollen index with three-day detail per pollen type</li>
+      <li>Saved places, feels-like temperature and an offline JSON cache</li>
       <li>Optional GNOME Notification Center widget replacing GNOME Weather</li>
       <li>Air quality, UV index, regional air-pressure analysis and explained metric tiles</li>
     </ul>
@@ -50,6 +52,11 @@
   </supports>
 
   <releases>
+    <release version="1.1.0" date="2026-11-30">
+      <description>
+        <p>DWD pollen index with per-type three-day detail, saved places, feels-like temperature, a rain nowcast line, interactive hourly chart and expandable day rows. Adds an offline JSON cache, a shared HTTP agent, keyboard shortcuts, GNOME clock-format support and modern libadwaita dialogs.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-11-29">
       <description>
         <p>Add an optional standalone GNOME Notification Center widget replacing GNOME Weather with current conditions, 24-hour range, wind/gusts, DWD warnings, 5-minute rain radar nowcast, 5-hour precipitation probability, sun times and elevated UV/AQI.</p>

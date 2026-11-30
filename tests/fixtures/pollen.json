@@ -1,0 +1,54 @@
+{
+  "last_update": "2026-11-30 11:00 Uhr",
+  "next_update": "2026-12-01 11:00 Uhr",
+  "content": [
+    {
+      "region_id": 10,
+      "region_name": "Schleswig-Holstein und Hamburg",
+      "partregion_id": 11,
+      "partregion_name": "Inseln und Marschen",
+      "Pollen": {
+        "Hasel": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Erle": { "today": "0", "tomorrow": "1", "dayafter_to": "0" },
+        "Esche": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Birke": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Graeser": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Roggen": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Beifuss": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Ambrosia": { "today": "0", "tomorrow": "0", "dayafter_to": "0" }
+      }
+    },
+    {
+      "region_id": 50,
+      "region_name": "Brandenburg und Berlin",
+      "partregion_id": -1,
+      "partregion_name": "",
+      "Pollen": {
+        "Hasel": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Erle": { "today": "0-1", "tomorrow": "1", "dayafter_to": "1" },
+        "Esche": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Birke": { "today": "1-2", "tomorrow": "2", "dayafter_to": "2-3" },
+        "Graeser": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Roggen": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Beifuss": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Ambrosia": { "today": "-1", "tomorrow": "-1", "dayafter_to": "-1" }
+      }
+    },
+    {
+      "region_id": 120,
+      "region_name": "Bayern",
+      "partregion_id": 121,
+      "partregion_name": "Allgäu/Oberbayern/Bay. Wald",
+      "Pollen": {
+        "Hasel": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Erle": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Esche": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Birke": { "today": "1", "tomorrow": "1-2", "dayafter_to": "2" },
+        "Graeser": { "today": "2", "tomorrow": "2", "dayafter_to": "3" },
+        "Roggen": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Beifuss": { "today": "0", "tomorrow": "0", "dayafter_to": "0" },
+        "Ambrosia": { "today": "0", "tomorrow": "0", "dayafter_to": "0" }
+      }
+    }
+  ]
+}

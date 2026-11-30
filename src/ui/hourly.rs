@@ -7,7 +7,7 @@ use crate::i18n::{tr, tr_fmt};
 use crate::units::Units;
 use gtk::prelude::*;
 use chrono::{Datelike, Timelike};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const COL_W: f64 = 56.0;
@@ -28,6 +28,7 @@ pub struct HourlySection {
     data: Rc<RefCell<Vec<WeatherRecord>>>,
     units: Rc<RefCell<Units>>,
     now_x: Rc<RefCell<f64>>,
+    selected: Rc<Cell<Option<usize>>>,
 }
 
 impl HourlySection {
@@ -36,6 +37,7 @@ impl HourlySection {
         let data: Rc<RefCell<Vec<WeatherRecord>>> = Rc::new(RefCell::new(Vec::new()));
         let units = Rc::new(RefCell::new(units));
         let now_x = Rc::new(RefCell::new(COL_W / 2.0));
+        let selected: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
 
         let area = gtk::DrawingArea::new();
         area.set_content_height(H as i32);
@@ -67,17 +69,42 @@ impl HourlySection {
             let data = data.clone();
             let units = units.clone();
             let now_x = now_x.clone();
+            let selected = selected.clone();
             area.set_draw_func(move |area, cr, _w, _h| {
-                draw(area, cr, &data.borrow(), &units.borrow(), *now_x.borrow());
+                draw(area, cr, &data.borrow(), &units.borrow(), *now_x.borrow(), selected.get());
             });
         }
 
-        Self { section, area, icons, summary, data, units, now_x }
+        {
+            // Click a column to pin its hour details, click again to release.
+            let data = data.clone();
+            let units = units.clone();
+            let selected = selected.clone();
+            let summary = summary.clone();
+            let area_for_click = area.clone();
+            let gesture = gtk::GestureClick::new();
+            gesture.connect_released(move |_, _n, x, _y| {
+                let data = data.borrow();
+                if data.is_empty() {
+                    return;
+                }
+                let index = ((x / COL_W).floor() as isize)
+                    .clamp(0, data.len() as isize - 1) as usize;
+                let next = if selected.get() == Some(index) { None } else { Some(index) };
+                selected.set(next);
+                summary.set_text(&summary_line(&data, next, &units.borrow()));
+                area_for_click.queue_draw();
+            });
+            area.add_controller(gesture);
+        }
+
+        Self { section, area, icons, summary, data, units, now_x, selected }
     }
 
     pub fn update(&self, records: &[WeatherRecord], units: &Units) {
         let records: Vec<WeatherRecord> = records.iter().take(48).cloned().collect();
         *self.units.borrow_mut() = *units;
+        self.selected.set(None);
 
         // "now" marker position from the first timestamp.
         let nx = records.first()
@@ -104,17 +131,7 @@ impl HourlySection {
             self.icons.append(&cell);
         }
 
-        let max_p = records.iter().filter_map(|r| r.precipitation).fold(0.0_f64, f64::max);
-        let temps: Vec<f64> = records.iter().filter_map(|r| r.temperature).collect();
-        let (tmin, tmax) = extremes(&temps);
-        let summary_text = tr_fmt(
-            "Peak precipitation {peak} · temperature {min} to {max}",
-            &[
-                ("peak", &units.precip(max_p)),
-                ("min", &units.temperature(tmin)),
-                ("max", &units.temperature(tmax)),
-            ],
-        );
+        let summary_text = summary_line(&records, None, units);
         self.summary.set_text(&summary_text);
         self.area.update_property(&[gtk::accessible::Property::Label(&summary_text)]);
 
@@ -122,6 +139,64 @@ impl HourlySection {
         self.area.queue_draw();
         self.section.show();
     }
+}
+
+/// The overview line, or the pinned hour details when one is selected.
+fn summary_line(records: &[WeatherRecord], selected: Option<usize>, units: &Units) -> String {
+    if let Some(record) = selected.and_then(|index| records.get(index)) {
+        return hour_summary(record, units);
+    }
+    let max_p = records.iter().filter_map(|r| r.precipitation).fold(0.0_f64, f64::max);
+    let temps: Vec<f64> = records.iter().filter_map(|r| r.temperature).collect();
+    let (tmin, tmax) = extremes(&temps);
+    tr_fmt(
+        "Peak precipitation {peak} · temperature {min} to {max}",
+        &[
+            ("peak", &units.precip(max_p)),
+            ("min", &units.temperature(tmin)),
+            ("max", &units.temperature(tmax)),
+        ],
+    )
+}
+
+fn hour_summary(record: &WeatherRecord, units: &Units) -> String {
+    let mut parts = Vec::new();
+    if let Some(ts) = api::parse_ts(&record.timestamp) {
+        parts.push(format!("{} {}", weekday_short(ts.weekday()), units.clock(&ts)));
+    }
+    if let Some(temperature) = record.temperature {
+        let feels = crate::units::apparent_temperature(
+            temperature,
+            record.relative_humidity,
+            record.wind_speed,
+        );
+        parts.push(format!(
+            "{} ({})",
+            units.temperature(temperature),
+            tr_fmt("feels like {temp}", &[("temp", &units.temperature(feels))]),
+        ));
+    }
+    match (record.precipitation, record.precipitation_probability) {
+        (Some(precipitation), Some(probability)) => parts.push(format!(
+            "{} ({})",
+            units.precip(precipitation),
+            units.percent(probability)
+        )),
+        (Some(precipitation), None) => parts.push(units.precip(precipitation)),
+        (None, Some(probability)) => parts.push(units.percent(probability)),
+        (None, None) => {}
+    }
+    if let Some(speed) = record.wind_speed {
+        let mut wind = match record.wind_direction {
+            Some(direction) => format!("{} {}", crate::units::direction(direction), units.wind(speed)),
+            None => units.wind(speed),
+        };
+        if let Some(gust) = record.wind_gust_speed {
+            wind.push_str(&format!(" ({})", units.wind(gust)));
+        }
+        parts.push(wind);
+    }
+    parts.join(" · ")
 }
 
 fn extremes(vals: &[f64]) -> (f64, f64) {
@@ -139,7 +214,7 @@ fn text_center(cr: &gtk::cairo::Context, s: &str, x: f64, y: f64) {
     let _ = cr.show_text(s);
 }
 
-fn draw(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, data: &[WeatherRecord], units: &Units, now_x: f64) {
+fn draw(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, data: &[WeatherRecord], units: &Units, now_x: f64, selected: Option<usize>) {
     if data.is_empty() { return; }
     let fg = area.color();
     let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
@@ -212,8 +287,24 @@ fn draw(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, data: &[WeatherRecord
                 cr.line_to(cx(i) - COL_W / 2.0, PRECIP_BOT);
                 cr.stroke().ok();
             } else if i % 3 == 0 {
-                text_center(cr, &ts.format("%H:%M").to_string(), cx(i), TIME_Y);
+                text_center(cr, &units.clock(&ts), cx(i), TIME_Y);
             }
+        }
+    }
+
+    // selected hour marker
+    if let Some(index) = selected.filter(|index| *index < data.len()) {
+        let x = cx(index);
+        cr.set_source_rgba(fr, fg_g, fb, 0.35);
+        cr.set_line_width(1.0);
+        cr.move_to(x, TEMP_TOP - 4.0);
+        cr.line_to(x, PRECIP_BOT);
+        cr.stroke().ok();
+        if let Some(t) = data[index].temperature {
+            let y = TEMP_BOT - (t - tmin) / (tmax - tmin) * (TEMP_BOT - TEMP_TOP);
+            cr.set_source_rgb(1.0, 0.47, 0.0);
+            cr.arc(x, y, 4.0, 0.0, std::f64::consts::TAU);
+            cr.fill().ok();
         }
     }
 
@@ -226,4 +317,54 @@ fn draw(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, data: &[WeatherRecord
     cr.set_dash(&[], 0.0);
     cr.set_source_rgba(fr, fg_g, fb, 0.9);
     text_center(cr, &tr("Now"), now_x, TEMP_TOP - 10.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record() -> WeatherRecord {
+        WeatherRecord {
+            timestamp: "2026-11-30T14:00:00+01:00".to_string(),
+            temperature: Some(7.0),
+            precipitation: Some(0.4),
+            precipitation_probability: Some(65.0),
+            relative_humidity: Some(80.0),
+            icon: None,
+            wind_speed: Some(18.0),
+            wind_direction: Some(270.0),
+            wind_gust_speed: Some(32.0),
+        }
+    }
+
+    fn test_units() -> Units {
+        Units {
+            temp: crate::units::TempUnit::C,
+            wind: crate::units::WindUnit::Kmh,
+            pressure: crate::units::PressureUnit::Hpa,
+            precip: crate::units::PrecipUnit::Mm,
+            vis: crate::units::VisUnit::M,
+            comma: false,
+            clock_12h: false,
+        }
+    }
+
+    #[test]
+    fn hour_summary_shows_all_available_data() {
+        let text = hour_summary(&record(), &test_units());
+        assert!(text.contains("14:00"), "{text}");
+        assert!(text.contains("7.0 °C"), "{text}");
+        assert!(text.contains("0.4 mm"), "{text}");
+        assert!(text.contains("65 %"), "{text}");
+        assert!(text.contains("W 18.0 km/h"), "{text}");
+        assert!(text.contains("32.0 km/h"), "{text}");
+    }
+
+    #[test]
+    fn hour_summary_keeps_the_probability_without_an_amount() {
+        let mut record = record();
+        record.precipitation = None;
+        let text = hour_summary(&record, &test_units());
+        assert!(text.contains("65 %"), "{text}");
+    }
 }

@@ -1,7 +1,7 @@
 //! Location: automatic via the XDG location portal, manual via Nominatim search.
 
-use crate::api::{user_agent, ApiResult};
-use serde::Deserialize;
+use crate::api::ApiResult;
+use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -105,12 +105,13 @@ struct IpWhoIs {
 
 /// Approximate location from the public IP (only when the portal fails).
 fn ip_location() -> ApiResult<(f64, f64, Option<String>)> {
-    let config = ureq::Agent::config_builder()
-        .user_agent(user_agent())
+    let mut resp = crate::api::http_agent()
+        .get("https://ipwho.is/")
+        .config()
         .timeout_global(Some(Duration::from_secs(10)))
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
-    let mut resp = agent.get("https://ipwho.is/").call().map_err(|e| format!("ip location: {e}"))?;
+        .build()
+        .call()
+        .map_err(|e| format!("ip location: {e}"))?;
     let body = resp.body_mut().read_to_string().map_err(|e| format!("ip location read: {e}"))?;
     let r: IpWhoIs = serde_json::from_str(&body).map_err(|e| format!("ip location parse: {e}"))?;
     if !r.success { return Err("ip location unavailable".into()); }
@@ -139,12 +140,11 @@ struct NomResult {
 /// Blocking city search (run on a worker thread). Only called on Enter, never
 /// per keystroke, to respect Nominatim's usage policy.
 pub fn search_city(query: &str, lang: &str) -> ApiResult<Vec<Place>> {
-    let config = ureq::Agent::config_builder()
-        .user_agent(user_agent())
+    let mut resp = crate::api::http_agent()
+        .get("https://nominatim.openstreetmap.org/search")
+        .config()
         .timeout_global(Some(Duration::from_secs(20)))
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
-    let mut resp = agent.get("https://nominatim.openstreetmap.org/search")
+        .build()
         .query("q", query)
         .query("format", "jsonv2")
         .query("limit", "5")
@@ -161,4 +161,85 @@ pub fn search_city(query: &str, lang: &str) -> ApiResult<Vec<Place>> {
         }
     }
     Ok(places)
+}
+
+/// A place remembered in the location popover, independent of the active city.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedLocation {
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+pub const MAX_SAVED: usize = 10;
+
+pub fn parse_saved(json: &str) -> Vec<SavedLocation> {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
+pub fn serialize_saved(list: &[SavedLocation]) -> String {
+    serde_json::to_string(list).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Newest first, duplicate coordinates move to the top instead of repeating.
+pub fn add_saved(list: &mut Vec<SavedLocation>, place: SavedLocation) {
+    list.retain(|saved| !same_place(saved, &place));
+    list.insert(0, place);
+    list.truncate(MAX_SAVED);
+}
+
+pub fn remove_saved(list: &mut Vec<SavedLocation>, target: &SavedLocation) {
+    list.retain(|saved| !same_place(saved, target));
+}
+
+/// Store the place the user just picked as the newest saved entry.
+pub fn remember_saved(settings: &crate::settings::Settings, place: SavedLocation) {
+    let mut saved = parse_saved(&settings.string("saved-locations"));
+    add_saved(&mut saved, place);
+    settings.set_string("saved-locations", &serialize_saved(&saved));
+}
+
+fn same_place(a: &SavedLocation, b: &SavedLocation) -> bool {
+    (a.lat - b.lat).abs() < 0.01 && (a.lon - b.lon).abs() < 0.01
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(name: &str, lat: f64, lon: f64) -> SavedLocation {
+        SavedLocation {
+            name: name.to_string(),
+            lat,
+            lon,
+        }
+    }
+
+    #[test]
+    fn saved_locations_round_trip_and_deduplicate() {
+        assert!(parse_saved("not json").is_empty());
+        assert!(parse_saved("").is_empty());
+
+        let mut list = Vec::new();
+        add_saved(&mut list, place("Berlin", 52.52, 13.405));
+        add_saved(&mut list, place("Hamburg", 53.55, 9.99));
+        add_saved(&mut list, place("Berlin", 52.520001, 13.405001));
+
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "Berlin");
+        assert_eq!(parse_saved(&serialize_saved(&list)), list);
+
+        remove_saved(&mut list, &place("Berlin", 52.52, 13.405));
+        assert_eq!(list, vec![place("Hamburg", 53.55, 9.99)]);
+    }
+
+    #[test]
+    fn saved_locations_are_capped() {
+        let mut list = Vec::new();
+        for index in 0..(MAX_SAVED + 4) {
+            add_saved(&mut list, place(&format!("Place {index}"), index as f64, 0.0));
+        }
+        assert_eq!(list.len(), MAX_SAVED);
+        assert_eq!(list[0].name, format!("Place {}", MAX_SAVED + 3));
+    }
 }

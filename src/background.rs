@@ -197,7 +197,8 @@ fn notify_alerts(app: &adw::Application, settings: &Settings, resp: &AlertsRespo
     settings.set_strv("notified-alerts", &current);
     if new.is_empty() || window_active(app) { return; }
 
-    let de = Units::from_settings(settings).comma;
+    let units = Units::from_settings(settings);
+    let de = units.comma;
     for a in new {
         let mut title = a.event(de);
         if title.is_empty() { title = a.headline(de); }
@@ -207,7 +208,7 @@ fn notify_alerts(app: &adw::Application, settings: &Settings, resp: &AlertsRespo
         let mut body = a.headline(de);
         if body.is_empty() { body = a.description(de); }
         if let Some(ts) = a.expires.as_deref().and_then(api::parse_ts) {
-            let time = format!("{} {}", crate::ui::weekday_short(ts.weekday()), ts.format("%H:%M"));
+            let time = format!("{} {}", crate::ui::weekday_short(ts.weekday()), units.clock(&ts));
             let until = tr_fmt("until {time}", &[("time", &time)]);
             body = if body.is_empty() { until } else { format!("{}\n{}", body, until) };
         }
@@ -236,9 +237,10 @@ fn notify_rain(app: &adw::Application, settings: &Settings, nc: &Nowcast) {
     } else {
         tr_fmt("Rain in about {minutes} minutes", &[("minutes", &starts_in_min.to_string())])
     };
+    let units = Units::from_settings(settings);
     let n = gio::Notification::new(&title);
     if let Some(end) = ends_at {
-        let time = end.format("%H:%M").to_string();
+        let time = units.clock(&end);
         n.set_body(Some(&tr_fmt("Rain until about {time}", &[("time", &time)])));
     }
     n.set_default_action("app.show");

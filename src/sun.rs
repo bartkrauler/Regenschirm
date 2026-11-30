@@ -2,7 +2,7 @@
 //! Attribution with a visible link to sunrise-sunset.org is required.
 
 use crate::api::{get_json_url, ApiResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const URL: &str = "https://api.sunrise-sunset.org/v2";
 
@@ -14,7 +14,7 @@ pub fn fetch(lat: f64, lon: f64) -> ApiResult<SunResponse> {
     ])
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SunResponse {
     #[serde(default)] pub sunrise: Option<String>,
     #[serde(default)] pub sunset: Option<String>,

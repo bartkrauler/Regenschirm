@@ -3,11 +3,18 @@
 use super::section::Section;
 use super::weekday_short;
 use crate::api::{self, WeatherRecord};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_fmt};
 use crate::units::Units;
 use chrono::{Datelike, Timelike};
 use gtk::prelude::*;
 use std::collections::BTreeMap;
+
+#[derive(Debug, Clone)]
+pub struct DayPeriod {
+    pub temp_max: Option<f64>,
+    pub precip_sum: f64,
+    pub icon: Option<String>,
+}
 
 #[derive(Debug, Clone)]
 pub struct Day {
@@ -17,9 +24,12 @@ pub struct Day {
     pub precip_sum: f64,
     pub prob_max: f64,
     pub icon: Option<String>,
+    pub wind_max: Option<f64>,
+    pub gust_max: Option<f64>,
+    /// morning (6-11), afternoon (12-17), evening (18-23)
+    pub periods: [Option<DayPeriod>; 3],
 }
 
-#[derive(Default)]
 struct Accum {
     tmin: Option<f64>,
     tmax: Option<f64>,
@@ -27,6 +37,31 @@ struct Accum {
     prob_max: f64,
     icon: Option<String>,
     icon_dist: i32,
+    wind_max: Option<f64>,
+    gust_max: Option<f64>,
+    period_tmax: [Option<f64>; 3],
+    period_precip: [f64; 3],
+    period_icon: [Option<String>; 3],
+    period_icon_dist: [i32; 3],
+}
+
+impl Default for Accum {
+    fn default() -> Self {
+        Self {
+            tmin: None,
+            tmax: None,
+            precip_sum: 0.0,
+            prob_max: 0.0,
+            icon: None,
+            icon_dist: i32::MAX,
+            wind_max: None,
+            gust_max: None,
+            period_tmax: [None; 3],
+            period_precip: [0.0; 3],
+            period_icon: [None, None, None],
+            period_icon_dist: [i32::MAX; 3],
+        }
+    }
 }
 
 /// Group hourly records by local date and summarise each day.
@@ -34,18 +69,62 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
     let mut map: BTreeMap<chrono::NaiveDate, Accum> = BTreeMap::new();
     for r in records {
         let Some(ts) = api::parse_ts(&r.timestamp) else { continue };
-        let e = map.entry(ts.date_naive()).or_insert_with(|| Accum { icon_dist: i32::MAX, ..Default::default() });
+        let e = map.entry(ts.date_naive()).or_default();
         if let Some(t) = r.temperature {
             e.tmin = Some(e.tmin.map_or(t, |v: f64| v.min(t)));
             e.tmax = Some(e.tmax.map_or(t, |v: f64| v.max(t)));
         }
         if let Some(p) = r.precipitation { e.precip_sum += p; }
         if let Some(p) = r.precipitation_probability { e.prob_max = e.prob_max.max(p); }
+        if let Some(w) = r.wind_speed { e.wind_max = Some(e.wind_max.map_or(w, |v| v.max(w))); }
+        if let Some(g) = r.wind_gust_speed { e.gust_max = Some(e.gust_max.map_or(g, |v| v.max(g))); }
         let dist = (ts.hour() as i32 - 12).abs();
         if dist < e.icon_dist { e.icon_dist = dist; e.icon = r.icon.clone(); }
+
+        let period = match ts.hour() {
+            6..=11 => Some(0),
+            12..=17 => Some(1),
+            18..=23 => Some(2),
+            _ => None,
+        };
+        if let Some(pi) = period {
+            if let Some(t) = r.temperature {
+                e.period_tmax[pi] = Some(e.period_tmax[pi].map_or(t, |v: f64| v.max(t)));
+            }
+            if let Some(p) = r.precipitation { e.period_precip[pi] += p; }
+            let dist = (ts.hour() as i32 - [9, 15, 21][pi]).abs();
+            if dist < e.period_icon_dist[pi] {
+                e.period_icon_dist[pi] = dist;
+                e.period_icon[pi] = r.icon.clone();
+            }
+        }
     }
-    map.into_iter().map(|(date, e)| Day {
-        date, tmin: e.tmin, tmax: e.tmax, precip_sum: e.precip_sum, prob_max: e.prob_max, icon: e.icon,
+    map.into_iter().map(|(date, e)| {
+        let periods = std::array::from_fn(|index| {
+            if e.period_tmax[index].is_none()
+                && e.period_precip[index] == 0.0
+                && e.period_icon[index].is_none()
+            {
+                None
+            } else {
+                Some(DayPeriod {
+                    temp_max: e.period_tmax[index],
+                    precip_sum: e.period_precip[index],
+                    icon: e.period_icon[index].clone(),
+                })
+            }
+        });
+        Day {
+            date,
+            tmin: e.tmin,
+            tmax: e.tmax,
+            precip_sum: e.precip_sum,
+            prob_max: e.prob_max,
+            icon: e.icon,
+            wind_max: e.wind_max,
+            gust_max: e.gust_max,
+            periods,
+        }
     }).collect()
 }
 
@@ -76,10 +155,11 @@ impl DailySection {
     }
 }
 
-fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -> gtk::Box {
+fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -> gtk::Widget {
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     b.set_margin_top(4);
     b.set_margin_bottom(4);
+    b.set_hexpand(true);
 
     let name = if d.date == today { tr("Today") } else { weekday_short(d.date.weekday()) };
     let day = gtk::Label::new(Some(&name));
@@ -139,7 +219,57 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
     tmax.set_xalign(1.0);
     b.append(&tmax);
 
-    b
+    let details = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    details.set_margin_top(6);
+    details.set_margin_start(12);
+    details.set_margin_end(12);
+    details.set_margin_bottom(10);
+    let mut has_details = false;
+
+    for (index, period) in d.periods.iter().enumerate() {
+        let Some(period) = period else { continue };
+        has_details = true;
+        let period_names = ["Morning", "Afternoon", "Evening"];
+        let period_name = tr(period_names[index]);
+        let mut text = period_name.to_string();
+        if let Some(temperature) = period.temp_max {
+            text.push_str(&format!(" · {}", units.temperature(temperature)));
+        }
+        if period.precip_sum > 0.0 {
+            text.push_str(&format!(" · {}", units.precip(period.precip_sum)));
+        }
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let icon = gtk::Image::from_icon_name(super::weather_icon(period.icon.as_deref()));
+        icon.set_pixel_size(16);
+        let label = gtk::Label::new(Some(&text));
+        label.set_xalign(0.0);
+        label.add_css_class("caption");
+        line.append(&icon);
+        line.append(&label);
+        details.append(&line);
+    }
+
+    if let Some(wind) = d.wind_max {
+        has_details = true;
+        let mut text = tr_fmt("Wind up to {wind}", &[("wind", &units.wind(wind))]);
+        if let Some(gust) = d.gust_max {
+            text.push_str(" · ");
+            text.push_str(&tr_fmt("Gusts up to {gusts}", &[("gusts", &units.wind(gust))]));
+        }
+        let label = gtk::Label::new(Some(&text));
+        label.set_xalign(0.0);
+        label.add_css_class("caption");
+        label.add_css_class("dim-label");
+        details.append(&label);
+    }
+
+    if !has_details {
+        return b.upcast();
+    }
+    let expander = gtk::Expander::new(None);
+    expander.set_label_widget(Some(&b));
+    expander.set_child(Some(&details));
+    expander.upcast()
 }
 
 #[cfg(test)]
@@ -149,8 +279,8 @@ mod tests {
     fn rec(ts: &str, temp: Option<f64>, precip: Option<f64>, prob: Option<f64>) -> WeatherRecord {
         WeatherRecord {
             timestamp: ts.to_string(), temperature: temp, precipitation: precip,
-            precipitation_probability: prob, icon: None, wind_speed: None,
-            wind_direction: None, wind_gust_speed: None,
+            precipitation_probability: prob, relative_humidity: None, icon: None,
+            wind_speed: None, wind_direction: None, wind_gust_speed: None,
         }
     }
 
@@ -175,5 +305,24 @@ mod tests {
     #[test]
     fn empty_input() {
         assert!(aggregate(&[]).is_empty());
+    }
+
+    #[test]
+    fn splits_days_into_periods_and_tracks_wind() {
+        let mut morning = rec("2026-11-23T08:00:00+01:00", Some(5.0), Some(0.2), None);
+        morning.wind_speed = Some(10.0);
+        morning.wind_gust_speed = Some(20.0);
+        let mut afternoon = rec("2026-11-23T14:00:00+01:00", Some(12.0), None, None);
+        afternoon.wind_speed = Some(6.0);
+        let evening = rec("2026-11-23T20:00:00+01:00", Some(3.0), Some(0.5), None);
+
+        let days = aggregate(&[morning, afternoon, evening]);
+        let day = &days[0];
+        assert_eq!(day.wind_max, Some(10.0));
+        assert_eq!(day.gust_max, Some(20.0));
+        assert_eq!(day.periods[0].as_ref().unwrap().temp_max, Some(5.0));
+        assert_eq!(day.periods[1].as_ref().unwrap().temp_max, Some(12.0));
+        assert_eq!(day.periods[2].as_ref().unwrap().temp_max, Some(3.0));
+        assert!((day.periods[2].as_ref().unwrap().precip_sum - 0.5).abs() < 1e-9);
     }
 }

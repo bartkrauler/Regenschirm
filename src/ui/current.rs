@@ -7,8 +7,10 @@ use crate::air::{AirResponse, AqiLevel, UvLevel};
 use crate::api;
 use crate::i18n::{tr, tr_fmt};
 use crate::pressure::{self, Influence};
+use crate::radar::Nowcast;
 use crate::sun::{self, SunResponse};
 use crate::units::Units;
+use chrono::{DateTime, FixedOffset};
 use gtk::prelude::*;
 
 #[derive(Clone)]
@@ -20,6 +22,9 @@ pub struct CurrentSection {
     temp_unit: gtk::Label,
     icon: gtk::Image,
     condition: gtk::Label,
+    feels_like: gtk::Label,
+    nowcast_row: gtk::Box,
+    nowcast: gtk::Label,
     pub tiles: gtk::FlowBox,
     parent: adw::ApplicationWindow,
 }
@@ -62,10 +67,26 @@ impl CurrentSection {
         let condition = gtk::Label::new(None);
         condition.set_halign(gtk::Align::Start);
         condition.add_css_class("dim-label");
+        let feels_like = gtk::Label::new(None);
+        feels_like.set_halign(gtk::Align::Start);
+        feels_like.add_css_class("caption");
+        feels_like.add_css_class("dim-label");
+        feels_like.set_visible(false);
         hero_text.append(&temp_row);
         hero_text.append(&condition);
+        hero_text.append(&feels_like);
         hero.append(&hero_text);
         content.append(&hero);
+
+        let nowcast_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let nowcast_icon = gtk::Image::from_icon_name("weather-showers-symbolic");
+        nowcast_icon.set_pixel_size(16);
+        let nowcast = gtk::Label::new(None);
+        nowcast.add_css_class("dim-label");
+        nowcast_row.append(&nowcast_icon);
+        nowcast_row.append(&nowcast);
+        nowcast_row.set_visible(false);
+        content.append(&nowcast_row);
 
         let tiles = gtk::FlowBox::new();
         tiles.set_selection_mode(gtk::SelectionMode::None);
@@ -76,13 +97,25 @@ impl CurrentSection {
         tiles.set_homogeneous(true);
 
         Self {
-            section, place, stamp, temp, temp_unit, icon, condition, tiles,
+            section, place, stamp, temp, temp_unit, icon, condition, feels_like,
+            nowcast_row, nowcast, tiles,
             parent: parent.clone(),
         }
     }
 
     pub fn set_place(&self, name: &str) {
         self.place.set_text(name);
+    }
+
+    /// Rain nowcast from the radar, shown only when rain is current or due.
+    pub fn set_nowcast(&self, nc: Option<&Nowcast>, units: &Units) {
+        match nowcast_text(nc, units) {
+            Some(text) => {
+                self.nowcast.set_text(&text);
+                self.nowcast_row.set_visible(true);
+            }
+            None => self.nowcast_row.set_visible(false),
+        }
     }
 
     pub fn clear_tiles(&self) {
@@ -95,11 +128,12 @@ impl CurrentSection {
         air: Option<&AirResponse>,
         sun_resp: Option<&SunResponse>,
         pressure: Option<&pressure::Analysis>,
+        pollen_report: Option<&crate::pollen::PollenReport>,
         units: &Units,
     ) {
         let w = &resp.weather;
         if let Some(ts) = api::parse_ts(&w.timestamp) {
-            self.stamp.set_text(&tr_fmt("As of {time}", &[("time", &ts.format("%H:%M").to_string())]));
+            self.stamp.set_text(&tr_fmt("As of {time}", &[("time", &units.clock(&ts))]));
         }
         match w.temperature {
             Some(t) => {
@@ -110,6 +144,21 @@ impl CurrentSection {
         }
         self.icon.set_icon_name(Some(weather_icon(w.icon.as_deref())));
         self.condition.set_text(&condition_text(w.condition.as_deref()));
+        match w.temperature {
+            Some(t) => {
+                let at = crate::units::apparent_temperature(
+                    t,
+                    w.relative_humidity,
+                    w.wind_speed_10,
+                );
+                self.feels_like.set_text(&tr_fmt(
+                    "Feels like {temp}",
+                    &[("temp", &units.temperature(at))],
+                ));
+                self.feels_like.set_visible(true);
+            }
+            None => self.feels_like.set_visible(false),
+        }
 
         self.clear_tiles();
 
@@ -125,6 +174,7 @@ impl CurrentSection {
                     value: value.clone(),
                     raw,
                     pressure: pressure.cloned(),
+                    pollen: pollen_report.cloned(),
                 };
                 let parent = self.parent.clone();
                 let units = *units;
@@ -174,9 +224,9 @@ impl CurrentSection {
 
         // Sun.
         add(MetricKind::Sunrise, "daytime-sunrise-symbolic", &tr("Sunrise"),
-            sun_resp.and_then(|s| s.sunrise.as_deref()).map(clock), Some(tint::ORANGE), None);
+            sun_resp.and_then(|s| s.sunrise.as_deref()).map(|s| clock(s, units)), Some(tint::ORANGE), None);
         add(MetricKind::Sunset, "daytime-sunset-symbolic", &tr("Sunset"),
-            sun_resp.and_then(|s| s.sunset.as_deref()).map(clock), Some(tint::BLUE), None);
+            sun_resp.and_then(|s| s.sunset.as_deref()).map(|s| clock(s, units)), Some(tint::BLUE), None);
         let day_length = sun_resp.and_then(|s| s.day_length);
         add(MetricKind::DayLength, "preferences-system-time-symbolic", &tr("Day length"),
             day_length.map(duration), day_length.and_then(|s| tint::day_length(s as f64)),
@@ -209,6 +259,19 @@ impl CurrentSection {
             a.and_then(|a| a.nitrogen_dioxide).and_then(tint::nitrogen_dioxide),
             a.and_then(|a| a.nitrogen_dioxide));
 
+        if let Some(report) = pollen_report {
+            let (value, tone) = match report.highest_today() {
+                Some((kind, level)) => (
+                    format!("{} · {}", kind.label(), level.label()),
+                    tint::pollen(level),
+                ),
+                None if report.has_today_data() => (tr("No load"), None),
+                None => (tr("No data"), None),
+            };
+            add(MetricKind::Pollen, "weather-windy-symbolic", &tr("Pollen"),
+                Some(value), tone, None);
+        }
+
         // Moon last.
         if sun_resp.map(|s| s.moon_phase.is_some() || s.moon_illumination.is_some()).unwrap_or(false) {
             self.tiles.insert(&moon_tile(sun_resp, units, &self.parent), -1);
@@ -219,9 +282,9 @@ impl CurrentSection {
 }
 
 /// Clock time in the API's timezone, or an en dash.
-fn clock(ts: &str) -> String {
+fn clock(ts: &str, units: &Units) -> String {
     api::parse_ts(ts)
-        .map(|t| t.format("%H:%M").to_string())
+        .map(|t| units.clock(&t))
         .unwrap_or_else(|| "–".into())
 }
 
@@ -297,6 +360,7 @@ fn moon_tile(
         value: if illum.is_some() { format!("{phase_name} · {sub_text}") } else { phase_name },
         raw: illum,
         pressure: None,
+        pollen: None,
     };
     let units = *units;
     let parent = parent.clone();
@@ -309,4 +373,91 @@ fn moon_tile(
     inner.append(&head);
     inner.append(&name);
     card
+}
+
+/// Human readable radar nowcast, `None` when it is dry or unknown so the row
+/// stays hidden.
+pub fn nowcast_text(nc: Option<&Nowcast>, units: &Units) -> Option<String> {
+    let clock = |ts: &DateTime<FixedOffset>| units.clock(ts);
+    match nc? {
+        Nowcast::Dry => None,
+        Nowcast::Raining { ends_at } => Some(match ends_at {
+            Some(end) => tr_fmt("Raining · until about {time}", &[("time", &clock(end))]),
+            None => tr("Currently raining"),
+        }),
+        Nowcast::Starting { starts_in_min, ends_at } => {
+            let mut text = if *starts_in_min <= 5 {
+                tr("Rain in the next few minutes")
+            } else {
+                tr_fmt(
+                    "Rain in about {minutes} minutes",
+                    &[("minutes", &starts_in_min.to_string())],
+                )
+            };
+            if let Some(end) = ends_at {
+                text.push_str(" · ");
+                text.push_str(&tr_fmt("until about {time}", &[("time", &clock(end))]));
+            }
+            Some(text)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(hhmm: &str) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339(&format!("2026-11-30T{hhmm}:00+01:00")).expect("timestamp")
+    }
+
+    fn test_units(clock_12h: bool) -> Units {
+        Units {
+            temp: crate::units::TempUnit::C,
+            wind: crate::units::WindUnit::Kmh,
+            pressure: crate::units::PressureUnit::Hpa,
+            precip: crate::units::PrecipUnit::Mm,
+            vis: crate::units::VisUnit::M,
+            comma: false,
+            clock_12h,
+        }
+    }
+
+    #[test]
+    fn nowcast_text_covers_every_state() {
+        let units = test_units(false);
+        assert_eq!(nowcast_text(None, &units), None);
+        assert_eq!(nowcast_text(Some(&Nowcast::Dry), &units), None);
+
+        let raining =
+            nowcast_text(Some(&Nowcast::Raining { ends_at: Some(at("14:40")) }), &units).unwrap();
+        assert!(raining.contains("Raining"), "{raining}");
+        assert!(raining.contains("14:40"), "{raining}");
+
+        let raining = nowcast_text(Some(&Nowcast::Raining { ends_at: None }), &units).unwrap();
+        assert_eq!(raining, "Currently raining");
+
+        let soon = nowcast_text(Some(&Nowcast::Starting {
+            starts_in_min: 5,
+            ends_at: None,
+        }), &units)
+        .unwrap();
+        assert!(soon.contains("next few minutes"), "{soon}");
+
+        let later = nowcast_text(Some(&Nowcast::Starting {
+            starts_in_min: 25,
+            ends_at: Some(at("15:10")),
+        }), &units)
+        .unwrap();
+        assert!(later.contains("25 minutes"), "{later}");
+        assert!(later.contains("15:10"), "{later}");
+    }
+
+    #[test]
+    fn nowcast_text_follows_the_clock_preference() {
+        let units = test_units(true);
+        let raining =
+            nowcast_text(Some(&Nowcast::Raining { ends_at: Some(at("14:40")) }), &units).unwrap();
+        assert!(raining.contains("2:40 PM"), "{raining}");
+    }
 }

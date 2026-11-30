@@ -1,7 +1,6 @@
 //! Weather map: OSM base layer, radar precipitation overlay, location marker
 //! and a time slider across the 25 radar frames (2 h back, 2 h forecast).
 
-use crate::api::user_agent;
 use crate::i18n::{tr, tr_fmt};
 use crate::radar::{self, RadarGrid};
 use crate::storms::{self, StormData};
@@ -112,17 +111,17 @@ fn fetch_osm_tile(url_template: &str, cache_dir: &Path, x: i32, y: i32, z: i32, 
                 .replace("{z}", &z.to_string())
                 .replace("{x}", &x.to_string())
                 .replace("{y}", &y.to_string());
-            let config = ureq::Agent::config_builder()
-                .user_agent(user_agent())
-                .timeout_global(Some(Duration::from_secs(20)))
-                .build();
-            let agent = ureq::Agent::new_with_config(config);
-            let mut resp = agent.get(&url).call().map_err(|e| format!("tile: {e}"))?;
+            let mut resp = crate::api::http_agent()
+                .get(&url)
+                .config()
+                .timeout_global(Some(Duration::from_secs(15)))
+                .build()
+                .call()
+                .map_err(|e| format!("tile: {e}"))?;
             let bytes = resp.body_mut().read_to_vec().map_err(|e| format!("tile read: {e}"))?;
             // Never cache error pages; they would poison the cache for a week.
             if !bytes.starts_with(PNG_MAGIC) { return Err("tile: not a PNG".into()); }
-            std::fs::create_dir_all(cache_dir).ok();
-            std::fs::write(&path, &bytes).ok();
+            let _ = crate::cache::write_atomic(&path, &bytes);
             bytes
         }
     };
@@ -206,7 +205,7 @@ mod radar_imp {
             let req = shumate::DataSourceRequest::new(x, y, z);
             let grid = self.grid.borrow().clone();
             fulfill(req.clone(), cancellable, move || {
-                let g = grid.lock().unwrap().clone()
+                let g = grid.lock().unwrap_or_else(|e| e.into_inner()).clone()
                     .ok_or_else(|| "no radar data".to_string())?;
                 radar::render_tile(&g, z as u32, x as u32, y as u32, TILE)
             });
@@ -248,12 +247,14 @@ pub struct MapSection {
     timer: Rc<RefCell<Option<glib::SourceId>>>,
     grids: Rc<RefCell<Vec<Arc<RadarGrid>>>>,
     timestamps: Rc<RefCell<Vec<String>>>,
+    units: Units,
 }
 
 use super::section::Section;
+use crate::units::Units;
 
 impl MapSection {
-    pub fn new(tile_url: &str, comma: bool) -> Self {
+    pub fn new(tile_url: &str, units: Units) -> Self {
         let section = Section::new(&tr("Precipitation radar"));
         let simple_map = shumate::SimpleMap::new();
         simple_map.set_show_zoom_buttons(true);
@@ -346,7 +347,7 @@ impl MapSection {
         section.content.append(&playbar);
 
         // Legend + coverage note.
-        section.content.append(&legend(comma));
+        section.content.append(&legend(units.comma));
         let note = gtk::Label::new(Some(&tr("Radar covers Germany and nearby areas only")));
         note.add_css_class("caption");
         note.add_css_class("dim-label");
@@ -370,7 +371,7 @@ impl MapSection {
                 marker_layer: marker_layer.clone(),
                 slider: slider.clone(), play_btn: play_btn.clone(), time_label: time_label.clone(),
                 playing: playing.clone(), autoplay: autoplay.clone(), timer: timer.clone(),
-                grids: grids.clone(), timestamps: timestamps.clone(),
+                grids: grids.clone(), timestamps: timestamps.clone(), units,
             };
             slider.connect_value_changed({
                 let this = this.clone();
@@ -407,7 +408,7 @@ impl MapSection {
         Self {
             section, simple_map, osm, radar_grid, radar_layer,
             storm_area, storms, storm_bucket, marker_layer,
-            slider, play_btn, time_label, playing, autoplay, timer, grids, timestamps,
+            slider, play_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
         }
     }
 
@@ -462,6 +463,32 @@ impl MapSection {
         }
     }
 
+    /// Start playback without pausing an already-running loop (used when
+    /// jumping from the title-bar umbrella).
+    pub fn play(&self) {
+        if self.playing.get() {
+            return;
+        }
+        let count = self.grids.borrow().len();
+        if count == 0 {
+            return;
+        }
+        if self.slider.value() as usize + 1 >= count {
+            self.slider.set_value(0.0);
+        }
+        self.set_playing(true);
+    }
+
+    /// Play/pause from keyboard control, restarting at the oldest frame when
+    /// the loop is already at its end.
+    pub fn toggle_play(&self) {
+        if self.playing.get() {
+            self.set_playing(false);
+        } else {
+            self.play();
+        }
+    }
+
     pub fn set_location(&self, lat: f64, lon: f64) {
         self.simple_map.map().unwrap().go_to_full(lat, lon, 8.0);
         let viewport = self.simple_map.viewport().unwrap();
@@ -494,7 +521,7 @@ impl MapSection {
             self.slider.set_sensitive(false);
             self.play_btn.set_sensitive(false);
             self.time_label.set_text(&tr("No radar data"));
-            *self.radar_grid.lock().unwrap() = None;
+            *self.radar_grid.lock().unwrap_or_else(|e| e.into_inner()) = None;
             self.radar_layer.refresh();
             self.storm_bucket.set(None);
             self.storm_area.queue_draw();
@@ -527,7 +554,7 @@ impl MapSection {
 
     fn select_frame(&self, idx: usize) {
         let grid = self.grids.borrow().get(idx).cloned();
-        *self.radar_grid.lock().unwrap() = grid;
+        *self.radar_grid.lock().unwrap_or_else(|e| e.into_inner()) = grid;
         self.radar_layer.refresh();
         if let Some(ts) = self.timestamps.borrow().get(idx).and_then(|t| crate::api::parse_ts(t)) {
             self.storm_bucket.set(Some(storms::bucket_epoch(ts.timestamp())));
@@ -536,7 +563,7 @@ impl MapSection {
             let rel = if mins.abs() < 3 { tr("now") }
                 else if mins > 0 { tr_fmt("+{m} min", &[("m", &mins.to_string())]) }
                 else { tr_fmt("−{m} min", &[("m", &(-mins).to_string())]) };
-            self.time_label.set_text(&format!("{} · {}", ts.format("%H:%M"), rel));
+            self.time_label.set_text(&format!("{} · {}", self.units.clock(&ts), rel));
         } else {
             self.storm_bucket.set(None);
         }

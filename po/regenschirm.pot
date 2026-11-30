@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: regenschirm 1.0.0\n"
+"Project-Id-Version: regenschirm 1.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/bartkrauler/Regenschirm/issues\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -798,4 +798,112 @@ msgid "Extension error"
 msgstr ""
 
 msgid "Could not install extension"
+msgstr ""
+
+msgid "Raining · until about {time}"
+msgstr ""
+
+msgid "Currently raining"
+msgstr ""
+
+msgid "until about {time}"
+msgstr ""
+
+msgid "Show the rain radar"
+msgstr ""
+
+msgid "Feels like {temp}"
+msgstr ""
+
+msgid "Offline — showing the last data"
+msgstr ""
+
+msgid "Saved places"
+msgstr ""
+
+msgid "Remove"
+msgstr ""
+
+msgid "Morning"
+msgstr ""
+
+msgid "Afternoon"
+msgstr ""
+
+msgid "Evening"
+msgstr ""
+
+msgid "Wind up to {wind}"
+msgstr ""
+
+msgid "Gusts up to {gusts}"
+msgstr ""
+
+msgid "feels like {temp}"
+msgstr ""
+
+msgid "None"
+msgstr ""
+
+msgid "None to low"
+msgstr ""
+
+msgid "Low to moderate"
+msgstr ""
+
+msgid "Moderate to high"
+msgstr ""
+
+msgid "Hazel"
+msgstr ""
+
+msgid "Alder"
+msgstr ""
+
+msgid "Ash"
+msgstr ""
+
+msgid "Birch"
+msgstr ""
+
+msgid "Grasses"
+msgstr ""
+
+msgid "Rye"
+msgstr ""
+
+msgid "Mugwort"
+msgstr ""
+
+msgid "Ragweed"
+msgstr ""
+
+msgid "Pollen"
+msgstr ""
+
+msgid "No load"
+msgstr ""
+
+msgid "No data"
+msgstr ""
+
+msgid "Pollen forecast"
+msgstr ""
+
+msgid "Updated {time}"
+msgstr ""
+
+msgid "Today {today} · tomorrow {tomorrow} · day after {dayafter}"
+msgstr ""
+
+msgid "Deutscher Wetterdienst (DWD)"
+msgstr ""
+
+msgid "The DWD pollen hazard index combines the expected load for eight pollen types into seven levels, from no load to high load. It is an orientation, not a medical diagnosis."
+msgstr ""
+
+msgid "Allergies vary by person and by pollen type; a low overall load can still matter for a specific allergy."
+msgstr ""
+
+msgid "Dry for the next 2 hours"
 msgstr ""

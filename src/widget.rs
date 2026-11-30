@@ -78,7 +78,7 @@ pub fn write_config(settings: &Settings, last_auto: Option<(f64, f64, &str)>) {
         .and_then(|s| serde_json::from_str::<WidgetConfig>(&s).ok());
     let cfg = build_config(settings, last_auto, existing.as_ref());
     if let Ok(json) = serde_json::to_string_pretty(&cfg) {
-        let _ = write_atomic(&path, json.as_bytes());
+        let _ = crate::cache::write_atomic(&path, json.as_bytes());
     }
 }
 
@@ -117,18 +117,6 @@ fn build_config(
     }
 }
 
-fn write_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
-    }
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, content).map_err(|e| format!("write temp: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("rename: {e}")
-    })
-}
-
 /// Install or update the bundled GNOME Shell extension files in `dir`.
 /// Returns `Ok(true)` if any file was created or updated.
 pub fn install_or_update_files(dir: &Path) -> Result<bool, String> {
@@ -138,7 +126,8 @@ pub fn install_or_update_files(dir: &Path) -> Result<bool, String> {
         let dest = dir.join(name);
         let up_to_date = fs::read_to_string(&dest).ok().as_deref() == Some(*content);
         if !up_to_date {
-            write_atomic(&dest, content.as_bytes())?;
+            crate::cache::write_atomic(&dest, content.as_bytes())
+                .map_err(|e| format!("write {}: {e}", dest.display()))?;
             changed = true;
         }
     }

@@ -1,12 +1,9 @@
-//! About window: version, description, data sources, credits and links.
+//! About dialog: version, description, data sources, credits and links.
 
 use crate::i18n::tr;
-use adw::prelude::*;
 
-pub fn build(parent: &impl IsA<gtk::Window>) -> adw::AboutWindow {
-    let about = adw::AboutWindow::new();
-    about.set_transient_for(Some(parent));
-    about.set_modal(true);
+pub fn build() -> adw::AboutDialog {
+    let about = adw::AboutDialog::new();
     about.set_application_name("Regenschirm");
     about.set_application_icon(crate::settings::APP_ID);
     about.set_version(env!("CARGO_PKG_VERSION"));
@@ -24,6 +21,7 @@ pub fn build(parent: &impl IsA<gtk::Window>) -> adw::AboutWindow {
     about.add_link("DWD GeoServer", "https://maps.dwd.de");
     about.add_link("Bright Sky", "https://brightsky.dev");
     about.add_link("Open-Meteo (CAMS)", "https://open-meteo.com");
+    about.add_link("DWD Pollenflug", "https://www.dwd.de/DE/leistungen/pollenflug/pollenflug.html");
     about.add_link("sunrise-sunset.org", "https://sunrise-sunset.org");
     about.add_link("OpenStreetMap", "https://www.openstreetmap.org/copyright");
     about.add_link("ipwho.is", "https://ipwho.is");
@@ -35,6 +33,10 @@ pub fn build(parent: &impl IsA<gtk::Window>) -> adw::AboutWindow {
     about.add_acknowledgement_section(
         Some(&tr("Air quality")),
         &["Open-Meteo", "Copernicus Atmosphere Monitoring Service (CAMS)"],
+    );
+    about.add_acknowledgement_section(
+        Some(&tr("Pollen")),
+        &["Deutscher Wetterdienst (DWD)"],
     );
     about.add_acknowledgement_section(
         Some(&tr("Sun and moon")),

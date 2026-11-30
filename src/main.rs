@@ -1,8 +1,10 @@
 mod air;
 mod api;
 mod background;
+mod cache;
 mod i18n;
 mod location;
+mod pollen;
 mod pressure;
 mod radar;
 mod settings;
@@ -19,6 +21,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 fn main() {
+    // Dev builds need the build.rs-staged schema before the first setting read.
+    settings::prepare_dev_schema();
     // Language must be chosen before gettext / GTK initialisation.
     let language = Settings::new().string("language");
     i18n::init(&language);
@@ -63,6 +67,9 @@ fn main() {
     });
     app.add_action(&quit);
     app.set_accels_for_action("app.quit", &["<Control>q"]);
+    app.set_accels_for_action("win.location", &["<Control>l"]);
+    app.set_accels_for_action("win.settings", &["<Control>comma"]);
+    app.set_accels_for_action("win.refresh", &["<Control>r", "F5"]);
 
     // Autostart launches the app hidden; the first activation belongs to that
     // launch and must not open a window. The next one (app icon) does.

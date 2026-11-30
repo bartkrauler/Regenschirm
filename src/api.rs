@@ -3,7 +3,9 @@
 
 use chrono::{DateTime, FixedOffset};
 use serde::Deserialize;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 pub const BASE: &str = "https://api.brightsky.dev";
@@ -15,6 +17,19 @@ pub fn user_agent() -> String {
     format!("Regenschirm/{} (+https://github.com/bartkrauler/Regenschirm)", env!("CARGO_PKG_VERSION"))
 }
 
+/// One shared agent so every request reuses the connection pool and TLS session.
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    let config = ureq::Agent::config_builder()
+        .user_agent(user_agent())
+        .timeout_global(Some(Duration::from_secs(25)))
+        .build();
+    ureq::Agent::new_with_config(config)
+});
+
+pub fn http_agent() -> &'static ureq::Agent {
+    &AGENT
+}
+
 pub fn parse_ts(s: &str) -> Option<DateTime<FixedOffset>> {
     DateTime::parse_from_rfc3339(s).ok()
 }
@@ -24,12 +39,7 @@ fn get_json<T: DeserializeOwned>(path: &str, params: &[(&str, String)]) -> ApiRe
 }
 
 fn get_body(url: &str, params: &[(&str, String)]) -> Result<String, ureq::Error> {
-    let config = ureq::Agent::config_builder()
-        .user_agent(user_agent())
-        .timeout_global(Some(Duration::from_secs(30)))
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
-    let mut req = agent.get(url);
+    let mut req = http_agent().get(url);
     for (k, v) in params {
         req = req.query(k, v);
     }
@@ -78,12 +88,12 @@ pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz:
 
 // ---- response types ----
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CurrentResponse {
     pub weather: CurrentWeather,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CurrentWeather {
     pub timestamp: String,
     #[serde(default)] pub icon: Option<String>,
@@ -102,30 +112,31 @@ pub struct CurrentWeather {
     #[serde(default)] pub wind_gust_direction_10: Option<f64>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct WeatherResponse {
     pub weather: Vec<WeatherRecord>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct WeatherRecord {
     pub timestamp: String,
     #[serde(default)] pub temperature: Option<f64>,
     #[serde(default)] pub precipitation: Option<f64>,
     #[serde(default)] pub precipitation_probability: Option<f64>,
+    #[serde(default)] pub relative_humidity: Option<f64>,
     #[serde(default)] pub icon: Option<String>,
     #[serde(default)] pub wind_speed: Option<f64>,
     #[serde(default)] pub wind_direction: Option<f64>,
     #[serde(default)] pub wind_gust_speed: Option<f64>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AlertsResponse {
     pub alerts: Vec<Alert>,
     #[serde(default)] pub location: Option<PlaceLocation>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Alert {
     pub id: i64,
     #[serde(default)] pub severity: Option<String>,
@@ -164,7 +175,7 @@ fn pick(de: &Option<String>, en: &Option<String>, want_de: bool) -> String {
     first.clone().or_else(|| second.clone()).unwrap_or_default()
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PlaceLocation {
     #[serde(default)] pub name: Option<String>,
     #[serde(default)] pub name_short: Option<String>,

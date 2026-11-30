@@ -67,7 +67,7 @@ fn moon_css(illumination: f64, waxing: bool, dark: bool) -> String {
 /// and a shadow fraction on the other, with a crisp terminator.
 pub fn set_moon_gradient(card: &gtk::Button, illumination: f64, waxing: bool, dark: bool) {
     card.add_css_class("moon-phase");
-    MOON_PROVIDER.with(|p| p.load_from_data(&moon_css(illumination, waxing, dark)));
+    MOON_PROVIDER.with(|p| p.load_from_string(&moon_css(illumination, waxing, dark)));
 }
 
 /// The 101 cloud colours cover every whole percentage. The lightest grey still
@@ -111,7 +111,7 @@ pub fn install_tints() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let provider = gtk::CssProvider::new();
-        provider.load_from_data(&tints_css());
+        provider.load_from_string(&tints_css());
         if let Some(display) = gtk::gdk::Display::default() {
             gtk::style_context_add_provider_for_display(
                 &display,

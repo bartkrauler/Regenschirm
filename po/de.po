@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: regenschirm 1.0.0\n"
+"Project-Id-Version: regenschirm 1.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/bartkrauler/Regenschirm/issues\n"
 "PO-Revision-Date: 2026-11-29 16:30+0100\n"
 "Last-Translator: Philip\n"
@@ -799,3 +799,111 @@ msgstr "Erweiterungsfehler"
 msgid "Could not install extension"
 msgstr "Erweiterung konnte nicht installiert werden"
 
+
+msgid "Raining · until about {time}"
+msgstr "Regnet · bis ca. {time}"
+
+msgid "Currently raining"
+msgstr "Es regnet gerade"
+
+msgid "until about {time}"
+msgstr "bis ca. {time}"
+
+msgid "Show the rain radar"
+msgstr "Regenradar anzeigen"
+
+msgid "Feels like {temp}"
+msgstr "Gefühlt {temp}"
+
+msgid "Offline — showing the last data"
+msgstr "Offline – zeige die letzten Daten"
+
+msgid "Saved places"
+msgstr "Gespeicherte Orte"
+
+msgid "Remove"
+msgstr "Entfernen"
+
+msgid "Morning"
+msgstr "Morgens"
+
+msgid "Afternoon"
+msgstr "Mittags"
+
+msgid "Evening"
+msgstr "Abends"
+
+msgid "Wind up to {wind}"
+msgstr "Wind bis {wind}"
+
+msgid "Gusts up to {gusts}"
+msgstr "Böen bis {gusts}"
+
+msgid "feels like {temp}"
+msgstr "gefühlt {temp}"
+
+msgid "None"
+msgstr "Keine"
+
+msgid "None to low"
+msgstr "Keine bis gering"
+
+msgid "Low to moderate"
+msgstr "Gering bis mittel"
+
+msgid "Moderate to high"
+msgstr "Mittel bis hoch"
+
+msgid "Hazel"
+msgstr "Hasel"
+
+msgid "Alder"
+msgstr "Erle"
+
+msgid "Ash"
+msgstr "Esche"
+
+msgid "Birch"
+msgstr "Birke"
+
+msgid "Grasses"
+msgstr "Gräser"
+
+msgid "Rye"
+msgstr "Roggen"
+
+msgid "Mugwort"
+msgstr "Beifuß"
+
+msgid "Ragweed"
+msgstr "Ambrosia"
+
+msgid "Pollen"
+msgstr "Pollen"
+
+msgid "No load"
+msgstr "Keine Belastung"
+
+msgid "No data"
+msgstr "Keine Daten"
+
+msgid "Pollen forecast"
+msgstr "Pollenflug"
+
+msgid "Updated {time}"
+msgstr "Stand {time}"
+
+msgid "Today {today} · tomorrow {tomorrow} · day after {dayafter}"
+msgstr "Heute {today} · morgen {tomorrow} · übermorgen {dayafter}"
+
+msgid "Deutscher Wetterdienst (DWD)"
+msgstr "Deutscher Wetterdienst (DWD)"
+
+msgid "The DWD pollen hazard index combines the expected load for eight pollen types into seven levels, from no load to high load. It is an orientation, not a medical diagnosis."
+msgstr "Der DWD-Pollen-Gefahrenindex fasst die erwartete Belastung für acht Pollenarten in sieben Stufen zusammen, von keiner bis hoher Belastung. Er ist eine Orientierung, keine medizinische Diagnose."
+
+msgid "Allergies vary by person and by pollen type; a low overall load can still matter for a specific allergy."
+msgstr "Allergien sind je nach Person und Pollenart unterschiedlich; eine insgesamt geringe Belastung kann für eine bestimmte Allergie trotzdem relevant sein."
+
+msgid "Dry for the next 2 hours"
+msgstr "Trocken (nächste 2 Stunden)"
