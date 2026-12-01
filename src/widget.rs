@@ -17,6 +17,10 @@ const BUS_NAME: &str = "org.gnome.Shell.Extensions";
 const OBJECT_PATH: &str = "/org/gnome/Shell/Extensions";
 const IFACE: &str = "org.gnome.Shell.Extensions";
 
+/// Startup and the settings window can both ask GNOME Shell to toggle the
+/// extension. Serialize the side effects so the last requested state wins.
+static EXTENSION_OP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const EXTENSION_FILES: &[(&str, &str)] = &[
     ("metadata.json", include_str!("../data/gnome-shell-extension/metadata.json")),
     ("extension.js", include_str!("../data/gnome-shell-extension/extension.js")),
@@ -236,13 +240,19 @@ fn call_extension_toggle(conn: &gio::DBusConnection, method: &str) -> Option<boo
 /// Install/update extension files and try to enable the extension in GNOME Shell.
 /// Blocking: call from a worker thread (`gio::spawn_blocking`).
 pub fn enable_extension_blocking() -> Result<ExtensionStatus, String> {
-    install_or_update_files(&extension_dir())?;
+    let _guard = EXTENSION_OP_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let changed = install_or_update_files(&extension_dir())?;
 
     let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return Ok(ExtensionStatus::Unavailable);
     };
     let status = query_status_on(&conn);
     match status {
+        ExtensionStatus::Active if changed => {
+            // GNOME Shell cannot reload imported extension code in place.
+            let _ = call_extension_toggle(&conn, "DisableExtension");
+            Ok(ExtensionStatus::NeedsRelogin)
+        }
         ExtensionStatus::Unavailable
         | ExtensionStatus::UserExtensionsDisabled
         | ExtensionStatus::NeedsRelogin
@@ -265,6 +275,7 @@ pub fn enable_extension_blocking() -> Result<ExtensionStatus, String> {
 /// it back on later works immediately without logging out again.
 /// Blocking: call from a worker thread (`gio::spawn_blocking`).
 pub fn disable_extension_blocking() -> ExtensionStatus {
+    let _guard = EXTENSION_OP_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return ExtensionStatus::Unavailable;
     };
@@ -283,26 +294,44 @@ pub fn sync_on_startup(settings: &Settings) {
     let settings = settings.clone();
 
     glib::MainContext::default().spawn_local(async move {
-        let clear_pending = gio::spawn_blocking(move || {
-            let _ = install_or_update_files(&extension_dir());
-            if !pending_enable {
-                return false;
+        let (changed, clear_pending) = gio::spawn_blocking(move || {
+            let _guard = EXTENSION_OP_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+            let changed = match install_or_update_files(&extension_dir()) {
+                Ok(changed) => changed,
+                Err(error) => {
+                    eprintln!("regenschirm: could not install shell widget: {error}");
+                    return (false, false);
+                }
+            };
+            if changed {
+                if let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+                    if query_status_on(&conn) == ExtensionStatus::Active {
+                        let _ = call_extension_toggle(&conn, "DisableExtension");
+                    }
+                }
+                return (true, false);
+            }
+            if !pending_enable || !Settings::new().boolean("shell-widget") {
+                return (false, false);
             }
             let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
-                return false;
+                return (false, false);
             };
-            match query_status_on(&conn) {
+            let clear = match query_status_on(&conn) {
                 ExtensionStatus::Inactive => {
                     call_extension_toggle(&conn, "EnableExtension").unwrap_or(false)
                 }
                 ExtensionStatus::Active => true,
                 _ => false,
-            }
+            };
+            (false, clear)
         })
         .await
-        .unwrap_or(false);
+        .unwrap_or((false, false));
 
-        if clear_pending {
+        if changed {
+            settings.set_boolean("shell-widget-pending-enable", true);
+        } else if clear_pending {
             settings.set_boolean("shell-widget-pending-enable", false);
         }
     });

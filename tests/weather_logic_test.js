@@ -31,9 +31,13 @@ function fixture(name) {
 
 const radar = fixture('radar_small.json');
 const now = Date.parse('2026-11-23T00:35:00+01:00');
-const nc = decodeRadarNowcast(radar, now);
+const radarNow = Date.parse('2026-11-22T23:35:00+01:00');
+const nc = decodeRadarNowcast(radar, radarNow);
 assert(nc && nc.state === 'dry', `expected a dry nowcast, got ${JSON.stringify(nc)}`);
 assert(formatNowcast(nc, false).active === false, 'dry must not show as active rain');
+assert(decodeRadarNowcast(radar, now) === null, 'one hour of dry data must not claim two dry hours');
+assert(decodeRadarNowcast(radar, Date.parse('2026-11-23T03:00:00+01:00')) === null,
+    'stale radar must not produce a nowcast');
 
 const alerts = {
     alerts: [
@@ -51,6 +55,12 @@ const hourly = buildHourlyView([
 ], now);
 assert(hourly.slots.length === 1, `expected 1 future slot, got ${hourly.slots.length}`);
 assert(hourly.slots[0].precipProb === null, '0 % probability is hidden');
+
+const sparse = buildHourlyView([
+    {timestamp: '2026-11-23T01:35:00+01:00', temperature: 1, icon: 'rain', precipitation_probability: 30},
+    {timestamp: '2026-11-24T01:35:00+01:00', temperature: 3, icon: 'clear-day', precipitation_probability: 0},
+], now);
+assert(sparse.slots.length === 1, `expected only the 1-hour slot, got ${sparse.slots.length}`);
 
 // A bbox far larger than any real grid must be rejected before inflating.
 const bomb = {...radar, bbox: [0, 0, 100_000, 100_000]};

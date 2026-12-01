@@ -235,7 +235,7 @@ export function buildHourlyView(records, nowMs) {
 
     const slots = [];
     for (const {ms, r} of parsed) {
-        if (ms < nowMs)
+        if (ms < nowMs || ms > end24)
             continue;
         const prob = typeof r.precipitation_probability === 'number' && !Number.isNaN(r.precipitation_probability)
             ? Math.round(r.precipitation_probability)
@@ -379,6 +379,8 @@ export function decodeRadarNowcast(radarResp, nowMs) {
     }
     if (current < 0)
         return null;
+    if (nowMs - samples[current].ms > 15 * 60 * 1000)
+        return null;
 
     if (samples[current].value >= RAIN_THRESHOLD) {
         const end = samples.slice(current + 1).find(s => s.value < RAIN_THRESHOLD);
@@ -386,8 +388,11 @@ export function decodeRadarNowcast(radarResp, nowMs) {
     }
 
     const startIdx = samples.findIndex((s, i) => i > current && s.value >= RAIN_THRESHOLD);
-    if (startIdx < 0)
-        return {state: 'dry'};
+    if (startIdx < 0) {
+        const horizon = nowMs + (2 * 60 - 5) * 60 * 1000;
+        const covered = samples[samples.length - 1].ms >= horizon;
+        return covered ? {state: 'dry'} : null;
+    }
 
     const startsInMin = Math.max(0, Math.floor((samples[startIdx].ms - nowMs) / 60000));
     const end = samples.slice(startIdx + 1).find(s => s.value < RAIN_THRESHOLD);

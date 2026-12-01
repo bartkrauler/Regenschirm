@@ -292,7 +292,15 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
     let status_row = adw::ActionRow::new();
     status_row.set_title(&tr("Status"));
     status_row.set_activatable(false);
-    status_row.set_subtitle(&tr(if settings.boolean("shell-widget") { "Active" } else { "Off" }));
+    let enabled = settings.boolean("shell-widget");
+    let pending = settings.boolean("shell-widget-pending-enable");
+    status_row.set_subtitle(&tr(if !enabled {
+        "Off"
+    } else if pending {
+        "Log out and back in to activate"
+    } else {
+        "Active"
+    }));
 
     let op_gen = Rc::new(Cell::new(0u64));
 
@@ -309,9 +317,15 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
                 .unwrap_or(ExtensionStatus::Unavailable);
             if op_gen.get() != generation { return; }
             let enabled = settings.boolean("shell-widget");
+            let pending = settings.boolean("shell-widget-pending-enable");
             if status == ExtensionStatus::Unavailable && !enabled {
                 toggle.set_sensitive(false);
             }
+            let status = if enabled && pending && status == ExtensionStatus::Inactive {
+                ExtensionStatus::NeedsRelogin
+            } else {
+                status
+            };
             status_row.set_subtitle(&widget_status_text(enabled, &status));
         });
     }
@@ -325,10 +339,12 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
             let generation = op_gen.get() + 1;
             op_gen.set(generation);
             settings.set_boolean("shell-widget", active);
+            r.set_sensitive(false);
 
             if active {
                 widget::write_config(&settings, None);
                 status_row.set_subtitle(&tr("Enabling…"));
+                let toggle = r.clone();
                 let settings = settings.clone();
                 let status_row = status_row.clone();
                 let op_gen = op_gen.clone();
@@ -337,6 +353,7 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
                         .await
                         .unwrap_or_else(|_| Err("worker failed".into()));
                     if op_gen.get() != generation { return; }
+                    toggle.set_sensitive(true);
                     match res {
                         Ok(status) => {
                             settings.set_boolean(
@@ -353,6 +370,7 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
             } else {
                 settings.set_boolean("shell-widget-pending-enable", false);
                 status_row.set_subtitle(&tr("Off"));
+                let toggle = r.clone();
                 let status_row = status_row.clone();
                 let op_gen = op_gen.clone();
                 glib::MainContext::default().spawn_local(async move {
@@ -360,6 +378,7 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
                         .await
                         .unwrap_or(ExtensionStatus::Unavailable);
                     if op_gen.get() != generation { return; }
+                    toggle.set_sensitive(true);
                     status_row.set_subtitle(&widget_status_text(false, &status));
                 });
             }

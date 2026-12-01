@@ -21,7 +21,12 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Logic from './weatherLogic.js';
 
 try {
-    Gio._promisify(Soup.Session.prototype, 'send_and_read_async');
+    Gio._promisify(Soup.Session.prototype, 'send_async');
+} catch {
+    // Already promisified by GNOME Shell.
+}
+try {
+    Gio._promisify(Gio.InputStream.prototype, 'read_bytes_async');
 } catch {
     // Already promisified by GNOME Shell.
 }
@@ -39,6 +44,7 @@ const TTL_HOURLY_MS = 30 * 60 * 1000;  // 24h hourly forecast
 const TTL_AIR_MS = 60 * 60 * 1000;     // UV & AQI
 const TTL_SUN_MS = 6 * 60 * 60 * 1000; // sunrise/sunset
 const NOWCAST_MAX_AGE_MS = 30 * 60 * 1000;
+const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 function configCandidates() {
     const home = GLib.get_home_dir();
@@ -55,17 +61,19 @@ function configCandidates() {
 function readLatestConfig() {
     let best = null;
     let bestMtime = -1;
+    let bestUsec = -1;
 
     for (const path of configCandidates()) {
         const file = Gio.File.new_for_path(path);
         try {
             const info = file.query_info(
-                Gio.FILE_ATTRIBUTE_TIME_MODIFIED,
+                `${Gio.FILE_ATTRIBUTE_TIME_MODIFIED},${Gio.FILE_ATTRIBUTE_TIME_MODIFIED_USEC}`,
                 Gio.FileQueryInfoFlags.NONE,
                 null
             );
             const mtime = info.get_attribute_uint64(Gio.FILE_ATTRIBUTE_TIME_MODIFIED);
-            if (mtime <= bestMtime)
+            const usec = info.get_attribute_uint32(Gio.FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
+            if (mtime < bestMtime || (mtime === bestMtime && usec <= bestUsec))
                 continue;
             const [ok, bytes] = file.load_contents(null);
             if (!ok)
@@ -75,6 +83,7 @@ function readLatestConfig() {
             if (parsed && typeof parsed === 'object') {
                 best = parsed;
                 bestMtime = mtime;
+                bestUsec = usec;
             }
         } catch {
             // File does not exist yet or is being updated.
@@ -154,7 +163,6 @@ class RegenschirmSection extends St.Button {
             tAir: 0,
             tSun: 0,
             loading: false,
-            error: false,
         };
 
         this._locationSettings = null;
@@ -555,11 +563,20 @@ class RegenschirmSection extends St.Button {
         this._ipAttempted = true;
         try {
             const r = await this._getJson('https://ipwho.is/', {}, this._fetchGen);
-            if (this._destroyed || !r?.success)
+            if (this._destroyed)
                 return;
-            if (validCoords(r.latitude, r.longitude) && !this._location)
+            if (!r?.success || !validCoords(r.latitude, r.longitude)) {
+                this._ipAttempted = false;
+                this._render();
+                return;
+            }
+            if (!this._location) {
                 this._setLocation(r.latitude, r.longitude, r.city || '', 'ip');
+            } else {
+                this._ipAttempted = false;
+            }
         } catch {
+            this._ipAttempted = false;
             if (!this._destroyed)
                 this._render();
         }
@@ -587,7 +604,6 @@ class RegenschirmSection extends St.Button {
             tAir: 0,
             tSun: 0,
             loading: false,
-            error: false,
         };
     }
 
@@ -614,21 +630,64 @@ class RegenschirmSection extends St.Button {
             .join('&');
         const url = query ? `${baseUrl}?${query}` : baseUrl;
         const msg = Soup.Message.new('GET', url);
-        const bytes = await this._session.send_and_read_async(
-            msg, GLib.PRIORITY_DEFAULT, this._cancellable
-        );
-        if (this._destroyed || gen !== this._fetchGen)
-            return null;
-        const status = msg.get_status();
-        if (status === 404)
-            return {__notFound: true};
-        if (status < 200 || status >= 300)
-            throw new Error(`HTTP ${status}`);
-        return JSON.parse(new TextDecoder().decode(bytes.get_data()));
+        let stream = null;
+        try {
+            stream = await this._session.send_async(
+                msg, GLib.PRIORITY_DEFAULT, this._cancellable
+            );
+            if (this._destroyed || gen !== this._fetchGen)
+                return null;
+            const status = msg.get_status();
+            if (status === 404)
+                return {__notFound: true};
+            if (status < 200 || status >= 300)
+                throw new Error(`HTTP ${status}`);
+
+            const chunks = [];
+            let total = 0;
+            while (true) {
+                const bytes = await stream.read_bytes_async(
+                    64 * 1024, GLib.PRIORITY_DEFAULT, this._cancellable
+                );
+                const chunk = bytes.toArray();
+                if (chunk.length === 0)
+                    break;
+                total += chunk.length;
+                if (total > MAX_RESPONSE_BYTES)
+                    throw new Error(`response exceeds ${MAX_RESPONSE_BYTES} bytes`);
+                chunks.push(chunk);
+            }
+            if (this._destroyed || gen !== this._fetchGen)
+                return null;
+
+            const data = new Uint8Array(total);
+            let offset = 0;
+            for (const chunk of chunks) {
+                data.set(chunk, offset);
+                offset += chunk.length;
+            }
+            return JSON.parse(new TextDecoder().decode(data));
+        } finally {
+            if (stream) {
+                try {
+                    stream.close(null);
+                } catch {
+                    // Already closed or cancelled.
+                }
+            }
+        }
     }
 
     _refreshIfStale() {
-        if (this._destroyed || !this._location || this._data.loading)
+        if (this._destroyed)
+            return;
+        if (!this._location) {
+            if ((this._config.location_mode ?? 'auto') === 'auto' &&
+                !this._gclueStarting && !this._gclue)
+                this._tryIpLocation();
+            return;
+        }
+        if (this._data.loading)
             return;
 
         const now = Date.now();
@@ -674,14 +733,11 @@ class RegenschirmSection extends St.Button {
                             return;
                         this._data.current = r;
                         this._data.tCurrent = Date.now();
-                        this._data.error = false;
                     })
                     .catch(() => {
                         if (gen !== this._fetchGen)
                             return;
                         this._data.tCurrent = Date.now() - TTL_SHORT_MS + 60_000;
-                        if (!this._data.current)
-                            this._data.error = true;
                     })
             );
         }
@@ -698,7 +754,6 @@ class RegenschirmSection extends St.Button {
                             return;
                         this._data.weather = r;
                         this._data.tWeather = Date.now();
-                        this._data.error = false;
                     })
                     .catch(() => {
                         if (gen !== this._fetchGen)
