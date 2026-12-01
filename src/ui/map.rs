@@ -7,6 +7,7 @@ use crate::storms::{self, StormData};
 use glib::subclass::prelude::*;
 use shumate::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -95,8 +96,14 @@ fn fulfill<F>(
     });
 }
 
+fn tile_path(cache_dir: &Path, url_template: &str, x: i32, y: i32, z: i32) -> PathBuf {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    url_template.hash(&mut hasher);
+    cache_dir.join(format!("{:016x}_{z}_{x}_{y}.png", hasher.finish()))
+}
+
 fn fetch_osm_tile(url_template: &str, cache_dir: &Path, x: i32, y: i32, z: i32, dark: bool) -> Result<Vec<u8>, String> {
-    let path = cache_dir.join(format!("{z}_{x}_{y}.png"));
+    let path = tile_path(cache_dir, url_template, x, y, z);
     let raw = if let Ok(meta) = std::fs::metadata(&path) {
         let fresh = meta.modified().ok()
             .and_then(|m| m.elapsed().ok())
@@ -742,6 +749,16 @@ fn legend(comma: bool) -> gtk::Widget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tile_cache_key_includes_url_template() {
+        let dir = Path::new("/tmp/tiles");
+        let osm = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+        let other = "https://example.test/{z}/{x}/{y}.png";
+        assert_eq!(tile_path(dir, osm, 1, 2, 3), tile_path(dir, osm, 1, 2, 3));
+        assert_ne!(tile_path(dir, osm, 1, 2, 3), tile_path(dir, other, 1, 2, 3));
+        assert!(tile_path(dir, osm, 1, 2, 3).to_string_lossy().ends_with("_3_1_2.png"));
+    }
 
     #[test]
     fn darken_tile_inverts_light_tiles() {

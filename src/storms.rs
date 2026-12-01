@@ -94,16 +94,14 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
         (lat + dlat).min(85.0),
     );
     let since = (now - Duration::minutes(130)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let area_since = (now - Duration::minutes(5)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let until = (now + Duration::minutes(130)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
     let cells_cql = format!(
         "AUTOWARN_RUNTIME >= {since} AND (LIGHTNING_RATE > 0 OR CELL_CATEGORY_KON > 0) \
          AND BBOX(LATLON,{bbox},'EPSG:4326')"
     );
-    let areas_cql = format!(
-        "OBJECT_TYPE_ID = 2 AND VALID_DATE <= {until} \
-         AND BBOX(POLYGON_GEOOBJECT,{bbox},'EPSG:4326')"
-    );
+    let areas_cql = areas_cql(&bbox, &area_since, &until);
 
     let cells_res = get_wfs("dwd:Gewitterzellen", "LATLON,AUTOWARN_RUNTIME,LIGHTNING_RATE,CELL_CATEGORY_KON", &cells_cql);
     let areas_res = get_wfs("dwd:NCEW_EU", "POLYGON_GEOOBJECT,VALID_DATE,OBJECT_TYPE_ID", &areas_cql);
@@ -120,6 +118,13 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
         out.areas = parse_areas(&body)?;
     }
     Ok(out)
+}
+
+fn areas_cql(bbox: &str, since: &str, until: &str) -> String {
+    format!(
+        "OBJECT_TYPE_ID = 2 AND VALID_DATE >= {since} AND VALID_DATE <= {until} \
+         AND BBOX(POLYGON_GEOOBJECT,{bbox},'EPSG:4326')"
+    )
 }
 
 fn get_wfs(type_name: &str, properties: &str, cql: &str) -> ApiResult<String> {
@@ -275,6 +280,15 @@ fn parse_polygon(v: &Value) -> Option<LightningArea> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn area_query_has_both_time_bounds() {
+        let query = areas_cql("1,2,3,4", "2026-11-29T13:00:00Z", "2026-11-29T17:00:00Z");
+        assert!(query.contains("OBJECT_TYPE_ID = 2"));
+        assert!(query.contains("VALID_DATE >= 2026-11-29T13:00:00Z"));
+        assert!(query.contains("VALID_DATE <= 2026-11-29T17:00:00Z"));
+        assert!(query.contains("BBOX(POLYGON_GEOOBJECT,1,2,3,4,'EPSG:4326')"));
+    }
 
     #[test]
     fn buckets_align_across_timezones() {

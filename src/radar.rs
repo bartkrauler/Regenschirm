@@ -5,7 +5,7 @@
 //! (verified against the API's `latlon_position`).
 
 use base64::Engine;
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, Duration, FixedOffset, Utc};
 use std::io::Read;
 
 const A: f64 = 6378137.0;
@@ -51,6 +51,8 @@ pub fn full_pixel(lat: f64, lon: f64) -> (f64, f64) {
 /// Upper bound for one decoded sub-grid. The real DWD grid is far smaller;
 /// this only stops a hostile response from exhausting memory.
 const MAX_CELLS: u64 = 4_000_000;
+const MAX_FRAMES: usize = 64;
+const MAX_TOTAL_CELLS: u64 = 25_000_000;
 
 /// Decode a base64+zlib `precipitation_5` payload into a sub-grid.
 pub fn decode(precip_b64: &str, bbox: &[i32]) -> Result<RadarGrid, String> {
@@ -121,6 +123,9 @@ pub fn nowcast(
     samples.sort_by_key(|(ts, _)| *ts);
 
     let current = samples.iter().rposition(|(ts, _)| ts.with_timezone(&Utc) <= now)?;
+    if now.signed_duration_since(samples[current].0.with_timezone(&Utc)) > Duration::minutes(15) {
+        return None;
+    }
     if samples[current].1 >= RAIN_THRESHOLD {
         let ends_at = samples.iter().skip(current + 1)
             .find(|(_, v)| *v < RAIN_THRESHOLD)
@@ -130,7 +135,12 @@ pub fn nowcast(
 
     let start = (current + 1..samples.len())
         .find(|&i| samples[i].1 >= RAIN_THRESHOLD);
-    let Some(start) = start else { return Some(Nowcast::Dry) };
+    let Some(start) = start else {
+        let horizon = now + Duration::hours(2) - Duration::minutes(5);
+        let covered = samples.last()
+            .is_some_and(|(ts, _)| ts.with_timezone(&Utc) >= horizon);
+        return covered.then_some(Nowcast::Dry);
+    };
 
     let starts_in_min = (samples[start].0.with_timezone(&Utc) - now).num_minutes().max(0);
     let ends_at = samples.iter().skip(start + 1)
@@ -163,10 +173,20 @@ pub fn color_for(value: i16) -> [u8; 4] {
 /// Decode every frame of a radar response into (timestamp, grid) pairs.
 pub fn decode_all(resp: &crate::api::RadarResponse) -> Result<Vec<(String, RadarGrid)>, String> {
     if resp.radar.is_empty() { return Ok(Vec::new()); }
+    if resp.radar.len() > MAX_FRAMES {
+        return Err(format!("too many radar frames: {}", resp.radar.len()));
+    }
     let bbox = resp.bbox.as_deref().ok_or("radar response has no bbox")?;
+    let mut total_cells = 0u64;
     let mut out = Vec::with_capacity(resp.radar.len());
     for f in &resp.radar {
-        out.push((f.timestamp.clone(), decode(&f.precipitation_5, bbox)?));
+        let grid = decode(&f.precipitation_5, bbox)?;
+        total_cells = total_cells.checked_add(grid.values.len() as u64)
+            .ok_or("radar total cell count overflow")?;
+        if total_cells > MAX_TOTAL_CELLS {
+            return Err(format!("radar response too large: {total_cells} cells"));
+        }
+        out.push((f.timestamp.clone(), grid));
     }
     Ok(out)
 }
@@ -310,16 +330,55 @@ mod tests {
 
     #[test]
     fn nowcast_dry_and_coverage() {
-        let frames = vec![test_frame(25, 0), test_frame(30, 1), test_frame(35, 0)];
-        let nc = nowcast(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
+        let short = vec![test_frame(25, 0), test_frame(30, 1), test_frame(35, 0)];
+        assert_eq!(nowcast(&short, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+
+        let covered = vec![test_frame(25, 0), test_frame(30, 0), test_frame(145, 0)];
+        let nc = nowcast(&covered, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
         assert_eq!(nc, Some(Nowcast::Dry));
 
+        // A wet frame older than 15 minutes is not current weather.
+        let stale = vec![test_frame(0, 4), test_frame(150, 4)];
+        assert_eq!(nowcast(&stale, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+
         // Test grid is around Berlin; the origin is outside it.
-        assert_eq!(nowcast(&frames, 0.0, 0.0, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast(&covered, 0.0, 0.0, at(30).with_timezone(&Utc)), None);
         // No frame at or before "now".
-        assert_eq!(nowcast(&frames[2..], TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast(&covered[2..], TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
         // Out-of-coverage 404 yields an empty RadarResponse without bbox.
         let empty = crate::api::RadarResponse { radar: Vec::new(), bbox: None, latlon_position: None };
         assert!(decode_all(&empty).unwrap().is_empty());
+    }
+
+    #[test]
+    fn decode_all_caps_frame_count_and_total_cells() {
+        let fixture: crate::api::RadarResponse =
+            serde_json::from_str(include_str!("../tests/fixtures/radar_small.json")).unwrap();
+        let frame = fixture.radar[0].clone();
+        let too_many = crate::api::RadarResponse {
+            radar: (0..=MAX_FRAMES).map(|i| crate::api::RadarFrame {
+                timestamp: format!("2026-11-23T13:{i:02}:00+01:00"),
+                ..frame.clone()
+            }).collect(),
+            bbox: fixture.bbox.clone(),
+            latlon_position: None,
+        };
+        assert!(matches!(decode_all(&too_many), Err(error) if error.contains("too many")));
+
+        let bbox = [0, 0, 1999, 1999];
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut enc, &vec![0u8; 2000 * 2000 * 2]).unwrap();
+        let payload = base64::engine::general_purpose::STANDARD.encode(enc.finish().unwrap());
+        let big = crate::api::RadarFrame {
+            timestamp: "2026-11-23T13:00:00+01:00".into(),
+            source: None,
+            precipitation_5: payload,
+        };
+        let too_large = crate::api::RadarResponse {
+            radar: vec![big; 7],
+            bbox: Some(bbox.to_vec()),
+            latlon_position: None,
+        };
+        assert!(matches!(decode_all(&too_large), Err(error) if error.contains("too large")));
     }
 }

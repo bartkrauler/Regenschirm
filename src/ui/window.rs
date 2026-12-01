@@ -901,12 +901,12 @@ impl Ctx {
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
                 let resp = api::current_weather(lat, lon, &tz)?;
-                crate::cache::save("current", lat, lon, &resp);
                 Ok::<_, String>(resp)
             }).await;
             if c.fetch_gen.current.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
+                    crate::cache::save("current", lat, lon, &resp);
                     {
                         let mut s = c.state.borrow_mut();
                         s.current = Some(resp);
@@ -961,12 +961,12 @@ impl Ctx {
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
                 let resp = api::weather(lat, lon, &date, &last, &tz)?;
-                crate::cache::save("weather", lat, lon, &resp);
                 Ok::<_, String>(resp)
             }).await;
             if c.fetch_gen.weather.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
+                    crate::cache::save("weather", lat, lon, &resp);
                     let units = {
                         let mut s = c.state.borrow_mut();
                         s.weather = Some(resp.clone());
@@ -1019,12 +1019,12 @@ impl Ctx {
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
                 let resp = api::alerts(lat, lon, &tz)?;
-                crate::cache::save("alerts", lat, lon, &resp);
                 Ok::<_, String>(resp)
             }).await;
             if c.fetch_gen.alerts.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
+                    crate::cache::save("alerts", lat, lon, &resp);
                     let (units, place) = {
                         let mut s = c.state.borrow_mut();
                         if let Some(p) = resp.location.as_ref().and_then(|l| l.name.clone()) { s.place = p; }
@@ -1070,12 +1070,12 @@ impl Ctx {
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
                 let resp = air::fetch(lat, lon)?;
-                crate::cache::save("air", lat, lon, &resp);
                 Ok::<_, String>(resp)
             }).await;
             if c.fetch_gen.air.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
+                    crate::cache::save("air", lat, lon, &resp);
                     {
                         let mut s = c.state.borrow_mut();
                         s.air = Some(resp);
@@ -1117,12 +1117,12 @@ impl Ctx {
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
                 let resp = sun::fetch(lat, lon)?;
-                crate::cache::save("sun", lat, lon, &resp);
                 Ok::<_, String>(resp)
             }).await;
             if c.fetch_gen.sun.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
+                    crate::cache::save("sun", lat, lon, &resp);
                     {
                         let mut s = c.state.borrow_mut();
                         s.sun = Some(resp);
@@ -1176,12 +1176,12 @@ impl Ctx {
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
                 let analysis = pressure::fetch(lat, lon)?;
-                crate::cache::save("pressure", lat, lon, &analysis);
                 Ok::<_, String>(analysis)
             }).await;
             if c.fetch_gen.pressure.get() != generation { return; }
             match res {
                 Ok(Ok(analysis)) => {
+                    crate::cache::save("pressure", lat, lon, &analysis);
                     {
                         let mut s = c.state.borrow_mut();
                         s.pressure = Some(analysis);
@@ -1215,12 +1215,12 @@ impl Ctx {
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
                 let report = pollen::fetch(lat, lon)?;
-                crate::cache::save("pollen", lat, lon, &report);
                 Ok::<_, String>(report)
             }).await;
             if c.fetch_gen.pollen.get() != generation { return; }
             match res {
                 Ok(Ok(report)) => {
+                    crate::cache::save("pollen", lat, lon, &report);
                     {
                         let mut s = c.state.borrow_mut();
                         s.pollen = Some(report);
