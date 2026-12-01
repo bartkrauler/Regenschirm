@@ -5,7 +5,7 @@ use super::weekday_short;
 use crate::api::{self, Alert, AlertsResponse};
 use crate::i18n::{tr, tr_fmt};
 use crate::units::Units;
-use chrono::Datelike;
+use chrono::{Datelike, Utc};
 use gtk::prelude::*;
 
 #[derive(Clone)]
@@ -22,7 +22,8 @@ impl AlertsSection {
         let content = &self.section.content;
         while let Some(child) = content.first_child() { content.remove(&child); }
 
-        if resp.alerts.is_empty() {
+        let mut alerts = visible_alerts(resp, Utc::now());
+        if alerts.is_empty() {
             let empty = gtk::Label::new(Some(&tr("No warnings in your region")));
             empty.add_css_class("dim-label");
             empty.set_halign(gtk::Align::Start);
@@ -31,7 +32,6 @@ impl AlertsSection {
             return;
         }
 
-        let mut alerts: Vec<&Alert> = resp.alerts.iter().collect();
         alerts.sort_by_key(|a| std::cmp::Reverse(severity_rank(a.severity.as_deref())));
 
         for a in alerts {
@@ -39,6 +39,17 @@ impl AlertsSection {
         }
         self.section.show();
     }
+}
+
+/// Alerts whose expiry is still in the future. Missing or malformed expiry
+/// timestamps stay visible, matching the shell widget's behaviour.
+fn visible_alerts(resp: &AlertsResponse, now: chrono::DateTime<Utc>) -> Vec<&Alert> {
+    resp.alerts.iter()
+        .filter(|alert| alert.expires.as_deref()
+            .and_then(api::parse_ts)
+            .map(|expires| expires.with_timezone(&Utc) > now)
+            .unwrap_or(true))
+        .collect()
 }
 
 fn severity_rank(s: Option<&str>) -> i32 {
@@ -71,6 +82,32 @@ fn validity(a: &Alert, units: &Units) -> String {
         tr_fmt("from {time}", &[("time", &on)])
     } else {
         String::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_alerts_are_hidden() {
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../../tests/fixtures/alerts.json")).unwrap();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-23T12:00:00+01:00")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        assert!(visible_alerts(&resp, now).is_empty());
+
+        let mut active = resp.alerts[0].clone();
+        active.id = 2;
+        active.expires = Some("2026-11-23T18:00:00+01:00".into());
+        let expired = resp.alerts.remove(0);
+        resp.alerts = vec![active, expired];
+
+        let visible = visible_alerts(&resp, now);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].id, 2);
     }
 }
 

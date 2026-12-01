@@ -25,7 +25,7 @@ pub fn request_permission(reason: String) -> Option<bool> {
             .command(["regenschirm", "--background"])
             .send().await.ok()?
             .response().ok()?;
-        Some(response.run_in_background())
+        Some(response.run_in_background() && response.auto_start())
     })
 }
 
@@ -169,6 +169,15 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         // results (and notifications) would belong to the old place.
         if loc_key(&settings) != key { return; }
 
+        // A switch changed while this check was running. Its immediate check
+        // was dropped, so run one more check with the new notification set.
+        let switches_changed = want_alerts != settings.boolean("notify-warnings")
+            || want_rain != settings.boolean("notify-rain");
+        if switches_changed {
+            check(&app, &settings, &busy);
+            return;
+        }
+
         if let Some(resp) = alerts {
             if settings.boolean("notify-warnings") {
                 notify_alerts(&app, &settings, &resp);
@@ -193,10 +202,16 @@ fn notify_alerts(app: &adw::Application, settings: &Settings, resp: &AlertsRespo
     let new: Vec<&Alert> = resp.alerts.iter()
         .filter(|a| !seen.contains(&alert_key(a)))
         .collect();
-    // Keep only active alerts so the list cannot grow forever.
-    settings.set_strv("notified-alerts", &current);
-    if new.is_empty() || window_active(app) { return; }
+    if new.is_empty() {
+        // Keep only active alerts so the list cannot grow forever.
+        settings.set_strv("notified-alerts", &current);
+        return;
+    }
+    // The dashboard already shows these warnings. Do not mark them as
+    // notified until a system notification is actually sent.
+    if window_active(app) { return; }
 
+    settings.set_strv("notified-alerts", &current);
     let units = Units::from_settings(settings);
     let de = units.comma;
     for a in new {
@@ -254,7 +269,8 @@ fn window_active(app: &adw::Application) -> bool {
 /// Rain at 3 a.m. helps nobody (warnings still go out at night), and an event
 /// should not re-notify on every 15-minute check.
 fn rain_notify_allowed(hour: u32, last_notify: i64, now: i64) -> bool {
-    (7..22).contains(&hour) && now - last_notify >= 2 * 60 * 60
+    (7..22).contains(&hour)
+        && (now < last_notify || now - last_notify >= 2 * 60 * 60)
 }
 
 #[cfg(test)]
@@ -281,5 +297,6 @@ mod tests {
         assert!(!rain_notify_allowed(22, 0, 100_000));
         assert!(!rain_notify_allowed(12, 100_000, 100_000 + 3_600));
         assert!(rain_notify_allowed(12, 100_000, 100_000 + 7_200));
+        assert!(rain_notify_allowed(12, 100_000, 99_000));
     }
 }
