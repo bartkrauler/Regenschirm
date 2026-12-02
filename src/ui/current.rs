@@ -16,7 +16,7 @@ use crate::storms::StormNowcast;
 use crate::sun::{self, SunResponse};
 use crate::units::Units;
 use crate::uv::DwdUvReport;
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Timelike};
 use gtk::prelude::*;
 
 #[derive(Clone)]
@@ -185,6 +185,8 @@ impl CurrentSection {
         settings: &Settings,
         units: &Units,
     ) {
+        self.clear_tiles();
+
         let w = &resp.weather;
         if let Some(ts) = api::parse_ts(&w.timestamp) {
             self.stamp.set_text(&tr_fmt("As of {time}", &[("time", &units.clock(&ts))]));
@@ -220,13 +222,14 @@ impl CurrentSection {
             None => self.feels_like.set_visible(false),
         }
 
-        self.clear_tiles();
-
+        let now_local = chrono::Local::now();
+        let today_local = now_local.date_naive();
         let solar_wm2 = w.solar_60.filter(|v| v.is_finite() && *v >= 0.0).map(|kwh| kwh * 1000.0);
         let om_peak = air.and_then(|a| a.today_uv_peak());
         let uv_peak_time = om_peak.as_ref().map(|(_, hhmm)| format_hhmm(hhmm, units.clock_12h));
         let uv_peak_val = dwd_uv
-            .map(|r| r.today)
+            .and_then(|r| r.for_date(today_local))
+            .map(|(today, _, _)| today)
             .or_else(|| om_peak.as_ref().map(|(v, _)| v.round().clamp(0.0, 20.0) as u8));
         let uv_peak = uv_peak_val.map(|v| (v, uv_peak_time.clone()));
 
@@ -377,7 +380,7 @@ impl CurrentSection {
         }
 
         if let Some(bio_rep) = bio {
-            if let Some((eff, level)) = bio_rep.highest_today() {
+            if let Some((eff, level)) = bio_rep.highest_for(today_local, now_local.hour()) {
                 let text = format!("{} · {}", biowetter::tile_effect_name(&eff.name), level.label());
                 add(MetricKind::Biowetter, "weather-few-clouds-symbolic", &tr("Bioweather"),
                     Some(text), tint::biowetter(level), None);
@@ -385,7 +388,7 @@ impl CurrentSection {
         }
 
         if let Some(fire_rep) = fire {
-            if let Some(level) = fire_rep.today().filter(|&l| l >= 3) {
+            if let Some(level) = fire_rep.today(today_local).filter(|&l| l >= 3) {
                 let text = format!("{level} · {}", fire_danger::level_label(level));
                 add(MetricKind::FireDanger, "dialog-warning-symbolic", &tr("Fire danger"),
                     Some(text), tint::fire_danger(level), Some(level as f64));

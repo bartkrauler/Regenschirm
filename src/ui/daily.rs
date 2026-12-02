@@ -23,7 +23,6 @@ pub struct Day {
     pub tmin: Option<f64>,
     pub tmax: Option<f64>,
     pub precip_sum: f64,
-    pub precip_kind: Option<PrecipKind>,
     pub prob_max: f64,
     pub icon: Option<String>,
     pub wind_max: Option<f64>,
@@ -36,7 +35,6 @@ struct Accum {
     tmin: Option<f64>,
     tmax: Option<f64>,
     precip_sum: f64,
-    precip_kind: Option<PrecipKind>,
     prob_max: f64,
     icon: Option<String>,
     icon_dist: i32,
@@ -55,7 +53,6 @@ impl Default for Accum {
             tmin: None,
             tmax: None,
             precip_sum: 0.0,
-            precip_kind: None,
             prob_max: 0.0,
             icon: None,
             icon_dist: i32::MAX,
@@ -89,7 +86,6 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
             e.tmax = Some(e.tmax.map_or(t, |v: f64| v.max(t)));
         }
         if let Some(p) = r.precipitation { e.precip_sum += p; }
-        e.precip_kind = merge_precip_kind(e.precip_kind, r);
         if let Some(p) = r.precipitation_probability { e.prob_max = e.prob_max.max(p); }
         if let Some(w) = r.wind_speed { e.wind_max = Some(e.wind_max.map_or(w, |v| v.max(w))); }
         if let Some(g) = r.wind_gust_speed { e.gust_max = Some(e.gust_max.map_or(g, |v| v.max(g))); }
@@ -136,7 +132,6 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
             tmin: e.tmin,
             tmax: e.tmax,
             precip_sum: e.precip_sum,
-            precip_kind: e.precip_kind,
             prob_max: e.prob_max,
             icon: e.icon,
             wind_max: e.wind_max,
@@ -195,14 +190,10 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
     prob.set_xalign(1.0);
     b.append(&prob);
 
-    let precip_text = match d.precip_kind.filter(|&k| k != PrecipKind::Rain && d.precip_sum > 0.0) {
-        Some(kind) => format!("{} {}", units.precip(d.precip_sum), kind.label()),
-        None => units.precip(d.precip_sum),
-    };
-    let precip = gtk::Label::new(Some(&precip_text));
+    let precip = gtk::Label::new(Some(&units.precip(d.precip_sum)));
     precip.add_css_class("caption");
     precip.add_css_class("dim-label");
-    precip.set_width_chars(8);
+    precip.set_width_chars(7);
     precip.set_xalign(1.0);
     b.append(&precip);
 
@@ -358,7 +349,6 @@ mod tests {
         let mut r2 = rec("2026-11-23T14:00:00+01:00", Some(2.0), Some(0.4), None);
         r2.condition = Some("rain".into());
         let days = aggregate(&[r1, r2]);
-        assert_eq!(days[0].precip_kind, Some(PrecipKind::Snow));
         assert_eq!(days[0].periods[0].as_ref().unwrap().precip_kind, Some(PrecipKind::Snow));
         assert_eq!(days[0].periods[1].as_ref().unwrap().precip_kind, Some(PrecipKind::Rain));
     }

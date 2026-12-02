@@ -468,7 +468,16 @@ export function buildMetaLine(sunResp, airResp, nowMs, de, opts = {}) {
     const rawUv = airResp?.current?.uv_index;
     const curUv = (typeof rawUv === 'number' && !Number.isNaN(rawUv)) ? Math.round(rawUv) : null;
     const peakUv = pickUvPeak(dwdUvResp, airResp, lat, lon, nowMs);
-    const beforeSunset = Number.isNaN(setMs) || nowMs < setMs;
+    const hasUpcomingHourlyUv = Array.isArray(airResp?.hourly?.time) &&
+        Array.isArray(airResp?.hourly?.uv_index) &&
+        airResp.hourly.time.some((ts, i) => {
+            const ms = Date.parse(ts);
+            const v = airResp.hourly.uv_index[i];
+            return !Number.isNaN(ms) && ms >= nowMs && typeof v === 'number' && Math.round(v) >= 3;
+        });
+    const beforeSunset = !Number.isNaN(setMs)
+        ? nowMs < setMs
+        : (hasUpcomingHourlyUv || new Date(nowMs).getHours() < 18);
     if (curUv !== null && curUv >= 3) {
         const level = curUv >= 8 ? 'danger' : curUv >= 6 ? 'high' : 'warn';
         uv = {text: `UV ${curUv}`, level};
@@ -534,7 +543,7 @@ const UV_STATIONS = [
     ['Würzburg', 49.7717, 9.9586], ['Zugspitze', 47.4222, 10.9867],
 ];
 
-export function pickUvPeak(dwdUvResp, airResp, lat, lon, _nowMs) {
+export function pickUvPeak(dwdUvResp, airResp, lat, lon, nowMs = Date.now()) {
     if (dwdUvResp?.content && typeof lat === 'number' && typeof lon === 'number' &&
         lat >= 47.2 && lat <= 55.1 && lon >= 5.8 && lon <= 15.1) {
         let bestName = null;
@@ -548,9 +557,23 @@ export function pickUvPeak(dwdUvResp, airResp, lat, lon, _nowMs) {
         }
         if (bestDist <= 200 && bestName) {
             const entry = dwdUvResp.content.find(c => c?.city === bestName);
-            const v = entry?.forecast?.today;
-            if (typeof v === 'number' && !Number.isNaN(v))
-                return Math.round(v);
+            const f = entry?.forecast;
+            if (f) {
+                let dayDiff = 0;
+                if (typeof dwdUvResp.forecast_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dwdUvResp.forecast_day)) {
+                    const [y, m, d] = dwdUvResp.forecast_day.split('-').map(Number);
+                    const now = new Date(nowMs);
+                    const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+                    const issuedUtc = Date.UTC(y, m - 1, d);
+                    dayDiff = Math.round((todayUtc - issuedUtc) / 86400000);
+                }
+                const v = dayDiff === 0 ? f.today
+                    : dayDiff === 1 ? f.tomorrow
+                    : dayDiff === 2 ? f.dayafter_to
+                    : null;
+                if (typeof v === 'number' && !Number.isNaN(v))
+                    return Math.round(v);
+            }
         }
     }
     const vals = airResp?.hourly?.uv_index;
@@ -691,10 +714,9 @@ export function decodeStormNowcast(fc, lat, lon, nowMs) {
     if (activeBuckets.size === 0)
         return null;
 
-    if (activeBuckets.has(current) || (!activeBuckets.has(current) && activeBuckets.has(current + 1))) {
-        const scanFrom = activeBuckets.has(current) ? current + 1 : current + 2;
+    if (activeBuckets.has(current)) {
         let endsAtMs = null;
-        for (let b = scanFrom; b <= current + 21; b++) {
+        for (let b = current + 1; b <= current + 21; b++) {
             if (!activeBuckets.has(b)) {
                 endsAtMs = b * 300000;
                 break;
@@ -704,7 +726,7 @@ export function decodeStormNowcast(fc, lat, lon, nowMs) {
     }
 
     let start = null;
-    for (let b = current + 2; b <= current + 24; b++) {
+    for (let b = current + 1; b <= current + 24; b++) {
         if (activeBuckets.has(b)) {
             start = b;
             break;

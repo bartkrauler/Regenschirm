@@ -127,28 +127,23 @@ impl StormData {
             return None;
         }
         let current = bucket_epoch(now.timestamp());
-        let (cells_now, areas_now) = self.at_bucket(current);
-        let active_area = areas_now.iter().any(|a| point_in_rings(lat, lon, &a.rings));
-        let nearby_cell = cells_now
-            .iter()
-            .any(|c| distance_km(lat, lon, c.lat, c.lon) <= 15.0);
+        let (cells_now, _) = self.at_bucket(current);
         let has_area_at = |b: i64| {
             self.areas
                 .get(&b)
                 .is_some_and(|v| v.iter().any(|a| point_in_rings(lat, lon, &a.rings)))
         };
+        let active_area = has_area_at(current);
+        let nearby_cell = cells_now
+            .iter()
+            .any(|c| distance_km(lat, lon, c.lat, c.lon) <= 15.0);
         let to_ts = |b: i64| DateTime::from_timestamp(b * 300, 0).map(|dt| dt.with_timezone(&tz));
 
         if active_area || nearby_cell {
             let ends_at = if active_area {
-                let scan_from = if self.areas.contains_key(&current) {
-                    current + 1
-                } else {
-                    current + 2
-                };
                 // NCEW_EU omits empty buckets once a storm dissipates; if it is
                 // still active near the +2 h horizon, the end time is unknown.
-                (scan_from..=current + 21)
+                (current + 1..=current + 21)
                     .find(|&b| !has_area_at(b))
                     .and_then(to_ts)
             } else {
@@ -264,22 +259,22 @@ fn get_wfs(type_name: &str, properties: &str, cql: &str) -> ApiResult<String> {
 }
 
 #[derive(Deserialize)]
-struct FeatureCollection<P> {
+pub(crate) struct FeatureCollection<P> {
     #[serde(default)]
-    features: Vec<Feature<P>>,
+    pub(crate) features: Vec<Feature<P>>,
 }
 
 #[derive(Deserialize)]
-struct Feature<P> {
-    geometry: Option<Geometry>,
-    properties: P,
+pub(crate) struct Feature<P> {
+    pub(crate) geometry: Option<Geometry>,
+    pub(crate) properties: P,
 }
 
 #[derive(Deserialize)]
-struct Geometry {
+pub(crate) struct Geometry {
     #[serde(rename = "type")]
-    kind: String,
-    coordinates: Value,
+    pub(crate) kind: String,
+    pub(crate) coordinates: Value,
 }
 
 #[derive(Default, Deserialize)]
@@ -365,7 +360,7 @@ pub fn parse_areas(json: &str) -> ApiResult<BTreeMap<i64, Vec<LightningArea>>> {
     Ok(map)
 }
 
-fn parse_coord(v: &Value) -> Option<(f64, f64)> {
+pub(crate) fn parse_coord(v: &Value) -> Option<(f64, f64)> {
     let arr = v.as_array()?;
     let lon = arr.first()?.as_f64()?;
     let lat = arr.get(1)?.as_f64()?;
@@ -376,7 +371,7 @@ fn parse_coord(v: &Value) -> Option<(f64, f64)> {
     }
 }
 
-fn parse_polygon(v: &Value) -> Option<LightningArea> {
+pub(crate) fn parse_rings(v: &Value) -> Option<Vec<Vec<(f64, f64)>>> {
     let rings_raw = v.as_array()?;
     let mut rings = Vec::with_capacity(rings_raw.len());
     for ring_val in rings_raw {
@@ -389,7 +384,11 @@ fn parse_polygon(v: &Value) -> Option<LightningArea> {
             rings.push(pts);
         }
     }
-    if rings.is_empty() { None } else { Some(LightningArea { rings }) }
+    (!rings.is_empty()).then_some(rings)
+}
+
+fn parse_polygon(v: &Value) -> Option<LightningArea> {
+    parse_rings(v).map(|rings| LightningArea { rings })
 }
 
 #[cfg(test)]
@@ -531,6 +530,16 @@ mod tests {
         let area = LightningArea {
             rings: vec![vec![(52.4, 13.3), (52.4, 13.5), (52.6, 13.5), (52.6, 13.3)]],
         };
+
+        let mut data = StormData::default();
+        data.areas.insert(b0 + 1, vec![area.clone()]);
+        assert_eq!(
+            data.nowcast(52.52, 13.4, now.with_timezone(&Utc), tz),
+            Some(StormNowcast::Approaching {
+                starts_in_min: 5,
+                ends_at: Some(now + Duration::minutes(10)),
+            })
+        );
 
         let mut data = StormData::default();
         data.areas.insert(b0 + 4, vec![area.clone()]);

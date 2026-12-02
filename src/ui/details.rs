@@ -134,7 +134,9 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
 
     if detail.kind == MetricKind::UvIndex {
         if let Some(uv_rep) = &detail.dwd_uv {
-            page.add(&dwd_uv_group(uv_rep, detail.uv_peak.as_ref().and_then(|(_, t)| t.as_deref()), units));
+            if let Some(g) = dwd_uv_group(uv_rep, detail.uv_peak.as_ref().and_then(|(_, t)| t.as_deref()), units) {
+                page.add(&g);
+            }
         }
     }
 
@@ -212,7 +214,7 @@ fn action_row() -> adw::ActionRow {
     adw::ActionRow::builder().use_markup(false).build()
 }
 
-fn text_label(text: &str) -> gtk::Label {
+pub(crate) fn text_label(text: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
     label.set_wrap(true);
     label.set_xalign(0.0);
@@ -301,28 +303,33 @@ fn pollen_group(report: &crate::pollen::PollenReport, settings: Option<&Settings
     group
 }
 
-fn dwd_uv_group(report: &DwdUvReport, peak_time: Option<&str>, units: Units) -> adw::PreferencesGroup {
+fn dwd_uv_group(report: &DwdUvReport, peak_time: Option<&str>, units: Units) -> Option<adw::PreferencesGroup> {
+    let today_date = chrono::Local::now().date_naive();
+    let (today_val, tomorrow_val, dayafter_val) = report.for_date(today_date)?;
+
     let group = adw::PreferencesGroup::new();
     group.set_title(&tr("DWD UV forecast"));
-    let desc = if report.forecast_day.is_empty() {
+    let eff_day = report.effective_forecast_day(today_date);
+    let desc = if eff_day.is_empty() {
         tr_fmt("Station {station}", &[("station", &report.station)])
     } else {
         tr_fmt(
             "Station {station} · Forecast {day}",
-            &[("station", &report.station), ("day", &report.forecast_day)],
+            &[("station", &report.station), ("day", &eff_day)],
         )
     };
     group.set_description(Some(&desc));
 
     let today_label = match peak_time {
-        Some(t) if report.today > 0 => tr_fmt("Today (peak around {time})", &[("time", t)]),
+        Some(t) if today_val > 0 => tr_fmt("Today (peak around {time})", &[("time", t)]),
         _ => tr("Today"),
     };
-    for (label, val) in [
-        (today_label, report.today),
-        (tr("Tomorrow"), report.tomorrow),
-        (tr("Day after tomorrow"), report.dayafter),
-    ] {
+    let rows = [
+        Some((today_label, today_val)),
+        tomorrow_val.map(|v| (tr("Tomorrow"), v)),
+        dayafter_val.map(|v| (tr("Day after tomorrow"), v)),
+    ];
+    for (label, val) in rows.into_iter().flatten() {
         let row = action_row();
         row.set_title(&label);
         let level = UvLevel::from_index(val as f64);
@@ -334,15 +341,23 @@ fn dwd_uv_group(report: &DwdUvReport, peak_time: Option<&str>, units: Units) -> 
         row.add_prefix(&swatch);
         group.add(&row);
     }
-    group
+    Some(group)
 }
 
 fn biowetter_groups(report: &BiowetterReport, de: bool) -> Vec<adw::PreferencesGroup> {
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    let today_date = now.date_naive();
     let mut groups = Vec::new();
-    if let Some(today) = &report.today {
+    if let Some(today) = report.period_for(today_date, now.hour()) {
         let group = adw::PreferencesGroup::new();
         group.set_title(&tr("Today's effects"));
-        group.set_description(Some(&format!("{} · {}", report.zone_name, report.last_update)));
+        group.set_description(Some(&format!(
+            "{} · {} · {}",
+            report.zone_name,
+            today.display_label(today_date),
+            report.last_update
+        )));
         for eff in &today.effects {
             let row = action_row();
             row.set_title(&biowetter::short_effect_name(&eff.name));
@@ -388,15 +403,7 @@ fn biowetter_groups(report: &BiowetterReport, de: bool) -> Vec<adw::PreferencesG
         }
     }
 
-    let outlook: Vec<&biowetter::BioPeriod> = [
-        report.tomorrow_morning.as_ref(),
-        report.tomorrow_afternoon.as_ref(),
-        report.dayafter_morning.as_ref(),
-        report.dayafter_afternoon.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let outlook = report.future_periods(today_date);
     if !outlook.is_empty() {
         let out_group = adw::PreferencesGroup::new();
         out_group.set_title(&tr("Outlook"));
@@ -408,7 +415,7 @@ fn biowetter_groups(report: &BiowetterReport, de: bool) -> Vec<adw::PreferencesG
                 .map(|e| format!("{}: {}", biowetter::tile_effect_name(&e.name), e.level.label()))
                 .collect();
             let row = action_row();
-            row.set_title(&p.label);
+            row.set_title(&p.display_label(today_date));
             row.set_subtitle(&if active.is_empty() {
                 tr("No significant hazards")
             } else {
@@ -435,19 +442,19 @@ fn fire_danger_group(report: &FireDangerReport, units: Units) -> adw::Preference
     )));
 
     let today = chrono::Local::now().date_naive();
-    for (idx, &level) in report.levels.iter().enumerate() {
-        let label = if idx == 0 {
-            tr("Today")
-        } else {
-            let d = today + chrono::Duration::days(idx as i64);
-            super::weekday_short(chrono::Datelike::weekday(&d))
+    for day in &report.days {
+        let parsed = chrono::NaiveDate::parse_from_str(&day.date, "%Y-%m-%d").ok();
+        let label = match parsed {
+            Some(d) if d == today => tr("Today"),
+            Some(d) => super::weekday_short(chrono::Datelike::weekday(&d)),
+            None => day.date.clone(),
         };
         let row = action_row();
         row.set_title(&label);
-        row.set_subtitle(&format!("{level} · {}", fire_danger::level_label(level)));
+        row.set_subtitle(&format!("{} · {}", day.level, fire_danger::level_label(day.level)));
         let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         swatch.add_css_class("metric-swatch");
-        match tint::fire_danger(level) {
+        match tint::fire_danger(day.level) {
             Some(class) => swatch.add_css_class(class),
             None => swatch.add_css_class("metric-swatch-neutral"),
         }

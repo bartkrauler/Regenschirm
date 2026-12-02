@@ -698,6 +698,47 @@ impl MapSection {
     }
 }
 
+fn draw_rings(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    wf: f64,
+    hf: f64,
+    viewport: &shumate::Viewport,
+    rings: &[Vec<(f64, f64)>],
+    fill: (f64, f64, f64, f64),
+    stroke: (f64, f64, f64, f64),
+) {
+    let mut any = false;
+    let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+    cr.new_path();
+    for ring in rings {
+        let mut first = true;
+        for &(lat, lon) in ring {
+            let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
+            if !x.is_finite() || !y.is_finite() { continue; }
+            min_x = min_x.min(x); max_x = max_x.max(x);
+            min_y = min_y.min(y); max_y = max_y.max(y);
+            if first {
+                cr.move_to(x, y);
+                first = false;
+                any = true;
+            } else {
+                cr.line_to(x, y);
+            }
+        }
+        if !first { cr.close_path(); }
+    }
+    if !any || max_x < -16.0 || min_x > wf + 16.0 || max_y < -16.0 || min_y > hf + 16.0 {
+        cr.new_path();
+        return;
+    }
+    cr.set_source_rgba(fill.0, fill.1, fill.2, fill.3);
+    let _ = cr.fill_preserve();
+    cr.set_source_rgba(stroke.0, stroke.1, stroke.2, stroke.3);
+    let _ = cr.stroke();
+}
+
 fn draw_warnings(
     area: &gtk::DrawingArea,
     cr: &gtk::cairo::Context,
@@ -716,36 +757,25 @@ fn draw_warnings(
 
     for warn in &warnings.areas {
         let (r, g, b) = warn.color;
-        for rings in &warn.polygons {
-            let mut any = false;
-            let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
-            let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
-            cr.new_path();
-            for ring in rings {
-                let mut first = true;
-                for &(lat, lon) in ring {
-                    let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
-                    if !x.is_finite() || !y.is_finite() { continue; }
-                    min_x = min_x.min(x); max_x = max_x.max(x);
-                    min_y = min_y.min(y); max_y = max_y.max(y);
-                    if first {
-                        cr.move_to(x, y);
-                        first = false;
-                        any = true;
-                    } else {
-                        cr.line_to(x, y);
-                    }
-                }
-                if !first { cr.close_path(); }
-            }
-            if !any || max_x < -16.0 || min_x > wf + 16.0 || max_y < -16.0 || min_y > hf + 16.0 {
-                cr.new_path();
+        for poly in &warn.polygons {
+            let (min_lat, max_lat, min_lon, max_lon) = poly.bbox;
+            let (x1, y1) = viewport.location_to_widget_coords(area, max_lat, min_lon);
+            let (x2, y2) = viewport.location_to_widget_coords(area, min_lat, max_lon);
+            if x1.is_finite() && x2.is_finite() && y1.is_finite() && y2.is_finite()
+                && (x2 < -16.0 || x1 > wf + 16.0 || y2 < -16.0 || y1 > hf + 16.0)
+            {
                 continue;
             }
-            cr.set_source_rgba(r, g, b, 0.20);
-            let _ = cr.fill_preserve();
-            cr.set_source_rgba(r, g, b, 0.85);
-            let _ = cr.stroke();
+            draw_rings(
+                area,
+                cr,
+                wf,
+                hf,
+                viewport,
+                &poly.rings,
+                (r, g, b, 0.20),
+                (r, g, b, 0.85),
+            );
         }
     }
 }
@@ -826,35 +856,16 @@ fn draw_storms(
     cr.set_line_join(gtk::cairo::LineJoin::Round);
     cr.set_line_width(1.8);
     for poly in areas {
-        let mut any = false;
-        let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
-        let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
-        cr.new_path();
-        for ring in &poly.rings {
-            let mut first = true;
-            for &(lat, lon) in ring {
-                let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
-                if !x.is_finite() || !y.is_finite() { continue; }
-                min_x = min_x.min(x); max_x = max_x.max(x);
-                min_y = min_y.min(y); max_y = max_y.max(y);
-                if first {
-                    cr.move_to(x, y);
-                    first = false;
-                    any = true;
-                } else {
-                    cr.line_to(x, y);
-                }
-            }
-            if !first { cr.close_path(); }
-        }
-        if !any || max_x < -16.0 || min_x > wf + 16.0 || max_y < -16.0 || min_y > hf + 16.0 {
-            cr.new_path();
-            continue;
-        }
-        cr.set_source_rgba(0.753, 0.380, 0.796, 0.24);
-        let _ = cr.fill_preserve();
-        cr.set_source_rgba(0.753, 0.380, 0.796, 0.92);
-        let _ = cr.stroke();
+        draw_rings(
+            area,
+            cr,
+            wf,
+            hf,
+            viewport,
+            &poly.rings,
+            (0.753, 0.380, 0.796, 0.24),
+            (0.753, 0.380, 0.796, 0.92),
+        );
     }
 
     for cell in cells {

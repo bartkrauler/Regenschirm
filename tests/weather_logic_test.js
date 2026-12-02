@@ -109,9 +109,17 @@ assert(isGerman({language: 'de'}) && !isGerman({language: 'en'}), 'language swit
 
 // DWD UV peak priority and daytime badge
 const uvi = fixture('uvi.json');
-assert(pickUvPeak(uvi, {hourly: {uv_index: [1, 8]}}, 52.52, 13.405, now) ===
+const berlinUviDay = Date.parse(`${uvi.forecast_day}T10:00:00+01:00`);
+assert(pickUvPeak(uvi, {hourly: {uv_index: [1, 8]}}, 52.52, 13.405, berlinUviDay) ===
     uvi.content.find(c => c.city === 'Berlin').forecast.today, 'DWD UV must win inside Germany');
-assert(pickUvPeak(uvi, {hourly: {uv_index: [1, 7.2]}}, 48.85, 2.35, now) === 7,
+const shiftedUvi = {
+    forecast_day: '2026-06-21',
+    content: [{city: 'Berlin', forecast: {today: 2, tomorrow: 7, dayafter_to: 4}}],
+};
+const june22Morning = new Date(2026, 5, 22, 6, 30).getTime();
+assert(pickUvPeak(shiftedUvi, null, 52.52, 13.405, june22Morning) === 7,
+    'before 07:30 update, tomorrow slot must align to today');
+assert(pickUvPeak(uvi, {hourly: {uv_index: [1, 7.2]}}, 48.85, 2.35, berlinUviDay) === 7,
     'Open-Meteo fallback abroad');
 const morningMeta = buildMetaLine(
     {sunrise: '2026-06-21T04:45:00+02:00', sunset: '2026-06-21T21:30:00+02:00'},
@@ -120,6 +128,13 @@ const morningMeta = buildMetaLine(
     false
 );
 assert(morningMeta?.uv?.text === 'UV Max 7', `expected UV Max 7 badge, got ${JSON.stringify(morningMeta)}`);
+const nightNoSun = buildMetaLine(
+    null,
+    {current: {uv_index: 0}, hourly: {uv_index: [0, 7]}},
+    new Date(2026, 5, 21, 22, 30).getTime(),
+    false
+);
+assert(nightNoSun === null, `nighttime fallback without sun data must stay hidden, got ${JSON.stringify(nightNoSun)}`);
 
 // Personal pollen badge
 const pollen = fixture('pollen.json');
@@ -139,6 +154,16 @@ assert(birkeBadge?.text === 'Birke · Mittel–Hoch' && birkeBadge.level === 'hi
 // Storm nowcast
 const stormNow = Date.parse('2026-11-29T14:00:00Z');
 const poly = [[[13.3, 52.4], [13.5, 52.4], [13.5, 52.6], [13.3, 52.6], [13.3, 52.4]]];
+const stormSoonFc = {
+    features: [{
+        geometry: {type: 'Polygon', coordinates: poly},
+        properties: {OBJECT_TYPE_ID: 2, VALID_DATE: '2026-11-29T14:05:00Z'},
+    }],
+};
+const soonStorm = decodeStormNowcast(stormSoonFc, 52.52, 13.405, stormNow);
+assert(soonStorm?.state === 'starting' && soonStorm.startsInMin === 5,
+    `current+1 bucket must report starting in 5 min, got ${JSON.stringify(soonStorm)}`);
+assert(formatStormNowcast(soonStorm, false).includes('few min'), 'soon storm text');
 const stormFc = {
     features: [
         {

@@ -53,6 +53,11 @@
   </supports>
 
   <releases>
+    <release version="1.2.1" date="2026-12-02">
+      <description>
+        <p>Show the nearest DWD observation station again, align DWD UV and bioweather forecasts by actual calendar date before morning updates, keep missing WBI CSV columns aligned to their dates, avoid duplicate DWD report fetches, throttle saved-place previews, include alerts without severity when "All" is selected, keep 10-day precipitation columns aligned, refine storm nowcast and nighttime UV badge timing in the GNOME widget, and speed up warning-map rendering.</p>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-02">
       <description>
         <p>Prioritise DWD Open Data across the app and GNOME widget: add interactive DWD warning polygons on the radar map with tap-to-inspect popups and layer toggles, thunderstorm and lightning nowcasts with optional notifications, the regional DWD weather and warning report (VHDL01), personal pollen allergy filters with morning alerts and widget badges, DWD UV hazard index forecasts with daily peak times, contextual DWD bioweather and forest fire danger tiles, minimum warning severity filters, precipitation type differentiation (rain, sleet, snow, hail), nearest DWD station info, global solar irradiance, and live weather previews for saved places.</p>

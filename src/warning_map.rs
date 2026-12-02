@@ -2,13 +2,20 @@
 //! open WFS GeoJSON, no API key).
 
 use crate::api::{get_json_url_limited, parse_ts, ApiResult};
-use crate::storms::{point_in_rings, WFS_URL};
+use crate::storms::{parse_rings, point_in_rings, FeatureCollection, WFS_URL};
+use crate::ui::alerts::severity_rank;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde_json::Value;
 use std::collections::HashMap;
 
 const BODY_LIMIT: u64 = 8 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct WarningPoly {
+    /// `(min_lat, max_lat, min_lon, max_lon)` for fast viewport & hit-test culling.
+    pub bbox: (f64, f64, f64, f64),
+    pub rings: Vec<Vec<(f64, f64)>>,
+}
 
 #[derive(Debug, Clone)]
 pub struct WarningArea {
@@ -19,8 +26,7 @@ pub struct WarningArea {
     pub description: String,
     pub instruction: Option<String>,
     pub expires: Option<String>,
-    /// Each polygon is a list of `(lat, lon)` rings (`rings[0]` outer, `rings[1..]` holes).
-    pub polygons: Vec<Vec<Vec<(f64, f64)>>>,
+    pub polygons: Vec<WarningPoly>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -36,10 +42,14 @@ impl WarningMap {
 
     /// Most severe active warning polygon containing `(lat, lon)`.
     pub fn hit_test(&self, lat: f64, lon: f64) -> Option<&WarningArea> {
-        self.areas
-            .iter()
-            .rev()
-            .find(|area| area.polygons.iter().any(|rings| point_in_rings(lat, lon, rings)))
+        self.areas.iter().rev().find(|area| {
+            area.polygons.iter().any(|poly| {
+                let (min_lat, max_lat, min_lon, max_lon) = poly.bbox;
+                (min_lat..=max_lat).contains(&lat)
+                    && (min_lon..=max_lon).contains(&lon)
+                    && point_in_rings(lat, lon, &poly.rings)
+            })
+        })
     }
 }
 
@@ -62,33 +72,15 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
         ("count", "1500".to_string()),
         ("CQL_FILTER", "BBOX(THE_GEOM,5.5,47.0,15.5,55.5,'EPSG:4326')".to_string()),
     ];
-    let fc: FeatureCollection = get_json_url_limited(WFS_URL, &params, BODY_LIMIT)?;
+    let fc: FeatureCollection<Props> = get_json_url_limited(WFS_URL, &params, BODY_LIMIT)?;
     Ok(build(fc, now))
 }
 
+#[cfg(test)]
 pub fn parse(json: &str, now: DateTime<Utc>) -> ApiResult<WarningMap> {
-    let fc: FeatureCollection =
+    let fc: FeatureCollection<Props> =
         serde_json::from_str(json).map_err(|e| format!("warning map parse: {e}"))?;
     Ok(build(fc, now))
-}
-
-#[derive(Deserialize)]
-struct FeatureCollection {
-    #[serde(default)]
-    features: Vec<Feature>,
-}
-
-#[derive(Deserialize)]
-struct Feature {
-    geometry: Option<Geometry>,
-    properties: Props,
-}
-
-#[derive(Deserialize)]
-struct Geometry {
-    #[serde(rename = "type")]
-    kind: String,
-    coordinates: Value,
 }
 
 #[derive(Default, Deserialize)]
@@ -111,16 +103,6 @@ struct Props {
     expires: Option<String>,
 }
 
-fn severity_rank(s: &str) -> i32 {
-    match s.to_ascii_lowercase().as_str() {
-        "extreme" => 3,
-        "severe" => 2,
-        "moderate" => 1,
-        "minor" => 0,
-        _ => -1,
-    }
-}
-
 fn parse_color(ec_area_color: Option<&str>, severity: &str) -> (f64, f64, f64) {
     if let Some(raw) = ec_area_color {
         let nums: Vec<f64> = raw
@@ -140,34 +122,22 @@ fn parse_color(ec_area_color: Option<&str>, severity: &str) -> (f64, f64, f64) {
     }
 }
 
-fn parse_coord(v: &Value) -> Option<(f64, f64)> {
-    let arr = v.as_array()?;
-    let lon = arr.first()?.as_f64()?;
-    let lat = arr.get(1)?.as_f64()?;
-    if lat.is_finite() && lon.is_finite() && (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) {
-        Some((lat, lon))
-    } else {
-        None
+fn poly_with_bbox(rings: Vec<Vec<(f64, f64)>>) -> WarningPoly {
+    let (mut min_lat, mut max_lat) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut min_lon, mut max_lon) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &(lat, lon) in &rings[0] {
+        min_lat = min_lat.min(lat);
+        max_lat = max_lat.max(lat);
+        min_lon = min_lon.min(lon);
+        max_lon = max_lon.max(lon);
+    }
+    WarningPoly {
+        bbox: (min_lat, max_lat, min_lon, max_lon),
+        rings,
     }
 }
 
-fn parse_polygon(v: &Value) -> Option<Vec<Vec<(f64, f64)>>> {
-    let rings_raw = v.as_array()?;
-    let mut rings = Vec::with_capacity(rings_raw.len());
-    for ring_val in rings_raw {
-        let pts: Vec<(f64, f64)> = ring_val
-            .as_array()?
-            .iter()
-            .filter_map(parse_coord)
-            .collect();
-        if pts.len() >= 3 {
-            rings.push(pts);
-        }
-    }
-    (!rings.is_empty()).then_some(rings)
-}
-
-fn build(fc: FeatureCollection, now: DateTime<Utc>) -> WarningMap {
+fn build(fc: FeatureCollection<Props>, now: DateTime<Utc>) -> WarningMap {
     let mut by_id: HashMap<String, usize> = HashMap::new();
     let mut areas: Vec<WarningArea> = Vec::new();
 
@@ -181,15 +151,15 @@ fn build(fc: FeatureCollection, now: DateTime<Utc>) -> WarningMap {
         let mut polys = Vec::new();
         match geom.kind.as_str() {
             "Polygon" => {
-                if let Some(p) = parse_polygon(&geom.coordinates) {
-                    polys.push(p);
+                if let Some(rings) = parse_rings(&geom.coordinates) {
+                    polys.push(poly_with_bbox(rings));
                 }
             }
             "MultiPolygon" => {
                 if let Some(arr) = geom.coordinates.as_array() {
                     for item in arr {
-                        if let Some(p) = parse_polygon(item) {
-                            polys.push(p);
+                        if let Some(rings) = parse_rings(item) {
+                            polys.push(poly_with_bbox(rings));
                         }
                     }
                 }
@@ -222,7 +192,7 @@ fn build(fc: FeatureCollection, now: DateTime<Utc>) -> WarningMap {
         });
     }
 
-    areas.sort_by_key(|a| severity_rank(&a.severity));
+    areas.sort_by_key(|a| severity_rank(Some(&a.severity)));
     WarningMap { areas }
 }
 

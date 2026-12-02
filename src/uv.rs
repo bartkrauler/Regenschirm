@@ -3,6 +3,7 @@
 
 use crate::api::{get_json_url, ApiResult};
 use crate::pollen::distance_km;
+use chrono::{Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 pub const URL: &str = "https://opendata.dwd.de/climate_environment/health/alerts/uvi.json";
@@ -15,6 +16,35 @@ pub struct DwdUvReport {
     pub today: u8,
     pub tomorrow: u8,
     pub dayafter: u8,
+}
+
+impl DwdUvReport {
+    /// Align DWD's `today` / `tomorrow` / `dayafter` fields with the actual
+    /// calendar date (e.g. before DWD's 07:30 update or when read from cache).
+    /// Returns `(today, tomorrow, dayafter)` or `None` if older than 2 days.
+    pub fn for_date(&self, date: NaiveDate) -> Option<(u8, Option<u8>, Option<u8>)> {
+        let Ok(issued) = NaiveDate::parse_from_str(self.forecast_day.trim(), "%Y-%m-%d") else {
+            return Some((self.today, Some(self.tomorrow), Some(self.dayafter)));
+        };
+        match date.signed_duration_since(issued).num_days() {
+            0 => Some((self.today, Some(self.tomorrow), Some(self.dayafter))),
+            1 => Some((self.tomorrow, Some(self.dayafter), None)),
+            2 => Some((self.dayafter, None, None)),
+            _ => None,
+        }
+    }
+
+    pub fn effective_forecast_day(&self, date: NaiveDate) -> String {
+        if self.for_date(date).is_some() {
+            let Ok(issued) = NaiveDate::parse_from_str(self.forecast_day.trim(), "%Y-%m-%d") else {
+                return self.forecast_day.clone();
+            };
+            let shift = date.signed_duration_since(issued).num_days();
+            (issued + Duration::days(shift)).to_string()
+        } else {
+            self.forecast_day.clone()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -150,5 +180,23 @@ mod tests {
                 "station {name} missing from live fixture"
             );
         }
+    }
+
+    #[test]
+    fn aligns_forecast_across_midnight_and_rejects_stale() {
+        let rep = DwdUvReport {
+            last_update: "2026-06-21T07:30:00".into(),
+            forecast_day: "2026-06-21".into(),
+            station: "Berlin".into(),
+            today: 6,
+            tomorrow: 7,
+            dayafter: 5,
+        };
+        let d0 = NaiveDate::from_ymd_opt(2026, 6, 21).unwrap();
+        assert_eq!(rep.for_date(d0), Some((6, Some(7), Some(5))));
+        assert_eq!(rep.for_date(d0 + Duration::days(1)), Some((7, Some(5), None)));
+        assert_eq!(rep.for_date(d0 + Duration::days(2)), Some((5, None, None)));
+        assert_eq!(rep.for_date(d0 + Duration::days(3)), None);
+        assert_eq!(rep.for_date(d0 - Duration::days(1)), None);
     }
 }

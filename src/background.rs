@@ -64,7 +64,7 @@ pub fn start(app: &adw::Application, settings: Settings, background_mode: bool) 
         let settings = settings.clone();
         let busy = busy.clone();
         let hold = hold.clone();
-        move |s, key| {
+        move |_, key| {
             if !matches!(
                 key,
                 "notify-warnings"
@@ -80,13 +80,7 @@ pub fn start(app: &adw::Application, settings: Settings, background_mode: bool) 
                 if background_mode && hold.borrow().is_none() {
                     *hold.borrow_mut() = Some(app.hold());
                 }
-                if s.boolean("notify-warnings")
-                    || s.boolean("notify-rain")
-                    || s.boolean("notify-storms")
-                    || s.boolean("notify-pollen")
-                {
-                    check(&app, &settings, &busy);
-                }
+                check(&app, &settings, &busy);
             } else if background_mode {
                 // Release the hold so closing the window quits later; if no
                 // window is open right now, the background process ends here.
@@ -163,9 +157,10 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
     let want_alerts = settings.boolean("notify-warnings");
     let want_rain = settings.boolean("notify-rain");
     let want_storms = settings.boolean("notify-storms");
+    let want_pollen_switch = settings.boolean("notify-pollen");
     let now = chrono::Local::now();
     let today_str = now.date_naive().to_string();
-    let want_pollen = settings.boolean("notify-pollen")
+    let want_pollen = want_pollen_switch
         && pollen_notify_allowed(
             &today_str,
             now.hour(),
@@ -207,7 +202,8 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         // was dropped, so run one more check with the new notification set.
         let switches_changed = want_alerts != settings.boolean("notify-warnings")
             || want_rain != settings.boolean("notify-rain")
-            || want_storms != settings.boolean("notify-storms");
+            || want_storms != settings.boolean("notify-storms")
+            || want_pollen_switch != settings.boolean("notify-pollen");
         if switches_changed {
             check(&app, &settings, &busy);
             return;
@@ -242,8 +238,12 @@ fn alert_key(a: &Alert) -> String {
 }
 
 fn filter_alerts<'a>(resp: &'a AlertsResponse, min_severity: &str) -> Vec<&'a Alert> {
-    let min_rank = severity_rank(Some(min_severity)).max(0);
-    crate::ui::alerts::visible_alerts(resp, chrono::Utc::now())
+    let min_rank = severity_rank(Some(min_severity));
+    let visible = crate::ui::alerts::visible_alerts(resp, chrono::Utc::now());
+    if min_rank <= 0 {
+        return visible;
+    }
+    visible
         .into_iter()
         .filter(|a| severity_rank(a.severity.as_deref()) >= min_rank)
         .collect()
@@ -445,6 +445,11 @@ mod tests {
         assert_eq!(filter_alerts(&resp, "minor").len(), 1);
         assert!(filter_alerts(&resp, "moderate").is_empty());
         assert!(filter_alerts(&resp, "severe").is_empty());
+
+        // Missing severity must still notify when "All (minor)" is selected.
+        resp.alerts[0].severity = None;
+        assert_eq!(filter_alerts(&resp, "minor").len(), 1);
+        assert!(filter_alerts(&resp, "moderate").is_empty());
     }
 
     #[test]

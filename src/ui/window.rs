@@ -27,6 +27,7 @@ use crate::warning_map;
 use adw::prelude::*;
 use chrono::Timelike;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -530,6 +531,8 @@ fn location_popover(
     }
 
     let saved_gen = Rc::new(Cell::new(0u64));
+    let saved_busy = Rc::new(Cell::new(false));
+    let saved_cooldown: Rc<RefCell<HashMap<(i32, i32), SystemTime>>> = Rc::new(RefCell::new(HashMap::new()));
     let refresh_saved: Rc<dyn Fn()> = Rc::new({
         let list = saved_list.clone();
         let container = saved_box.clone();
@@ -545,56 +548,68 @@ fn location_popover(
         let refresh_saved = refresh_saved.clone();
         let settings = settings.clone();
         let saved_gen = saved_gen.clone();
+        let saved_busy = saved_busy.clone();
+        let saved_cooldown = saved_cooldown.clone();
         let state = state.clone();
         move |pop| {
             refresh_saved();
-            let generation = saved_gen.get() + 1;
-            saved_gen.set(generation);
+            if saved_busy.get() {
+                return;
+            }
+            let now = SystemTime::now();
+            let key_of = |lat: f64, lon: f64| ((lat * 100.0).round() as i32, (lon * 100.0).round() as i32);
             let saved = location::parse_saved(&settings.string("saved-locations"));
-            let stale: Vec<(f64, f64)> = saved
-                .into_iter()
-                .filter(|p| crate::cache::load::<api::CurrentResponse>("current", p.lat, p.lon, 600).is_none())
-                .map(|p| (p.lat, p.lon))
-                .collect();
+            let stale: Vec<(f64, f64)> = {
+                let cd = saved_cooldown.borrow();
+                saved
+                    .into_iter()
+                    .filter(|p| {
+                        let recently_tried = cd
+                            .get(&key_of(p.lat, p.lon))
+                            .and_then(|t| now.duration_since(*t).ok())
+                            .is_some_and(|age| age.as_secs() < 120);
+                        !recently_tried
+                            && crate::cache::load::<api::CurrentResponse>("current", p.lat, p.lon, 600).is_none()
+                    })
+                    .map(|p| (p.lat, p.lon))
+                    .collect()
+            };
             if stale.is_empty() {
                 return;
             }
+            {
+                let mut cd = saved_cooldown.borrow_mut();
+                for &(lat, lon) in &stale {
+                    cd.insert(key_of(lat, lon), now);
+                }
+            }
+            saved_busy.set(true);
+            let generation = saved_gen.get() + 1;
+            saved_gen.set(generation);
             let tz = state.borrow().tz.clone();
             let pop = pop.clone();
             let saved_gen = saved_gen.clone();
+            let saved_busy = saved_busy.clone();
             let refresh_saved = refresh_saved.clone();
             glib::MainContext::default().spawn_local(async move {
                 let updated = gio::spawn_blocking(move || {
                     let mut any = false;
-                    std::thread::scope(|s| {
-                        let handles: Vec<_> = stale
-                            .into_iter()
-                            .map(|(lat, lon)| {
-                                let tz = &tz;
-                                s.spawn(move || {
-                                    let mut ok = false;
-                                    if let Ok(cur) = api::current_weather(lat, lon, tz) {
-                                        crate::cache::save("current", lat, lon, &cur);
-                                        ok = true;
-                                    }
-                                    if let Ok(al) = api::alerts(lat, lon, tz) {
-                                        crate::cache::save("alerts", lat, lon, &al);
-                                        ok = true;
-                                    }
-                                    ok
-                                })
-                            })
-                            .collect();
-                        for h in handles {
-                            if h.join().unwrap_or(false) {
-                                any = true;
-                            }
+                    // Reuse one keep-alive TLS session sequentially instead of opening 20 sockets at once.
+                    for (lat, lon) in stale {
+                        if let Ok(cur) = api::current_weather(lat, lon, &tz) {
+                            crate::cache::save("current", lat, lon, &cur);
+                            any = true;
                         }
-                    });
+                        if let Ok(al) = api::alerts(lat, lon, &tz) {
+                            crate::cache::save("alerts", lat, lon, &al);
+                            any = true;
+                        }
+                    }
                     any
                 })
                 .await
                 .unwrap_or(false);
+                saved_busy.set(false);
                 if updated && saved_gen.get() == generation && pop.is_visible() {
                     refresh_saved();
                 }
@@ -946,8 +961,9 @@ impl Ctx {
             s.weather = Some(value);
             s.t_weather = Some(saved);
         }
-        if let Some((value, saved)) = crate::cache::load("alerts", lat, lon, ttl) {
+        if let Some((value, saved)) = crate::cache::load::<api::AlertsResponse>("alerts", lat, lon, ttl) {
             let mut s = self.state.borrow_mut();
+            s.report_state = value.location.as_ref().and_then(|l| l.state.clone());
             s.alerts = Some(value);
             s.t_alerts = Some(saved);
         }
@@ -1255,7 +1271,12 @@ impl Ctx {
                     let (units, place, refetch_report) = {
                         let mut s = c.state.borrow_mut();
                         if let Some(p) = place_from_alerts(s.automatic, &resp) { s.place = p; }
-                        let state_changed = new_state.is_some() && s.report_state != new_state;
+                        let prev_region = report::region_for(s.report_state.as_deref(), lat, lon);
+                        let next_region = report::region_for(new_state.as_deref(), lat, lon);
+                        let loaded_region = s.report.as_ref().map(|r| r.region.as_str());
+                        let state_changed = next_region.is_some()
+                            && (next_region != prev_region
+                                || loaded_region.is_some_and(|r| Some(r) != next_region));
                         if new_state.is_some() { s.report_state = new_state; }
                         s.alerts = Some(resp.clone());
                         s.t_alerts = Some(SystemTime::now());

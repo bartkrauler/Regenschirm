@@ -5,7 +5,7 @@ use crate::api::{get_bytes_url, ApiResult};
 use crate::cache;
 use crate::i18n::tr;
 use crate::pollen::distance_km;
-use chrono::{Local, NaiveDate};
+use chrono::{Duration, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
@@ -23,18 +23,25 @@ pub struct WbiStation {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FireDangerDay {
+    pub date: String,
+    pub level: u8,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FireDangerReport {
     pub station_name: String,
     pub distance_km: f64,
     pub issued_date: String,
-    /// DWD danger levels 1..=5 starting today (up to 5 days).
-    pub levels: Vec<u8>,
+    /// Calendar-dated DWD danger levels 1..=5 (up to 5 days).
+    pub days: Vec<FireDangerDay>,
 }
 
 impl FireDangerReport {
-    pub fn today(&self) -> Option<u8> {
-        self.levels.first().copied()
+    pub fn today(&self, date: NaiveDate) -> Option<u8> {
+        let key = date.to_string();
+        self.days.iter().find(|d| d.date == key).map(|d| d.level)
     }
 }
 
@@ -138,21 +145,31 @@ pub fn parse_forecast_csv(
     if !(0..=2).contains(&age_days) {
         return Err("WBI forecast is outdated".into());
     }
-    let raw_levels: Vec<u8> = cols[2..]
+    // Keep column positions fixed so missing/invalid slots never shift later dates onto today.
+    let days: Vec<FireDangerDay> = cols[2..]
         .iter()
-        .filter_map(|c| c.parse::<u8>().ok())
-        .filter(|&v| (1..=5).contains(&v))
+        .enumerate()
+        .filter_map(|(offset, col)| {
+            let slot_date = termin + Duration::days(offset as i64);
+            if slot_date < today {
+                return None;
+            }
+            let level = col.parse::<u8>().ok().filter(|&v| (1..=5).contains(&v))?;
+            Some(FireDangerDay {
+                date: slot_date.to_string(),
+                level,
+            })
+        })
+        .take(5)
         .collect();
-    let start = age_days as usize;
-    if start >= raw_levels.len() {
-        return Err("WBI forecast has no level for today".into());
+    if days.is_empty() {
+        return Err("WBI forecast has no valid levels".into());
     }
-    let levels: Vec<u8> = raw_levels[start..].iter().copied().take(5).collect();
     Ok(FireDangerReport {
         station_name: station.name.clone(),
         distance_km: dist_km,
         issued_date: termin.to_string(),
-        levels,
+        days,
     })
 }
 
@@ -187,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_gzip_csv_and_handles_age() {
+    fn parses_gzip_csv_keeps_column_dates_and_handles_age() {
         use std::io::Write;
         let station = WbiStation {
             id: 1001,
@@ -196,20 +213,22 @@ mod tests {
             name: "Berlin".into(),
         };
         let csv = "StationsID;Termin;wbi_0;wbi_1;wbi_2;wbi_3;wbi_4;wbi_5;wbi_6\n\
-                   1001;20260710 04:14;2;3;4;4;3;2;1\n";
+                   1001;20260710 04:14;-999;3;4;4;3;2;1\n";
         let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         enc.write_all(csv.as_bytes()).unwrap();
         let gz = enc.finish().unwrap();
 
         let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
         let rep = parse_forecast_gz(&gz, &station, 5.2, today).unwrap();
-        assert_eq!(rep.today(), Some(2));
-        assert_eq!(rep.levels, vec![2, 3, 4, 4, 3]);
+        // Missing wbi_0 must NOT pull tomorrow's level (3) onto today.
+        assert_eq!(rep.today(today), None);
+        assert_eq!(rep.days[0].date, "2026-07-11");
+        assert_eq!(rep.days[0].level, 3);
 
-        // One day later shifts to wbi_1 for today.
+        // On July 11, July 11's slot is today.
         let next_day = NaiveDate::from_ymd_opt(2026, 7, 11).unwrap();
         let rep2 = parse_forecast_gz(&gz, &station, 5.2, next_day).unwrap();
-        assert_eq!(rep2.today(), Some(3));
+        assert_eq!(rep2.today(next_day), Some(3));
 
         // More than 2 days stale is rejected.
         let stale = NaiveDate::from_ymd_opt(2026, 7, 15).unwrap();

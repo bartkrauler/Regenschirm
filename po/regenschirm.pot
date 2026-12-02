@@ -1088,6 +1088,9 @@ msgstr ""
 msgid "Today (peak around {time})"
 msgstr ""
 
+msgid "Today morning"
+msgstr ""
+
 msgid "Today's effects"
 msgstr ""
 

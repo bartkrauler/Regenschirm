@@ -1,6 +1,7 @@
 //! DWD regional weather report & warning situation ("Wetterlage", VHDL01).
 //! Shown in a collapsible card below warnings; hidden outside Germany.
 
+use super::details::text_label;
 use crate::api;
 use crate::i18n::{tr, tr_fmt};
 use crate::report::DwdReport;
@@ -162,14 +163,14 @@ fn show_dialog(parent: &adw::ApplicationWindow, report: &DwdReport, units: Units
             };
             g.set_description(Some(&desc));
         }
-        g.add(&para(&report.synoptic));
+        g.add(&text_label(&report.synoptic));
         page.add(&g);
     }
 
     for f in &report.forecasts {
         let g = adw::PreferencesGroup::new();
         g.set_title(&f.title);
-        g.add(&para(&f.text));
+        g.add(&text_label(&f.text));
         page.add(&g);
     }
 
@@ -177,25 +178,14 @@ fn show_dialog(parent: &adw::ApplicationWindow, report: &DwdReport, units: Units
         let g = adw::PreferencesGroup::new();
         g.set_title(&tr("Warning outlook"));
         if !report.warn_short.is_empty() {
-            g.add(&para(&report.warn_short));
+            g.add(&text_label(&report.warn_short));
         }
         if !report.warn_medium.is_empty() {
-            g.add(&para(&report.warn_medium));
+            g.add(&text_label(&report.warn_medium));
         }
         page.add(&g);
     }
 
     win.add(&page);
     win.present(Some(parent));
-}
-
-fn para(text: &str) -> gtk::Label {
-    let l = gtk::Label::new(Some(text));
-    l.set_wrap(true);
-    l.set_xalign(0.0);
-    l.set_margin_top(10);
-    l.set_margin_bottom(10);
-    l.set_margin_start(12);
-    l.set_margin_end(12);
-    l
 }

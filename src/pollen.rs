@@ -130,6 +130,7 @@ impl PollenReport {
     }
 
     /// Highest active level today; `None` when every type is at zero.
+    #[cfg(test)]
     pub fn highest_today(&self) -> Option<(PollenKind, PollenLevel)> {
         self.highest_today_filtered(&[])
     }

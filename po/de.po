@@ -1088,6 +1088,9 @@ msgstr "Gewitter"
 msgid "Today (peak around {time})"
 msgstr "Heute (Spitze gegen {time})"
 
+msgid "Today morning"
+msgstr "Heute vormittags"
+
 msgid "Today's effects"
 msgstr "Heutige Einflüsse"
 
