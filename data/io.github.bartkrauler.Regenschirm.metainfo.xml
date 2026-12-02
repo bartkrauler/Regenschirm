@@ -52,6 +52,11 @@
   </supports>
 
   <releases>
+    <release version="1.1.4" date="2026-12-02">
+      <description>
+        <p>Read radar answers over 10 MiB so heavy rain no longer breaks the radar, report "dry for two hours" reliably instead of on one refresh in five, keep the GNOME widget enabled when the app updates, keep a chosen city's name in the header, honour the desktop's 12-hour clock inside the Flatpak and in the widget, show the whole of today in the 10-day list, say so when a city search fails instead of "No results", fix the UV legend at its band edges, and keep one storm layer when the other cannot be read.</p>
+      </description>
+    </release>
     <release version="1.1.3" date="2026-12-02">
       <description>
         <p>Require continuous radar frames before claiming two dry hours, skip expired DWD warnings in background notifications, keep the shell widget's automatic location independent of the manual city, reject oversized decoded map tiles, turn the widget switch off with a visible error when installation fails, and accept a manual place at (0, 0).</p>

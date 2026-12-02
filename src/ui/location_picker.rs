@@ -33,11 +33,12 @@ pub fn search_into(
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || location::search_city(&query, lang)).await;
             if SEARCH_GEN.with(|g| g.get()) != generation { return; }
-            let places = match res { Ok(Ok(p)) => p, _ => Vec::new() };
+            // Offline or blocked by Nominatim must not read as "no such place".
+            let (places, failed) = match res { Ok(Ok(p)) => (p, false), _ => (Vec::new(), true) };
             while let Some(c) = results.first_child() { results.remove(&c); }
             if places.is_empty() {
                 let row = adw::ActionRow::new();
-                row.set_title(&tr("No results"));
+                row.set_title(&tr(if failed { "Search failed. Check your connection." } else { "No results" }));
                 results.append(&row);
             }
             for p in places {

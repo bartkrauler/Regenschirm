@@ -241,18 +241,16 @@ fn call_extension_toggle(conn: &gio::DBusConnection, method: &str) -> Option<boo
 /// Blocking: call from a worker thread (`gio::spawn_blocking`).
 pub fn enable_extension_blocking() -> Result<ExtensionStatus, String> {
     let _guard = EXTENSION_OP_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let changed = install_or_update_files(&extension_dir())?;
+    // A running extension keeps its old code until the next login (GNOME Shell
+    // cannot reload it) and then loads the new files. Never switch it off for
+    // that: GNOME Shell saves "disabled", and the widget would stay gone.
+    install_or_update_files(&extension_dir())?;
 
     let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
         return Ok(ExtensionStatus::Unavailable);
     };
     let status = query_status_on(&conn);
     match status {
-        ExtensionStatus::Active if changed => {
-            // GNOME Shell cannot reload imported extension code in place.
-            let _ = call_extension_toggle(&conn, "DisableExtension");
-            Ok(ExtensionStatus::NeedsRelogin)
-        }
         ExtensionStatus::Unavailable
         | ExtensionStatus::UserExtensionsDisabled
         | ExtensionStatus::NeedsRelogin
@@ -304,11 +302,8 @@ pub fn sync_on_startup(settings: &Settings) {
                 }
             };
             if changed {
-                if let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
-                    if query_status_on(&conn) == ExtensionStatus::Active {
-                        let _ = call_extension_toggle(&conn, "DisableExtension");
-                    }
-                }
+                // An active extension stays enabled: it loads the new files at
+                // the next login. Disabling it here would persist as "disabled".
                 return (true, false);
             }
             if !pending_enable || !Settings::new().boolean("shell-widget") {

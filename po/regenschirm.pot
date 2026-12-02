@@ -179,6 +179,9 @@ msgstr ""
 msgid "No results"
 msgstr ""
 
+msgid "Search failed. Check your connection."
+msgstr ""
+
 msgid "No warnings in your region"
 msgstr ""
 

@@ -6,7 +6,7 @@ use crate::api::{self, WeatherRecord};
 use crate::i18n::{tr, tr_fmt};
 use crate::units::Units;
 use gtk::prelude::*;
-use chrono::{Datelike, Timelike};
+use chrono::{DateTime, Datelike, FixedOffset, Timelike};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -102,7 +102,7 @@ impl HourlySection {
     }
 
     pub fn update(&self, records: &[WeatherRecord], units: &Units) {
-        let records: Vec<WeatherRecord> = records.iter().take(48).cloned().collect();
+        let records = next_48(records, chrono::Local::now().fixed_offset());
         *self.units.borrow_mut() = *units;
         self.selected.set(None);
 
@@ -139,6 +139,21 @@ impl HourlySection {
         self.area.queue_draw();
         self.section.show();
     }
+}
+
+/// The chart's next 48 hours, counted from the current hour. The forecast also
+/// holds today's hours already past (the daily list needs them), so they are
+/// skipped here. A record with an unreadable timestamp is kept.
+fn next_48(records: &[WeatherRecord], now: DateTime<FixedOffset>) -> Vec<WeatherRecord> {
+    let hour = now
+        - chrono::Duration::minutes(now.minute() as i64)
+        - chrono::Duration::seconds(now.second() as i64)
+        - chrono::Duration::nanoseconds(now.nanosecond() as i64);
+    records.iter()
+        .filter(|r| api::parse_ts(&r.timestamp).is_none_or(|ts| ts >= hour))
+        .take(48)
+        .cloned()
+        .collect()
 }
 
 /// The overview line, or the pinned hour details when one is selected.
@@ -358,6 +373,38 @@ mod tests {
         assert!(text.contains("65 %"), "{text}");
         assert!(text.contains("W 18.0 km/h"), "{text}");
         assert!(text.contains("32.0 km/h"), "{text}");
+    }
+
+    fn record_at(timestamp: &str) -> WeatherRecord {
+        WeatherRecord { timestamp: timestamp.to_string(), ..record() }
+    }
+
+    #[test]
+    fn the_chart_starts_at_the_current_hour() {
+        let day: Vec<_> = (0..24)
+            .map(|h| record_at(&format!("2026-12-02T{h:02}:00:00+01:00")))
+            .collect();
+        let now = api::parse_ts("2026-12-02T14:35:00+01:00").unwrap();
+        let shown = next_48(&day, now);
+        assert_eq!(shown.len(), 10);
+        assert_eq!(shown[0].timestamp, "2026-12-02T14:00:00+01:00");
+        assert_eq!(shown[9].timestamp, "2026-12-02T23:00:00+01:00");
+
+        // Exactly on the hour the current hour is still shown.
+        let on_the_hour = api::parse_ts("2026-12-02T14:00:00+01:00").unwrap();
+        assert_eq!(next_48(&day, on_the_hour)[0].timestamp, "2026-12-02T14:00:00+01:00");
+    }
+
+    #[test]
+    fn the_chart_shows_at_most_48_hours_and_keeps_unreadable_records() {
+        let start = api::parse_ts("2026-12-02T00:00:00+01:00").unwrap();
+        let mut records: Vec<_> = (0..72)
+            .map(|h| record_at(&(start + chrono::Duration::hours(h)).to_rfc3339()))
+            .collect();
+        records.insert(30, record_at("not a date"));
+        let shown = next_48(&records, start);
+        assert_eq!(shown.len(), 48);
+        assert!(shown.iter().any(|r| r.timestamp == "not a date"));
     }
 
     #[test]

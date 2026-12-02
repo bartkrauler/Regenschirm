@@ -8,7 +8,7 @@ A native GNOME (GTK4 / libadwaita) weather app for Germany written in Rust.
 
 ![Regenschirm showing current weather, hourly and daily forecasts, warnings, and rain radar](data/screenshot.png)
 
-> This project was developed with AI assistance. Releases are distributed directly from this GitHub repository rather than through Flathub.
+> This is a hobby project and was developed with AI assistance. Releases are distributed directly from this GitHub repository rather than through Flathub. Both facts are reasons why the project will not land on Flathub for now.
 
 ## Features
 
@@ -44,7 +44,7 @@ Afterwards, `flatpak update` or GNOME Software installs new releases automatical
 Download the latest `Regenschirm-v<version>-x86_64.flatpak` file from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
 
 ```sh
-flatpak install --user Regenschirm-v1.1.3-x86_64.flatpak
+flatpak install --user Regenschirm-v1.1.4-x86_64.flatpak
 ```
 
 ### Build from source (Flatpak)

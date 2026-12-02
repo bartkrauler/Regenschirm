@@ -106,18 +106,25 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
     let cells_res = get_wfs("dwd:Gewitterzellen", "LATLON,AUTOWARN_RUNTIME,LIGHTNING_RATE,CELL_CATEGORY_KON", &cells_cql);
     let areas_res = get_wfs("dwd:NCEW_EU", "POLYGON_GEOOBJECT,VALID_DATE,OBJECT_TYPE_ID", &areas_cql);
 
-    if let (Err(e1), Err(_)) = (&cells_res, &areas_res) {
-        return Err(e1.clone());
-    }
+    assemble(
+        cells_res.and_then(|body| parse_cells(&body)),
+        areas_res.and_then(|body| parse_areas(&body)),
+    )
+}
 
-    let mut out = StormData::default();
-    if let Ok(body) = cells_res {
-        out.cells = parse_cells(&body)?;
+/// One layer failing (network, or an answer that is not GeoJSON) must not hide
+/// the other one: only both failing is an error.
+fn assemble(
+    cells: ApiResult<BTreeMap<i64, Vec<StormCell>>>,
+    areas: ApiResult<BTreeMap<i64, Vec<LightningArea>>>,
+) -> ApiResult<StormData> {
+    match (cells, areas) {
+        (Err(error), Err(_)) => Err(error),
+        (cells, areas) => Ok(StormData {
+            cells: cells.unwrap_or_default(),
+            areas: areas.unwrap_or_default(),
+        }),
     }
-    if let Ok(body) = areas_res {
-        out.areas = parse_areas(&body)?;
-    }
-    Ok(out)
 }
 
 fn areas_cql(bbox: &str, since: &str, until: &str) -> String {
@@ -355,6 +362,23 @@ mod tests {
         let b2 = bucket_ts("2026-11-29T14:35:00Z").unwrap();
         assert_eq!(areas[&b1][0].rings[0][0], (52.0, 8.4));
         assert_eq!(areas[&b2][0].rings[0].len(), 4);
+    }
+
+    #[test]
+    fn one_unreadable_layer_does_not_hide_the_other() {
+        let cells = parse_cells(
+            r#"{"features":[{"geometry":{"type":"Point","coordinates":[8.53,52.02]},
+                "properties":{"AUTOWARN_RUNTIME":"2026-11-29T13:05:00Z","LIGHTNING_RATE":0.4}}]}"#,
+        );
+        let broken_areas = parse_areas("<ows:ExceptionReport/>");
+        assert!(cells.is_ok() && broken_areas.is_err());
+
+        let data = assemble(cells, broken_areas).unwrap();
+        let bucket = bucket_ts("2026-11-29T13:05:00Z").unwrap();
+        assert_eq!(data.at_bucket(bucket).0, [StormCell { lat: 52.02, lon: 8.53 }]);
+
+        // Only both layers failing is an error.
+        assert!(assemble(parse_cells("x"), parse_areas("y")).is_err());
     }
 
     #[test]

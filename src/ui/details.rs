@@ -975,9 +975,10 @@ fn uv_scale(units: Units) -> Vec<Band> {
         };
         let color = tint::uv(*level);
         let band_low = if i == 0 { f64::NEG_INFINITY } else { low };
+        // Every band is [low, high): the label "3 – < 6" includes 3.
         out.push(band(
             band_low,
-            i == 0,
+            true,
             high,
             false,
             range,
@@ -1069,16 +1070,48 @@ mod tests {
             MetricKind::NitrogenDioxide,
         ] {
             let bands = scale_for(kind, u);
-            for value in [
-                -10.0, 0.0, 0.5, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 50.0, 70.0, 80.0, 99.0, 100.0,
-                250.0, 36_000.0, 50_000.0,
-            ] {
+            // The limits themselves are where a band edge slips: every one must
+            // belong to exactly one band, and so must the values just around it.
+            let limits = tint::WIND_LIMITS.iter()
+                .chain(&tint::VISIBILITY_LIMITS)
+                .chain(&tint::HUMIDITY_COMFORT)
+                .chain(&tint::HUMIDITY_BOUNDS)
+                .chain(&tint::DEW_POINT_LIMITS)
+                .chain(&tint::DAYLIGHT_LIMITS)
+                .chain(&tint::PRECIPITATION_LIMITS)
+                .chain(&tint::SUNSHINE_LIMITS)
+                .chain(&tint::PM2_5_LIMITS)
+                .chain(&tint::PM10_LIMITS)
+                .chain(&tint::OZONE_LIMITS)
+                .chain(&tint::NITROGEN_DIOXIDE_LIMITS)
+                .chain(&UV_BOUNDS)
+                .chain(&AQI_BOUNDS);
+            let values = limits
+                .flat_map(|limit| [limit - 0.01, *limit, limit + 0.01])
+                .chain([
+                    -10.0, 0.0, 0.5, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 50.0, 70.0, 80.0, 99.0,
+                    100.0, 250.0, 36_000.0, 50_000.0,
+                ]);
+            for value in values {
                 let matches = bands.iter().filter(|b| b.contains(value)).count();
                 assert_eq!(
                     matches, 1,
                     "expected one band in {kind:?} at {value}, got {matches}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn rounded_uv_values_on_a_band_edge_get_their_band() {
+        // The tile rounds UV before it picks the band, so 3, 6, 8 and 11 occur.
+        let bands = scale_for(MetricKind::UvIndex, units());
+        for (value, level) in [
+            (2.0, UvLevel::Low), (3.0, UvLevel::Moderate), (5.0, UvLevel::Moderate),
+            (6.0, UvLevel::High), (8.0, UvLevel::VeryHigh), (11.0, UvLevel::Extreme),
+        ] {
+            let band = bands.iter().find(|b| b.contains(value)).expect("a band");
+            assert_eq!(band.meaning, tr(level.key()), "UV {value}");
         }
     }
 

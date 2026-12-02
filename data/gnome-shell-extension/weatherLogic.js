@@ -183,11 +183,27 @@ export function formatWindSummary(speedKmh, dirDeg, gustKmh, unit, de) {
     return dir ? `${dir} ${speed}` : speed;
 }
 
-export function formatClock(ms) {
+// undefined = not looked up yet, null = schema missing (minimal setups).
+let interfaceSettings;
+
+function systemClock12h() {
+    if (interfaceSettings === undefined) {
+        const schema = Gio.SettingsSchemaSource.get_default()
+            ?.lookup('org.gnome.desktop.interface', true);
+        // has_key: reading a key the schema lacks aborts the whole process.
+        interfaceSettings = schema?.has_key('clock-format')
+            ? new Gio.Settings({settings_schema: schema}) : null;
+    }
+    return interfaceSettings?.get_string('clock-format') === '12h';
+}
+
+export function formatClock(ms, twelveHour = systemClock12h()) {
     const d = new Date(ms);
-    const hh = String(d.getHours()).padStart(2, '0');
+    const h = d.getHours();
     const mm = String(d.getMinutes()).padStart(2, '0');
-    return `${hh}:${mm}`;
+    if (twelveHour)
+        return `${h % 12 || 12}:${mm} ${h < 12 ? 'AM' : 'PM'}`;
+    return `${String(h).padStart(2, '0')}:${mm}`;
 }
 
 export function formatAlertExpiry(expiresIso, nowMs, de) {
@@ -389,7 +405,9 @@ export function decodeRadarNowcast(radarResp, nowMs) {
 
     const startIdx = samples.findIndex((s, i) => i > current && s.value >= RAIN_THRESHOLD);
     if (startIdx < 0) {
-        const horizon = nowMs + (2 * 60 - 5) * 60 * 1000;
+        // Bright Sky ends the frames 2 h after its newest radar run, which is up
+        // to ~9 min old: allow the same 15 min the current frame may be old.
+        const horizon = nowMs + (2 * 60 - 15) * 60 * 1000;
         const future = samples.slice(current);
         const covered = samples[samples.length - 1].ms >= horizon &&
             future.every((s, i) => i === 0 || s.ms - future[i - 1].ms === 5 * 60 * 1000);

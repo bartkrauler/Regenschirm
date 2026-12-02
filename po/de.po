@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: regenschirm 1.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/bartkrauler/Regenschirm/issues\n"
-"PO-Revision-Date: 2026-11-29 16:30+0100\n"
+"PO-Revision-Date: 2026-12-02 19:50+0100\n"
 "Last-Translator: Philip\n"
 "Language-Team: German\n"
 "Language: de\n"
@@ -178,6 +178,9 @@ msgstr "Keine Radardaten"
 
 msgid "No results"
 msgstr "Keine Ergebnisse"
+
+msgid "Search failed. Check your connection."
+msgstr "Suche fehlgeschlagen. Prüfe deine Internetverbindung."
 
 msgid "No warnings in your region"
 msgstr "Keine Warnungen in deiner Region"

@@ -29,6 +29,8 @@ struct State {
     lon: f64,
     place: String,
     have_location: bool,
+    /// The place came from the device, not from a city the user picked.
+    automatic: bool,
     units: Units,
     tz: String,
     current: Option<api::CurrentResponse>,
@@ -245,6 +247,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let ctx = Ctx {
         state: Rc::new(RefCell::new(State {
             lat: 0.0, lon: 0.0, place: tr("My location"), have_location: false,
+            automatic: false,
             units, tz, current: None, weather: None, alerts: None,
             air: None, sun: None, pressure: None, pollen: None,
             t_current: None, t_weather: None, t_alerts: None, t_radar: None,
@@ -549,6 +552,32 @@ fn retry_after(ttl_secs: u64) -> Option<SystemTime> {
     SystemTime::now().checked_sub(std::time::Duration::from_secs(ttl_secs.saturating_sub(120)))
 }
 
+/// The DWD warning-area name stands in for the place only when the device found
+/// the location. A city the user picked keeps its own name instead of turning
+/// into the warning area ("Berl. - Mitte").
+fn place_from_alerts(automatic: bool, alerts: &api::AlertsResponse) -> Option<String> {
+    if !automatic { return None; }
+    alerts.location.as_ref().and_then(|l| l.name.clone())
+}
+
+/// Midnight at the start of the local day. The forecast starts there so that
+/// "Today" in the 10-day list covers the whole day; the hours already past come
+/// back as measured values, and the 48-hour chart skips them itself.
+fn day_start<Tz: chrono::TimeZone>(now: chrono::DateTime<Tz>) -> chrono::DateTime<Tz> {
+    now.date_naive()
+        .and_hms_opt(0, 0, 0)
+        .and_then(|midnight| midnight.and_local_timezone(now.timezone()).earliest())
+        // A zone whose midnight does not exist (a DST gap): start at the current
+        // hour, truncated via subtraction because local-time setters can be
+        // ambiguous during the repeated hour when DST ends.
+        .unwrap_or_else(|| {
+            now.clone()
+                - chrono::Duration::minutes(now.minute() as i64)
+                - chrono::Duration::seconds(now.second() as i64)
+                - chrono::Duration::nanoseconds(now.nanosecond() as i64)
+        })
+}
+
 /// One line per failed background request; the UI stays quiet after the first toast.
 fn log_fetch<T, E: std::fmt::Debug>(what: &str, result: &Result<Result<T, String>, E>) {
     match result {
@@ -716,6 +745,7 @@ impl Ctx {
         {
             let mut s = self.state.borrow_mut();
             s.have_location = false;
+            s.automatic = false;
             s.place = tr("My location");
             s.current = None; s.weather = None; s.alerts = None;
             s.air = None; s.sun = None; s.pressure = None; s.pollen = None;
@@ -740,6 +770,7 @@ impl Ctx {
         {
             let mut s = self.state.borrow_mut();
             s.lat = lat; s.lon = lon; s.place = place.clone(); s.have_location = true;
+            s.automatic = automatic;
         }
         self.set_place(&place);
         self.sync_widget_config(automatic.then_some((lat, lon, place.as_str())));
@@ -946,13 +977,7 @@ impl Ctx {
             self.hourly.section.loading();
             self.daily.section.loading();
         }
-        // Truncate via subtraction: local-time setters can be ambiguous during
-        // the repeated hour when DST ends.
-        let now = chrono::Local::now();
-        let start = now
-            - chrono::Duration::minutes(now.minute() as i64)
-            - chrono::Duration::seconds(now.second() as i64)
-            - chrono::Duration::nanoseconds(now.nanosecond() as i64);
+        let start = day_start(chrono::Local::now());
         let date = start.to_rfc3339();
         let last = (start + chrono::Duration::days(10)).to_rfc3339();
         let c = self.clone();
@@ -1025,7 +1050,7 @@ impl Ctx {
                     crate::cache::save("alerts", lat, lon, &resp);
                     let (units, place) = {
                         let mut s = c.state.borrow_mut();
-                        if let Some(p) = resp.location.as_ref().and_then(|l| l.name.clone()) { s.place = p; }
+                        if let Some(p) = place_from_alerts(s.automatic, &resp) { s.place = p; }
                         s.alerts = Some(resp.clone());
                         s.t_alerts = Some(SystemTime::now());
                         s.offline_toast_shown = false;
@@ -1329,5 +1354,26 @@ impl Ctx {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picked_city_keeps_its_name() {
+        let alerts: api::AlertsResponse =
+            serde_json::from_str(include_str!("../../tests/fixtures/alerts.json")).unwrap();
+        assert_eq!(place_from_alerts(true, &alerts).as_deref(), Some("Berl. - Mitte"));
+        assert_eq!(place_from_alerts(false, &alerts), None);
+    }
+
+    #[test]
+    fn today_starts_at_local_midnight() {
+        let evening = api::parse_ts("2026-12-02T21:37:12+01:00").unwrap();
+        assert_eq!(day_start(evening).to_rfc3339(), "2026-12-02T00:00:00+01:00");
+        let midnight = api::parse_ts("2026-12-02T00:00:00+01:00").unwrap();
+        assert_eq!(day_start(midnight), midnight);
     }
 }

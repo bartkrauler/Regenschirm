@@ -136,7 +136,10 @@ pub fn nowcast(
     let start = (current + 1..samples.len())
         .find(|&i| samples[i].1 >= RAIN_THRESHOLD);
     let Some(start) = start else {
-        let horizon = now + Duration::hours(2) - Duration::minutes(5);
+        // Bright Sky ends the frames 2 h after its newest radar run, and that
+        // run is up to ~9 min old: "now + 2 h" is never reached. Allow the same
+        // 15 minutes the current frame may be old.
+        let horizon = now + Duration::hours(2) - Duration::minutes(15);
         let covered = samples.last()
             .is_some_and(|(ts, _)| ts.with_timezone(&Utc) >= horizon)
             && samples[current..].windows(2)
@@ -341,6 +344,15 @@ mod tests {
         let mut gapped = covered.clone();
         gapped.remove(12);
         assert_eq!(nowcast(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+
+        // Real Bright Sky answers end at "newest run + 2 h", and the run is
+        // 4-9 minutes old: 9 minutes after minute 25 the last frame is 145.
+        let live: Vec<_> = (25..=145).step_by(5).map(|min| test_frame(min, 0)).collect();
+        let late = at(34).with_timezone(&Utc);
+        assert_eq!(nowcast(&live, TEST_LAT, TEST_LON, late), Some(Nowcast::Dry));
+        // Too little forecast is still not "dry for two hours".
+        let short_run: Vec<_> = (25..=125).step_by(5).map(|min| test_frame(min, 0)).collect();
+        assert_eq!(nowcast(&short_run, TEST_LAT, TEST_LON, late), None);
 
         // A wet frame older than 15 minutes is not current weather.
         let stale = vec![test_frame(0, 4), test_frame(150, 4)];

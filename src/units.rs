@@ -6,6 +6,8 @@ use gettextrs::gettext;
 use gtk::gio;
 use gtk::gio::prelude::*;
 use chrono::Timelike;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum TempUnit { C, F, K }
@@ -192,7 +194,36 @@ fn system_lang_de() -> bool {
     is_de(language.as_deref(), vars.each_ref().map(|v| v.as_deref()))
 }
 
+/// Does the desktop use a 12-hour clock? A Flatpak's GSettings only ever sees
+/// schema defaults, so the Settings portal is asked for the desktop's own value;
+/// GSettings stays as the fallback for builds without a portal.
+///
+/// shortcut: a portal answer is read once, so a changed clock format applies
+/// after a restart; listen to the portal's SettingChanged signal to make it live.
 fn system_clock_12h() -> bool {
+    static FROM_PORTAL: OnceLock<bool> = OnceLock::new();
+    if let Some(twelve) = FROM_PORTAL.get() {
+        return *twelve;
+    }
+    match portal_clock_format() {
+        Some(format) => *FROM_PORTAL.get_or_init(|| format == "12h"),
+        None => gsettings_clock_12h(),
+    }
+}
+
+fn portal_clock_format() -> Option<String> {
+    crate::location::run_portal(async {
+        let read = async {
+            ashpd::desktop::settings::Settings::new()
+                .await?
+                .read::<String>("org.gnome.desktop.interface", "clock-format")
+                .await
+        };
+        tokio::time::timeout(Duration::from_secs(1), read).await.ok()?.ok()
+    })
+}
+
+fn gsettings_clock_12h() -> bool {
     let Some(source) = gio::SettingsSchemaSource::default() else {
         return false;
     };
@@ -333,6 +364,14 @@ mod tests {
         assert!((chill - (-6.5)).abs() < 0.2, "chill={chill}");
         assert!(apparent_temperature(0.0, None, Some(5.0)) < 0.0);
         assert!((apparent_temperature(15.0, None, Some(0.0)) - 15.0).abs() < 1e-9);
+    }
+
+    /// Needs the Settings portal of a desktop session: `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs xdg-desktop-portal"]
+    fn portal_answers_with_the_desktop_clock_format() {
+        let format = portal_clock_format().expect("the Settings portal should answer");
+        assert!(matches!(format.as_str(), "12h" | "24h"), "{format}");
     }
 
     #[test]

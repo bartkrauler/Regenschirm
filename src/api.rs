@@ -10,6 +10,14 @@ use std::time::Duration;
 
 pub const BASE: &str = "https://api.brightsky.dev";
 
+/// ureq's own default; far more than any JSON answer except the radar.
+const BODY_LIMIT: u64 = 10 * 1024 * 1024;
+
+/// The radar answer holds up to 64 frames of a 601x601 grid. With rain over the
+/// whole grid zlib saves little, so the default limit fails exactly when the
+/// radar matters most. 64 frames of incompressible cells (plus base64) fit.
+const RADAR_BODY_LIMIT: u64 = 64 * 1024 * 1024;
+
 pub type ApiResult<T> = Result<T, String>;
 
 /// User agent sent to weather, tile and geocoding APIs.
@@ -38,18 +46,18 @@ fn get_json<T: DeserializeOwned>(path: &str, params: &[(&str, String)]) -> ApiRe
     get_json_url(&format!("{}{}", BASE, path), params)
 }
 
-fn get_body(url: &str, params: &[(&str, String)]) -> Result<String, ureq::Error> {
+fn get_body(url: &str, params: &[(&str, String)], limit: u64) -> Result<String, ureq::Error> {
     let mut req = http_agent().get(url);
     for (k, v) in params {
         req = req.query(k, v);
     }
     let mut resp = req.call()?;
-    resp.body_mut().read_to_string()
+    resp.body_mut().with_config().limit(limit).lossy_utf8(true).read_to_string()
 }
 
 /// GET a JSON document from any host with the app's user agent.
 pub fn get_json_url<T: DeserializeOwned>(url: &str, params: &[(&str, String)]) -> ApiResult<T> {
-    let body = get_body(url, params).map_err(|e| format!("request failed: {e}"))?;
+    let body = get_body(url, params, BODY_LIMIT).map_err(|e| format!("request failed: {e}"))?;
     serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
 }
 
@@ -78,7 +86,7 @@ pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz:
     p.push(("format", "compressed".to_string()));
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
-    match get_body(&format!("{BASE}/radar"), &p) {
+    match get_body(&format!("{BASE}/radar"), &p, RADAR_BODY_LIMIT) {
         Ok(body) => serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}")),
         // Bright Sky returns 404 outside radar coverage; keep the base map visible.
         Err(ureq::Error::StatusCode(404)) => Ok(RadarResponse { radar: Vec::new(), bbox: None, latlon_position: None }),
@@ -246,5 +254,38 @@ mod tests {
     fn parse_timestamps() {
         assert!(parse_ts("2026-11-23T00:30:00+01:00").is_some());
         assert!(parse_ts("not a date").is_none());
+    }
+
+    /// A radar answer over ureq's 10 MiB default (rain over the whole grid)
+    /// must still be read; the normal limit must keep rejecting it.
+    #[test]
+    fn radar_limit_admits_an_answer_the_default_limit_rejects() {
+        use std::io::{Read, Write};
+
+        let size = BODY_LIMIT as usize + 1024 * 1024;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                // Read the whole request first, so closing the socket later
+                // cannot reset the connection under the client.
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                    head.push(byte[0]);
+                }
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(reply.as_bytes());
+                // The first client hangs up once it sees the size.
+                let _ = stream.write_all(&vec![b'x'; size]);
+            }
+        });
+
+        assert!(get_body(&url, &[], BODY_LIMIT).is_err(), "default limit must reject it");
+        assert_eq!(get_body(&url, &[], RADAR_BODY_LIMIT).unwrap().len(), size);
+        server.join().unwrap();
     }
 }

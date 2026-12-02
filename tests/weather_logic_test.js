@@ -11,6 +11,7 @@ import {
     buildHourlyView,
     buildMetaLine,
     decodeRadarNowcast,
+    formatClock,
     formatNowcast,
     inflateZlib,
     isGerman,
@@ -40,6 +41,11 @@ const gapped = {...radar, radar: radar.radar.filter((_, i) => i !== 12)};
 assert(decodeRadarNowcast(gapped, radarNow) === null, 'a frame gap must not claim two dry hours');
 assert(decodeRadarNowcast(radar, Date.parse('2026-11-23T03:00:00+01:00')) === null,
     'stale radar must not produce a nowcast');
+
+// Bright Sky ends the frames 2 h after its newest run, and that run is a few
+// minutes old: 9 minutes in, the forecast ends 9 minutes short of "now + 2 h".
+const lateNc = decodeRadarNowcast(radar, Date.parse('2026-11-22T23:44:00+01:00'));
+assert(lateNc && lateNc.state === 'dry', `a 9-minute-old run must still count as covered, got ${JSON.stringify(lateNc)}`);
 
 const alerts = {
     alerts: [
@@ -86,6 +92,13 @@ const evening = buildMetaLine(
     false
 );
 assert(evening === null, 'past sunrise must be hidden, not shown as upcoming');
+
+// Local-time constructor: the expected text must not depend on the time zone.
+const sixPm = new Date(2026, 10, 23, 18, 5).getTime();
+assert(formatClock(sixPm, false) === '18:05', '24-hour clock');
+assert(formatClock(sixPm, true) === '6:05 PM', '12-hour clock');
+assert(formatClock(new Date(2026, 10, 23, 0, 5).getTime(), true) === '12:05 AM', 'midnight is 12 AM');
+assert(formatClock(new Date(2026, 10, 23, 12, 0).getTime(), true) === '12:00 PM', 'noon is 12 PM');
 
 assert(RAIN_THRESHOLD === 2, 'threshold must match src/radar.rs');
 assert(isGerman({language: 'de'}) && !isGerman({language: 'en'}), 'language switch');
