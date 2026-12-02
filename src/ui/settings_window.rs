@@ -303,6 +303,8 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
     }));
 
     let op_gen = Rc::new(Cell::new(0u64));
+    // Guards the failed-install revert so it does not re-enter the handler and clobber the error.
+    let reverting = Rc::new(Cell::new(false));
 
     // Initial live check against GNOME Shell.
     {
@@ -334,7 +336,9 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
         let settings = settings.clone();
         let status_row = status_row.clone();
         let op_gen = op_gen.clone();
+        let reverting = reverting.clone();
         toggle.connect_active_notify(move |r| {
+            if reverting.get() { return; }
             let active = r.is_active();
             let generation = op_gen.get() + 1;
             op_gen.set(generation);
@@ -348,6 +352,7 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
                 let settings = settings.clone();
                 let status_row = status_row.clone();
                 let op_gen = op_gen.clone();
+                let reverting = reverting.clone();
                 glib::MainContext::default().spawn_local(async move {
                     let res = gio::spawn_blocking(widget::enable_extension_blocking)
                         .await
@@ -363,6 +368,10 @@ fn shell_widget_group(settings: &Settings) -> adw::PreferencesGroup {
                             status_row.set_subtitle(&widget_status_text(true, &status));
                         }
                         Err(_) => {
+                            reverting.set(true);
+                            toggle.set_active(false);
+                            reverting.set(false);
+                            settings.set_boolean("shell-widget", false);
                             status_row.set_subtitle(&tr("Could not install extension"));
                         }
                     }

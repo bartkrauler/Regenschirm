@@ -43,7 +43,7 @@ impl AlertsSection {
 
 /// Alerts whose expiry is still in the future. Missing or malformed expiry
 /// timestamps stay visible, matching the shell widget's behaviour.
-fn visible_alerts(resp: &AlertsResponse, now: chrono::DateTime<Utc>) -> Vec<&Alert> {
+pub(crate) fn visible_alerts(resp: &AlertsResponse, now: chrono::DateTime<Utc>) -> Vec<&Alert> {
     resp.alerts.iter()
         .filter(|alert| alert.expires.as_deref()
             .and_then(api::parse_ts)

@@ -390,7 +390,9 @@ export function decodeRadarNowcast(radarResp, nowMs) {
     const startIdx = samples.findIndex((s, i) => i > current && s.value >= RAIN_THRESHOLD);
     if (startIdx < 0) {
         const horizon = nowMs + (2 * 60 - 5) * 60 * 1000;
-        const covered = samples[samples.length - 1].ms >= horizon;
+        const future = samples.slice(current);
+        const covered = samples[samples.length - 1].ms >= horizon &&
+            future.every((s, i) => i === 0 || s.ms - future[i - 1].ms === 5 * 60 * 1000);
         return covered ? {state: 'dry'} : null;
     }
 

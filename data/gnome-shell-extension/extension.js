@@ -115,11 +115,11 @@ function sameLocalDate(aMs, bMs) {
         a.getDate() === b.getDate();
 }
 
-function validCoords(lat, lon) {
+function validCoords(lat, lon, allowOrigin = false) {
     return typeof lat === 'number' && typeof lon === 'number' &&
         !Number.isNaN(lat) && !Number.isNaN(lon) &&
         lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 &&
-        (lat !== 0 || lon !== 0);
+        (allowOrigin || lat !== 0 || lon !== 0);
 }
 
 const RegenschirmSection = GObject.registerClass(
@@ -468,7 +468,7 @@ class RegenschirmSection extends St.Button {
         if (this._destroyed)
             return;
         const mode = this._config.location_mode ?? 'auto';
-        const cfgHasCoords = validCoords(this._config.lat, this._config.lon);
+        const cfgHasCoords = validCoords(this._config.lat, this._config.lon, mode === 'city');
 
         if (mode === 'city') {
             this._stopGeoclue();

@@ -198,8 +198,9 @@ fn alert_key(a: &Alert) -> String {
 
 fn notify_alerts(app: &adw::Application, settings: &Settings, resp: &AlertsResponse) {
     let seen = settings.strv("notified-alerts");
-    let current: Vec<String> = resp.alerts.iter().map(alert_key).collect();
-    let new: Vec<&Alert> = resp.alerts.iter()
+    let active = crate::ui::alerts::visible_alerts(resp, chrono::Utc::now());
+    let current: Vec<String> = active.iter().map(|a| alert_key(a)).collect();
+    let new: Vec<&Alert> = active.into_iter()
         .filter(|a| !seen.contains(&alert_key(a)))
         .collect();
     if new.is_empty() {

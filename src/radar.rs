@@ -138,7 +138,9 @@ pub fn nowcast(
     let Some(start) = start else {
         let horizon = now + Duration::hours(2) - Duration::minutes(5);
         let covered = samples.last()
-            .is_some_and(|(ts, _)| ts.with_timezone(&Utc) >= horizon);
+            .is_some_and(|(ts, _)| ts.with_timezone(&Utc) >= horizon)
+            && samples[current..].windows(2)
+                .all(|w| w[1].0 - w[0].0 == Duration::minutes(5));
         return covered.then_some(Nowcast::Dry);
     };
 
@@ -333,9 +335,12 @@ mod tests {
         let short = vec![test_frame(25, 0), test_frame(30, 1), test_frame(35, 0)];
         assert_eq!(nowcast(&short, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
 
-        let covered = vec![test_frame(25, 0), test_frame(30, 0), test_frame(145, 0)];
+        let covered: Vec<_> = (30..=145).step_by(5).map(|min| test_frame(min, 0)).collect();
         let nc = nowcast(&covered, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
         assert_eq!(nc, Some(Nowcast::Dry));
+        let mut gapped = covered.clone();
+        gapped.remove(12);
+        assert_eq!(nowcast(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
 
         // A wet frame older than 15 minutes is not current weather.
         let stale = vec![test_frame(0, 4), test_frame(150, 4)];

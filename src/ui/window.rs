@@ -352,7 +352,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 let units = Units::from_settings(&c.settings);
                 c.state.borrow_mut().units = units;
                 c.render_all();
-                c.sync_widget_config();
+                c.sync_widget_config(None);
             } else if key == "color-scheme" {
                 apply_color_scheme(&c.settings);
             } else if key == "autoplay" {
@@ -362,7 +362,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                     c.settings.notifications_enabled() && c.settings.boolean("background-granted"),
                 );
             } else if key == "language" || key == "location-mode" || key.starts_with("city-") {
-                c.sync_widget_config();
+                c.sync_widget_config(None);
             }
         });
     }
@@ -617,7 +617,7 @@ impl Ctx {
         if mode == "city" {
             if !name.is_empty() || lat != 0.0 || lon != 0.0 {
                 let place = if name.is_empty() { tr("My location") } else { name };
-                self.set_location(lat, lon, place);
+                self.set_location(lat, lon, place, false);
             } else {
                 // Automatic is off but no city was chosen: never fall back to
                 // the device location behind the user's back.
@@ -636,7 +636,7 @@ impl Ctx {
             match res {
                 Ok(loc) => {
                     let place = loc.city.unwrap_or_else(|| tr("My location"));
-                    c.set_location(loc.lat, loc.lon, place);
+                    c.set_location(loc.lat, loc.lon, place, true);
                     if loc.ip && explicit {
                         c.toast(&tr("Location estimated from your IP address"));
                     }
@@ -649,7 +649,7 @@ impl Ctx {
                         tr("Location unavailable. Choose a city in the settings.")
                     };
                     if !explicit && !name.is_empty() {
-                        c.set_location(c.settings.double("city-lat"), c.settings.double("city-lon"), name);
+                        c.set_location(c.settings.double("city-lat"), c.settings.double("city-lon"), name, false);
                         c.toast(&msg);
                     } else {
                         if !name.is_empty() { c.city_label.set_text(&name); }
@@ -733,7 +733,7 @@ impl Ctx {
         self.map.update_storms(storms::StormData::default());
     }
 
-    fn set_location(&self, lat: f64, lon: f64, place: String) {
+    fn set_location(&self, lat: f64, lon: f64, place: String, automatic: bool) {
         // Invalidate any location lookup still in flight.
         self.loc_gen.set(self.loc_gen.get() + 1);
         self.clear_location();
@@ -742,7 +742,7 @@ impl Ctx {
             s.lat = lat; s.lon = lon; s.place = place.clone(); s.have_location = true;
         }
         self.set_place(&place);
-        self.sync_widget_config();
+        self.sync_widget_config(automatic.then_some((lat, lon, place.as_str())));
         self.map.set_location(lat, lon);
         self.load_cached(lat, lon);
         self.refresh_all();
@@ -790,10 +790,8 @@ impl Ctx {
         self.render_all();
     }
 
-    fn sync_widget_config(&self) {
-        let s = self.state.borrow();
-        let last = s.have_location.then_some((s.lat, s.lon, s.place.as_str()));
-        crate::widget::write_config(&self.settings, last);
+    fn sync_widget_config(&self, last_auto: Option<(f64, f64, &str)>) {
+        crate::widget::write_config(&self.settings, last_auto);
     }
 
     fn refresh_all(&self) {
@@ -1034,7 +1032,6 @@ impl Ctx {
                         (s.units, s.place.clone())
                     };
                     c.set_place(&place);
-                    c.sync_widget_config();
                     c.alerts.update(&resp, &units);
                 }
                 other => {

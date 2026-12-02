@@ -36,6 +36,8 @@ const nc = decodeRadarNowcast(radar, radarNow);
 assert(nc && nc.state === 'dry', `expected a dry nowcast, got ${JSON.stringify(nc)}`);
 assert(formatNowcast(nc, false).active === false, 'dry must not show as active rain');
 assert(decodeRadarNowcast(radar, now) === null, 'one hour of dry data must not claim two dry hours');
+const gapped = {...radar, radar: radar.radar.filter((_, i) => i !== 12)};
+assert(decodeRadarNowcast(gapped, radarNow) === null, 'a frame gap must not claim two dry hours');
 assert(decodeRadarNowcast(radar, Date.parse('2026-11-23T03:00:00+01:00')) === null,
     'stale radar must not produce a nowcast');
 

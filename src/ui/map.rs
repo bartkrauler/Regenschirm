@@ -143,6 +143,9 @@ fn darken_tile(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut decoder = png::Decoder::new(bytes);
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info().map_err(|e| format!("tile decode: {e}"))?;
+    if reader.info().width > TILE * 8 || reader.info().height > TILE * 8 {
+        return Err("tile dimensions are too large".into());
+    }
     let mut buf = vec![0u8; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).map_err(|e| format!("tile decode: {e}"))?;
     let channels = match info.color_type {
@@ -758,6 +761,18 @@ mod tests {
         assert_eq!(tile_path(dir, osm, 1, 2, 3), tile_path(dir, osm, 1, 2, 3));
         assert_ne!(tile_path(dir, osm, 1, 2, 3), tile_path(dir, other, 1, 2, 3));
         assert!(tile_path(dir, osm, 1, 2, 3).to_string_lossy().ends_with("_3_1_2.png"));
+    }
+
+    #[test]
+    fn oversized_tile_is_rejected_before_decoding() {
+        let mut src = Vec::new();
+        let mut enc = png::Encoder::new(&mut src, TILE * 8 + 1, 1);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().unwrap();
+        writer.write_image_data(&vec![0; (TILE * 8 + 1) as usize * 4]).unwrap();
+        drop(writer);
+        assert!(darken_tile(&src).unwrap_err().contains("too large"));
     }
 
     #[test]
