@@ -4,8 +4,11 @@
 use crate::api::{self, Alert, AlertsResponse};
 use crate::i18n::{tr, tr_fmt};
 use crate::location;
+use crate::pollen::{self, PollenKind, PollenLevel, PollenReport};
 use crate::radar::{self, Nowcast};
 use crate::settings::Settings;
+use crate::storms::{self, StormNowcast};
+use crate::ui::alerts::severity_rank;
 use crate::units::Units;
 use chrono::{Datelike, Timelike};
 use gio::prelude::*;
@@ -62,12 +65,28 @@ pub fn start(app: &adw::Application, settings: Settings, background_mode: bool) 
         let busy = busy.clone();
         let hold = hold.clone();
         move |s, key| {
-            if key != "notify-warnings" && key != "notify-rain" { return; }
-            if s.boolean("notify-warnings") || s.boolean("notify-rain") {
+            if !matches!(
+                key,
+                "notify-warnings"
+                    | "notify-warning-min-severity"
+                    | "notify-rain"
+                    | "notify-storms"
+                    | "notify-pollen"
+                    | "pollen-filter"
+            ) {
+                return;
+            }
+            if settings.notifications_enabled() {
                 if background_mode && hold.borrow().is_none() {
                     *hold.borrow_mut() = Some(app.hold());
                 }
-                check(&app, &settings, &busy);
+                if s.boolean("notify-warnings")
+                    || s.boolean("notify-rain")
+                    || s.boolean("notify-storms")
+                    || s.boolean("notify-pollen")
+                {
+                    check(&app, &settings, &busy);
+                }
             } else if background_mode {
                 // Release the hold so closing the window quits later; if no
                 // window is open right now, the background process ends here.
@@ -143,26 +162,41 @@ fn check(app: &adw::Application, settings: &Settings, busy: &Rc<Cell<bool>>) {
 fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f64, lon: f64, key: LocKey) {
     let want_alerts = settings.boolean("notify-warnings");
     let want_rain = settings.boolean("notify-rain");
+    let want_storms = settings.boolean("notify-storms");
+    let now = chrono::Local::now();
+    let today_str = now.date_naive().to_string();
+    let want_pollen = settings.boolean("notify-pollen")
+        && pollen_notify_allowed(
+            &today_str,
+            now.hour(),
+            &settings.string("last-pollen-notify-date"),
+        );
     let tz = {
         let id = glib::TimeZone::local().identifier().to_string();
         if id.is_empty() { "Etc/UTC".to_string() } else { id }
     };
-    let now = chrono::Local::now();
     let date = (now - chrono::Duration::minutes(15)).to_rfc3339();
     let last = (now + chrono::Duration::hours(2)).to_rfc3339();
+    let tz_offset = *now.offset();
 
     glib::MainContext::default().spawn_local(async move {
-        let (alerts, nowcast) = gio::spawn_blocking(move || {
+        let (alerts, nowcast, storm_nc, pollen_rep) = gio::spawn_blocking(move || {
+            let utc_now = chrono::Utc::now();
             let alerts = if want_alerts { api::alerts(lat, lon, &tz).ok() } else { None };
             // A small 20 km radar crop is enough for a point nowcast and keeps
             // the background request tiny.
             let nowcast = if want_rain {
                 api::radar(lat, lon, 20_000, &date, &last, &tz).ok()
                     .and_then(|resp| radar::decode_all(&resp).ok())
-                    .and_then(|frames| radar::nowcast(&frames, lat, lon, chrono::Utc::now()))
+                    .and_then(|frames| radar::nowcast(&frames, lat, lon, utc_now))
             } else { None };
-            (alerts, nowcast)
-        }).await.unwrap_or((None, None));
+            let storm_nc = if want_storms {
+                storms::fetch_local(lat, lon, utc_now).ok()
+                    .and_then(|data| data.nowcast(lat, lon, utc_now, tz_offset))
+            } else { None };
+            let pollen_rep = if want_pollen { pollen::fetch(lat, lon).ok() } else { None };
+            (alerts, nowcast, storm_nc, pollen_rep)
+        }).await.unwrap_or((None, None, None, None));
         busy.set(false);
 
         // The user may have changed the location while the request ran; the
@@ -172,7 +206,8 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         // A switch changed while this check was running. Its immediate check
         // was dropped, so run one more check with the new notification set.
         let switches_changed = want_alerts != settings.boolean("notify-warnings")
-            || want_rain != settings.boolean("notify-rain");
+            || want_rain != settings.boolean("notify-rain")
+            || want_storms != settings.boolean("notify-storms");
         if switches_changed {
             check(&app, &settings, &busy);
             return;
@@ -188,6 +223,16 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
                 notify_rain(&app, &settings, &nc);
             }
         }
+        if let Some(nc) = storm_nc {
+            if settings.boolean("notify-storms") {
+                notify_storm(&app, &settings, &nc);
+            }
+        }
+        if let Some(report) = pollen_rep {
+            if settings.boolean("notify-pollen") {
+                notify_pollen(&app, &settings, &report, &today_str);
+            }
+        }
     });
 }
 
@@ -196,9 +241,17 @@ fn alert_key(a: &Alert) -> String {
     format!("{}:{}", a.id, a.severity.as_deref().unwrap_or(""))
 }
 
+fn filter_alerts<'a>(resp: &'a AlertsResponse, min_severity: &str) -> Vec<&'a Alert> {
+    let min_rank = severity_rank(Some(min_severity)).max(0);
+    crate::ui::alerts::visible_alerts(resp, chrono::Utc::now())
+        .into_iter()
+        .filter(|a| severity_rank(a.severity.as_deref()) >= min_rank)
+        .collect()
+}
+
 fn notify_alerts(app: &adw::Application, settings: &Settings, resp: &AlertsResponse) {
     let seen = settings.strv("notified-alerts");
-    let active = crate::ui::alerts::visible_alerts(resp, chrono::Utc::now());
+    let active = filter_alerts(resp, &settings.string("notify-warning-min-severity"));
     let current: Vec<String> = active.iter().map(|a| alert_key(a)).collect();
     let new: Vec<&Alert> = active.into_iter()
         .filter(|a| !seen.contains(&alert_key(a)))
@@ -263,6 +316,68 @@ fn notify_rain(app: &adw::Application, settings: &Settings, nc: &Nowcast) {
     app.send_notification(Some("rain"), &n);
 }
 
+fn notify_storm(app: &adw::Application, settings: &Settings, nc: &StormNowcast) {
+    let (starts_in_min, ends_at) = match *nc {
+        StormNowcast::Active { ends_at } => (0, ends_at),
+        StormNowcast::Approaching { starts_in_min, ends_at } => {
+            if starts_in_min > 60 { return; }
+            (starts_in_min, ends_at)
+        }
+    };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    if !storm_notify_allowed(settings.int64("last-storm-notify"), now) {
+        return;
+    }
+    if window_active(app) { return; }
+    settings.set_int64("last-storm-notify", now);
+
+    let title = if starts_in_min == 0 {
+        tr("Thunderstorm in your area")
+    } else if starts_in_min <= 5 {
+        tr("Thunderstorm in the next few minutes")
+    } else {
+        tr_fmt(
+            "Thunderstorm in about {minutes} minutes",
+            &[("minutes", &starts_in_min.to_string())],
+        )
+    };
+    let units = Units::from_settings(settings);
+    let n = gio::Notification::new(&title);
+    if let Some(end) = ends_at {
+        let time = units.clock(&end);
+        n.set_body(Some(&tr_fmt("Until about {time}", &[("time", &time)])));
+    }
+    n.set_priority(gio::NotificationPriority::High);
+    n.set_default_action("app.show");
+    app.send_notification(Some("storm"), &n);
+}
+
+fn notify_pollen(app: &adw::Application, settings: &Settings, report: &PollenReport, today: &str) {
+    if !pollen_notify_allowed(
+        today,
+        chrono::Local::now().hour(),
+        &settings.string("last-pollen-notify-date"),
+    ) {
+        return;
+    }
+    let selected = PollenKind::from_keys(&settings.strv("pollen-filter"));
+    let Some((kind, level)) = pollen_notify_match(report, &selected) else { return; };
+    if window_active(app) { return; }
+    settings.set_string("last-pollen-notify-date", today);
+
+    let title = tr_fmt(
+        "Pollen alert: {kind}",
+        &[("kind", &kind.label())],
+    );
+    let n = gio::Notification::new(&title);
+    n.set_body(Some(&tr_fmt(
+        "Expected load today: {level}",
+        &[("level", &level.label())],
+    )));
+    n.set_default_action("app.show");
+    app.send_notification(Some("pollen"), &n);
+}
+
 fn window_active(app: &adw::Application) -> bool {
     app.active_window().map(|w| w.is_active()).unwrap_or(false)
 }
@@ -272,6 +387,26 @@ fn window_active(app: &adw::Application) -> bool {
 fn rain_notify_allowed(hour: u32, last_notify: i64, now: i64) -> bool {
     (7..22).contains(&hour)
         && (now < last_notify || now - last_notify >= 2 * 60 * 60)
+}
+
+/// Thunderstorms are safety-relevant at night too, with a 2-hour cooldown.
+fn storm_notify_allowed(last_notify: i64, now: i64) -> bool {
+    now < last_notify || now - last_notify >= 2 * 60 * 60
+}
+
+fn pollen_notify_allowed(today: &str, hour: u32, last_date: &str) -> bool {
+    hour >= 8 && last_date != today
+}
+
+fn pollen_notify_match(report: &PollenReport, selected: &[PollenKind]) -> Option<(PollenKind, PollenLevel)> {
+    let min_level = if selected.is_empty() {
+        PollenLevel::ModerateToHigh
+    } else {
+        PollenLevel::Moderate
+    };
+    report
+        .highest_today_filtered(selected)
+        .filter(|(_, level)| *level >= min_level)
 }
 
 #[cfg(test)]
@@ -299,5 +434,27 @@ mod tests {
         assert!(!rain_notify_allowed(12, 100_000, 100_000 + 3_600));
         assert!(rain_notify_allowed(12, 100_000, 100_000 + 7_200));
         assert!(rain_notify_allowed(12, 100_000, 99_000));
+    }
+
+    #[test]
+    fn min_severity_filters_alerts() {
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        resp.alerts[0].severity = Some("minor".into());
+        assert_eq!(filter_alerts(&resp, "minor").len(), 1);
+        assert!(filter_alerts(&resp, "moderate").is_empty());
+        assert!(filter_alerts(&resp, "severe").is_empty());
+    }
+
+    #[test]
+    fn storm_and_pollen_gates() {
+        assert!(storm_notify_allowed(0, 100_000));
+        assert!(!storm_notify_allowed(100_000, 100_000 + 3_600));
+        assert!(storm_notify_allowed(100_000, 100_000 + 7_200));
+
+        assert!(!pollen_notify_allowed("2026-05-01", 7, ""));
+        assert!(pollen_notify_allowed("2026-05-01", 8, ""));
+        assert!(!pollen_notify_allowed("2026-05-01", 10, "2026-05-01"));
     }
 }

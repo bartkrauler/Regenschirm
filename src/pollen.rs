@@ -75,6 +75,23 @@ impl PollenKind {
         }
     }
 
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Hasel => "Hasel",
+            Self::Erle => "Erle",
+            Self::Esche => "Esche",
+            Self::Birke => "Birke",
+            Self::Graeser => "Graeser",
+            Self::Roggen => "Roggen",
+            Self::Beifuss => "Beifuss",
+            Self::Ambrosia => "Ambrosia",
+        }
+    }
+
+    pub fn from_keys(keys: &[String]) -> Vec<Self> {
+        keys.iter().filter_map(|k| Self::from_key(k)).collect()
+    }
+
     fn from_key(key: &str) -> Option<Self> {
         match key {
             "Hasel" => Some(Self::Hasel),
@@ -106,16 +123,22 @@ pub struct PollenReport {
 }
 
 impl PollenReport {
-    /// Whether the DWD report contains any level for today at all (it omits
-    /// values with `-1` outside the season).
-    pub fn has_today_data(&self) -> bool {
-        self.series.iter().any(|(_, series)| series.today.is_some())
+    pub fn has_today_data_filtered(&self, selected: &[PollenKind]) -> bool {
+        self.series.iter().any(|(kind, series)| {
+            (selected.is_empty() || selected.contains(kind)) && series.today.is_some()
+        })
     }
 
     /// Highest active level today; `None` when every type is at zero.
     pub fn highest_today(&self) -> Option<(PollenKind, PollenLevel)> {
+        self.highest_today_filtered(&[])
+    }
+
+    /// Highest active level today restricted to `selected` (or all if `selected` is empty).
+    pub fn highest_today_filtered(&self, selected: &[PollenKind]) -> Option<(PollenKind, PollenLevel)> {
         self.series
             .iter()
+            .filter(|(kind, _)| selected.is_empty() || selected.contains(kind))
             .filter_map(|(kind, series)| {
                 series
                     .today
@@ -190,7 +213,7 @@ const REGIONS: [(i32, i32, f64, f64); 27] = [
     (120, 124, 49.9, 10.0), // Mainfranken
 ];
 
-fn distance_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
+pub(crate) fn distance_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
     const R: f64 = 6371.0088;
     let d_lat = (b_lat - a_lat).to_radians();
     let d_lon = (b_lon - a_lon).to_radians();
@@ -296,5 +319,24 @@ mod tests {
     fn empty_report_has_no_active_pollen() {
         let report = report_for(fixture(), 10, 11).expect("Schleswig-Holstein report");
         assert_eq!(report.highest_today(), None);
+    }
+
+    #[test]
+    fn filter_selects_only_chosen_pollen_types() {
+        let report = report_for(fixture(), 50, -1).expect("Berlin report");
+        let alder = PollenKind::from_keys(&["Erle".into(), "invalid".into()]);
+        assert_eq!(alder, vec![PollenKind::Erle]);
+        assert_eq!(
+            report.highest_today_filtered(&alder),
+            Some((PollenKind::Erle, PollenLevel::NoneToLow))
+        );
+        assert_eq!(
+            report.highest_today_filtered(&[PollenKind::Hasel]),
+            None
+        );
+        assert_eq!(
+            report.highest_today_filtered(&[]),
+            Some((PollenKind::Birke, PollenLevel::LowToModerate))
+        );
     }
 }

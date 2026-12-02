@@ -55,10 +55,33 @@ fn get_body(url: &str, params: &[(&str, String)], limit: u64) -> Result<String, 
     resp.body_mut().with_config().limit(limit).lossy_utf8(true).read_to_string()
 }
 
+/// GET raw bytes from any host with a body-size cap.
+pub fn get_bytes_url(url: &str, params: &[(&str, String)], limit: u64) -> ApiResult<Vec<u8>> {
+    let mut req = http_agent().get(url);
+    for (k, v) in params {
+        req = req.query(k, v);
+    }
+    let mut resp = req.call().map_err(|e| format!("request failed: {e}"))?;
+    resp.body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_vec()
+        .map_err(|e| format!("request failed: {e}"))
+}
+
+/// GET a JSON document from any host with a custom body-size cap.
+pub fn get_json_url_limited<T: DeserializeOwned>(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+) -> ApiResult<T> {
+    let body = get_body(url, params, limit).map_err(|e| format!("request failed: {e}"))?;
+    serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
+}
+
 /// GET a JSON document from any host with the app's user agent.
 pub fn get_json_url<T: DeserializeOwned>(url: &str, params: &[(&str, String)]) -> ApiResult<T> {
-    let body = get_body(url, params, BODY_LIMIT).map_err(|e| format!("request failed: {e}"))?;
-    serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
+    get_json_url_limited(url, params, BODY_LIMIT)
 }
 
 fn loc_params(lat: f64, lon: f64, tz: &str) -> Vec<(&'static str, String)> {
@@ -99,11 +122,32 @@ pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz:
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CurrentResponse {
     pub weather: CurrentWeather,
+    #[serde(default)] pub sources: Vec<WeatherSource>,
+}
+
+impl CurrentResponse {
+    /// Primary observation station matching `weather.source_id`, or the closest source.
+    pub fn primary_source(&self) -> Option<&WeatherSource> {
+        self.weather
+            .source_id
+            .and_then(|id| self.sources.iter().find(|s| s.id == id))
+            .or_else(|| self.sources.first())
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct WeatherSource {
+    pub id: i64,
+    #[serde(default)] pub dwd_station_id: Option<String>,
+    #[serde(default)] pub station_name: Option<String>,
+    #[serde(default)] pub height: Option<f64>,
+    #[serde(default)] pub distance: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CurrentWeather {
     pub timestamp: String,
+    #[serde(default)] pub source_id: Option<i64>,
     #[serde(default)] pub icon: Option<String>,
     #[serde(default)] pub condition: Option<String>,
     #[serde(default)] pub temperature: Option<f64>,
@@ -114,6 +158,7 @@ pub struct CurrentWeather {
     #[serde(default)] pub cloud_cover: Option<f64>,
     #[serde(default)] pub precipitation_60: Option<f64>,
     #[serde(default)] pub sunshine_60: Option<f64>,
+    #[serde(default)] pub solar_60: Option<f64>,
     #[serde(default)] pub wind_speed_10: Option<f64>,
     #[serde(default)] pub wind_direction_10: Option<f64>,
     #[serde(default)] pub wind_gust_speed_10: Option<f64>,
@@ -132,7 +177,9 @@ pub struct WeatherRecord {
     #[serde(default)] pub precipitation: Option<f64>,
     #[serde(default)] pub precipitation_probability: Option<f64>,
     #[serde(default)] pub relative_humidity: Option<f64>,
+    #[serde(default)] pub condition: Option<String>,
     #[serde(default)] pub icon: Option<String>,
+    #[serde(default)] pub solar: Option<f64>,
     #[serde(default)] pub wind_speed: Option<f64>,
     #[serde(default)] pub wind_direction: Option<f64>,
     #[serde(default)] pub wind_gust_speed: Option<f64>,
@@ -223,6 +270,10 @@ mod tests {
         let r: CurrentResponse = serde_json::from_str(include_str!("../tests/fixtures/current_weather.json")).unwrap();
         assert!(r.weather.temperature.is_some());
         assert!(r.weather.timestamp.contains('T'));
+        assert!(r.weather.solar_60.is_some());
+        let src = r.primary_source().expect("primary station");
+        assert_eq!(src.station_name.as_deref(), Some("Berlin-Tempelhof"));
+        assert!(src.distance.is_some());
     }
 
     #[test]

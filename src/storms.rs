@@ -6,7 +6,8 @@
 //!   the DWD WarnWetter app)
 
 use crate::api::{parse_ts, ApiResult};
-use chrono::{DateTime, Duration, Utc};
+use crate::pollen::distance_km;
+use chrono::{DateTime, Duration, FixedOffset, Utc};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -30,6 +31,45 @@ pub struct LightningArea {
 pub struct StormData {
     cells: BTreeMap<i64, Vec<StormCell>>,
     areas: BTreeMap<i64, Vec<LightningArea>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StormNowcast {
+    Active { ends_at: Option<DateTime<FixedOffset>> },
+    Approaching { starts_in_min: i64, ends_at: Option<DateTime<FixedOffset>> },
+}
+
+/// Ray-casting point-in-polygon check for `(lat, lon)` rings.
+pub fn point_in_ring(lat: f64, lon: f64, ring: &[(f64, f64)]) -> bool {
+    if ring.len() < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = ring.len() - 1;
+    for i in 0..ring.len() {
+        let (yi, xi) = ring[i];
+        let (yj, xj) = ring[j];
+        let crosses = (yi > lat) != (yj > lat);
+        if crosses {
+            let x_int = (xj - xi) * (lat - yi) / (yj - yi) + xi;
+            if lon < x_int {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Exterior ring minus interior holes (`rings[0]` outer, `rings[1..]` holes).
+pub fn point_in_rings(lat: f64, lon: f64, rings: &[Vec<(f64, f64)>]) -> bool {
+    let Some(outer) = rings.first() else {
+        return false;
+    };
+    if !point_in_ring(lat, lon, outer) {
+        return false;
+    }
+    !rings.iter().skip(1).any(|hole| point_in_ring(lat, lon, hole))
 }
 
 /// 5-minute UTC bucket (`epoch_seconds / 300`).
@@ -74,18 +114,86 @@ impl StormData {
             .unwrap_or(&[]);
         (cells, areas)
     }
+
+    /// Thunderstorm / lightning nowcast at `(lat, lon)` within the next 2 hours.
+    pub fn nowcast(
+        &self,
+        lat: f64,
+        lon: f64,
+        now: DateTime<Utc>,
+        tz: FixedOffset,
+    ) -> Option<StormNowcast> {
+        if self.is_empty() {
+            return None;
+        }
+        let current = bucket_epoch(now.timestamp());
+        let (cells_now, areas_now) = self.at_bucket(current);
+        let active_area = areas_now.iter().any(|a| point_in_rings(lat, lon, &a.rings));
+        let nearby_cell = cells_now
+            .iter()
+            .any(|c| distance_km(lat, lon, c.lat, c.lon) <= 15.0);
+        let has_area_at = |b: i64| {
+            self.areas
+                .get(&b)
+                .is_some_and(|v| v.iter().any(|a| point_in_rings(lat, lon, &a.rings)))
+        };
+        let to_ts = |b: i64| DateTime::from_timestamp(b * 300, 0).map(|dt| dt.with_timezone(&tz));
+
+        if active_area || nearby_cell {
+            let ends_at = if active_area {
+                let scan_from = if self.areas.contains_key(&current) {
+                    current + 1
+                } else {
+                    current + 2
+                };
+                // NCEW_EU omits empty buckets once a storm dissipates; if it is
+                // still active near the +2 h horizon, the end time is unknown.
+                (scan_from..=current + 21)
+                    .find(|&b| !has_area_at(b))
+                    .and_then(to_ts)
+            } else {
+                None
+            };
+            return Some(StormNowcast::Active { ends_at });
+        }
+
+        let start = (current + 1..=current + 24).find(|&b| has_area_at(b))?;
+        let starts_in_min = (start * 300 - now.timestamp()).div_euclid(60).max(0);
+        let ends_at = (start + 1..=current + 21)
+            .find(|&b| !has_area_at(b))
+            .and_then(to_ts);
+        Some(StormNowcast::Approaching {
+            starts_in_min,
+            ends_at,
+        })
+    }
 }
 
 /// Fetch storm cells (`-2 h..now`) and lightning forecast areas (`now..+2 h`)
 /// within ~350 km of `(lat, lon)`.
 pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
+    fetch_window(lat, lon, now, 3.2, 130)
+}
+
+/// Lightweight fetch around `(lat, lon)` for background thunderstorm notifications.
+pub fn fetch_local(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
+    fetch_window(lat, lon, now, 0.3, 15)
+}
+
+fn fetch_window(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    radius_deg: f64,
+    cell_past_min: i64,
+) -> ApiResult<StormData> {
     // Both DWD layers cover Europe / the North Atlantic region only.
     if !(30.0..=69.0).contains(&lat) || !(-16.0..=36.0).contains(&lon) {
         return Ok(StormData::default());
     }
 
-    let dlat = 3.2_f64;
-    let dlon = (3.2 / lat.to_radians().cos().abs().max(0.2)).min(12.0);
+    let dlat = radius_deg;
+    let dlon = (radius_deg / lat.to_radians().cos().abs().max(0.2)).min(12.0);
     let bbox = format!(
         "{:.4},{:.4},{:.4},{:.4}",
         (lon - dlon).max(-180.0),
@@ -93,7 +201,7 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<StormData> {
         (lon + dlon).min(180.0),
         (lat + dlat).min(85.0),
     );
-    let since = (now - Duration::minutes(130)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let since = (now - Duration::minutes(cell_past_min)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let area_since = (now - Duration::minutes(5)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let until = (now + Duration::minutes(130)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
@@ -403,5 +511,46 @@ mod tests {
         assert!(data.at_bucket(b20).1.is_empty());
         assert_eq!(data.at_bucket(b25).1.len(), 1);
         assert_eq!(data.at_bucket(b30).1.len(), 1);
+    }
+
+    #[test]
+    fn point_in_rings_respects_holes() {
+        let outer = vec![(52.0, 13.0), (52.0, 14.0), (53.0, 14.0), (53.0, 13.0)];
+        let hole = vec![(52.3, 13.3), (52.3, 13.7), (52.7, 13.7), (52.7, 13.3)];
+        let rings = vec![outer, hole];
+        assert!(point_in_rings(52.1, 13.1, &rings));
+        assert!(!point_in_rings(52.5, 13.5, &rings));
+        assert!(!point_in_rings(51.5, 13.5, &rings));
+    }
+
+    #[test]
+    fn storm_nowcast_detects_approaching_and_active() {
+        let now = parse_ts("2026-11-29T14:00:00+01:00").unwrap();
+        let tz = *now.offset();
+        let b0 = bucket_epoch(now.timestamp());
+        let area = LightningArea {
+            rings: vec![vec![(52.4, 13.3), (52.4, 13.5), (52.6, 13.5), (52.6, 13.3)]],
+        };
+
+        let mut data = StormData::default();
+        data.areas.insert(b0 + 4, vec![area.clone()]);
+        data.areas.insert(b0 + 5, vec![area.clone()]);
+        assert_eq!(
+            data.nowcast(52.52, 13.4, now.with_timezone(&Utc), tz),
+            Some(StormNowcast::Approaching {
+                starts_in_min: 20,
+                ends_at: Some(now + Duration::minutes(30)),
+            })
+        );
+        assert_eq!(data.nowcast(51.0, 10.0, now.with_timezone(&Utc), tz), None);
+
+        data.areas.insert(b0, vec![area.clone()]);
+        data.areas.insert(b0 + 1, vec![area]);
+        assert_eq!(
+            data.nowcast(52.52, 13.4, now.with_timezone(&Utc), tz),
+            Some(StormNowcast::Active {
+                ends_at: Some(now + Duration::minutes(10)),
+            })
+        );
     }
 }

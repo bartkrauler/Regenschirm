@@ -11,6 +11,8 @@ pub fn fetch(lat: f64, lon: f64) -> ApiResult<AirResponse> {
         ("latitude", lat.to_string()),
         ("longitude", lon.to_string()),
         ("current", "european_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,uv_index".to_string()),
+        ("hourly", "uv_index".to_string()),
+        ("forecast_days", "1".to_string()),
         ("timezone", "auto".to_string()),
     ])
 }
@@ -18,6 +20,32 @@ pub fn fetch(lat: f64, lon: f64) -> ApiResult<AirResponse> {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AirResponse {
     pub current: AirCurrent,
+    #[serde(default)] pub hourly: Option<AirHourly>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AirHourly {
+    #[serde(default)] pub time: Vec<String>,
+    #[serde(default)] pub uv_index: Vec<Option<f64>>,
+}
+
+impl AirResponse {
+    /// Peak UV index today and its local `"HH:MM"` clock string, when > 0.
+    pub fn today_uv_peak(&self) -> Option<(f64, String)> {
+        let h = self.hourly.as_ref()?;
+        let mut best: Option<(f64, &str)> = None;
+        for (ts, uv) in h.time.iter().zip(h.uv_index.iter()) {
+            let Some(val) = (*uv).filter(|v| v.is_finite() && *v > 0.0) else { continue };
+            let clock = ts.split('T').nth(1).unwrap_or("");
+            if clock.len() < 5 {
+                continue;
+            }
+            if best.is_none_or(|(b, _)| val > b) {
+                best = Some((val, &clock[..5]));
+            }
+        }
+        best.map(|(v, c)| (v, c.to_string()))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -127,5 +155,20 @@ mod tests {
         assert_eq!(AqiLevel::from_aqi(80.0), AqiLevel::Poor);
         assert_eq!(AqiLevel::from_aqi(100.0), AqiLevel::VeryPoor);
         assert_eq!(AqiLevel::from_aqi(100.1), AqiLevel::ExtremelyPoor);
+    }
+
+    #[test]
+    fn today_uv_peak_finds_highest_hour() {
+        let mut r: AirResponse = serde_json::from_str(include_str!("../tests/fixtures/air.json")).unwrap();
+        assert_eq!(r.today_uv_peak(), None);
+        r.hourly = Some(AirHourly {
+            time: vec![
+                "2026-06-21T06:00".into(),
+                "2026-06-21T13:00".into(),
+                "2026-06-21T14:00".into(),
+            ],
+            uv_index: vec![Some(0.4), Some(6.8), Some(6.8)],
+        });
+        assert_eq!(r.today_uv_peak(), Some((6.8, "13:00".into())));
     }
 }

@@ -1,0 +1,185 @@
+{
+   "schemaVersion":"1.0",
+   "productId":"VHDL01",
+   "productName":"Warnentwicklung und Wettervorhersage",
+   "region":"DWBE",
+   "contact":"info@dwd.de",
+   "web":"https://www.dwd.de",
+   "issuer":"Deutscher Wetterdienst",
+   "language":"de",
+   "category":"Met",
+   "office":"DWD Potsdam",
+   "issued":"2026-12-02T16:55:08Z",
+   "validFrom":"2026-12-02T16:00:00Z",
+   "validTo":"2026-12-03T16:00:00Z",
+   "sections":[
+      {
+         "id":"HEADER",
+         "title":"Beschreibung der Schlagzeile",
+         "timeRange":{
+            "from":"2026-12-02T16:55:08Z",
+            "to":"2026-12-03T16:55:08Z"
+         },
+         "area":[
+            {
+               "name":"Berlin",
+			   "ags":"11000000",
+               "elements":[
+                  {
+                     "id":"HEAD",
+					 "element":"Schlagzeile",
+                     "text":"Zeitweise Frost, Glätte und Nebel"
+                  }
+               ]
+            }
+         ]
+      },
+	  {
+         "id":"SYNOPTIC",
+         "title":"Beschreibung der synoptischen Wetterlage",
+         "timeRange":{
+            "from":"2026-12-02T16:55:08Z",
+            "to":"2026-12-03T16:55:08Z"
+         },
+         "area":[
+            {
+               "name":"Berlin",
+			   "ags":"11000000",
+               "elements":[
+                  {
+                     "id":"SYN",
+					 "element":"Wetterlage",
+                     "text":"Die Fronten eines Tiefs über Skandinavien ziehen in abgeschwächter Form in der Nacht und morgen über den Vorhersageraum. Sie führen etwas mildere und bodennah feuchtere Luft in die Region."
+                  }
+               ]
+            }
+         ]
+      },
+	  {
+         "id":"WARND1",
+         "title":"Warnlage Kurzfrist bis 48 Stunden",
+         "timeRange":{
+            "from":"2026-12-02T16:55:08Z",
+            "to":"2026-12-04T16:55:08Z"
+         },
+         "area":[
+            {
+               "name":"Berlin",
+			   "ags":"11000000",
+               "elements":[
+                  {
+                     "id":"WX",
+					 "element":"Warnungen",
+                     "text":"FROST/GLÄTTE: In der Nacht zum Donnerstag nur im Süden Brandenburgs leichter Frost bis -2 Grad, dort örtlich Glatteis nicht ausgeschlossen. In der Nacht zum Freitag vielerorts leichter Frost zwischen 0 und -2 Grad mit örtlicher Glättegefahr.  NEBEL: In der Nacht zum Freitag gebietsweise Nebel, teils mit Sichtweiten unter 150 m. Am Freitag nur gebietsweise Sichtbesserungen."
+                  }
+               ]
+            }
+         ]
+      },
+	  {
+         "id":"WARND3",
+         "title":"Warnlage Mittelfrist",
+         "timeRange":{
+            "from":"2026-12-04T16:55:08Z",
+            "to":"2026-12-06T16:55:08Z"
+         },
+         "area":[
+            {
+               "name":"Berlin",
+			   "ags":"11000000",
+               "elements":[
+                  {
+                     "id":"WX",
+					 "element":"Warnungen",
+                     "text":"FROST/GLÄTTE: In der Nacht zum Samstag sowie am Morgen regional leichter Frost und Glätte.  NEBEL: Weiterhin gebietsweise teils dichter Nebel."
+                  }
+               ]
+            }
+         ]
+      },
+	  {
+         "id":"FORECASTD0",
+         "title":"Vorhersage heute",
+         "timeRange":{
+            "from":"2026-12-02T16:55:08Z",
+            "to":"2026-12-03T05:59:59Z"
+         },
+         "area":[
+            {
+               "name":"Berlin",
+			   "ags":"11000000",
+               "elements":[
+                  {
+                     "id":"WW",
+					 "element":"Wetter",
+                     "text":"In der Nacht zum Donnerstag stark bewölkt bis bedeckt. Von Nordwest nach Südwest unter Abschwächung durchziehend leichter Regen. Er kann in der Niederlausitz auf gefrorenem Boden noch vorübergehend gefrierend sein, was örtlich zu Glatteis führen kann. Tiefstwerte zwischen 5 Grad in der Prignitz und -2 Grad in der Niederlausitz. Schwacher Wind aus Südwest bis West. "
+                  }
+               ]
+            }
+		  ]
+      },
+	  {
+         "id":"FORECASTD1",
+         "title":"Vorhersage morgen",
+         "timeRange":{
+            "from":"2026-12-03T06:00:00Z",
+            "to":"2026-12-04T05:59:59Z"
+         },
+         "area":[
+            {
+               "name":"Berlin",
+			   "ags":"11000000",
+               "elements":[
+                  {
+                     "id":"WW",
+					 "element":"Wetter",
+                     "text":"Am Donnerstag stark bewölkt bis bedeckt. Vor allem am Vormittag gelegentlich geringer Regen. Im Nachmittagsverlauf im Norden kurze Auflockerungen, zum Abend hin Nebelbildung. Tageshöchsttemperatur 4 bis 7 Grad. Schwacher Wind aus westlichen, später aus nördlichen Richtungen. In der Nacht zum Freitag von Nord nach Süd zunehmend Dunst- und Nebelbildung. Tiefstwerte +1 bis -2 Grad. Örtlich Glätte durch überfrierende Nässe. Schwacher Wind aus unterschiedlichen Richtungen."
+                  }
+               ]
+            }
+         ]
+      },
+	  {
+         "id":"FORECASTD2",
+         "title":"Vorhersage übermorgen",
+         "timeRange":{
+            "from":"2026-12-04T06:00:00Z",
+            "to":"2026-12-05T05:59:59Z"
+         },
+         "area":[
+            {
+               "name":"Berlin",
+			   "ags":"11000000",
+               "elements":[
+                  {
+                     "id":"WW",
+					 "element":"Wetter",
+                     "text":"Am Freitag stark bewölkt bis bedeckt, vielerorts auch neblig-trüb, meist trocken. Höchstwerte zwischen 0 und 3 Grad. Schwachwindig. In der Nacht zum Samstag aus der Hochnebeldecke etwas Schneegriesel nicht ausgeschlossen. Dabei schwacher Wind aus unterschiedlichen Richtungen. Tiefstwerte 2 bis -3 Grad."
+                  }
+               ]
+            }
+         ]
+      },
+	  {
+         "id":"FORECASTD3",
+         "title":"Vorhersage Folgetag 3",
+         "timeRange":{
+            "from":"2026-12-05T06:00:00Z",
+            "to":"2026-12-06T05:59:59Z"
+         },
+         "area":[
+            {
+               "name":"Berlin",
+			   "ags":"11000000",
+               "elements":[
+                  {
+                     "id":"WW",
+					 "element":"Wetter",
+                     "text":"Am Samstag stark bewölkt bis bedeckt, teils länger neblig-trüb. Trocken. Höchsttemperatur 0 bis 3 Grad. Schwacher Wind aus Südost. In der Nacht zum Sonntag Hochnebel, Dunst und Nebel. Vereinzelt Glätte. Tiefstwerte 0 bis -4 Grad. Schwacher Wind aus Südost."
+                  }
+               ]
+            }
+         ]
+      }
+   ]
+}

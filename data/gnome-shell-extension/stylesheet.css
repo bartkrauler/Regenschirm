@@ -98,6 +98,16 @@
     font-weight: 600;
 }
 
+.regenschirm-storm {
+    spacing: 6px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    border-left: 3px solid #ff7800;
+    background-color: rgba(255, 120, 0, 0.22);
+    font-size: 0.818em;
+    font-weight: 600;
+}
+
 .regenschirm-grid {
     spacing-rows: 3px;
     spacing-columns: 6px;

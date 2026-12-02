@@ -100,9 +100,35 @@
       <default>false</default>
       <summary>Notify about new DWD weather warnings</summary>
     </key>
+    <key name="notify-warning-min-severity" type="s">
+      <choices>
+        <choice value="minor"/>
+        <choice value="moderate"/>
+        <choice value="severe"/>
+        <choice value="extreme"/>
+      </choices>
+      <default>"minor"</default>
+      <summary>Minimum severity for weather warning notifications</summary>
+    </key>
     <key name="notify-rain" type="b">
       <default>false</default>
       <summary>Notify when rain starts within the next hour</summary>
+    </key>
+    <key name="notify-storms" type="b">
+      <default>false</default>
+      <summary>Notify when a thunderstorm approaches within the next hour</summary>
+    </key>
+    <key name="notify-pollen" type="b">
+      <default>false</default>
+      <summary>Notify on high pollen load</summary>
+    </key>
+    <key name="pollen-filter" type="as">
+      <default>[]</default>
+      <summary>Selected pollen types (empty means all types)</summary>
+    </key>
+    <key name="map-show-warnings" type="b">
+      <default>true</default>
+      <summary>Show DWD warning polygons on the map</summary>
     </key>
     <key name="background-granted" type="b">
       <default>false</default>
@@ -115,6 +141,14 @@
     <key name="last-rain-notify" type="x">
       <default>0</default>
       <summary>Unix time of the last rain notification</summary>
+    </key>
+    <key name="last-storm-notify" type="x">
+      <default>0</default>
+      <summary>Unix time of the last thunderstorm notification</summary>
+    </key>
+    <key name="last-pollen-notify-date" type="s">
+      <default>""</default>
+      <summary>Local date of the last pollen notification</summary>
     </key>
     <key name="shell-widget" type="b">
       <default>false</default>

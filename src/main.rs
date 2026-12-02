@@ -1,17 +1,22 @@
 mod air;
 mod api;
 mod background;
+mod biowetter;
 mod cache;
+mod fire_danger;
 mod i18n;
 mod location;
 mod pollen;
 mod pressure;
 mod radar;
+mod report;
 mod settings;
 mod storms;
 mod sun;
 mod ui;
 mod units;
+mod uv;
+mod warning_map;
 mod widget;
 
 use gio::prelude::*;

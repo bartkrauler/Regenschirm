@@ -124,7 +124,7 @@ pub fn build(
     let notifications = adw::PreferencesGroup::new();
     notifications.set_title(&tr("Notifications"));
     notifications.set_description(Some(
-        &tr("Regenschirm checks every 15 minutes while it runs in the background. Warnings and radar cover Germany only."),
+        &tr("Regenschirm checks every 15 minutes while it runs in the background. DWD warnings, radar, thunderstorms and pollen cover Germany only."),
     ));
 
     let status_row = adw::ActionRow::new();
@@ -152,14 +152,45 @@ pub fn build(
         &tr("Notify me about new DWD warnings"),
         &status_row, &update_status, &requesting,
     );
+    let min_severity = combo(
+        settings,
+        "notify-warning-min-severity",
+        &tr("Minimum warning level"),
+        &[
+            ("All (Minor and above)", "minor"),
+            ("Moderate and above", "moderate"),
+            ("Severe and above", "severe"),
+            ("Extreme only", "extreme"),
+        ],
+    );
+    min_severity.set_sensitive(warnings.is_active());
+    {
+        let min_row = min_severity.clone();
+        warnings.connect_active_notify(move |r| min_row.set_sensitive(r.is_active()));
+    }
     let rain = notify_switch(
         settings, "notify-rain",
         &tr("Rain in the next hour"),
         &tr("Notify me when rain is expected within the next hour"),
         &status_row, &update_status, &requesting,
     );
+    let storms = notify_switch(
+        settings, "notify-storms",
+        &tr("Thunderstorm nearby"),
+        &tr("Notify me when a thunderstorm is active or approaching within an hour"),
+        &status_row, &update_status, &requesting,
+    );
+    let pollen = notify_switch(
+        settings, "notify-pollen",
+        &tr("High pollen load"),
+        &tr("Notify me in the morning when pollen load is high"),
+        &status_row, &update_status, &requesting,
+    );
     notifications.add(&warnings);
+    notifications.add(&min_severity);
     notifications.add(&rain);
+    notifications.add(&storms);
+    notifications.add(&pollen);
     notifications.add(&status_row);
     page.add(&notifications);
 

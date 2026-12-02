@@ -6,10 +6,39 @@ pub mod details;
 pub mod hourly;
 pub mod location_picker;
 pub mod map;
+pub mod report;
 pub mod section;
 pub mod settings_window;
 pub mod tint;
 pub mod window;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PrecipKind {
+    Rain,
+    Sleet,
+    Snow,
+    Hail,
+}
+
+impl PrecipKind {
+    pub fn from_record(condition: Option<&str>, icon: Option<&str>) -> Self {
+        match condition.or(icon).unwrap_or("") {
+            "hail" => Self::Hail,
+            "snow" => Self::Snow,
+            "sleet" => Self::Sleet,
+            _ => Self::Rain,
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Rain => crate::i18n::tr("Rain"),
+            Self::Sleet => crate::i18n::tr("Sleet"),
+            Self::Snow => crate::i18n::tr("Snow"),
+            Self::Hail => crate::i18n::tr("Hail"),
+        }
+    }
+}
 
 use gtk::prelude::*;
 use std::sync::Once;

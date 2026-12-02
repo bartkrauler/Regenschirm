@@ -5,11 +5,17 @@ use super::details::{self, MetricDetail, MetricKind};
 use super::{condition_text, section::Section, tint, weather_icon};
 use crate::air::{AirResponse, AqiLevel, UvLevel};
 use crate::api;
+use crate::biowetter::{self, BiowetterReport};
+use crate::fire_danger::{self, FireDangerReport};
 use crate::i18n::{tr, tr_fmt};
+use crate::pollen::PollenKind;
 use crate::pressure::{self, Influence};
 use crate::radar::Nowcast;
+use crate::settings::Settings;
+use crate::storms::StormNowcast;
 use crate::sun::{self, SunResponse};
 use crate::units::Units;
+use crate::uv::DwdUvReport;
 use chrono::{DateTime, FixedOffset};
 use gtk::prelude::*;
 
@@ -18,6 +24,7 @@ pub struct CurrentSection {
     pub section: Section,
     place: gtk::Label,
     stamp: gtk::Label,
+    station: gtk::Label,
     temp: gtk::Label,
     temp_unit: gtk::Label,
     icon: gtk::Image,
@@ -25,6 +32,8 @@ pub struct CurrentSection {
     feels_like: gtk::Label,
     nowcast_row: gtk::Box,
     nowcast: gtk::Label,
+    storm_btn: gtk::Button,
+    storm_label: gtk::Label,
     pub tiles: gtk::FlowBox,
     parent: adw::ApplicationWindow,
 }
@@ -47,6 +56,14 @@ impl CurrentSection {
         header.append(&place);
         header.append(&stamp);
         content.append(&header);
+
+        let station = gtk::Label::new(None);
+        station.add_css_class("caption");
+        station.add_css_class("dim-label");
+        station.set_halign(gtk::Align::Start);
+        station.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        station.set_visible(false);
+        content.append(&station);
 
         let hero = gtk::Box::new(gtk::Orientation::Horizontal, 16);
         hero.set_halign(gtk::Align::Start);
@@ -88,6 +105,21 @@ impl CurrentSection {
         nowcast_row.set_visible(false);
         content.append(&nowcast_row);
 
+        let storm_btn = gtk::Button::new();
+        storm_btn.add_css_class("flat");
+        storm_btn.set_halign(gtk::Align::Start);
+        let storm_inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let storm_icon = gtk::Image::from_icon_name("weather-storm-symbolic");
+        storm_icon.set_pixel_size(16);
+        let storm_label = gtk::Label::new(None);
+        storm_label.add_css_class("warning");
+        storm_inner.append(&storm_icon);
+        storm_inner.append(&storm_label);
+        storm_btn.set_child(Some(&storm_inner));
+        storm_btn.set_tooltip_text(Some(&tr("Show the rain radar")));
+        storm_btn.set_visible(false);
+        content.append(&storm_btn);
+
         let tiles = gtk::FlowBox::new();
         tiles.set_selection_mode(gtk::SelectionMode::None);
         tiles.set_min_children_per_line(2);
@@ -97,10 +129,14 @@ impl CurrentSection {
         tiles.set_homogeneous(true);
 
         Self {
-            section, place, stamp, temp, temp_unit, icon, condition, feels_like,
-            nowcast_row, nowcast, tiles,
+            section, place, stamp, station, temp, temp_unit, icon, condition, feels_like,
+            nowcast_row, nowcast, storm_btn, storm_label, tiles,
             parent: parent.clone(),
         }
+    }
+
+    pub fn connect_storm_clicked(&self, f: impl Fn() + 'static) {
+        self.storm_btn.connect_clicked(move |_| f());
     }
 
     pub fn set_place(&self, name: &str) {
@@ -118,22 +154,46 @@ impl CurrentSection {
         }
     }
 
-    pub fn clear_tiles(&self) {
-        while let Some(child) = self.tiles.first_child() { self.tiles.remove(&child); }
+    /// Thunderstorm nowcast from DWD lightning polygons, shown when active/approaching.
+    pub fn set_storm_nowcast(&self, nc: Option<&StormNowcast>, units: &Units) {
+        match storm_nowcast_text(nc, units) {
+            Some(text) => {
+                self.storm_label.set_text(&text);
+                self.storm_btn.set_visible(true);
+            }
+            None => self.storm_btn.set_visible(false),
+        }
     }
 
+    pub fn clear_tiles(&self) {
+        while let Some(child) = self.tiles.first_child() { self.tiles.remove(&child); }
+        self.station.set_visible(false);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &self,
         resp: &api::CurrentResponse,
         air: Option<&AirResponse>,
+        dwd_uv: Option<&DwdUvReport>,
         sun_resp: Option<&SunResponse>,
         pressure: Option<&pressure::Analysis>,
         pollen_report: Option<&crate::pollen::PollenReport>,
+        bio: Option<&BiowetterReport>,
+        fire: Option<&FireDangerReport>,
+        pollen_filter: &[PollenKind],
+        settings: &Settings,
         units: &Units,
     ) {
         let w = &resp.weather;
         if let Some(ts) = api::parse_ts(&w.timestamp) {
             self.stamp.set_text(&tr_fmt("As of {time}", &[("time", &units.clock(&ts))]));
+        }
+        if let Some(text) = station_line(resp, units) {
+            self.station.set_text(&text);
+            self.station.set_visible(true);
+        } else {
+            self.station.set_visible(false);
         }
         match w.temperature {
             Some(t) => {
@@ -162,6 +222,14 @@ impl CurrentSection {
 
         self.clear_tiles();
 
+        let solar_wm2 = w.solar_60.filter(|v| v.is_finite() && *v >= 0.0).map(|kwh| kwh * 1000.0);
+        let om_peak = air.and_then(|a| a.today_uv_peak());
+        let uv_peak_time = om_peak.as_ref().map(|(_, hhmm)| format_hhmm(hhmm, units.clock_12h));
+        let uv_peak_val = dwd_uv
+            .map(|r| r.today)
+            .or_else(|| om_peak.as_ref().map(|(v, _)| v.round().clamp(0.0, 20.0) as u8));
+        let uv_peak = uv_peak_val.map(|v| (v, uv_peak_time.clone()));
+
         let add = |kind: MetricKind,
                    icon: &str,
                    label: &str,
@@ -175,6 +243,12 @@ impl CurrentSection {
                     raw,
                     pressure: pressure.cloned(),
                     pollen: pollen_report.cloned(),
+                    solar_wm2: (kind == MetricKind::Sunshine).then_some(solar_wm2).flatten(),
+                    dwd_uv: (kind == MetricKind::UvIndex).then(|| dwd_uv.cloned()).flatten(),
+                    uv_peak: (kind == MetricKind::UvIndex).then(|| uv_peak.clone()).flatten(),
+                    biowetter: (kind == MetricKind::Biowetter).then(|| bio.cloned()).flatten(),
+                    fire_danger: (kind == MetricKind::FireDanger).then(|| fire.cloned()).flatten(),
+                    settings: (kind == MetricKind::Pollen).then(|| settings.clone()),
                 };
                 let parent = self.parent.clone();
                 let units = *units;
@@ -238,13 +312,43 @@ impl CurrentSection {
         add(MetricKind::AirQuality, "air-quality-symbolic", &tr("Air quality"),
             aqi.map(|v| format!("{} · {}", units.number(v, 0), tr(AqiLevel::from_aqi(v).key()))),
             aqi.map(|v| tint::aqi(AqiLevel::from_aqi(v))), aqi);
-        // Round first so the number and its band always agree.
+        // Round first so the number and its band always agree; DWD UV peak prioritized.
         let uv = a.and_then(|a| a.uv_index).map(|v| v.round());
+        let (uv_val_str, uv_tint, uv_raw) = match uv {
+            Some(v) => {
+                let text = match (uv_peak_val, uv_peak_time.as_deref()) {
+                    (Some(p), Some(t)) if (p as f64) > v && p >= 1 => {
+                        format!("{} · {} {} ({})", units.number(v, 0), tr("Max"), p, t)
+                    }
+                    (Some(p), None) if (p as f64) > v && p >= 1 => {
+                        format!("{} · {} {}", units.number(v, 0), tr("Max"), p)
+                    }
+                    _ => format!("{} · {}", units.number(v, 0), tr(UvLevel::from_index(v).key())),
+                };
+                (Some(text), Some(tint::uv(UvLevel::from_index(v))), Some(v))
+            }
+            None => match (uv_peak_val, uv_peak_time.as_deref()) {
+                (Some(p), Some(t)) if p >= 1 => {
+                    let lvl = UvLevel::from_index(p as f64);
+                    (
+                        Some(format!("{} {} ({}) · {}", tr("Max"), p, t, tr(lvl.key()))),
+                        Some(tint::uv(lvl)),
+                        Some(p as f64),
+                    )
+                }
+                (Some(p), _) => {
+                    let lvl = UvLevel::from_index(p as f64);
+                    (
+                        Some(format!("{} {} · {}", tr("Max"), p, tr(lvl.key()))),
+                        Some(tint::uv(lvl)),
+                        Some(p as f64),
+                    )
+                }
+                (None, _) => (None, None, None),
+            },
+        };
         add(MetricKind::UvIndex, "weather-clear-symbolic", &tr("UV index"),
-            uv.map(|v| format!(
-                "{} · {}", units.number(v, 0), tr(UvLevel::from_index(v).key())
-            )),
-            uv.map(UvLevel::from_index).map(tint::uv), uv);
+            uv_val_str, uv_tint, uv_raw);
         add(MetricKind::Pm25, "particles-symbolic", "PM2.5",
             a.and_then(|a| a.pm2_5).map(|v| units.concentration(v)),
             a.and_then(|a| a.pm2_5).map(tint::pm2_5), a.and_then(|a| a.pm2_5));
@@ -260,16 +364,32 @@ impl CurrentSection {
             a.and_then(|a| a.nitrogen_dioxide));
 
         if let Some(report) = pollen_report {
-            let (value, tone) = match report.highest_today() {
+            let (value, tone) = match report.highest_today_filtered(pollen_filter) {
                 Some((kind, level)) => (
                     format!("{} · {}", kind.label(), level.label()),
                     tint::pollen(level),
                 ),
-                None if report.has_today_data() => (tr("No load"), None),
+                None if report.has_today_data_filtered(pollen_filter) => (tr("No load"), None),
                 None => (tr("No data"), None),
             };
             add(MetricKind::Pollen, "weather-windy-symbolic", &tr("Pollen"),
                 Some(value), tone, None);
+        }
+
+        if let Some(bio_rep) = bio {
+            if let Some((eff, level)) = bio_rep.highest_today() {
+                let text = format!("{} · {}", biowetter::tile_effect_name(&eff.name), level.label());
+                add(MetricKind::Biowetter, "weather-few-clouds-symbolic", &tr("Bioweather"),
+                    Some(text), tint::biowetter(level), None);
+            }
+        }
+
+        if let Some(fire_rep) = fire {
+            if let Some(level) = fire_rep.today().filter(|&l| l >= 3) {
+                let text = format!("{level} · {}", fire_danger::level_label(level));
+                add(MetricKind::FireDanger, "dialog-warning-symbolic", &tr("Fire danger"),
+                    Some(text), tint::fire_danger(level), Some(level as f64));
+            }
         }
 
         // Moon last.
@@ -278,6 +398,60 @@ impl CurrentSection {
         }
 
         self.section.show();
+    }
+}
+
+fn station_line(resp: &api::CurrentResponse, units: &Units) -> Option<String> {
+    let src = resp.primary_source()?;
+    let name = src.station_name.as_deref().filter(|s| !s.is_empty())?;
+    let mut parts = vec![tr_fmt("Station {name}", &[("name", name)])];
+    if let Some(dist_m) = src.distance.filter(|d| d.is_finite() && *d >= 0.0) {
+        parts.push(format!("{} km", units.number(dist_m / 1000.0, 1)));
+    }
+    if let Some(h) = src.height.filter(|h| h.is_finite()) {
+        parts.push(format!("{} m", units.number(h, 0)));
+    }
+    Some(parts.join(" · "))
+}
+
+fn format_hhmm(hhmm: &str, clock_12h: bool) -> String {
+    if !clock_12h {
+        return hhmm.to_string();
+    }
+    let mut parts = hhmm.split(':');
+    let (Some(h), Some(m)) = (
+        parts.next().and_then(|s| s.parse::<u32>().ok()),
+        parts.next(),
+    ) else {
+        return hhmm.to_string();
+    };
+    let suffix = if h < 12 { "AM" } else { "PM" };
+    let h12 = match h % 12 { 0 => 12, other => other };
+    format!("{h12}:{m} {suffix}")
+}
+
+pub fn storm_nowcast_text(nc: Option<&StormNowcast>, units: &Units) -> Option<String> {
+    let clock = |ts: &DateTime<FixedOffset>| units.clock(ts);
+    match nc? {
+        StormNowcast::Active { ends_at } => Some(match ends_at {
+            Some(end) => tr_fmt("Thunderstorm nearby · until about {time}", &[("time", &clock(end))]),
+            None => tr("Thunderstorm in your area"),
+        }),
+        StormNowcast::Approaching { starts_in_min, ends_at } => {
+            let mut text = if *starts_in_min <= 5 {
+                tr("Thunderstorm in the next few minutes")
+            } else {
+                tr_fmt(
+                    "Thunderstorm in about {minutes} minutes",
+                    &[("minutes", &starts_in_min.to_string())],
+                )
+            };
+            if let Some(end) = ends_at {
+                text.push_str(" · ");
+                text.push_str(&tr_fmt("until about {time}", &[("time", &clock(end))]));
+            }
+            Some(text)
+        }
     }
 }
 
@@ -361,6 +535,12 @@ fn moon_tile(
         raw: illum,
         pressure: None,
         pollen: None,
+        solar_wm2: None,
+        dwd_uv: None,
+        uv_peak: None,
+        biowetter: None,
+        fire_danger: None,
+        settings: None,
     };
     let units = *units;
     let parent = parent.clone();
@@ -459,5 +639,23 @@ mod tests {
         let raining =
             nowcast_text(Some(&Nowcast::Raining { ends_at: Some(at("14:40")) }), &units).unwrap();
         assert!(raining.contains("2:40 PM"), "{raining}");
+        assert_eq!(format_hhmm("13:00", true), "1:00 PM");
+        assert_eq!(format_hhmm("13:00", false), "13:00");
+    }
+
+    #[test]
+    fn storm_nowcast_text_formats_states() {
+        let units = test_units(false);
+        assert_eq!(storm_nowcast_text(None, &units), None);
+        let active = storm_nowcast_text(
+            Some(&StormNowcast::Active { ends_at: Some(at("15:10")) }),
+            &units,
+        ).unwrap();
+        assert!(active.contains("15:10"), "{active}");
+        let soon = storm_nowcast_text(
+            Some(&StormNowcast::Approaching { starts_in_min: 15, ends_at: None }),
+            &units,
+        ).unwrap();
+        assert!(soon.contains("15 minutes"), "{soon}");
     }
 }

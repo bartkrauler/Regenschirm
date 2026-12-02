@@ -3,7 +3,9 @@
 
 use crate::i18n::{tr, tr_fmt};
 use crate::radar::{self, RadarGrid};
+use crate::settings::Settings;
 use crate::storms::{self, StormData};
+use crate::warning_map::{WarningArea, WarningMap};
 use glib::subclass::prelude::*;
 use shumate::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -247,6 +249,7 @@ pub struct MapSection {
     radar_layer: shumate::MapLayer,
     storm_area: gtk::DrawingArea,
     storms: Rc<RefCell<StormData>>,
+    warnings: Rc<RefCell<WarningMap>>,
     storm_bucket: Rc<Cell<Option<i64>>>,
     marker_layer: Rc<RefCell<Option<shumate::MarkerLayer>>>,
     slider: gtk::Scale,
@@ -264,7 +267,8 @@ use super::section::Section;
 use crate::units::Units;
 
 impl MapSection {
-    pub fn new(tile_url: &str, units: Units) -> Self {
+    pub fn new(settings: &Settings, units: Units) -> Self {
+        let tile_url = settings.string("tile-url");
         let section = Section::new(&tr("Precipitation radar"));
         let simple_map = shumate::SimpleMap::new();
         simple_map.set_show_zoom_buttons(true);
@@ -275,7 +279,7 @@ impl MapSection {
 
         // OSM base layer.
         let cache_dir = glib::user_cache_dir().join("regenschirm").join("tiles");
-        let osm = OsmSource::new(tile_url.to_string(), cache_dir);
+        let osm = OsmSource::new(tile_url, cache_dir);
         let osm_license = format!("© {}", tr("OpenStreetMap contributors"));
         let base = shumate::RasterRenderer::new_full(
             "osm", "OpenStreetMap", &osm_license,
@@ -296,9 +300,12 @@ impl MapSection {
         let radar_layer = shumate::MapLayer::new(&radar_renderer, &viewport);
         simple_map.add_overlay_layer(&radar_layer);
 
-        // Vector storm overlay (thunderstorm cells + lightning areas), drawn
-        // directly in widget coordinates so scrubbing and zooming need no HTTP.
+        // Vector overlays (DWD warning polygons underneath thunderstorm cells +
+        // lightning forecast areas), drawn directly in widget coordinates.
         let storms: Rc<RefCell<StormData>> = Rc::new(RefCell::new(StormData::default()));
+        let warnings: Rc<RefCell<WarningMap>> = Rc::new(RefCell::new(WarningMap::default()));
+        let show_storms = Rc::new(Cell::new(true));
+        let show_warnings = Rc::new(Cell::new(settings.boolean("map-show-warnings")));
         let storm_bucket: Rc<Cell<Option<i64>>> = Rc::new(Cell::new(None));
         let storm_area = gtk::DrawingArea::new();
         storm_area.set_hexpand(true);
@@ -308,9 +315,17 @@ impl MapSection {
         {
             let vp = viewport.clone();
             let storms = storms.clone();
+            let warnings = warnings.clone();
+            let show_storms = show_storms.clone();
+            let show_warnings = show_warnings.clone();
             let bucket = storm_bucket.clone();
             storm_area.set_draw_func(move |area, cr, w, h| {
-                draw_storms(area, cr, w, h, &vp, &storms.borrow(), bucket.get());
+                if show_warnings.get() {
+                    draw_warnings(area, cr, w, h, &vp, &warnings.borrow());
+                }
+                if show_storms.get() {
+                    draw_storms(area, cr, w, h, &vp, &storms.borrow(), bucket.get());
+                }
             });
         }
         viewport.connect_changed({
@@ -322,6 +337,102 @@ impl MapSection {
         map_overlay.set_child(Some(&simple_map));
         map_overlay.add_overlay(&storm_area);
         map_overlay.set_measure_overlay(&storm_area, false);
+
+        // Layer switcher above the map.
+        let layer_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        layer_bar.add_css_class("linked");
+        layer_bar.set_halign(gtk::Align::Start);
+
+        let rain_toggle = gtk::ToggleButton::with_label(&tr("Rain"));
+        rain_toggle.set_active(true);
+        rain_toggle.connect_toggled({
+            let radar_layer = radar_layer.clone();
+            move |b| radar_layer.set_visible(b.is_active())
+        });
+
+        let storm_toggle = gtk::ToggleButton::with_label(&tr("Thunderstorms"));
+        storm_toggle.set_active(true);
+        storm_toggle.connect_toggled({
+            let show_storms = show_storms.clone();
+            let storm_area = storm_area.clone();
+            move |b| {
+                show_storms.set(b.is_active());
+                storm_area.queue_draw();
+            }
+        });
+
+        let warn_toggle = gtk::ToggleButton::with_label(&tr("Warnings"));
+        warn_toggle.set_active(show_warnings.get());
+        warn_toggle.connect_toggled({
+            let settings = settings.clone();
+            let show_warnings = show_warnings.clone();
+            let storm_area = storm_area.clone();
+            move |b| {
+                let on = b.is_active();
+                show_warnings.set(on);
+                settings.set_boolean("map-show-warnings", on);
+                storm_area.queue_draw();
+            }
+        });
+
+        layer_bar.append(&rain_toggle);
+        layer_bar.append(&storm_toggle);
+        layer_bar.append(&warn_toggle);
+        section.content.append(&layer_bar);
+
+        // Click on a warning polygon to inspect its details.
+        if let Some(map_widget) = simple_map.map() {
+            let press_xy = Rc::new(Cell::new((0.0_f64, 0.0_f64)));
+            let active_popover: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
+            let click = gtk::GestureClick::new();
+            click.connect_pressed({
+                let press_xy = press_xy.clone();
+                move |_, _, x, y| press_xy.set((x, y))
+            });
+            click.connect_released({
+                let map_widget = map_widget.clone();
+                let vp = viewport.clone();
+                let warnings = warnings.clone();
+                let show_warnings = show_warnings.clone();
+                let press_xy = press_xy.clone();
+                let active_popover = active_popover.clone();
+                move |_, n_press, x, y| {
+                    if n_press != 1 || !show_warnings.get() {
+                        return;
+                    }
+                    let (px, py) = press_xy.get();
+                    if (x - px).hypot(y - py) > 6.0 {
+                        return;
+                    }
+                    let (lat, lon) = vp.widget_coords_to_location(&map_widget, x, y);
+                    let guard = warnings.borrow();
+                    let Some(hit) = guard.hit_test(lat, lon) else { return };
+                    if let Some(old) = active_popover.borrow_mut().take() {
+                        old.popdown();
+                        old.unparent();
+                    }
+                    let pop = warning_popover(hit, units);
+                    pop.set_parent(&map_widget);
+                    pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
+                        x.round() as i32,
+                        y.round() as i32,
+                        1,
+                        1,
+                    )));
+                    let slot = active_popover.clone();
+                    pop.connect_closed(move |p| {
+                        p.unparent();
+                        let mut b = slot.borrow_mut();
+                        if b.as_ref().is_some_and(|cur| cur == p) {
+                            *b = None;
+                        }
+                    });
+                    *active_popover.borrow_mut() = Some(pop.clone());
+                    pop.popup();
+                }
+            });
+            map_widget.add_controller(click);
+        }
 
         // Wrap in a card so the map gets the same rounded corners as the other
         // sections; overflow hidden clips the tiles to the card radius.
@@ -377,6 +488,7 @@ impl MapSection {
                 section: section.clone(), simple_map: simple_map.clone(), osm: osm.clone(),
                 radar_grid: radar_grid.clone(), radar_layer: radar_layer.clone(),
                 storm_area: storm_area.clone(), storms: storms.clone(),
+                warnings: warnings.clone(),
                 storm_bucket: storm_bucket.clone(),
                 marker_layer: marker_layer.clone(),
                 slider: slider.clone(), play_btn: play_btn.clone(), time_label: time_label.clone(),
@@ -417,7 +529,7 @@ impl MapSection {
 
         Self {
             section, simple_map, osm, radar_grid, radar_layer,
-            storm_area, storms, storm_bucket, marker_layer,
+            storm_area, storms, warnings, storm_bucket, marker_layer,
             slider, play_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
         }
     }
@@ -517,6 +629,11 @@ impl MapSection {
         self.storm_area.queue_draw();
     }
 
+    pub fn update_warnings(&self, data: WarningMap) {
+        *self.warnings.borrow_mut() = data;
+        self.storm_area.queue_draw();
+    }
+
     /// frames: (timestamp, grid) pairs, already decoded on a worker thread.
     pub fn update(&self, frames: Vec<(String, RadarGrid)>) {
         let first = self.grids.borrow().is_empty();
@@ -579,6 +696,110 @@ impl MapSection {
         }
         self.storm_area.queue_draw();
     }
+}
+
+fn draw_warnings(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    viewport: &shumate::Viewport,
+    warnings: &WarningMap,
+) {
+    if warnings.is_empty() || w <= 0 || h <= 0 {
+        return;
+    }
+    let (wf, hf) = (w as f64, h as f64);
+    cr.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
+    cr.set_line_join(gtk::cairo::LineJoin::Round);
+    cr.set_line_width(1.5);
+
+    for warn in &warnings.areas {
+        let (r, g, b) = warn.color;
+        for rings in &warn.polygons {
+            let mut any = false;
+            let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+            cr.new_path();
+            for ring in rings {
+                let mut first = true;
+                for &(lat, lon) in ring {
+                    let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
+                    if !x.is_finite() || !y.is_finite() { continue; }
+                    min_x = min_x.min(x); max_x = max_x.max(x);
+                    min_y = min_y.min(y); max_y = max_y.max(y);
+                    if first {
+                        cr.move_to(x, y);
+                        first = false;
+                        any = true;
+                    } else {
+                        cr.line_to(x, y);
+                    }
+                }
+                if !first { cr.close_path(); }
+            }
+            if !any || max_x < -16.0 || min_x > wf + 16.0 || max_y < -16.0 || min_y > hf + 16.0 {
+                cr.new_path();
+                continue;
+            }
+            cr.set_source_rgba(r, g, b, 0.20);
+            let _ = cr.fill_preserve();
+            cr.set_source_rgba(r, g, b, 0.85);
+            let _ = cr.stroke();
+        }
+    }
+}
+
+fn warning_popover(area: &WarningArea, units: Units) -> gtk::Popover {
+    let pop = gtk::Popover::new();
+    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    box_.set_size_request(260, -1);
+    box_.set_margin_top(10);
+    box_.set_margin_bottom(10);
+    box_.set_margin_start(12);
+    box_.set_margin_end(12);
+
+    let title = gtk::Label::new(Some(if area.headline.is_empty() {
+        &area.event
+    } else {
+        &area.headline
+    }));
+    title.add_css_class("heading");
+    title.set_xalign(0.0);
+    title.set_wrap(true);
+    title.set_max_width_chars(38);
+    box_.append(&title);
+
+    if let Some(exp) = area.expires.as_deref().and_then(crate::api::parse_ts) {
+        use chrono::Datelike;
+        let time = format!("{} {}", super::weekday_short(exp.weekday()), units.clock(&exp));
+        let valid = gtk::Label::new(Some(&tr_fmt("until {time}", &[("time", &time)])));
+        valid.add_css_class("caption");
+        valid.add_css_class("dim-label");
+        valid.set_xalign(0.0);
+        box_.append(&valid);
+    }
+
+    if !area.description.is_empty() {
+        let desc = gtk::Label::new(Some(&area.description));
+        desc.set_xalign(0.0);
+        desc.set_wrap(true);
+        desc.set_max_width_chars(40);
+        box_.append(&desc);
+    }
+
+    if let Some(instr) = &area.instruction {
+        let il = gtk::Label::new(Some(instr));
+        il.add_css_class("caption");
+        il.add_css_class("dim-label");
+        il.set_xalign(0.0);
+        il.set_wrap(true);
+        il.set_max_width_chars(40);
+        box_.append(&il);
+    }
+
+    pop.set_child(Some(&box_));
+    pop
 }
 
 fn draw_storms(
@@ -739,9 +960,33 @@ fn legend(comma: bool) -> gtk::Widget {
     area_item.append(&area_swatch);
     area_item.append(&area_label);
 
-    let storm_row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
-    storm_row.append(&bolt_item);
-    storm_row.append(&area_item);
+    let warn_swatch = gtk::DrawingArea::new();
+    warn_swatch.set_content_width(14);
+    warn_swatch.set_content_height(14);
+    warn_swatch.set_valign(gtk::Align::Center);
+    warn_swatch.set_draw_func(|_a, cr, w, h| {
+        cr.rectangle(1.0, 1.0, w as f64 - 2.0, h as f64 - 2.0);
+        cr.set_source_rgba(1.0, 0.47, 0.0, 0.25);
+        let _ = cr.fill_preserve();
+        cr.set_line_width(1.6);
+        cr.set_source_rgba(1.0, 0.47, 0.0, 0.9);
+        let _ = cr.stroke();
+    });
+    let warn_label = gtk::Label::new(Some(&tr("Warning area (tap for details)")));
+    warn_label.add_css_class("caption");
+    let warn_item = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    warn_item.append(&warn_swatch);
+    warn_item.append(&warn_label);
+
+    let storm_row = gtk::FlowBox::new();
+    storm_row.set_selection_mode(gtk::SelectionMode::None);
+    storm_row.set_max_children_per_line(3);
+    storm_row.set_min_children_per_line(1);
+    storm_row.set_column_spacing(14);
+    storm_row.set_row_spacing(4);
+    storm_row.insert(&bolt_item, -1);
+    storm_row.insert(&area_item, -1);
+    storm_row.insert(&warn_item, -1);
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
     root.append(&precip_row);

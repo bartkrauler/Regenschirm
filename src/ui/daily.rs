@@ -1,7 +1,7 @@
 //! "Next days" section: daily aggregates computed from the hourly records.
 
 use super::section::Section;
-use super::weekday_short;
+use super::{weekday_short, PrecipKind};
 use crate::api::{self, WeatherRecord};
 use crate::i18n::{tr, tr_fmt};
 use crate::units::Units;
@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 pub struct DayPeriod {
     pub temp_max: Option<f64>,
     pub precip_sum: f64,
+    pub precip_kind: Option<PrecipKind>,
     pub icon: Option<String>,
 }
 
@@ -22,6 +23,7 @@ pub struct Day {
     pub tmin: Option<f64>,
     pub tmax: Option<f64>,
     pub precip_sum: f64,
+    pub precip_kind: Option<PrecipKind>,
     pub prob_max: f64,
     pub icon: Option<String>,
     pub wind_max: Option<f64>,
@@ -34,6 +36,7 @@ struct Accum {
     tmin: Option<f64>,
     tmax: Option<f64>,
     precip_sum: f64,
+    precip_kind: Option<PrecipKind>,
     prob_max: f64,
     icon: Option<String>,
     icon_dist: i32,
@@ -41,6 +44,7 @@ struct Accum {
     gust_max: Option<f64>,
     period_tmax: [Option<f64>; 3],
     period_precip: [f64; 3],
+    period_precip_kind: [Option<PrecipKind>; 3],
     period_icon: [Option<String>; 3],
     period_icon_dist: [i32; 3],
 }
@@ -51,6 +55,7 @@ impl Default for Accum {
             tmin: None,
             tmax: None,
             precip_sum: 0.0,
+            precip_kind: None,
             prob_max: 0.0,
             icon: None,
             icon_dist: i32::MAX,
@@ -58,10 +63,19 @@ impl Default for Accum {
             gust_max: None,
             period_tmax: [None; 3],
             period_precip: [0.0; 3],
+            period_precip_kind: [None; 3],
             period_icon: [None, None, None],
             period_icon_dist: [i32::MAX; 3],
         }
     }
+}
+
+fn merge_precip_kind(cur: Option<PrecipKind>, r: &WeatherRecord) -> Option<PrecipKind> {
+    if r.precipitation.unwrap_or(0.0) <= 0.0 {
+        return cur;
+    }
+    let next = PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref());
+    Some(cur.map_or(next, |prev| prev.max(next)))
 }
 
 /// Group hourly records by local date and summarise each day.
@@ -75,6 +89,7 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
             e.tmax = Some(e.tmax.map_or(t, |v: f64| v.max(t)));
         }
         if let Some(p) = r.precipitation { e.precip_sum += p; }
+        e.precip_kind = merge_precip_kind(e.precip_kind, r);
         if let Some(p) = r.precipitation_probability { e.prob_max = e.prob_max.max(p); }
         if let Some(w) = r.wind_speed { e.wind_max = Some(e.wind_max.map_or(w, |v| v.max(w))); }
         if let Some(g) = r.wind_gust_speed { e.gust_max = Some(e.gust_max.map_or(g, |v| v.max(g))); }
@@ -92,6 +107,7 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
                 e.period_tmax[pi] = Some(e.period_tmax[pi].map_or(t, |v: f64| v.max(t)));
             }
             if let Some(p) = r.precipitation { e.period_precip[pi] += p; }
+            e.period_precip_kind[pi] = merge_precip_kind(e.period_precip_kind[pi], r);
             let dist = (ts.hour() as i32 - [9, 15, 21][pi]).abs();
             if dist < e.period_icon_dist[pi] {
                 e.period_icon_dist[pi] = dist;
@@ -110,6 +126,7 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
                 Some(DayPeriod {
                     temp_max: e.period_tmax[index],
                     precip_sum: e.period_precip[index],
+                    precip_kind: e.period_precip_kind[index],
                     icon: e.period_icon[index].clone(),
                 })
             }
@@ -119,6 +136,7 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
             tmin: e.tmin,
             tmax: e.tmax,
             precip_sum: e.precip_sum,
+            precip_kind: e.precip_kind,
             prob_max: e.prob_max,
             icon: e.icon,
             wind_max: e.wind_max,
@@ -177,10 +195,14 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
     prob.set_xalign(1.0);
     b.append(&prob);
 
-    let precip = gtk::Label::new(Some(&units.precip(d.precip_sum)));
+    let precip_text = match d.precip_kind.filter(|&k| k != PrecipKind::Rain && d.precip_sum > 0.0) {
+        Some(kind) => format!("{} {}", units.precip(d.precip_sum), kind.label()),
+        None => units.precip(d.precip_sum),
+    };
+    let precip = gtk::Label::new(Some(&precip_text));
     precip.add_css_class("caption");
     precip.add_css_class("dim-label");
-    precip.set_width_chars(7);
+    precip.set_width_chars(8);
     precip.set_xalign(1.0);
     b.append(&precip);
 
@@ -236,7 +258,10 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
             text.push_str(&format!(" · {}", units.temperature(temperature)));
         }
         if period.precip_sum > 0.0 {
-            text.push_str(&format!(" · {}", units.precip(period.precip_sum)));
+            match period.precip_kind.filter(|&k| k != PrecipKind::Rain) {
+                Some(kind) => text.push_str(&format!(" · {} {}", units.precip(period.precip_sum), kind.label())),
+                None => text.push_str(&format!(" · {}", units.precip(period.precip_sum))),
+            }
         }
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let icon = gtk::Image::from_icon_name(super::weather_icon(period.icon.as_deref()));
@@ -279,8 +304,8 @@ mod tests {
     fn rec(ts: &str, temp: Option<f64>, precip: Option<f64>, prob: Option<f64>) -> WeatherRecord {
         WeatherRecord {
             timestamp: ts.to_string(), temperature: temp, precipitation: precip,
-            precipitation_probability: prob, relative_humidity: None, icon: None,
-            wind_speed: None, wind_direction: None, wind_gust_speed: None,
+            precipitation_probability: prob, relative_humidity: None, condition: None,
+            icon: None, solar: None, wind_speed: None, wind_direction: None, wind_gust_speed: None,
         }
     }
 
@@ -324,5 +349,17 @@ mod tests {
         assert_eq!(day.periods[1].as_ref().unwrap().temp_max, Some(12.0));
         assert_eq!(day.periods[2].as_ref().unwrap().temp_max, Some(3.0));
         assert!((day.periods[2].as_ref().unwrap().precip_sum - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn tracks_frozen_precipitation_kind() {
+        let mut r1 = rec("2026-11-23T08:00:00+01:00", Some(0.0), Some(1.2), None);
+        r1.condition = Some("snow".into());
+        let mut r2 = rec("2026-11-23T14:00:00+01:00", Some(2.0), Some(0.4), None);
+        r2.condition = Some("rain".into());
+        let days = aggregate(&[r1, r2]);
+        assert_eq!(days[0].precip_kind, Some(PrecipKind::Snow));
+        assert_eq!(days[0].periods[0].as_ref().unwrap().precip_kind, Some(PrecipKind::Snow));
+        assert_eq!(days[0].periods[1].as_ref().unwrap().precip_kind, Some(PrecipKind::Rain));
     }
 }

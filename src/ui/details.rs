@@ -2,9 +2,14 @@
 
 use super::tint::{self, BLUE, GREEN, ORANGE, RED, VIOLET, YELLOW};
 use crate::air::{AQI_BOUNDS, AqiLevel, UV_BOUNDS, UvLevel};
+use crate::biowetter::{self, BioLevel, BiowetterReport};
+use crate::fire_danger::{self, FireDangerReport};
 use crate::i18n::{tr, tr_fmt};
+use crate::pollen::PollenKind;
 use crate::pressure::{Analysis, Influence, Trend};
+use crate::settings::Settings;
 use crate::units::{Units, WindUnit};
+use crate::uv::DwdUvReport;
 use adw::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +34,8 @@ pub enum MetricKind {
     NitrogenDioxide,
     Moon,
     Pollen,
+    Biowetter,
+    FireDanger,
 }
 
 /// All data needed to render a tile's popup, captured at tile-build time.
@@ -39,6 +46,12 @@ pub struct MetricDetail {
     pub raw: Option<f64>,
     pub pressure: Option<Analysis>,
     pub pollen: Option<crate::pollen::PollenReport>,
+    pub solar_wm2: Option<f64>,
+    pub dwd_uv: Option<DwdUvReport>,
+    pub uv_peak: Option<(u8, Option<String>)>,
+    pub biowetter: Option<BiowetterReport>,
+    pub fire_danger: Option<FireDangerReport>,
+    pub settings: Option<Settings>,
 }
 
 struct Band {
@@ -109,11 +122,39 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
     row.set_title(&detail.value);
     row.set_subtitle(&assessment(detail, units));
     current.add(&row);
+    if detail.kind == MetricKind::Sunshine {
+        if let Some(wm2) = detail.solar_wm2 {
+            let solar_row = action_row();
+            solar_row.set_title(&format!("{} W/m²", units.number(wm2, 0)));
+            solar_row.set_subtitle(&tr("Mean global solar irradiance (1 h)"));
+            current.add(&solar_row);
+        }
+    }
     page.add(&current);
+
+    if detail.kind == MetricKind::UvIndex {
+        if let Some(uv_rep) = &detail.dwd_uv {
+            page.add(&dwd_uv_group(uv_rep, detail.uv_peak.as_ref().and_then(|(_, t)| t.as_deref()), units));
+        }
+    }
 
     if detail.kind == MetricKind::Pollen {
         if let Some(report) = &detail.pollen {
-            page.add(&pollen_group(report));
+            page.add(&pollen_group(report, detail.settings.as_ref()));
+        }
+    }
+
+    if detail.kind == MetricKind::Biowetter {
+        if let Some(report) = &detail.biowetter {
+            for g in biowetter_groups(report, units.comma) {
+                page.add(&g);
+            }
+        }
+    }
+
+    if detail.kind == MetricKind::FireDanger {
+        if let Some(report) = &detail.fire_danger {
+            page.add(&fire_danger_group(report, units));
         }
     }
 
@@ -156,7 +197,7 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
     let source = adw::PreferencesGroup::new();
     source.set_title(&tr("Data source"));
     let source_row = action_row();
-    source_row.set_title(&source_text(detail.kind));
+    source_row.set_title(&source_text(detail));
     source_row.set_activatable(false);
     source.add(&source_row);
     page.add(&source);
@@ -182,8 +223,8 @@ fn text_label(text: &str) -> gtk::Label {
     label
 }
 
-/// One row per pollen type with today/tomorrow/day-after levels.
-fn pollen_group(report: &crate::pollen::PollenReport) -> adw::PreferencesGroup {
+/// One row per pollen type with today/tomorrow/day-after levels and personal filter checkbox.
+fn pollen_group(report: &crate::pollen::PollenReport, settings: Option<&Settings>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title(&tr("Pollen forecast"));
     let place = [report.region.as_str(), report.partregion.as_str()]
@@ -191,7 +232,7 @@ fn pollen_group(report: &crate::pollen::PollenReport) -> adw::PreferencesGroup {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-    let description = if report.last_update.is_empty() {
+    let mut description = if report.last_update.is_empty() {
         place
     } else {
         format!(
@@ -200,7 +241,13 @@ fn pollen_group(report: &crate::pollen::PollenReport) -> adw::PreferencesGroup {
             tr_fmt("Updated {time}", &[("time", &report.last_update)]),
         )
     };
+    if settings.is_some() {
+        description.push('\n');
+        description.push_str(&tr("Check your allergies to filter the dashboard tile, widget and notifications (leave unchecked for all types)."));
+    }
     group.set_description(Some(&description));
+
+    let active_keys = settings.map(|s| s.strv("pollen-filter")).unwrap_or_default();
 
     for (kind, series) in &report.series {
         let row = action_row();
@@ -216,6 +263,191 @@ fn pollen_group(report: &crate::pollen::PollenReport) -> adw::PreferencesGroup {
         let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         swatch.add_css_class("metric-swatch");
         match series.today.and_then(tint::pollen) {
+            Some(class) => swatch.add_css_class(class),
+            None => swatch.add_css_class("metric-swatch-neutral"),
+        }
+        swatch.set_valign(gtk::Align::Center);
+        row.add_prefix(&swatch);
+
+        if let Some(settings) = settings {
+            let key = kind.as_key().to_string();
+            let check = gtk::CheckButton::new();
+            check.set_valign(gtk::Align::Center);
+            check.set_active(active_keys.iter().any(|k| k == &key));
+            check.set_tooltip_text(Some(&tr("Filter for this pollen type")));
+            let s = settings.clone();
+            check.connect_toggled(move |btn| {
+                let mut cur = s.strv("pollen-filter");
+                if btn.is_active() {
+                    if !cur.contains(&key) {
+                        cur.push(key.clone());
+                    }
+                } else {
+                    cur.retain(|k| k != &key);
+                }
+                // Keep GSettings order canonical via PollenKind order.
+                let ordered: Vec<String> = PollenKind::from_keys(&cur)
+                    .into_iter()
+                    .map(|k| k.as_key().to_string())
+                    .collect();
+                s.set_strv("pollen-filter", &ordered);
+            });
+            row.add_suffix(&check);
+            row.set_activatable_widget(Some(&check));
+        }
+
+        group.add(&row);
+    }
+    group
+}
+
+fn dwd_uv_group(report: &DwdUvReport, peak_time: Option<&str>, units: Units) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&tr("DWD UV forecast"));
+    let desc = if report.forecast_day.is_empty() {
+        tr_fmt("Station {station}", &[("station", &report.station)])
+    } else {
+        tr_fmt(
+            "Station {station} · Forecast {day}",
+            &[("station", &report.station), ("day", &report.forecast_day)],
+        )
+    };
+    group.set_description(Some(&desc));
+
+    let today_label = match peak_time {
+        Some(t) if report.today > 0 => tr_fmt("Today (peak around {time})", &[("time", t)]),
+        _ => tr("Today"),
+    };
+    for (label, val) in [
+        (today_label, report.today),
+        (tr("Tomorrow"), report.tomorrow),
+        (tr("Day after tomorrow"), report.dayafter),
+    ] {
+        let row = action_row();
+        row.set_title(&label);
+        let level = UvLevel::from_index(val as f64);
+        row.set_subtitle(&format!("{} · {}", units.number(val as f64, 0), tr(level.key())));
+        let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        swatch.add_css_class("metric-swatch");
+        swatch.add_css_class(tint::uv(level));
+        swatch.set_valign(gtk::Align::Center);
+        row.add_prefix(&swatch);
+        group.add(&row);
+    }
+    group
+}
+
+fn biowetter_groups(report: &BiowetterReport, de: bool) -> Vec<adw::PreferencesGroup> {
+    let mut groups = Vec::new();
+    if let Some(today) = &report.today {
+        let group = adw::PreferencesGroup::new();
+        group.set_title(&tr("Today's effects"));
+        group.set_description(Some(&format!("{} · {}", report.zone_name, report.last_update)));
+        for eff in &today.effects {
+            let row = action_row();
+            row.set_title(&biowetter::short_effect_name(&eff.name));
+            let val_text = if de || eff.name.contains("Thermische") {
+                eff.raw_value.clone()
+            } else {
+                eff.level.label()
+            };
+            let sub_names: Vec<String> = eff
+                .subeffects
+                .iter()
+                .filter(|s| s.level >= BioLevel::Low)
+                .map(|s| s.name.clone())
+                .collect();
+            let sub = if sub_names.is_empty() {
+                val_text
+            } else {
+                format!("{val_text} — {}", sub_names.join(", "))
+            };
+            row.set_subtitle(&sub);
+            let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            swatch.add_css_class("metric-swatch");
+            match tint::biowetter(eff.level) {
+                Some(class) => swatch.add_css_class(class),
+                None => swatch.add_css_class("metric-swatch-neutral"),
+            }
+            swatch.set_valign(gtk::Align::Center);
+            row.add_prefix(&swatch);
+            group.add(&row);
+        }
+        groups.push(group);
+
+        if !today.recomms.is_empty() {
+            let rec_group = adw::PreferencesGroup::new();
+            rec_group.set_title(&tr("Recommendations"));
+            for (name, val) in &today.recomms {
+                let row = action_row();
+                row.set_title(&biowetter::short_effect_name(name));
+                row.set_subtitle(val);
+                rec_group.add(&row);
+            }
+            groups.push(rec_group);
+        }
+    }
+
+    let outlook: Vec<&biowetter::BioPeriod> = [
+        report.tomorrow_morning.as_ref(),
+        report.tomorrow_afternoon.as_ref(),
+        report.dayafter_morning.as_ref(),
+        report.dayafter_afternoon.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !outlook.is_empty() {
+        let out_group = adw::PreferencesGroup::new();
+        out_group.set_title(&tr("Outlook"));
+        for p in outlook {
+            let active: Vec<String> = p
+                .effects
+                .iter()
+                .filter(|e| e.level >= BioLevel::Low)
+                .map(|e| format!("{}: {}", biowetter::tile_effect_name(&e.name), e.level.label()))
+                .collect();
+            let row = action_row();
+            row.set_title(&p.label);
+            row.set_subtitle(&if active.is_empty() {
+                tr("No significant hazards")
+            } else {
+                active.join(" · ")
+            });
+            out_group.add(&row);
+        }
+        groups.push(out_group);
+    }
+    groups
+}
+
+fn fire_danger_group(report: &FireDangerReport, units: Units) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&tr("5-day forecast"));
+    let dist = units.number(report.distance_km, 1);
+    group.set_description(Some(&tr_fmt(
+        "Station {station} ({dist} km) · {date}",
+        &[
+            ("station", &report.station_name),
+            ("dist", &dist),
+            ("date", &report.issued_date),
+        ],
+    )));
+
+    let today = chrono::Local::now().date_naive();
+    for (idx, &level) in report.levels.iter().enumerate() {
+        let label = if idx == 0 {
+            tr("Today")
+        } else {
+            let d = today + chrono::Duration::days(idx as i64);
+            super::weekday_short(chrono::Datelike::weekday(&d))
+        };
+        let row = action_row();
+        row.set_title(&label);
+        row.set_subtitle(&format!("{level} · {}", fire_danger::level_label(level)));
+        let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        swatch.add_css_class("metric-swatch");
+        match tint::fire_danger(level) {
             Some(class) => swatch.add_css_class(class),
             None => swatch.add_css_class("metric-swatch-neutral"),
         }
@@ -259,6 +491,8 @@ fn kind_title_key(kind: MetricKind) -> &'static str {
         MetricKind::NitrogenDioxide => "Nitrogen dioxide",
         MetricKind::Moon => "Moon",
         MetricKind::Pollen => "Pollen",
+        MetricKind::Biowetter => "Bioweather",
+        MetricKind::FireDanger => "Forest fire danger",
     }
 }
 
@@ -323,6 +557,12 @@ fn description(kind: MetricKind) -> String {
         }
         MetricKind::Pollen => {
             "The DWD pollen hazard index combines the expected load for eight pollen types into seven levels, from no load to high load. It is an orientation, not a medical diagnosis."
+        }
+        MetricKind::Biowetter => {
+            "The DWD bioweather forecast assesses how current weather changes may affect circulation, migraine, rheumatism and respiratory conditions."
+        }
+        MetricKind::FireDanger => {
+            "The DWD Forest Fire Danger Index (WBI) estimates the meteorological fire risk in forests on a five-level scale from 1 (very low) to 5 (very high)."
         }
     })
 }
@@ -389,16 +629,28 @@ fn good_to_know(kind: MetricKind) -> String {
         MetricKind::Pollen => {
             "Allergies vary by person and by pollen type; a low overall load can still matter for a specific allergy."
         }
+        MetricKind::Biowetter => {
+            "Weather sensitivity varies from person to person; the forecast is a general medical-meteorological orientation rather than medical advice."
+        }
+        MetricKind::FireDanger => {
+            "Local forestry authorities issue official bans and warnings; always follow local signs and rules in forests."
+        }
     })
 }
 
-fn source_text(kind: MetricKind) -> String {
-    match kind {
+fn source_text(detail: &MetricDetail) -> String {
+    match detail.kind {
         MetricKind::Pressure => {
             tr("DWD via Bright Sky; regional analysis: DWD ICON via Open-Meteo")
         }
+        MetricKind::UvIndex => {
+            if detail.dwd_uv.is_some() {
+                tr("Deutscher Wetterdienst (DWD); hourly curve: Open-Meteo (CAMS)")
+            } else {
+                "Open-Meteo (CAMS)".to_string()
+            }
+        }
         MetricKind::AirQuality
-        | MetricKind::UvIndex
         | MetricKind::Pm25
         | MetricKind::Pm10
         | MetricKind::Ozone
@@ -406,7 +658,9 @@ fn source_text(kind: MetricKind) -> String {
         MetricKind::Sunrise | MetricKind::Sunset | MetricKind::DayLength | MetricKind::Moon => {
             "sunrise-sunset.org".to_string()
         }
-        MetricKind::Pollen => tr("Deutscher Wetterdienst (DWD)"),
+        MetricKind::Pollen | MetricKind::Biowetter | MetricKind::FireDanger => {
+            tr("Deutscher Wetterdienst (DWD)")
+        }
         _ => tr("DWD via Bright Sky"),
     }
 }
@@ -514,8 +768,19 @@ fn scale_for(kind: MetricKind, units: Units) -> Vec<Band> {
         MetricKind::Pm10 => pollutant_scale(&tint::PM10_LIMITS, units),
         MetricKind::Ozone => pollutant_scale(&tint::OZONE_LIMITS, units),
         MetricKind::NitrogenDioxide => pollutant_scale(&tint::NITROGEN_DIOXIDE_LIMITS, units),
-        MetricKind::Sunrise | MetricKind::Sunset | MetricKind::Moon | MetricKind::Pollen => Vec::new(),
+        MetricKind::FireDanger => fire_danger_scale(),
+        MetricKind::Sunrise | MetricKind::Sunset | MetricKind::Moon | MetricKind::Pollen | MetricKind::Biowetter => Vec::new(),
     }
+}
+
+fn fire_danger_scale() -> Vec<Band> {
+    vec![
+        band(f64::NEG_INFINITY, true, Some(2.0), false, "1".into(), tr("Very low"), None),
+        band(2.0, true, Some(3.0), false, "2".into(), tr("Low"), None),
+        band(3.0, true, Some(4.0), false, "3".into(), tr("Moderate"), css(YELLOW)),
+        band(4.0, true, Some(5.0), false, "4".into(), tr("High"), css(ORANGE)),
+        band(5.0, true, None, false, "5".into(), tr("Very high"), css(RED)),
+    ]
 }
 
 fn wind_scale(units: Units, gusts: bool) -> Vec<Band> {
@@ -1068,6 +1333,7 @@ mod tests {
             MetricKind::Pm10,
             MetricKind::Ozone,
             MetricKind::NitrogenDioxide,
+            MetricKind::FireDanger,
         ] {
             let bands = scale_for(kind, u);
             // The limits themselves are where a band edge slips: every one must
@@ -1139,6 +1405,12 @@ mod tests {
             raw: Some(88.0),
             pressure: None,
             pollen: None,
+            solar_wm2: None,
+            dwd_uv: None,
+            uv_peak: None,
+            biowetter: None,
+            fire_danger: None,
+            settings: None,
         };
         let text = assessment(&detail, units());
         assert!(text.contains("overcast"), "{text}");

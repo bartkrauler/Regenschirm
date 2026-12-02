@@ -5,6 +5,7 @@
 //! colours and explanatory thresholds cannot drift apart.
 
 use crate::air::{AqiLevel, UvLevel};
+use crate::biowetter::BioLevel;
 use crate::pollen::PollenLevel;
 
 pub const GREEN: &str = "tint-green";
@@ -72,6 +73,25 @@ pub fn pollen(level: PollenLevel) -> Option<&'static str> {
         PollenLevel::NoneToLow | PollenLevel::Low => Some(YELLOW),
         PollenLevel::LowToModerate | PollenLevel::Moderate => Some(ORANGE),
         PollenLevel::ModerateToHigh | PollenLevel::High => Some(RED),
+    }
+}
+
+/// DWD Biowetter risk level tint.
+pub fn biowetter(level: BioLevel) -> Option<&'static str> {
+    match level {
+        BioLevel::Positive | BioLevel::None => None,
+        BioLevel::Low => Some(YELLOW),
+        BioLevel::High => Some(ORANGE),
+    }
+}
+
+/// DWD Forest Fire Danger Index (WBI 1..=5); only tinted when shown (>= 3).
+pub fn fire_danger(level: u8) -> Option<&'static str> {
+    match level {
+        3 => Some(YELLOW),
+        4 => Some(ORANGE),
+        5 => Some(RED),
+        _ => None,
     }
 }
 
@@ -274,5 +294,16 @@ mod tests {
         assert_eq!(pm10(45.0), ORANGE);
         assert_eq!(ozone(120.0), ORANGE);
         assert_eq!(nitrogen_dioxide(100.0), ORANGE);
+    }
+
+    #[test]
+    fn biowetter_and_fire_danger_tints() {
+        assert_eq!(biowetter(BioLevel::None), None);
+        assert_eq!(biowetter(BioLevel::Low), Some(YELLOW));
+        assert_eq!(biowetter(BioLevel::High), Some(ORANGE));
+        assert_eq!(fire_danger(2), None);
+        assert_eq!(fire_danger(3), Some(YELLOW));
+        assert_eq!(fire_danger(4), Some(ORANGE));
+        assert_eq!(fire_danger(5), Some(RED));
     }
 }

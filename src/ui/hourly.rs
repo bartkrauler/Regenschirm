@@ -1,7 +1,7 @@
 //! "Next 48 hours" section: temperature line + precipitation bars (Cairo).
 
 use super::section::Section;
-use super::weekday_short;
+use super::{weekday_short, PrecipKind};
 use crate::api::{self, WeatherRecord};
 use crate::i18n::{tr, tr_fmt};
 use crate::units::Units;
@@ -25,6 +25,7 @@ pub struct HourlySection {
     area: gtk::DrawingArea,
     icons: gtk::Box,
     summary: gtk::Label,
+    kind_legend: gtk::Box,
     data: Rc<RefCell<Vec<WeatherRecord>>>,
     units: Rc<RefCell<Units>>,
     now_x: Rc<RefCell<f64>>,
@@ -65,6 +66,10 @@ impl HourlySection {
         summary.set_wrap(true);
         section.content.append(&summary);
 
+        let kind_legend = build_kind_legend();
+        kind_legend.set_visible(false);
+        section.content.append(&kind_legend);
+
         {
             let data = data.clone();
             let units = units.clone();
@@ -98,7 +103,7 @@ impl HourlySection {
             area.add_controller(gesture);
         }
 
-        Self { section, area, icons, summary, data, units, now_x, selected }
+        Self { section, area, icons, summary, kind_legend, data, units, now_x, selected }
     }
 
     pub fn update(&self, records: &[WeatherRecord], units: &Units) {
@@ -135,10 +140,55 @@ impl HourlySection {
         self.summary.set_text(&summary_text);
         self.area.update_property(&[gtk::accessible::Property::Label(&summary_text)]);
 
+        let has_frozen = records.iter().any(|r| {
+            r.precipitation.unwrap_or(0.0) > 0.0
+                && PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref()) != PrecipKind::Rain
+        });
+        self.kind_legend.set_visible(has_frozen);
+
         *self.data.borrow_mut() = records;
         self.area.queue_draw();
         self.section.show();
     }
+}
+
+fn precip_color(kind: PrecipKind) -> (f64, f64, f64, f64) {
+    match kind {
+        PrecipKind::Rain => (0.208, 0.518, 0.894, 0.9),
+        PrecipKind::Sleet => (0.20, 0.72, 0.82, 0.9),
+        PrecipKind::Snow => (0.80, 0.90, 0.98, 0.95),
+        PrecipKind::Hail => (0.75, 0.38, 0.80, 0.92),
+    }
+}
+
+fn build_kind_legend() -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    for kind in [PrecipKind::Rain, PrecipKind::Sleet, PrecipKind::Snow, PrecipKind::Hail] {
+        let item = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let swatch = gtk::DrawingArea::new();
+        swatch.set_content_width(10);
+        swatch.set_content_height(10);
+        swatch.set_valign(gtk::Align::Center);
+        let (r, g, b, a) = precip_color(kind);
+        swatch.set_draw_func(move |_, cr, w, h| {
+            cr.set_source_rgba(r, g, b, a);
+            cr.rectangle(0.0, 0.0, w as f64, h as f64);
+            let _ = cr.fill();
+            if kind == PrecipKind::Snow {
+                cr.set_source_rgba(0.35, 0.55, 0.80, 0.9);
+                cr.set_line_width(1.0);
+                cr.rectangle(0.5, 0.5, w as f64 - 1.0, h as f64 - 1.0);
+                let _ = cr.stroke();
+            }
+        });
+        let label = gtk::Label::new(Some(&kind.label()));
+        label.add_css_class("caption");
+        label.add_css_class("dim-label");
+        item.append(&swatch);
+        item.append(&label);
+        row.append(&item);
+    }
+    row
 }
 
 /// The chart's next 48 hours, counted from the current hour. The forecast also
@@ -191,13 +241,21 @@ fn hour_summary(record: &WeatherRecord, units: &Units) -> String {
             tr_fmt("feels like {temp}", &[("temp", &units.temperature(feels))]),
         ));
     }
+    let kind = PrecipKind::from_record(record.condition.as_deref(), record.icon.as_deref());
+    let precip_str = |amount: f64| {
+        if amount > 0.0 && kind != PrecipKind::Rain {
+            format!("{} {}", units.precip(amount), kind.label())
+        } else {
+            units.precip(amount)
+        }
+    };
     match (record.precipitation, record.precipitation_probability) {
         (Some(precipitation), Some(probability)) => parts.push(format!(
             "{} ({})",
-            units.precip(precipitation),
+            precip_str(precipitation),
             units.percent(probability)
         )),
-        (Some(precipitation), None) => parts.push(units.precip(precipitation)),
+        (Some(precipitation), None) => parts.push(precip_str(precipitation)),
         (None, Some(probability)) => parts.push(units.percent(probability)),
         (None, None) => {}
     }
@@ -243,13 +301,23 @@ fn draw(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, data: &[WeatherRecord
     let cx = |i: usize| i as f64 * COL_W + COL_W / 2.0;
 
     // precipitation bars
-    cr.set_source_rgba(0.208, 0.518, 0.894, 0.9);
     for (i, r) in data.iter().enumerate() {
         if let Some(p) = r.precipitation {
             if p > 0.0 {
+                let kind = PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref());
+                let (red, green, blue, alpha) = precip_color(kind);
                 let h = (p / max_p) * (PRECIP_BOT - PRECIP_TOP);
-                cr.rectangle(cx(i) - 9.0, PRECIP_BOT - h, 18.0, h);
+                let x = cx(i) - 9.0;
+                let y = PRECIP_BOT - h;
+                cr.set_source_rgba(red, green, blue, alpha);
+                cr.rectangle(x, y, 18.0, h);
                 cr.fill().ok();
+                if kind == PrecipKind::Snow {
+                    cr.set_source_rgba(0.35, 0.55, 0.80, 0.9);
+                    cr.set_line_width(1.0);
+                    cr.rectangle(x + 0.5, y + 0.5, 17.0, (h - 1.0).max(0.5));
+                    cr.stroke().ok();
+                }
             }
         }
     }
@@ -345,7 +413,9 @@ mod tests {
             precipitation: Some(0.4),
             precipitation_probability: Some(65.0),
             relative_humidity: Some(80.0),
+            condition: Some("rain".into()),
             icon: None,
+            solar: None,
             wind_speed: Some(18.0),
             wind_direction: Some(270.0),
             wind_gust_speed: Some(32.0),
@@ -413,5 +483,13 @@ mod tests {
         record.precipitation = None;
         let text = hour_summary(&record, &test_units());
         assert!(text.contains("65 %"), "{text}");
+    }
+
+    #[test]
+    fn hour_summary_labels_snow_and_hail() {
+        let mut record = record();
+        record.condition = Some("snow".into());
+        let text = hour_summary(&record, &test_units());
+        assert!(text.contains("0.4 mm Snow"), "{text}");
     }
 }

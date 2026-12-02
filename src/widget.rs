@@ -53,6 +53,8 @@ pub struct WidgetConfig {
     pub unit_temperature: String,
     pub unit_wind: String,
     pub language: String,
+    #[serde(default)]
+    pub pollen_filter: Vec<String>,
 }
 
 /// Host directory for this user's GNOME Shell extensions.
@@ -118,6 +120,7 @@ fn build_config(
         unit_temperature: settings.string("unit-temperature"),
         unit_wind: settings.string("unit-wind"),
         language,
+        pollen_filter: settings.strv("pollen-filter"),
     }
 }
 
@@ -404,5 +407,18 @@ mod tests {
             serde_json::from_str(EXTENSION_FILES[0].1).expect("valid metadata.json");
         assert_eq!(meta["uuid"].as_str(), Some(EXTENSION_UUID));
         assert!(meta["shell-version"].as_array().unwrap().iter().any(|v| v == "51"));
+    }
+
+    #[test]
+    fn widget_config_defaults_and_preserves_pollen_filter() {
+        let old = r#"{"location_mode":"auto","lat":52.5,"lon":13.4,"place":"Berlin","unit_temperature":"c","unit_wind":"kmh","language":"de"}"#;
+        let parsed: WidgetConfig = serde_json::from_str(old).unwrap();
+        assert!(parsed.pollen_filter.is_empty());
+        let with_filter = WidgetConfig {
+            pollen_filter: vec!["Birke".into(), "Graeser".into()],
+            ..parsed
+        };
+        let round: WidgetConfig = serde_json::from_str(&serde_json::to_string(&with_filter).unwrap()).unwrap();
+        assert_eq!(round.pollen_filter, vec!["Birke", "Graeser"]);
     }
 }

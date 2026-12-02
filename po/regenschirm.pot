@@ -910,3 +910,222 @@ msgstr ""
 
 msgid "Dry for the next 2 hours"
 msgstr ""
+
+msgid "4-day text forecast"
+msgstr ""
+
+msgid "5-day forecast"
+msgstr ""
+
+msgid "All (Minor and above)"
+msgstr ""
+
+msgid "Asthma"
+msgstr ""
+
+msgid "Bioweather"
+msgstr ""
+
+msgid "Check your allergies to filter the dashboard tile, widget and notifications (leave unchecked for all types)."
+msgstr ""
+
+msgid "Circulation"
+msgstr ""
+
+msgid "Circulation (high BP)"
+msgstr ""
+
+msgid "Circulation (low BP)"
+msgstr ""
+
+msgid "DWD UV forecast"
+msgstr ""
+
+msgid "Day after tomorrow"
+msgstr ""
+
+msgid "Day after tomorrow afternoon"
+msgstr ""
+
+msgid "Day after tomorrow morning"
+msgstr ""
+
+msgid "Deutscher Wetterdienst (DWD); hourly curve: Open-Meteo (CAMS)"
+msgstr ""
+
+msgid "Expected load today: {level}"
+msgstr ""
+
+msgid "Extreme only"
+msgstr ""
+
+msgid "Filter for this pollen type"
+msgstr ""
+
+msgid "Fire danger"
+msgstr ""
+
+msgid "Forest fire danger"
+msgstr ""
+
+msgid "General well-being"
+msgstr ""
+
+msgid "German only"
+msgstr ""
+
+msgid "Health & environment"
+msgstr ""
+
+msgid "High pollen load"
+msgstr ""
+
+msgid "High risk"
+msgstr ""
+
+msgid "Local forestry authorities issue official bans and warnings; always follow local signs and rules in forests."
+msgstr ""
+
+msgid "Low risk"
+msgstr ""
+
+msgid "Max"
+msgstr ""
+
+msgid "Mean global solar irradiance (1 h)"
+msgstr ""
+
+msgid "Minimum warning level"
+msgstr ""
+
+msgid "Moderate and above"
+msgstr ""
+
+msgid "No influence"
+msgstr ""
+
+msgid "No significant hazards"
+msgstr ""
+
+msgid "Notify me in the morning when pollen load is high"
+msgstr ""
+
+msgid "Notify me when a thunderstorm is active or approaching within an hour"
+msgstr ""
+
+msgid "Outlook"
+msgstr ""
+
+msgid "Pollen alert: {kind}"
+msgstr ""
+
+msgid "Positive influence"
+msgstr ""
+
+msgid "Recommendations"
+msgstr ""
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. DWD warnings, radar, thunderstorms and pollen cover Germany only."
+msgstr ""
+
+msgid "Rheumatism"
+msgstr ""
+
+msgid "Rheumatism (degen.)"
+msgstr ""
+
+msgid "Rheumatism (inflamm.)"
+msgstr ""
+
+msgid "Severe and above"
+msgstr ""
+
+msgid "Station {name}"
+msgstr ""
+
+msgid "Station {station}"
+msgstr ""
+
+msgid "Station {station} ({dist} km) · {date}"
+msgstr ""
+
+msgid "Station {station} · Forecast {day}"
+msgstr ""
+
+msgid "Synoptic situation"
+msgstr ""
+
+msgid "The DWD Forest Fire Danger Index (WBI) estimates the meteorological fire risk in forests on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr ""
+
+msgid "The DWD bioweather forecast assesses how current weather changes may affect circulation, migraine, rheumatism and respiratory conditions."
+msgstr ""
+
+msgid "Thermal"
+msgstr ""
+
+msgid "Thermal stress"
+msgstr ""
+
+msgid "Thunderstorm in about {minutes} minutes"
+msgstr ""
+
+msgid "Thunderstorm in the next few minutes"
+msgstr ""
+
+msgid "Thunderstorm in your area"
+msgstr ""
+
+msgid "Thunderstorm nearby"
+msgstr ""
+
+msgid "Thunderstorm nearby · until about {time}"
+msgstr ""
+
+msgid "Thunderstorms"
+msgstr ""
+
+msgid "Today (peak around {time})"
+msgstr ""
+
+msgid "Today's effects"
+msgstr ""
+
+msgid "Tomorrow"
+msgstr ""
+
+msgid "Tomorrow afternoon"
+msgstr ""
+
+msgid "Tomorrow morning"
+msgstr ""
+
+msgid "Until about {time}"
+msgstr ""
+
+msgid "Very low"
+msgstr ""
+
+msgid "Warning area (tap for details)"
+msgstr ""
+
+msgid "Warning outlook"
+msgstr ""
+
+msgid "Warning outlook (48 h)"
+msgstr ""
+
+msgid "Weather report"
+msgstr ""
+
+msgid "Weather report · {area}"
+msgstr ""
+
+msgid "Weather sensitivity varies from person to person; the forecast is a general medical-meteorological orientation rather than medical advice."
+msgstr ""
+
+msgid "Weather situation (DWD)"
+msgstr ""
+
+msgid "Well-being"
+msgstr ""

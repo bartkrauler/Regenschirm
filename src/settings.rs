@@ -50,6 +50,9 @@ impl Settings {
     }
 
     pub fn notifications_enabled(&self) -> bool {
-        self.boolean("notify-warnings") || self.boolean("notify-rain")
+        self.boolean("notify-warnings")
+            || self.boolean("notify-rain")
+            || self.boolean("notify-storms")
+            || self.boolean("notify-pollen")
     }
 }

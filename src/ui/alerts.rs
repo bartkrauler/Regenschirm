@@ -52,7 +52,7 @@ pub(crate) fn visible_alerts(resp: &AlertsResponse, now: chrono::DateTime<Utc>) 
         .collect()
 }
 
-fn severity_rank(s: Option<&str>) -> i32 {
+pub(crate) fn severity_rank(s: Option<&str>) -> i32 {
     match s.unwrap_or("") {
         "extreme" => 3,
         "severe" => 2,

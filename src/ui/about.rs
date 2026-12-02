@@ -18,6 +18,7 @@ pub fn build() -> adw::AboutDialog {
     about.set_copyright("© 2026 Philip");
 
     about.add_link("Deutscher Wetterdienst (DWD)", "https://www.dwd.de");
+    about.add_link("DWD Open Data", "https://opendata.dwd.de");
     about.add_link("DWD GeoServer", "https://maps.dwd.de");
     about.add_link("Bright Sky", "https://brightsky.dev");
     about.add_link("Open-Meteo (CAMS)", "https://open-meteo.com");
@@ -28,14 +29,14 @@ pub fn build() -> adw::AboutDialog {
 
     about.add_acknowledgement_section(
         Some(&tr("Weather data")),
-        &["Deutscher Wetterdienst (DWD)", "DWD GeoServer", "Bright Sky"],
+        &["Deutscher Wetterdienst (DWD)", "DWD Open Data", "DWD GeoServer", "Bright Sky"],
     );
     about.add_acknowledgement_section(
         Some(&tr("Air quality")),
         &["Open-Meteo", "Copernicus Atmosphere Monitoring Service (CAMS)"],
     );
     about.add_acknowledgement_section(
-        Some(&tr("Pollen")),
+        Some(&tr("Health & environment")),
         &["Deutscher Wetterdienst (DWD)"],
     );
     about.add_acknowledgement_section(

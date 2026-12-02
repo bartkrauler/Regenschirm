@@ -910,3 +910,222 @@ msgstr "Allergien sind je nach Person und Pollenart unterschiedlich; eine insges
 
 msgid "Dry for the next 2 hours"
 msgstr "Trocken (nächste 2 Stunden)"
+
+msgid "4-day text forecast"
+msgstr "4-Tage-Textvorhersage"
+
+msgid "5-day forecast"
+msgstr "5-Tage-Vorhersage"
+
+msgid "All (Minor and above)"
+msgstr "Alle (ab Wetterwarnung)"
+
+msgid "Asthma"
+msgstr "Asthma"
+
+msgid "Bioweather"
+msgstr "Biowetter"
+
+msgid "Check your allergies to filter the dashboard tile, widget and notifications (leave unchecked for all types)."
+msgstr "Wähle deine Allergien, um Kachel, Widget und Benachrichtigungen zu filtern (ohne Auswahl gelten alle Arten)."
+
+msgid "Circulation"
+msgstr "Kreislauf"
+
+msgid "Circulation (high BP)"
+msgstr "Kreislauf (Bluthochdruck)"
+
+msgid "Circulation (low BP)"
+msgstr "Kreislauf (niedriger Blutdruck)"
+
+msgid "DWD UV forecast"
+msgstr "DWD-UV-Vorhersage"
+
+msgid "Day after tomorrow"
+msgstr "Übermorgen"
+
+msgid "Day after tomorrow afternoon"
+msgstr "Übermorgen nachmittags"
+
+msgid "Day after tomorrow morning"
+msgstr "Übermorgen vormittags"
+
+msgid "Deutscher Wetterdienst (DWD); hourly curve: Open-Meteo (CAMS)"
+msgstr "Deutscher Wetterdienst (DWD); Tagesverlauf: Open-Meteo (CAMS)"
+
+msgid "Expected load today: {level}"
+msgstr "Erwartete Belastung heute: {level}"
+
+msgid "Extreme only"
+msgstr "Nur extreme Unwetter"
+
+msgid "Filter for this pollen type"
+msgstr "Nach dieser Pollenart filtern"
+
+msgid "Fire danger"
+msgstr "Waldbrand"
+
+msgid "Forest fire danger"
+msgstr "Waldbrandgefahr"
+
+msgid "General well-being"
+msgstr "Allgemeinbefinden"
+
+msgid "German only"
+msgstr "Nur auf Deutsch"
+
+msgid "Health & environment"
+msgstr "Gesundheit & Umwelt"
+
+msgid "High pollen load"
+msgstr "Hoher Pollenflug"
+
+msgid "High risk"
+msgstr "Hohe Gefährdung"
+
+msgid "Local forestry authorities issue official bans and warnings; always follow local signs and rules in forests."
+msgstr "Die örtlichen Forstbehörden sprechen offizielle Verbote und Warnungen aus; beachte stets die Hinweise vor Ort im Wald."
+
+msgid "Low risk"
+msgstr "Geringe Gefährdung"
+
+msgid "Max"
+msgstr "Max"
+
+msgid "Mean global solar irradiance (1 h)"
+msgstr "Mittlere Globalstrahlung (1 h)"
+
+msgid "Minimum warning level"
+msgstr "Mindest-Warnstufe"
+
+msgid "Moderate and above"
+msgstr "Ab markanter Wetterwarnung"
+
+msgid "No influence"
+msgstr "Kein Einfluss"
+
+msgid "No significant hazards"
+msgstr "Keine nennenswerte Gefährdung"
+
+msgid "Notify me in the morning when pollen load is high"
+msgstr "Morgens bei starkem Pollenflug benachrichtigen"
+
+msgid "Notify me when a thunderstorm is active or approaching within an hour"
+msgstr "Benachrichtigen, wenn ein Gewitter aktiv ist oder innerhalb einer Stunde naht"
+
+msgid "Outlook"
+msgstr "Ausblick"
+
+msgid "Pollen alert: {kind}"
+msgstr "Pollenwarnung: {kind}"
+
+msgid "Positive influence"
+msgstr "Positiver Einfluss"
+
+msgid "Recommendations"
+msgstr "Empfehlungen"
+
+msgid "Regenschirm checks every 15 minutes while it runs in the background. DWD warnings, radar, thunderstorms and pollen cover Germany only."
+msgstr "Regenschirm prüft alle 15 Minuten, während die App im Hintergrund läuft. DWD-Warnungen, Radar, Gewitter und Pollen gelten nur für Deutschland."
+
+msgid "Rheumatism"
+msgstr "Rheuma"
+
+msgid "Rheumatism (degen.)"
+msgstr "Rheuma (degenerativ)"
+
+msgid "Rheumatism (inflamm.)"
+msgstr "Rheuma (entzündlich)"
+
+msgid "Severe and above"
+msgstr "Ab Unwetterwarnung"
+
+msgid "Station {name}"
+msgstr "Station {name}"
+
+msgid "Station {station}"
+msgstr "Station {station}"
+
+msgid "Station {station} ({dist} km) · {date}"
+msgstr "Station {station} ({dist} km) · {date}"
+
+msgid "Station {station} · Forecast {day}"
+msgstr "Station {station} · Vorhersage {day}"
+
+msgid "Synoptic situation"
+msgstr "Wetterlage"
+
+msgid "The DWD Forest Fire Danger Index (WBI) estimates the meteorological fire risk in forests on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "Der DWD-Waldbrandgefahrenindex (WBI) schätzt das meteorologische Waldbrandrisiko auf einer fünfstufigen Skala von 1 (sehr gering) bis 5 (sehr hoch)."
+
+msgid "The DWD bioweather forecast assesses how current weather changes may affect circulation, migraine, rheumatism and respiratory conditions."
+msgstr "Die DWD-Biowettervorhersage bewertet, wie sich das Wetter auf Kreislauf, Migräne, Rheuma und Atemwege auswirken kann."
+
+msgid "Thermal"
+msgstr "Wärme/Kälte"
+
+msgid "Thermal stress"
+msgstr "Thermische Belastung"
+
+msgid "Thunderstorm in about {minutes} minutes"
+msgstr "Gewitter in etwa {minutes} Minuten"
+
+msgid "Thunderstorm in the next few minutes"
+msgstr "Gewitter in den nächsten Minuten"
+
+msgid "Thunderstorm in your area"
+msgstr "Gewitter in deiner Nähe"
+
+msgid "Thunderstorm nearby"
+msgstr "Gewitter in der Nähe"
+
+msgid "Thunderstorm nearby · until about {time}"
+msgstr "Gewitter in der Nähe · bis ca. {time}"
+
+msgid "Thunderstorms"
+msgstr "Gewitter"
+
+msgid "Today (peak around {time})"
+msgstr "Heute (Spitze gegen {time})"
+
+msgid "Today's effects"
+msgstr "Heutige Einflüsse"
+
+msgid "Tomorrow"
+msgstr "Morgen"
+
+msgid "Tomorrow afternoon"
+msgstr "Morgen nachmittags"
+
+msgid "Tomorrow morning"
+msgstr "Morgen vormittags"
+
+msgid "Until about {time}"
+msgstr "Bis etwa {time}"
+
+msgid "Very low"
+msgstr "Sehr gering"
+
+msgid "Warning area (tap for details)"
+msgstr "Warngebiet (antippen für Details)"
+
+msgid "Warning outlook"
+msgstr "Warnlage-Ausblick"
+
+msgid "Warning outlook (48 h)"
+msgstr "Warnlage (48 h)"
+
+msgid "Weather report"
+msgstr "Wetterbericht"
+
+msgid "Weather report · {area}"
+msgstr "Wetterbericht · {area}"
+
+msgid "Weather sensitivity varies from person to person; the forecast is a general medical-meteorological orientation rather than medical advice."
+msgstr "Wetterfühligkeit ist individuell verschieden; die Vorhersage dient als medizin-meteorologische Orientierung und ersetzt keinen ärztlichen Rat."
+
+msgid "Weather situation (DWD)"
+msgstr "Wetterlage (DWD)"
+
+msgid "Well-being"
+msgstr "Befinden"

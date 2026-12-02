@@ -39,9 +39,10 @@ try {
 const APP_DESKTOP_ID = 'io.github.bartkrauler.Regenschirm.desktop';
 const USER_AGENT = 'Regenschirm-Shell/1 (+https://github.com/bartkrauler/Regenschirm)';
 
-const TTL_SHORT_MS = 10 * 60 * 1000;   // current, alerts, radar
+const TTL_SHORT_MS = 10 * 60 * 1000;   // current, alerts, radar, storms
 const TTL_HOURLY_MS = 30 * 60 * 1000;  // 24h hourly forecast
 const TTL_AIR_MS = 60 * 60 * 1000;     // UV & AQI
+const TTL_DWD_IDX_MS = 3 * 60 * 60 * 1000; // DWD uvi.json & pollen s31fg.json
 const TTL_SUN_MS = 6 * 60 * 60 * 1000; // sunrise/sunset
 const NOWCAST_MAX_AGE_MS = 30 * 60 * 1000;
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
@@ -154,13 +155,19 @@ class RegenschirmSection extends St.Button {
             weather: null,
             alerts: null,
             radar: null,
+            storms: null,
             air: null,
+            dwdUv: null,
+            pollen: null,
             sun: null,
             tCurrent: 0,
             tWeather: 0,
             tAlerts: 0,
             tRadar: 0,
+            tStorms: 0,
             tAir: 0,
+            tDwdUv: 0,
+            tPollen: 0,
             tSun: 0,
             loading: false,
         };
@@ -298,6 +305,27 @@ class RegenschirmSection extends St.Button {
         this._alertBox.add_child(this._alertExtra);
         this._box.add_child(this._alertBox);
 
+        // 3b. Thunderstorm / lightning nowcast pill (hidden unless active/approaching)
+        this._stormBox = new St.BoxLayout({
+            style_class: 'regenschirm-storm',
+            x_expand: true,
+            visible: false,
+        });
+        this._stormIcon = new St.Icon({
+            icon_name: 'weather-storm-symbolic',
+            icon_size: 14,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._stormLabel = new St.Label({
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._stormLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._stormBox.add_child(this._stormIcon);
+        this._stormBox.add_child(this._stormLabel);
+        this._box.add_child(this._stormBox);
+
         // 4. Radar nowcast line
         this._nowcastBox = new St.BoxLayout({
             style_class: 'regenschirm-nowcast',
@@ -409,8 +437,10 @@ class RegenschirmSection extends St.Button {
 
         if (locChanged)
             this._resolveLocation(true);
-        else
+        else {
+            this._refreshIfStale();
             this._render();
+        }
     }
 
     _startRefreshTimer() {
@@ -595,13 +625,19 @@ class RegenschirmSection extends St.Button {
             weather: null,
             alerts: null,
             radar: null,
+            storms: null,
             air: null,
+            dwdUv: null,
+            pollen: null,
             sun: null,
             tCurrent: 0,
             tWeather: 0,
             tAlerts: 0,
             tRadar: 0,
+            tStorms: 0,
             tAir: 0,
+            tDwdUv: 0,
+            tPollen: 0,
             tSun: 0,
             loading: false,
         };
@@ -691,19 +727,33 @@ class RegenschirmSection extends St.Button {
             return;
 
         const now = Date.now();
+        const {lat, lon} = this._location;
+        const inGermany = lat >= 47.2 && lat <= 55.1 && lon >= 5.8 && lon <= 15.1;
+        const inEurope = lat >= 30.0 && lat <= 69.0 && lon >= -16.0 && lon <= 36.0;
+        const wantPollen = inGermany &&
+            Array.isArray(this._config.pollen_filter) &&
+            this._config.pollen_filter.length > 0;
+
         const needCurrent = now - this._data.tCurrent > TTL_SHORT_MS;
         const needWeather = now - this._data.tWeather > TTL_HOURLY_MS;
         const needAlerts = now - this._data.tAlerts > TTL_SHORT_MS;
         const needRadar = now - this._data.tRadar > TTL_SHORT_MS;
+        const needStorms = inEurope && (now - this._data.tStorms > TTL_SHORT_MS);
         const needAir = now - this._data.tAir > TTL_AIR_MS;
+        const needDwdUv = inGermany && (now - this._data.tDwdUv > TTL_DWD_IDX_MS);
+        const needPollen = wantPollen && (now - this._data.tPollen > TTL_DWD_IDX_MS);
         const needSun = !this._data.tSun ||
             now - this._data.tSun > TTL_SUN_MS ||
             !sameLocalDate(this._data.tSun, now);
 
-        if (!needCurrent && !needWeather && !needAlerts && !needRadar && !needAir && !needSun)
+        if (!needCurrent && !needWeather && !needAlerts && !needRadar &&
+            !needStorms && !needAir && !needDwdUv && !needPollen && !needSun)
             return;
 
-        this._fetchAll({needCurrent, needWeather, needAlerts, needRadar, needAir, needSun});
+        this._fetchAll({
+            needCurrent, needWeather, needAlerts, needRadar,
+            needStorms, needAir, needDwdUv, needPollen, needSun,
+        });
     }
 
     async _fetchAll(needs) {
@@ -806,12 +856,46 @@ class RegenschirmSection extends St.Button {
             );
         }
 
+        if (needs.needStorms) {
+            const since = new Date(nowMs - 5 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+            const until = new Date(nowMs + 130 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+            const dlat = 0.15;
+            const dlon = Math.min(2.0, 0.15 / Math.max(0.2, Math.abs(Math.cos(lat * Math.PI / 180))));
+            const bbox = `${(lon - dlon).toFixed(4)},${(lat - dlat).toFixed(4)},${(lon + dlon).toFixed(4)},${(lat + dlat).toFixed(4)}`;
+            const cql = `OBJECT_TYPE_ID = 2 AND VALID_DATE >= ${since} AND VALID_DATE <= ${until} AND BBOX(POLYGON_GEOOBJECT,${bbox},'EPSG:4326')`;
+            tasks.push(
+                this._getJson('https://maps.dwd.de/geoserver/dwd/wfs', {
+                    service: 'WFS',
+                    version: '2.0.0',
+                    request: 'GetFeature',
+                    typeNames: 'dwd:NCEW_EU',
+                    outputFormat: 'application/json',
+                    propertyName: 'POLYGON_GEOOBJECT,VALID_DATE,OBJECT_TYPE_ID',
+                    count: 200,
+                    CQL_FILTER: cql,
+                }, gen)
+                    .then(r => {
+                        if (!r || r.__notFound)
+                            return;
+                        this._data.storms = r;
+                        this._data.tStorms = Date.now();
+                    })
+                    .catch(() => {
+                        if (gen !== this._fetchGen)
+                            return;
+                        this._data.tStorms = Date.now() - TTL_SHORT_MS + 60_000;
+                    })
+            );
+        }
+
         if (needs.needAir) {
             tasks.push(
                 this._getJson('https://air-quality-api.open-meteo.com/v1/air-quality', {
                     latitude: lat,
                     longitude: lon,
                     current: 'european_aqi,uv_index',
+                    hourly: 'uv_index',
+                    forecast_days: 1,
                     timezone: 'auto',
                 }, gen)
                     .then(r => {
@@ -824,6 +908,40 @@ class RegenschirmSection extends St.Button {
                         if (gen !== this._fetchGen)
                             return;
                         this._data.tAir = Date.now() - TTL_AIR_MS + 5 * 60_000;
+                    })
+            );
+        }
+
+        if (needs.needDwdUv) {
+            tasks.push(
+                this._getJson('https://opendata.dwd.de/climate_environment/health/alerts/uvi.json', {}, gen)
+                    .then(r => {
+                        if (!r || r.__notFound)
+                            return;
+                        this._data.dwdUv = r;
+                        this._data.tDwdUv = Date.now();
+                    })
+                    .catch(() => {
+                        if (gen !== this._fetchGen)
+                            return;
+                        this._data.tDwdUv = Date.now() - TTL_DWD_IDX_MS + 10 * 60_000;
+                    })
+            );
+        }
+
+        if (needs.needPollen) {
+            tasks.push(
+                this._getJson('https://opendata.dwd.de/climate_environment/health/alerts/s31fg.json', {}, gen)
+                    .then(r => {
+                        if (!r || r.__notFound)
+                            return;
+                        this._data.pollen = r;
+                        this._data.tPollen = Date.now();
+                    })
+                    .catch(() => {
+                        if (gen !== this._fetchGen)
+                            return;
+                        this._data.tPollen = Date.now() - TTL_DWD_IDX_MS + 10 * 60_000;
                     })
             );
         }
@@ -933,6 +1051,21 @@ class RegenschirmSection extends St.Button {
             this._alertBox.hide();
         }
 
+        // Thunderstorm / lightning nowcast (hidden when stale or no storm)
+        const stormsFresh = this._data.storms && (nowMs - this._data.tStorms < NOWCAST_MAX_AGE_MS);
+        const stormText = stormsFresh
+            ? Logic.formatStormNowcast(
+                Logic.decodeStormNowcast(this._data.storms, this._location.lat, this._location.lon, nowMs),
+                de
+            )
+            : null;
+        if (stormText) {
+            this._stormLabel.text = stormText;
+            this._stormBox.show();
+        } else {
+            this._stormBox.hide();
+        }
+
         // Radar nowcast (hidden when stale or outside DE coverage)
         const radarFresh = this._data.radar && (nowMs - this._data.tRadar < NOWCAST_MAX_AGE_MS);
         const nowcast = radarFresh
@@ -998,8 +1131,14 @@ class RegenschirmSection extends St.Button {
             this._forecastGrid.hide();
         }
 
-        // Contextual footer: sunrise/sunset + UV/AQI only when elevated
-        const meta = Logic.buildMetaLine(this._data.sun, this._data.air, nowMs, de);
+        // Contextual footer: sunrise/sunset + UV/AQI/Pollen only when elevated
+        const meta = Logic.buildMetaLine(this._data.sun, this._data.air, nowMs, de, {
+            dwdUvResp: this._data.dwdUv,
+            pollenResp: this._data.pollen,
+            config: this._config,
+            lat: this._location.lat,
+            lon: this._location.lon,
+        });
         if (meta) {
             if (meta.sun) {
                 this._sunIcon.icon_name = meta.sun.icon;
@@ -1010,7 +1149,7 @@ class RegenschirmSection extends St.Button {
             }
 
             this._badgesBox.destroy_all_children();
-            for (const badge of [meta.uv, meta.aqi]) {
+            for (const badge of [meta.uv, meta.aqi, meta.pollen]) {
                 if (!badge)
                     continue;
                 this._badgesBox.add_child(new St.Label({
@@ -1029,6 +1168,7 @@ class RegenschirmSection extends St.Button {
     _showStatus(text) {
         this._heroBox.hide();
         this._alertBox.hide();
+        this._stormBox.hide();
         this._nowcastBox.hide();
         this._forecastGrid.hide();
         this._metaBox.hide();

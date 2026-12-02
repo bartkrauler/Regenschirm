@@ -11,11 +11,15 @@ import {
     buildHourlyView,
     buildMetaLine,
     decodeRadarNowcast,
+    decodeStormNowcast,
     formatClock,
     formatNowcast,
+    formatStormNowcast,
     inflateZlib,
     isGerman,
+    pickPollenBadge,
     pickTopAlert,
+    pickUvPeak,
 } from '../data/gnome-shell-extension/weatherLogic.js';
 
 function assert(cond, msg) {
@@ -102,5 +106,54 @@ assert(formatClock(new Date(2026, 10, 23, 12, 0).getTime(), true) === '12:00 PM'
 
 assert(RAIN_THRESHOLD === 2, 'threshold must match src/radar.rs');
 assert(isGerman({language: 'de'}) && !isGerman({language: 'en'}), 'language switch');
+
+// DWD UV peak priority and daytime badge
+const uvi = fixture('uvi.json');
+assert(pickUvPeak(uvi, {hourly: {uv_index: [1, 8]}}, 52.52, 13.405, now) ===
+    uvi.content.find(c => c.city === 'Berlin').forecast.today, 'DWD UV must win inside Germany');
+assert(pickUvPeak(uvi, {hourly: {uv_index: [1, 7.2]}}, 48.85, 2.35, now) === 7,
+    'Open-Meteo fallback abroad');
+const morningMeta = buildMetaLine(
+    {sunrise: '2026-06-21T04:45:00+02:00', sunset: '2026-06-21T21:30:00+02:00'},
+    {current: {uv_index: 1}, hourly: {uv_index: [1, 7]}},
+    Date.parse('2026-06-21T07:00:00+02:00'),
+    false
+);
+assert(morningMeta?.uv?.text === 'UV Max 7', `expected UV Max 7 badge, got ${JSON.stringify(morningMeta)}`);
+
+// Personal pollen badge
+const pollen = fixture('pollen.json');
+const badge = pickPollenBadge(pollen, 52.52, 13.405, ['Birke'], true);
+assert(badge === null, 'low-to-moderate birch must stay hidden when threshold is moderate+');
+const modPollen = {
+    content: [{
+        region_id: 50,
+        partregion_id: -1,
+        Pollen: {Birke: {today: '2-3'}, Graeser: {today: '3'}},
+    }],
+};
+const birkeBadge = pickPollenBadge(modPollen, 52.52, 13.405, ['Birke'], true);
+assert(birkeBadge?.text === 'Birke · Mittel–Hoch' && birkeBadge.level === 'high',
+    `unexpected pollen badge ${JSON.stringify(birkeBadge)}`);
+
+// Storm nowcast
+const stormNow = Date.parse('2026-11-29T14:00:00Z');
+const poly = [[[13.3, 52.4], [13.5, 52.4], [13.5, 52.6], [13.3, 52.6], [13.3, 52.4]]];
+const stormFc = {
+    features: [
+        {
+            geometry: {type: 'Polygon', coordinates: poly},
+            properties: {OBJECT_TYPE_ID: 2, VALID_DATE: '2026-11-29T14:20:00Z'},
+        },
+        {
+            geometry: {type: 'Polygon', coordinates: poly},
+            properties: {OBJECT_TYPE_ID: 2, VALID_DATE: '2026-11-29T14:25:00Z'},
+        },
+    ],
+};
+const stormNc = decodeStormNowcast(stormFc, 52.52, 13.405, stormNow);
+assert(stormNc?.state === 'starting' && stormNc.startsInMin === 20, `unexpected storm ${JSON.stringify(stormNc)}`);
+assert(formatStormNowcast(stormNc, false).includes('20 min'), 'formatted storm nowcast');
+assert(decodeStormNowcast(stormFc, 48.1, 11.5, stormNow) === null, 'storm outside polygon');
 
 print('weatherLogic: all checks passed');

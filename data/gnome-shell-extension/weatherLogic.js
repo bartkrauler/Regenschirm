@@ -72,6 +72,12 @@ export function t(key, de) {
         aqiPoor: 'Schlecht',
         aqiVeryPoor: 'Sehr schlecht',
         aqiExtreme: 'Extrem schlecht',
+        stormActive: 'Gewitter in der Nähe',
+        stormSoon: 'Gewitter in wenigen Min.',
+        stormIn: 'Gewitter in ca. {m} Min.',
+        pollenMod: 'Mäßig',
+        pollenModHigh: 'Mittel–Hoch',
+        pollenHigh: 'Hoch',
     } : {
         myLocation: 'My location',
         loading: 'Loading weather…',
@@ -89,6 +95,12 @@ export function t(key, de) {
         aqiPoor: 'Poor',
         aqiVeryPoor: 'Very poor',
         aqiExtreme: 'Extremely poor',
+        stormActive: 'Thunderstorm nearby',
+        stormSoon: 'Thunderstorm in a few min',
+        stormIn: 'Thunderstorm in ~{m} min',
+        pollenMod: 'Moderate',
+        pollenModHigh: 'Mod.–High',
+        pollenHigh: 'High',
     };
     return table[key] ?? key;
 }
@@ -440,7 +452,8 @@ export function formatNowcast(nc, de) {
     return {active: true, text: head};
 }
 
-export function buildMetaLine(sunResp, airResp, nowMs, de) {
+export function buildMetaLine(sunResp, airResp, nowMs, de, opts = {}) {
+    const {dwdUvResp = null, pollenResp = null, config = null, lat = null, lon = null} = opts;
     let sun = null;
     const riseMs = sunResp?.sunrise ? Date.parse(sunResp.sunrise) : NaN;
     const setMs = sunResp?.sunset ? Date.parse(sunResp.sunset) : NaN;
@@ -453,12 +466,15 @@ export function buildMetaLine(sunResp, airResp, nowMs, de) {
 
     let uv = null;
     const rawUv = airResp?.current?.uv_index;
-    if (typeof rawUv === 'number' && !Number.isNaN(rawUv)) {
-        const v = Math.round(rawUv);
-        if (v >= 3) {
-            const level = v >= 8 ? 'danger' : v >= 6 ? 'high' : 'warn';
-            uv = {text: `UV ${v}`, level};
-        }
+    const curUv = (typeof rawUv === 'number' && !Number.isNaN(rawUv)) ? Math.round(rawUv) : null;
+    const peakUv = pickUvPeak(dwdUvResp, airResp, lat, lon, nowMs);
+    const beforeSunset = Number.isNaN(setMs) || nowMs < setMs;
+    if (curUv !== null && curUv >= 3) {
+        const level = curUv >= 8 ? 'danger' : curUv >= 6 ? 'high' : 'warn';
+        uv = {text: `UV ${curUv}`, level};
+    } else if (beforeSunset && peakUv !== null && peakUv >= 3) {
+        const level = peakUv >= 8 ? 'danger' : peakUv >= 6 ? 'high' : 'warn';
+        uv = {text: `UV Max ${peakUv}`, level};
     }
 
     let aqi = null;
@@ -485,7 +501,240 @@ export function buildMetaLine(sunResp, airResp, nowMs, de) {
         }
     }
 
-    if (!sun && !uv && !aqi)
+    const pollen = pickPollenBadge(pollenResp, lat, lon, config?.pollen_filter, de);
+
+    if (!sun && !uv && !aqi && !pollen)
         return null;
-    return {sun, uv, aqi};
+    return {sun, uv, aqi, pollen};
+}
+
+function distanceKm(aLat, aLon, bLat, bLon) {
+    const R = 6371.0088;
+    const toRad = d => d * Math.PI / 180;
+    const dLat = toRad(bLat - aLat);
+    const dLon = toRad(bLon - aLon);
+    const h = Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+const UV_STATIONS = [
+    ['Arkona', 54.6817, 13.4367], ['Berlin', 52.5656, 13.3108], ['Bonn', 50.7, 7.0333],
+    ['Bremen', 53.0464, 8.7994], ['Cottbus', 51.7686, 14.3169], ['Dresden', 51.1292, 13.7561],
+    ['Düsseldorf', 51.2972, 6.77], ['Frankfurt/Main', 50.0464, 8.5986], ['Freiburg', 48.0017, 7.8461],
+    ['Großer Arber', 49.1139, 13.1353], ['Hahn', 49.9475, 7.2647], ['Hamburg', 53.635, 9.99],
+    ['Hannover', 52.4658, 9.6797], ['Kahler Asten', 51.1814, 8.4897], ['Kassel', 51.2978, 9.4436],
+    ['Kiel', 54.3778, 10.1447], ['Konstanz', 47.6781, 9.1911], ['Leipzig', 51.4358, 12.2408],
+    ['List auf Sylt', 55.0125, 8.4125], ['Magdeburg', 52.1033, 11.5844], ['Marienleuchte', 54.5, 11.2333],
+    ['München', 48.1642, 11.5442], ['Neubrandenburg', 53.5483, 13.1931], ['Norderney', 53.7139, 7.1525],
+    ['Nürnberg', 49.5044, 11.0569], ['Osnabrück', 52.2572, 8.0544], ['Regensburg', 49.0428, 12.1044],
+    ['Rostock', 54.1817, 12.0822], ['Sankt Peter-Ording', 54.3297, 8.6028], ['Seehausen', 52.8928, 11.7306],
+    ['Stuttgart', 48.8294, 9.2011], ['Ulm', 48.3847, 9.9539], ['Waren', 53.5228, 12.6669],
+    ['Weimar', 50.9756, 11.3094], ['Weinbiet', 49.3769, 8.1225], ['Wernigerode', 51.8478, 10.7697],
+    ['Würzburg', 49.7717, 9.9586], ['Zugspitze', 47.4222, 10.9867],
+];
+
+export function pickUvPeak(dwdUvResp, airResp, lat, lon, _nowMs) {
+    if (dwdUvResp?.content && typeof lat === 'number' && typeof lon === 'number' &&
+        lat >= 47.2 && lat <= 55.1 && lon >= 5.8 && lon <= 15.1) {
+        let bestName = null;
+        let bestDist = Infinity;
+        for (const [name, sLat, sLon] of UV_STATIONS) {
+            const d = distanceKm(lat, lon, sLat, sLon);
+            if (d < bestDist) {
+                bestDist = d;
+                bestName = name;
+            }
+        }
+        if (bestDist <= 200 && bestName) {
+            const entry = dwdUvResp.content.find(c => c?.city === bestName);
+            const v = entry?.forecast?.today;
+            if (typeof v === 'number' && !Number.isNaN(v))
+                return Math.round(v);
+        }
+    }
+    const vals = airResp?.hourly?.uv_index;
+    if (!Array.isArray(vals))
+        return null;
+    let peak = 0;
+    for (const v of vals) {
+        if (typeof v === 'number' && !Number.isNaN(v))
+            peak = Math.max(peak, v);
+    }
+    return peak > 0 ? Math.round(peak) : null;
+}
+
+const POLLEN_REGIONS = [
+    [10, 11, 54.4, 8.9], [10, 12, 54.0, 9.8], [20, -1, 53.7, 12.7],
+    [30, 31, 53.2, 8.3], [30, 32, 52.8, 10.3], [40, 41, 51.3, 6.8],
+    [40, 42, 51.9, 8.6], [40, 43, 51.0, 7.7], [50, -1, 52.4, 13.4],
+    [60, 61, 52.4, 11.9], [60, 62, 51.8, 10.6], [70, 71, 51.0, 10.9],
+    [70, 72, 50.6, 10.5], [80, 81, 51.3, 13.2], [80, 82, 50.6, 12.9],
+    [90, 91, 51.3, 9.5], [90, 92, 50.1, 8.7], [100, 101, 50.0, 7.4],
+    [100, 102, 49.7, 7.0], [100, 103, 49.4, 6.9], [110, 111, 48.7, 8.4],
+    [110, 112, 48.5, 9.5], [110, 113, 48.2, 8.8], [120, 121, 48.0, 11.5],
+    [120, 122, 48.6, 12.4], [120, 123, 49.5, 11.6], [120, 124, 49.9, 10.0],
+];
+
+const POLLEN_NAMES = {
+    Hasel: ['Hazel', 'Hasel'],
+    Erle: ['Alder', 'Erle'],
+    Esche: ['Ash', 'Esche'],
+    Birke: ['Birch', 'Birke'],
+    Graeser: ['Grasses', 'Gräser'],
+    Roggen: ['Rye', 'Roggen'],
+    Beifuss: ['Mugwort', 'Beifuß'],
+    Ambrosia: ['Ragweed', 'Ambrosia'],
+};
+
+const POLLEN_RANK = {'0': 0, '0-1': 1, '1': 2, '1-2': 3, '2': 4, '2-3': 5, '3': 6};
+
+export function pickPollenBadge(pollenResp, lat, lon, filterKeys, de) {
+    if (!pollenResp?.content || !Array.isArray(filterKeys) || filterKeys.length === 0)
+        return null;
+    if (typeof lat !== 'number' || typeof lon !== 'number' ||
+        lat < 47.2 || lat > 55.1 || lon < 5.8 || lon > 15.1)
+        return null;
+
+    let best = null;
+    let bestDist = Infinity;
+    for (const [reg, part, rLat, rLon] of POLLEN_REGIONS) {
+        const d = distanceKm(lat, lon, rLat, rLon);
+        if (d < bestDist) {
+            bestDist = d;
+            best = [reg, part];
+        }
+    }
+    if (!best || bestDist > 160)
+        return null;
+
+    const entry = pollenResp.content.find(c => c.region_id === best[0] && c.partregion_id === best[1]);
+    if (!entry?.Pollen)
+        return null;
+
+    let topKey = null;
+    let topCode = null;
+    let topRank = -1;
+    for (const key of filterKeys) {
+        const code = entry.Pollen?.[key]?.today;
+        const rank = POLLEN_RANK[code] ?? -1;
+        if (rank >= 4 && rank > topRank) {
+            topRank = rank;
+            topKey = key;
+            topCode = code;
+        }
+    }
+    if (!topKey)
+        return null;
+
+    const name = POLLEN_NAMES[topKey]?.[de ? 1 : 0] ?? topKey;
+    const lvlKey = topCode === '3' ? 'pollenHigh' : topCode === '2-3' ? 'pollenModHigh' : 'pollenMod';
+    const level = topCode === '3' ? 'danger' : topCode === '2-3' ? 'high' : 'warn';
+    return {text: `${name} · ${t(lvlKey, de)}`, level};
+}
+
+export function pointInRing(lat, lon, ring) {
+    if (!Array.isArray(ring) || ring.length < 3)
+        return false;
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i]; // GeoJSON coordinates are [lon, lat]
+        const [xj, yj] = ring[j];
+        if ((yi > lat) !== (yj > lat)) {
+            const xInt = (xj - xi) * (lat - yi) / (yj - yi) + xi;
+            if (lon < xInt)
+                inside = !inside;
+        }
+    }
+    return inside;
+}
+
+function pointInGeoJsonPolygon(lat, lon, rings) {
+    if (!Array.isArray(rings) || rings.length === 0 || !pointInRing(lat, lon, rings[0]))
+        return false;
+    for (let i = 1; i < rings.length; i++) {
+        if (pointInRing(lat, lon, rings[i]))
+            return false;
+    }
+    return true;
+}
+
+export function decodeStormNowcast(fc, lat, lon, nowMs) {
+    const features = fc?.features;
+    if (!Array.isArray(features) || features.length === 0)
+        return null;
+    if (typeof lat !== 'number' || typeof lon !== 'number')
+        return null;
+
+    const current = Math.floor(nowMs / 300000);
+    const activeBuckets = new Set();
+    for (const f of features) {
+        if (f?.properties?.OBJECT_TYPE_ID !== 2)
+            continue;
+        const ms = Date.parse(f?.properties?.VALID_DATE ?? '');
+        if (Number.isNaN(ms))
+            continue;
+        const b = Math.floor(ms / 300000);
+        if (b < current - 1 || b > current + 24)
+            continue;
+        const geom = f.geometry;
+        if (!geom)
+            continue;
+        let hit = false;
+        if (geom.type === 'Polygon')
+            hit = pointInGeoJsonPolygon(lat, lon, geom.coordinates);
+        else if (geom.type === 'MultiPolygon' && Array.isArray(geom.coordinates))
+            hit = geom.coordinates.some(p => pointInGeoJsonPolygon(lat, lon, p));
+        if (hit)
+            activeBuckets.add(b);
+    }
+    if (activeBuckets.size === 0)
+        return null;
+
+    if (activeBuckets.has(current) || (!activeBuckets.has(current) && activeBuckets.has(current + 1))) {
+        const scanFrom = activeBuckets.has(current) ? current + 1 : current + 2;
+        let endsAtMs = null;
+        for (let b = scanFrom; b <= current + 21; b++) {
+            if (!activeBuckets.has(b)) {
+                endsAtMs = b * 300000;
+                break;
+            }
+        }
+        return {state: 'active', endsAtMs};
+    }
+
+    let start = null;
+    for (let b = current + 2; b <= current + 24; b++) {
+        if (activeBuckets.has(b)) {
+            start = b;
+            break;
+        }
+    }
+    if (start === null)
+        return null;
+
+    const startsInMin = Math.max(0, Math.floor((start * 300000 - nowMs) / 60000));
+    let endsAtMs = null;
+    for (let b = start + 1; b <= current + 21; b++) {
+        if (!activeBuckets.has(b)) {
+            endsAtMs = b * 300000;
+            break;
+        }
+    }
+    return {state: 'starting', startsInMin, endsAtMs};
+}
+
+export function formatStormNowcast(nc, de) {
+    if (!nc)
+        return null;
+    const head = nc.state === 'active'
+        ? t('stormActive', de)
+        : nc.startsInMin <= 5
+            ? t('stormSoon', de)
+            : t('stormIn', de).replace('{m}', String(nc.startsInMin));
+    if (nc.endsAtMs) {
+        const tail = t('untilAbout', de).replace('{time}', formatClock(nc.endsAtMs));
+        return `${head} · ${tail}`;
+    }
+    return head;
 }

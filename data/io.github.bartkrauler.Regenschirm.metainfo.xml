@@ -24,13 +24,14 @@
       sowie Sonnen- und Monddaten von sunrise-sunset.org.
     </p>
     <ul>
-      <li>Current conditions, 48-hour chart and 10-day outlook</li>
-      <li>Interactive 5-minute rain radar with playback and 2-hour nowcast</li>
-      <li>Official DWD weather warnings and optional background notifications</li>
-      <li>DWD pollen index with three-day detail per pollen type</li>
-      <li>Saved places, feels-like temperature and an offline JSON cache</li>
+      <li>Current conditions, 48-hour chart (rain, sleet, snow, hail) and 10-day outlook</li>
+      <li>Interactive 5-minute rain radar with DWD warning polygons, thunderstorm cells, lightning areas and 2-hour nowcast</li>
+      <li>Official DWD weather warnings, regional DWD weather situation report and configurable background notifications</li>
+      <li>DWD pollen index with personal allergy filter, DWD bioweather and forest fire danger index</li>
+      <li>DWD UV hazard index with daily peak time, nearest DWD weather station info and solar irradiance</li>
+      <li>Saved places with live weather preview, feels-like temperature and an offline JSON cache</li>
       <li>Optional GNOME Notification Center widget replacing GNOME Weather</li>
-      <li>Air quality, UV index, regional air-pressure analysis and explained metric tiles</li>
+      <li>Air quality, regional air-pressure analysis and explained metric tiles</li>
     </ul>
   </description>
 
@@ -52,6 +53,11 @@
   </supports>
 
   <releases>
+    <release version="1.2.0" date="2026-12-02">
+      <description>
+        <p>Prioritise DWD Open Data across the app and GNOME widget: add interactive DWD warning polygons on the radar map with tap-to-inspect popups and layer toggles, thunderstorm and lightning nowcasts with optional notifications, the regional DWD weather and warning report (VHDL01), personal pollen allergy filters with morning alerts and widget badges, DWD UV hazard index forecasts with daily peak times, contextual DWD bioweather and forest fire danger tiles, minimum warning severity filters, precipitation type differentiation (rain, sleet, snow, hail), nearest DWD station info, global solar irradiance, and live weather previews for saved places.</p>
+      </description>
+    </release>
     <release version="1.1.4" date="2026-12-02">
       <description>
         <p>Read radar answers over 10 MiB so heavy rain no longer breaks the radar, report "dry for two hours" reliably instead of on one refresh in five, keep the GNOME widget enabled when the app updates, keep a chosen city's name in the header, honour the desktop's 12-hour clock inside the Flatpak and in the widget, show the whole of today in the 10-day list, say so when a city search fails instead of "No results", fix the UV legend at its band edges, and keep one storm layer when the other cannot be read.</p>
