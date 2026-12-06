@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: regenschirm 1.1.0\n"
+"Project-Id-Version: regenschirm 1.3.0\n"
 "Report-Msgid-Bugs-To: https://github.com/bartkrauler/Regenschirm/issues\n"
 "PO-Revision-Date: 2026-12-02 19:50+0100\n"
 "Last-Translator: Philip\n"
@@ -1132,3 +1132,162 @@ msgstr "Wetterlage (DWD)"
 
 msgid "Well-being"
 msgstr "Befinden"
+
+msgid "Customize"
+msgstr "Anpassen"
+
+msgid "Details"
+msgstr "Details"
+
+msgid "General"
+msgstr "Allgemein"
+
+msgid "Health and hazards"
+msgstr "Gesundheit und Gefahren"
+
+msgid "High {high} · Low {low}"
+msgstr "Max. {high} · Min. {low}"
+
+msgid "Only appears at danger level 3 and above."
+msgstr "Erscheint erst ab Gefahrenstufe 3."
+
+msgid "Only appears when a hazard is forecast."
+msgstr "Erscheint nur bei vorhergesagter Belastung."
+
+msgid "Pin to the top"
+msgstr "Oben anheften"
+
+msgid "Pinned favourites appear at the top of the current weather card. Up to four fit; a fifth replaces the oldest."
+msgstr "Angeheftete Favoriten erscheinen oben in der Karte „Jetzt“. Es passen bis zu vier; ein fünfter ersetzt den ältesten."
+
+msgid "Reset to defaults"
+msgstr "Auf Standard zurücksetzen"
+
+msgid "Show on the dashboard"
+msgstr "Im Dashboard anzeigen"
+
+msgid "Tiles"
+msgstr "Kacheln"
+
+msgid "Uses your personal pollen filter."
+msgstr "Berücksichtigt deinen persönlichen Pollenfilter."
+
+msgid "Weather"
+msgstr "Wetter"
+
+msgid "Radar intensity"
+msgstr "Radarintensität"
+
+msgid "High pressure"
+msgstr "Hochdruck"
+
+msgid "Individual pollutants can differ from the overall index; the pollutant list above shows the main components."
+msgstr "Einzelne Schadstoffe können vom Gesamtindex abweichen; die Schadstoffliste oben zeigt die wichtigsten Bestandteile."
+
+msgid "Low pressure"
+msgstr "Tiefdruck"
+
+msgid "Pollutants"
+msgstr "Schadstoffe"
+
+msgid "Sun times"
+msgstr "Sonne"
+
+msgid "Sunrise and sunset mark the local times at which the upper edge of the sun crosses the horizon. Day length is the span between them."
+msgstr "Sonnenauf- und -untergang geben die Ortszeiten an, zu denen der obere Sonnenrand den Horizont überquert. Die Tageslänge ist die Zeit dazwischen."
+
+msgid "Tint the window to match the current weather"
+msgstr "Fenster dezent passend zum aktuellen Wetter einfärben"
+
+msgid "Weather background"
+msgstr "Wetter-Hintergrund"
+
+msgid "Falling"
+msgstr "Fallend"
+
+msgid "Rising"
+msgstr "Steigend"
+
+msgid "Steady"
+msgstr "Gleichbleibend"
+
+msgid "Past weather"
+msgstr "Wetter-Rückblick"
+
+msgid "Date"
+msgstr "Datum"
+
+msgid "Day"
+msgstr "Tag"
+
+msgid "Month"
+msgstr "Monat"
+
+msgid "Period"
+msgstr "Zeitraum"
+
+msgid "Last 5 years"
+msgstr "Letzte 5 Jahre"
+
+msgid "January"
+msgstr "Januar"
+
+msgid "February"
+msgstr "Februar"
+
+msgid "March"
+msgstr "März"
+
+msgid "April"
+msgstr "April"
+
+msgid "May"
+msgstr "Mai"
+
+msgid "June"
+msgstr "Juni"
+
+msgid "July"
+msgstr "Juli"
+
+msgid "August"
+msgstr "August"
+
+msgid "September"
+msgstr "September"
+
+msgid "October"
+msgstr "Oktober"
+
+msgid "November"
+msgstr "November"
+
+msgid "December"
+msgstr "Dezember"
+
+msgid "Sunshine"
+msgstr "Sonnenschein"
+
+msgid "Sunshine · {hours} h"
+msgstr "Sonnenschein · {hours} h"
+
+msgid "Temperature · Range {min} – {max}"
+msgstr "Temperatur · Spanne {min} – {max}"
+
+msgid "{rainy} of {total} years with rain"
+msgstr "{rainy} von {total} Jahren mit Regen"
+
+msgid "Precipitation · Average {avg}"
+msgstr "Niederschlag · Durchschnitt {avg}"
+
+msgid "Sunshine · Range {min} h – {max} h"
+msgstr "Sonnenschein · Spanne {min} h – {max} h"
+
+msgid "This date is not in the past yet"
+msgstr "Dieses Datum liegt noch nicht in der Vergangenheit"
+
+msgid "Could not load historical weather"
+msgstr "Historisches Wetter konnte nicht geladen werden"
+
+msgid "No historical data available for this location"
+msgstr "Für diesen Ort sind keine historischen Daten verfügbar"

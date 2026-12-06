@@ -24,10 +24,25 @@ impl AlertsSection {
 
         let mut alerts = visible_alerts(resp, Utc::now());
         if alerts.is_empty() {
+            let card = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            card.add_css_class("card");
+            card.set_margin_top(2);
+            card.set_margin_bottom(2);
+            let icon = gtk::Image::from_icon_name("emblem-ok-symbolic");
+            icon.add_css_class("dim-label");
+            icon.set_valign(gtk::Align::Center);
+            icon.set_margin_start(12);
+            icon.set_margin_top(10);
+            icon.set_margin_bottom(10);
             let empty = gtk::Label::new(Some(&tr("No warnings in your region")));
             empty.add_css_class("dim-label");
             empty.set_halign(gtk::Align::Start);
-            content.append(&empty);
+            empty.set_margin_end(12);
+            empty.set_margin_top(10);
+            empty.set_margin_bottom(10);
+            card.append(&icon);
+            card.append(&empty);
+            content.append(&card);
             self.section.show();
             return;
         }
@@ -131,7 +146,7 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
     stripe.set_vexpand(true);
     stripe.set_draw_func(move |_a, cr, w, h| {
         cr.set_source_rgb(r, g, b);
-        cr.rectangle(0.0, 0.0, w as f64, h as f64);
+        super::rounded_rect(cr, 0.0, 0.0, w as f64, h as f64, 2.0);
         cr.fill().ok();
     });
     let textcol = gtk::Box::new(gtk::Orientation::Vertical, 2);

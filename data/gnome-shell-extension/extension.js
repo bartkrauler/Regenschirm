@@ -125,13 +125,16 @@ function validCoords(lat, lon, allowOrigin = false) {
 
 const RegenschirmSection = GObject.registerClass(
 class RegenschirmSection extends St.Button {
-    _init() {
+    _init(extensionPath) {
         super._init({
             style_class: 'weather-button regenschirm-widget',
             can_focus: true,
             x_expand: true,
         });
 
+        this._iconDir = GLib.build_filenamev([extensionPath, 'icons']);
+        this._iconCache = new Map();
+        this._bgClass = null;
         this._destroyed = false;
         this._fetchGen = 0;
         this._cancellable = new Gio.Cancellable();
@@ -197,7 +200,6 @@ class RegenschirmSection extends St.Button {
             x_expand: true,
         });
         this.child = this._box;
-
         // 1. Header: location + timestamp
         const headerBox = new St.BoxLayout({
             style_class: 'weather-header-box',
@@ -232,11 +234,8 @@ class RegenschirmSection extends St.Button {
             x_expand: true,
             visible: false,
         });
-        this._heroIcon = new St.Icon({
-            style_class: 'regenschirm-hero-icon',
-            icon_name: 'weather-overcast-symbolic',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
+        this._heroIcon = this._icon('regenschirm-cloudy', 40);
+        this._heroIcon.add_style_class_name('regenschirm-hero-icon');
         const heroLeft = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
@@ -263,12 +262,21 @@ class RegenschirmSection extends St.Button {
             style_class: 'regenschirm-range',
             x_align: Clutter.ActorAlign.END,
         });
+        this._windBox = new St.BoxLayout({
+            style_class: 'regenschirm-wind-box',
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._windIcon = this._icon('wind-symbolic', 14);
         this._windLabel = new St.Label({
             style_class: 'regenschirm-dim',
             x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.CENTER,
         });
+        this._windBox.add_child(this._windIcon);
+        this._windBox.add_child(this._windLabel);
         heroRight.add_child(this._rangeLabel);
-        heroRight.add_child(this._windLabel);
+        heroRight.add_child(this._windBox);
 
         this._heroBox.add_child(this._heroIcon);
         this._heroBox.add_child(heroLeft);
@@ -281,12 +289,8 @@ class RegenschirmSection extends St.Button {
             x_expand: true,
             visible: false,
         });
-        this._alertIcon = new St.Icon({
-            icon_name: 'dialog-warning-symbolic',
-            icon_size: 14,
-            y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'regenschirm-alert-icon',
-        });
+        this._alertIcon = this._icon('warning-symbolic', 14);
+        this._alertIcon.add_style_class_name('regenschirm-alert-icon');
         this._alertLabel = new St.Label({
             style_class: 'regenschirm-alert-text',
             x_expand: true,
@@ -311,11 +315,7 @@ class RegenschirmSection extends St.Button {
             x_expand: true,
             visible: false,
         });
-        this._stormIcon = new St.Icon({
-            icon_name: 'weather-storm-symbolic',
-            icon_size: 14,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
+        this._stormIcon = this._icon('storm-symbolic', 14);
         this._stormLabel = new St.Label({
             x_expand: true,
             x_align: Clutter.ActorAlign.START,
@@ -332,12 +332,8 @@ class RegenschirmSection extends St.Button {
             x_expand: true,
             visible: false,
         });
-        this._nowcastIcon = new St.Icon({
-            icon_name: 'weather-showers-symbolic',
-            icon_size: 14,
-            y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'regenschirm-nowcast-icon',
-        });
+        this._nowcastIcon = this._icon('rain-symbolic', 14);
+        this._nowcastIcon.add_style_class_name('regenschirm-nowcast-icon');
         this._nowcastLabel = new St.Label({
             style_class: 'regenschirm-nowcast-text',
             x_expand: true,
@@ -375,11 +371,7 @@ class RegenschirmSection extends St.Button {
             x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._sunIcon = new St.Icon({
-            icon_name: 'daytime-sunset-symbolic',
-            icon_size: 14,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
+        this._sunIcon = this._icon('sun-times-symbolic', 14);
         this._sunLabel = new St.Label({
             style_class: 'regenschirm-dim',
             y_align: Clutter.ActorAlign.CENTER,
@@ -395,6 +387,34 @@ class RegenschirmSection extends St.Button {
         this._metaBox.add_child(this._sunBox);
         this._metaBox.add_child(this._badgesBox);
         this._box.add_child(this._metaBox);
+    }
+
+    _fileIcon(name) {
+        if (!this._iconCache.has(name)) {
+            const file = Gio.File.new_for_path(
+                GLib.build_filenamev([this._iconDir, `${name}.svg`])
+            );
+            this._iconCache.set(name, new Gio.FileIcon({file}));
+        }
+        return this._iconCache.get(name);
+    }
+
+    _icon(name, size) {
+        return new St.Icon({
+            gicon: this._fileIcon(name),
+            icon_size: size,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+    }
+
+    _setWeatherBackground(cls) {
+        if (this._bgClass === cls)
+            return;
+        if (this._bgClass)
+            this._box.remove_style_class_name(this._bgClass);
+        this._bgClass = cls;
+        if (cls)
+            this._box.add_style_class_name(cls);
     }
 
     _watchConfig() {
@@ -1008,7 +1028,7 @@ class RegenschirmSection extends St.Button {
         // Hero row
         const cur = this._data.current?.weather;
         if (cur) {
-            this._heroIcon.icon_name = Logic.weatherIcon(cur.icon);
+            this._heroIcon.gicon = this._fileIcon(Logic.weatherIcon(cur.icon));
             this._heroTemp.text = Logic.formatHeroTemp(cur.temperature, tempUnit, de);
             this._heroCond.text = Logic.conditionText(cur.condition, de);
             this._heroCond.visible = this._heroCond.text.length > 0;
@@ -1025,11 +1045,16 @@ class RegenschirmSection extends St.Button {
                 cur.wind_speed_10, cur.wind_direction_10, cur.wind_gust_speed_10, windUnit, de
             );
             this._windLabel.text = wind;
-            this._windLabel.visible = wind.length > 0;
+            this._windBox.visible = wind.length > 0;
             this._heroBox.show();
         } else {
             this._heroBox.hide();
         }
+
+        const bg = cur && this._config.weather_background !== false
+            ? Logic.weatherBgClass(cur.icon)
+            : null;
+        this._setWeatherBackground(bg);
 
         // DWD alert pill (only when active)
         const alert = Logic.pickTopAlert(this._data.alerts, nowMs, de);
@@ -1096,12 +1121,10 @@ class RegenschirmSection extends St.Button {
                     text: slot.time,
                     x_align: Clutter.ActorAlign.CENTER,
                 });
-                const icon = new St.Icon({
-                    style_class: 'weather-forecast-icon',
-                    icon_name: slot.icon,
-                    x_align: Clutter.ActorAlign.CENTER,
-                    x_expand: true,
-                });
+                const icon = this._icon(slot.icon, 22);
+                icon.add_style_class_name('weather-forecast-icon');
+                icon.x_align = Clutter.ActorAlign.CENTER;
+                icon.x_expand = true;
                 const temp = new St.Label({
                     style_class: 'weather-forecast-temp',
                     text: Logic.formatShortTemp(slot.temperature, tempUnit),
@@ -1141,7 +1164,7 @@ class RegenschirmSection extends St.Button {
         });
         if (meta) {
             if (meta.sun) {
-                this._sunIcon.icon_name = meta.sun.icon;
+                this._sunIcon.gicon = this._fileIcon(meta.sun.icon);
                 this._sunLabel.text = meta.sun.text;
                 this._sunBox.show();
             } else {
@@ -1152,11 +1175,22 @@ class RegenschirmSection extends St.Button {
             for (const badge of [meta.uv, meta.aqi, meta.pollen]) {
                 if (!badge)
                     continue;
-                this._badgesBox.add_child(new St.Label({
+                const box = new St.BoxLayout({
                     style_class: `regenschirm-badge regenschirm-badge-${badge.level}`,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                const dot = new St.Widget({
+                    style_class: `regenschirm-badge-dot regenschirm-badge-dot-${badge.level}`,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                const label = new St.Label({
+                    style_class: 'regenschirm-badge-label',
                     text: badge.text,
                     y_align: Clutter.ActorAlign.CENTER,
-                }));
+                });
+                box.add_child(dot);
+                box.add_child(label);
+                this._badgesBox.add_child(box);
             }
             this._badgesBox.visible = this._badgesBox.get_n_children() > 0;
             this._metaBox.show();
@@ -1166,6 +1200,7 @@ class RegenschirmSection extends St.Button {
     }
 
     _showStatus(text) {
+        this._setWeatherBackground(null);
         this._heroBox.hide();
         this._alertBox.hide();
         this._stormBox.hide();
@@ -1228,7 +1263,7 @@ export default class RegenschirmExtension extends Extension {
             });
         }
 
-        this._widget = new RegenschirmSection();
+        this._widget = new RegenschirmSection(this.path);
         if (this._origWeather)
             parent.insert_child_above(this._widget, this._origWeather);
         else

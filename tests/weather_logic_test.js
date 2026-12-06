@@ -20,6 +20,8 @@ import {
     pickPollenBadge,
     pickTopAlert,
     pickUvPeak,
+    weatherBgClass,
+    weatherIcon,
 } from '../data/gnome-shell-extension/weatherLogic.js';
 
 function assert(cond, msg) {
@@ -106,6 +108,26 @@ assert(formatClock(new Date(2026, 10, 23, 12, 0).getTime(), true) === '12:00 PM'
 
 assert(RAIN_THRESHOLD === 2, 'threshold must match src/radar.rs');
 assert(isGerman({language: 'de'}) && !isGerman({language: 'en'}), 'language switch');
+assert(weatherIcon('rain') === 'regenschirm-rain', 'flat weather icon file');
+assert(weatherIcon('clear-night') === 'regenschirm-clear-night', 'flat night icon file');
+assert(weatherBgClass('thunderstorm') === 'regenschirm-bg-storm', 'flat storm background');
+assert(weatherBgClass('partly-cloudy-day') === 'regenschirm-bg-clear-day', 'day tint');
+
+const sunriseMeta = buildMetaLine(
+    {sunrise: '2026-11-23T07:30:00+01:00', sunset: '2026-11-23T16:30:00+01:00'},
+    null,
+    Date.parse('2026-11-23T06:00:00+01:00'),
+    false
+);
+assert(sunriseMeta?.sun?.icon === 'sun-times-symbolic', 'sun icon');
+assert(sunriseMeta?.sun?.text.startsWith('↑'), 'upcoming sunrise arrow');
+const sunsetMeta = buildMetaLine(
+    {sunrise: '2026-11-23T07:30:00+01:00', sunset: '2026-11-23T16:30:00+01:00'},
+    null,
+    Date.parse('2026-11-23T12:00:00+01:00'),
+    false
+);
+assert(sunsetMeta?.sun?.text.startsWith('↓'), 'upcoming sunset arrow');
 
 // DWD UV peak priority and daytime badge
 const uvi = fixture('uvi.json');

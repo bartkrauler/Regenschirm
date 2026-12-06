@@ -28,6 +28,29 @@ const EXTENSION_FILES: &[(&str, &str)] = &[
     ("stylesheet.css", include_str!("../data/gnome-shell-extension/stylesheet.css")),
 ];
 
+/// Icons installed next to the extension. GNOME Shell runs outside the
+/// Flatpak sandbox, so the bundled SVGs are embedded here and copied into the
+/// extension's `icons/` directory on install/update.
+const EXTENSION_ICONS: &[(&str, &str)] = &[
+    ("regenschirm-clear-day.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-clear-day.svg")),
+    ("regenschirm-clear-night.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-clear-night.svg")),
+    ("regenschirm-partly-cloudy-day.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-partly-cloudy-day.svg")),
+    ("regenschirm-partly-cloudy-night.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-partly-cloudy-night.svg")),
+    ("regenschirm-cloudy.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-cloudy.svg")),
+    ("regenschirm-fog.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-fog.svg")),
+    ("regenschirm-rain.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-rain.svg")),
+    ("regenschirm-sleet.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-sleet.svg")),
+    ("regenschirm-snow.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-snow.svg")),
+    ("regenschirm-hail.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-hail.svg")),
+    ("regenschirm-thunderstorm.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-thunderstorm.svg")),
+    ("regenschirm-wind.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-wind.svg")),
+    ("rain-symbolic.svg", include_str!("../data/icons/hicolor/scalable/actions/rain-symbolic.svg")),
+    ("storm-symbolic.svg", include_str!("../data/icons/hicolor/scalable/actions/storm-symbolic.svg")),
+    ("warning-symbolic.svg", include_str!("../data/icons/hicolor/scalable/actions/warning-symbolic.svg")),
+    ("sun-times-symbolic.svg", include_str!("../data/icons/hicolor/scalable/actions/sun-times-symbolic.svg")),
+    ("wind-symbolic.svg", include_str!("../data/icons/hicolor/scalable/actions/wind-symbolic.svg")),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExtensionStatus {
     /// GNOME Shell extensions D-Bus service is not reachable (e.g. non-GNOME desktop).
@@ -55,6 +78,12 @@ pub struct WidgetConfig {
     pub language: String,
     #[serde(default)]
     pub pollen_filter: Vec<String>,
+    #[serde(default = "default_weather_background")]
+    pub weather_background: bool,
+}
+
+fn default_weather_background() -> bool {
+    true
 }
 
 /// Host directory for this user's GNOME Shell extensions.
@@ -121,6 +150,7 @@ fn build_config(
         unit_wind: settings.string("unit-wind"),
         language,
         pollen_filter: settings.strv("pollen-filter"),
+        weather_background: settings.boolean("weather-background"),
     }
 }
 
@@ -128,9 +158,20 @@ fn build_config(
 /// Returns `Ok(true)` if any file was created or updated.
 pub fn install_or_update_files(dir: &Path) -> Result<bool, String> {
     fs::create_dir_all(dir).map_err(|e| format!("create extension dir: {e}"))?;
+    let icons_dir = dir.join("icons");
+    fs::create_dir_all(&icons_dir).map_err(|e| format!("create icon dir: {e}"))?;
     let mut changed = false;
     for (name, content) in EXTENSION_FILES {
         let dest = dir.join(name);
+        let up_to_date = fs::read_to_string(&dest).ok().as_deref() == Some(*content);
+        if !up_to_date {
+            crate::cache::write_atomic(&dest, content.as_bytes())
+                .map_err(|e| format!("write {}: {e}", dest.display()))?;
+            changed = true;
+        }
+    }
+    for (name, content) in EXTENSION_ICONS {
+        let dest = icons_dir.join(name);
         let up_to_date = fs::read_to_string(&dest).ok().as_deref() == Some(*content);
         if !up_to_date {
             crate::cache::write_atomic(&dest, content.as_bytes())
@@ -396,6 +437,9 @@ mod tests {
         for (name, content) in EXTENSION_FILES {
             assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), *content);
         }
+        for (name, content) in EXTENSION_ICONS {
+            assert_eq!(fs::read_to_string(dir.join("icons").join(name)).unwrap(), *content);
+        }
         // Second call sees identical files and does no writes.
         assert_eq!(install_or_update_files(&dir), Ok(false));
         let _ = fs::remove_dir_all(&dir);
@@ -414,11 +458,13 @@ mod tests {
         let old = r#"{"location_mode":"auto","lat":52.5,"lon":13.4,"place":"Berlin","unit_temperature":"c","unit_wind":"kmh","language":"de"}"#;
         let parsed: WidgetConfig = serde_json::from_str(old).unwrap();
         assert!(parsed.pollen_filter.is_empty());
+        assert!(parsed.weather_background);
         let with_filter = WidgetConfig {
             pollen_filter: vec!["Birke".into(), "Graeser".into()],
             ..parsed
         };
         let round: WidgetConfig = serde_json::from_str(&serde_json::to_string(&with_filter).unwrap()).unwrap();
         assert_eq!(round.pollen_filter, vec!["Birke", "Graeser"]);
+        assert!(round.weather_background);
     }
 }

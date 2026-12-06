@@ -20,7 +20,6 @@ pub const VISIBILITY_LIMITS: [f64; 3] = [10_000.0, 4_000.0, 1_000.0];
 pub const HUMIDITY_COMFORT: [f64; 2] = [30.0, 70.0];
 pub const HUMIDITY_BOUNDS: [f64; 2] = [20.0, 80.0];
 pub const DEW_POINT_LIMITS: [f64; 4] = [10.0, 16.0, 18.0, 21.0];
-pub const DAYLIGHT_LIMITS: [f64; 2] = [10.0 * 3600.0, 14.0 * 3600.0];
 pub const PRECIPITATION_LIMITS: [f64; 2] = [0.5, 2.0];
 pub const SUNSHINE_LIMITS: [f64; 2] = [15.0, 40.0];
 pub const PM2_5_LIMITS: [f64; 4] = [10.0, 25.0, 50.0, 75.0];
@@ -136,17 +135,6 @@ pub fn dew_point(c: f64) -> Option<&'static str> {
     })
 }
 
-/// Day length in seconds. Gold intensity, not a good/bad rating.
-pub fn day_length(seconds: f64) -> Option<&'static str> {
-    Some(if seconds < DAYLIGHT_LIMITS[0] {
-        "tint-gold-1"
-    } else if seconds < DAYLIGHT_LIMITS[1] {
-        "tint-gold-2"
-    } else {
-        "tint-gold-3"
-    })
-}
-
 /// Rain in mm per hour; blue intensity, no traffic light.
 pub fn precipitation(mm: f64) -> Option<&'static str> {
     if mm <= 0.0 { return None; }
@@ -258,13 +246,6 @@ mod tests {
         assert_eq!(dew_point(16.0), Some(YELLOW));
         assert_eq!(dew_point(18.0), Some(ORANGE));
         assert_eq!(dew_point(21.0), Some(RED));
-    }
-
-    #[test]
-    fn day_length_bands() {
-        assert_eq!(day_length(DAYLIGHT_LIMITS[0] - 1.0), Some("tint-gold-1"));
-        assert_eq!(day_length(DAYLIGHT_LIMITS[0]), Some("tint-gold-2"));
-        assert_eq!(day_length(DAYLIGHT_LIMITS[1]), Some("tint-gold-3"));
     }
 
     #[test]

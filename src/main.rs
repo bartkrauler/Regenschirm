@@ -4,6 +4,7 @@ mod background;
 mod biowetter;
 mod cache;
 mod fire_danger;
+mod history;
 mod i18n;
 mod location;
 mod pollen;
@@ -97,6 +98,17 @@ fn main() {
     {
         let settings = settings.clone();
         app.connect_startup(move |app| {
+            // Development builds do not install the bundled symbolic icons.
+            if !std::path::Path::new("/.flatpak-info").exists() {
+                if let Some(dir) = option_env!("CARGO_MANIFEST_DIR") {
+                    let icons = std::path::Path::new(dir).join("data/icons");
+                    if icons.is_dir() {
+                        if let Some(display) = gtk::gdk::Display::default() {
+                            gtk::IconTheme::for_display(&display).add_search_path(&icons);
+                        }
+                    }
+                }
+            }
             std::thread::spawn(cache::prune);
             background::start(app, settings.clone(), background_mode);
             widget::sync_on_startup(&settings);

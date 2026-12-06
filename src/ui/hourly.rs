@@ -1,5 +1,6 @@
-//! "Next 48 hours" section: temperature line + precipitation bars (Cairo).
+//! "Next 48 hours" section: temperature & precipitation, plus a Wind view (Cairo).
 
+use super::gauges;
 use super::section::Section;
 use super::{weekday_short, PrecipKind};
 use crate::api::{self, WeatherRecord};
@@ -19,6 +20,12 @@ const PRECIP_BOT: f64 = 178.0;
 const PROB_Y: f64 = 194.0;
 const TIME_Y: f64 = 214.0;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HourlyMode {
+    Weather,
+    Wind,
+}
+
 #[derive(Clone)]
 pub struct HourlySection {
     pub section: Section,
@@ -30,6 +37,7 @@ pub struct HourlySection {
     units: Rc<RefCell<Units>>,
     now_x: Rc<RefCell<f64>>,
     selected: Rc<Cell<Option<usize>>>,
+    mode: Rc<Cell<HourlyMode>>,
 }
 
 impl HourlySection {
@@ -39,6 +47,8 @@ impl HourlySection {
         let units = Rc::new(RefCell::new(units));
         let now_x = Rc::new(RefCell::new(COL_W / 2.0));
         let selected: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
+        let hover: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
+        let mode: Rc<Cell<HourlyMode>> = Rc::new(Cell::new(HourlyMode::Weather));
 
         let area = gtk::DrawingArea::new();
         area.set_content_height(H as i32);
@@ -57,27 +67,144 @@ impl HourlySection {
         scrolled.set_vscrollbar_policy(gtk::PolicyType::Never);
         scrolled.set_propagate_natural_height(true);
         scrolled.set_child(Some(&canvas));
-        section.content.append(&scrolled);
 
         let summary = gtk::Label::new(None);
         summary.add_css_class("caption");
         summary.add_css_class("dim-label");
         summary.set_halign(gtk::Align::Start);
+        summary.set_hexpand(true);
         summary.set_wrap(true);
-        section.content.append(&summary);
+
+        let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        tabs.add_css_class("hourly-tabs");
+        tabs.set_valign(gtk::Align::Center);
+        let weather_tab = gtk::ToggleButton::with_label(&tr("Weather"));
+        weather_tab.add_css_class("flat");
+        weather_tab.add_css_class("caption");
+        weather_tab.set_active(true);
+        let wind_tab = gtk::ToggleButton::with_label(&tr("Wind"));
+        wind_tab.add_css_class("flat");
+        wind_tab.add_css_class("caption");
+        wind_tab.set_group(Some(&weather_tab));
+        tabs.append(&weather_tab);
+        tabs.append(&wind_tab);
+
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        header.set_margin_top(8);
+        header.set_margin_bottom(2);
+        header.set_margin_start(12);
+        header.set_margin_end(12);
+        header.append(&summary);
+        header.append(&tabs);
+
+        let weather_key = chart_key(HourlyMode::Weather);
+        let wind_key = chart_key(HourlyMode::Wind);
+        wind_key.set_visible(false);
+        let key_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        key_row.set_margin_start(12);
+        key_row.set_margin_end(12);
+        key_row.set_margin_bottom(4);
+        key_row.append(&weather_key);
+        key_row.append(&wind_key);
+
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        card.add_css_class("card");
+        card.set_overflow(gtk::Overflow::Hidden);
+        canvas.set_margin_top(2);
+        canvas.set_margin_bottom(4);
+        canvas.set_margin_start(10);
+        canvas.set_margin_end(10);
+        card.append(&header);
+        card.append(&key_row);
+        card.append(&scrolled);
 
         let kind_legend = build_kind_legend();
         kind_legend.set_visible(false);
-        section.content.append(&kind_legend);
+        kind_legend.set_margin_top(2);
+        kind_legend.set_margin_bottom(8);
+        kind_legend.set_margin_start(12);
+        kind_legend.set_margin_end(12);
+        card.append(&kind_legend);
+        section.content.append(&card);
 
         {
             let data = data.clone();
             let units = units.clone();
             let now_x = now_x.clone();
             let selected = selected.clone();
+            let hover = hover.clone();
+            let mode = mode.clone();
             area.set_draw_func(move |area, cr, _w, _h| {
-                draw(area, cr, &data.borrow(), &units.borrow(), *now_x.borrow(), selected.get());
+                draw(
+                    area,
+                    cr,
+                    &data.borrow(),
+                    &units.borrow(),
+                    *now_x.borrow(),
+                    selected.get(),
+                    hover.get(),
+                    mode.get(),
+                );
             });
+        }
+
+        {
+            let data = data.clone();
+            let units = units.clone();
+            let selected = selected.clone();
+            let mode = mode.clone();
+            let icons = icons.clone();
+            let summary = summary.clone();
+            let area = area.clone();
+            let weather_key = weather_key.clone();
+            let wind_key = wind_key.clone();
+            let kind_legend = kind_legend.clone();
+            wind_tab.connect_toggled(move |btn| {
+                let next = if btn.is_active() { HourlyMode::Wind } else { HourlyMode::Weather };
+                if mode.replace(next) == next {
+                    return;
+                }
+                let records = data.borrow();
+                fill_icons(&icons, &records, next);
+                weather_key.set_visible(next == HourlyMode::Weather);
+                wind_key.set_visible(next == HourlyMode::Wind);
+                kind_legend.set_visible(next == HourlyMode::Weather && has_frozen_precip(&records));
+                summary.set_text(&summary_line(&records, selected.get(), next, &units.borrow()));
+                area.queue_draw();
+            });
+        }
+
+        {
+            // Hovering a column highlights it, so the click target is discoverable.
+            let data = data.clone();
+            let hover = hover.clone();
+            let hover_motion = hover.clone();
+            let area_for_hover = area.clone();
+            let motion = gtk::EventControllerMotion::new();
+            motion.connect_motion(move |_, x, _| {
+                let index = if data.borrow().is_empty() {
+                    None
+                } else {
+                    Some(
+                        ((x / COL_W).floor() as isize)
+                            .clamp(0, data.borrow().len() as isize - 1) as usize,
+                    )
+                };
+                if hover_motion.get() != index {
+                    hover_motion.set(index);
+                    area_for_hover.set_cursor_from_name(index.map(|_| "pointer"));
+                    area_for_hover.queue_draw();
+                }
+            });
+            let area_for_leave = area.clone();
+            let hover_leave = hover.clone();
+            motion.connect_leave(move |_| {
+                if hover_leave.replace(None).is_some() {
+                    area_for_leave.set_cursor_from_name(None);
+                    area_for_leave.queue_draw();
+                }
+            });
+            area.add_controller(motion);
         }
 
         {
@@ -85,6 +212,7 @@ impl HourlySection {
             let data = data.clone();
             let units = units.clone();
             let selected = selected.clone();
+            let mode = mode.clone();
             let summary = summary.clone();
             let area_for_click = area.clone();
             let gesture = gtk::GestureClick::new();
@@ -97,19 +225,20 @@ impl HourlySection {
                     .clamp(0, data.len() as isize - 1) as usize;
                 let next = if selected.get() == Some(index) { None } else { Some(index) };
                 selected.set(next);
-                summary.set_text(&summary_line(&data, next, &units.borrow()));
+                summary.set_text(&summary_line(&data, next, mode.get(), &units.borrow()));
                 area_for_click.queue_draw();
             });
             area.add_controller(gesture);
         }
 
-        Self { section, area, icons, summary, kind_legend, data, units, now_x, selected }
+        Self { section, area, icons, summary, kind_legend, data, units, now_x, selected, mode }
     }
 
     pub fn update(&self, records: &[WeatherRecord], units: &Units) {
         let records = next_48(records, chrono::Local::now().fixed_offset());
         *self.units.borrow_mut() = *units;
         self.selected.set(None);
+        let mode = self.mode.get();
 
         // "now" marker position from the first timestamp.
         let nx = records.first()
@@ -123,32 +252,47 @@ impl HourlySection {
         *self.now_x.borrow_mut() = nx;
 
         self.area.set_content_width((records.len() as f64 * COL_W).max(COL_W) as i32);
+        fill_icons(&self.icons, &records, mode);
 
-        while let Some(c) = self.icons.first_child() { self.icons.remove(&c); }
-        for r in &records {
-            let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            cell.set_size_request(COL_W as i32, 30);
-            let icon = gtk::Image::from_icon_name(super::weather_icon(r.icon.as_deref()));
-            icon.set_pixel_size(20);
-            icon.set_halign(gtk::Align::Center);
-            icon.set_valign(gtk::Align::Center);
-            cell.append(&icon);
-            self.icons.append(&cell);
-        }
-
-        let summary_text = summary_line(&records, None, units);
+        let summary_text = summary_line(&records, None, mode, units);
         self.summary.set_text(&summary_text);
         self.area.update_property(&[gtk::accessible::Property::Label(&summary_text)]);
 
-        let has_frozen = records.iter().any(|r| {
-            r.precipitation.unwrap_or(0.0) > 0.0
-                && PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref()) != PrecipKind::Rain
-        });
-        self.kind_legend.set_visible(has_frozen);
+        self.kind_legend.set_visible(mode == HourlyMode::Weather && has_frozen_precip(&records));
 
         *self.data.borrow_mut() = records;
         self.area.queue_draw();
         self.section.show();
+    }
+}
+
+fn has_frozen_precip(records: &[WeatherRecord]) -> bool {
+    records.iter().any(|r| {
+        r.precipitation.unwrap_or(0.0) > 0.0
+            && PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref()) != PrecipKind::Rain
+    })
+}
+
+fn fill_icons(icons: &gtk::Box, records: &[WeatherRecord], mode: HourlyMode) {
+    while let Some(c) = icons.first_child() {
+        icons.remove(&c);
+    }
+    for r in records {
+        match mode {
+            HourlyMode::Weather => {
+                let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                cell.set_size_request(COL_W as i32, 30);
+                let icon = gtk::Image::from_icon_name(super::weather_icon(r.icon.as_deref()));
+                icon.set_pixel_size(22);
+                icon.set_halign(gtk::Align::Center);
+                icon.set_valign(gtk::Align::Center);
+                cell.append(&icon);
+                icons.append(&cell);
+            }
+            HourlyMode::Wind => {
+                icons.append(&gauges::wind_arrow_cell(r.wind_direction, r.wind_speed, COL_W as i32));
+            }
+        }
     }
 }
 
@@ -207,9 +351,24 @@ fn next_48(records: &[WeatherRecord], now: DateTime<FixedOffset>) -> Vec<Weather
 }
 
 /// The overview line, or the pinned hour details when one is selected.
-fn summary_line(records: &[WeatherRecord], selected: Option<usize>, units: &Units) -> String {
+fn summary_line(
+    records: &[WeatherRecord],
+    selected: Option<usize>,
+    mode: HourlyMode,
+    units: &Units,
+) -> String {
     if let Some(record) = selected.and_then(|index| records.get(index)) {
         return hour_summary(record, units);
+    }
+    if mode == HourlyMode::Wind {
+        let max_w = records.iter().filter_map(|r| r.wind_speed).fold(0.0_f64, f64::max);
+        let max_g = records.iter().filter_map(|r| r.wind_gust_speed).fold(0.0_f64, f64::max);
+        let mut text = tr_fmt("Wind up to {wind}", &[("wind", &units.wind(max_w))]);
+        if max_g > 0.0 {
+            text.push_str(" · ");
+            text.push_str(&tr_fmt("Gusts up to {gusts}", &[("gusts", &units.wind(max_g))]));
+        }
+        return text;
     }
     let max_p = records.iter().filter_map(|r| r.precipitation).fold(0.0_f64, f64::max);
     let temps: Vec<f64> = records.iter().filter_map(|r| r.temperature).collect();
@@ -287,88 +446,379 @@ fn text_center(cr: &gtk::cairo::Context, s: &str, x: f64, y: f64) {
     let _ = cr.show_text(s);
 }
 
-fn draw(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, data: &[WeatherRecord], units: &Units, now_x: f64, selected: Option<usize>) {
+/// Temperature and probability colours that stay legible on both themes.
+fn series_colors(fg: &gtk::gdk::RGBA) -> ((f64, f64, f64), (f64, f64, f64)) {
+    // Dark text means a light theme, where deeper tones keep >3:1 contrast.
+    if (fg.red() as f64 + fg.green() as f64 + fg.blue() as f64) < 1.5 {
+        ((0.85, 0.33, 0.0), (0.13, 0.40, 0.75))
+    } else {
+        ((1.0, 0.55, 0.1), (0.42, 0.66, 1.0))
+    }
+}
+
+/// Compact key for the active chart series.
+fn chart_key(mode: HourlyMode) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let item = |kind: u8, label: String| {
+        let item = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+        let swatch = gtk::DrawingArea::new();
+        swatch.set_content_width(14);
+        swatch.set_content_height(10);
+        swatch.set_valign(gtk::Align::Center);
+        swatch.set_draw_func(move |area, cr, w, h| {
+            let fg = area.color();
+            let (line_color, prob_color) = series_colors(&fg);
+            let mid = h as f64 / 2.0;
+            match kind {
+                0 => {
+                    cr.set_source_rgb(line_color.0, line_color.1, line_color.2);
+                    cr.set_line_width(2.5);
+                    cr.move_to(0.0, mid);
+                    cr.line_to(w as f64, mid);
+                    cr.stroke().ok();
+                }
+                1 => {
+                    cr.set_source_rgb(prob_color.0, prob_color.1, prob_color.2);
+                    super::rounded_rect(cr, 1.0, 1.0, w as f64 - 2.0, h as f64 - 2.0, 2.0);
+                    cr.fill().ok();
+                }
+                2 => {
+                    cr.set_source_rgb(prob_color.0, prob_color.1, prob_color.2);
+                    cr.set_line_width(2.5);
+                    cr.move_to(0.0, mid);
+                    cr.line_to(w as f64, mid);
+                    cr.stroke().ok();
+                }
+                _ => {
+                    cr.set_source_rgb(line_color.0, line_color.1, line_color.2);
+                    cr.set_line_width(2.0);
+                    cr.set_dash(&[3.5, 2.5], 0.0);
+                    cr.move_to(0.0, mid);
+                    cr.line_to(w as f64, mid);
+                    cr.stroke().ok();
+                    cr.set_dash(&[], 0.0);
+                }
+            }
+        });
+        let text = gtk::Label::new(Some(&label));
+        text.add_css_class("caption");
+        text.add_css_class("dim-label");
+        item.append(&swatch);
+        item.append(&text);
+        item
+    };
+    match mode {
+        HourlyMode::Weather => {
+            row.append(&item(0, tr("Temperature")));
+            row.append(&item(1, tr("Rain")));
+        }
+        HourlyMode::Wind => {
+            row.append(&item(2, tr("Wind")));
+            row.append(&item(3, tr("Gusts")));
+        }
+    }
+    row
+}
+
+fn trace_monotone(cr: &gtk::cairo::Context, points: &[(f64, f64)]) {
+    if points.is_empty() {
+        return;
+    }
+    let xs: Vec<f64> = points.iter().map(|(x, _)| *x).collect();
+    let ys: Vec<f64> = points.iter().map(|(_, y)| *y).collect();
+    let m = monotone_tangents(&xs, &ys);
+    cr.move_to(xs[0], ys[0]);
+    for i in 0..points.len() - 1 {
+        let dx = (xs[i + 1] - xs[i]) / 3.0;
+        cr.curve_to(
+            xs[i] + dx,
+            ys[i] + m[i] * dx,
+            xs[i + 1] - dx,
+            ys[i + 1] - m[i + 1] * dx,
+            xs[i + 1],
+            ys[i + 1],
+        );
+    }
+}
+
+/// Fritsch–Carlson tangents for a run of points, limited so the cubic never
+/// overshoots the neighbouring values.
+fn monotone_tangents(xs: &[f64], ys: &[f64]) -> Vec<f64> {
+    let n = xs.len().min(ys.len());
+    if n < 2 {
+        return vec![0.0; n];
+    }
+    let mut slopes = Vec::with_capacity(n - 1);
+    for i in 0..n - 1 {
+        slopes.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
+    }
+    let mut m = vec![0.0; n];
+    m[0] = slopes[0];
+    m[n - 1] = slopes[n - 2];
+    for i in 1..n - 1 {
+        m[i] = if slopes[i - 1] * slopes[i] <= 0.0 {
+            0.0
+        } else {
+            (slopes[i - 1] + slopes[i]) / 2.0
+        };
+    }
+    for i in 0..n - 1 {
+        if slopes[i] == 0.0 {
+            m[i] = 0.0;
+            m[i + 1] = 0.0;
+            continue;
+        }
+        let a = m[i] / slopes[i];
+        let b = m[i + 1] / slopes[i];
+        let s = a * a + b * b;
+        if s > 9.0 {
+            let t = 3.0 / s.sqrt();
+            m[i] = t * a * slopes[i];
+            m[i + 1] = t * b * slopes[i];
+        }
+    }
+    m
+}
+
+fn draw(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    data: &[WeatherRecord],
+    units: &Units,
+    now_x: f64,
+    selected: Option<usize>,
+    hover: Option<usize>,
+    mode: HourlyMode,
+) {
     if data.is_empty() { return; }
     let fg = area.color();
     let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
+    let (line, prob) = series_colors(&fg);
     cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
     cr.set_font_size(11.0);
     cr.set_line_width(2.0);
 
-    let temps: Vec<f64> = data.iter().filter_map(|r| r.temperature).collect();
-    let (tmin, tmax) = extremes(&temps);
-    let max_p = data.iter().filter_map(|r| r.precipitation).fold(1.0_f64, f64::max);
     let cx = |i: usize| i as f64 * COL_W + COL_W / 2.0;
+    let width = data.len() as f64 * COL_W;
 
-    // precipitation bars
+    // Alternating day blocks and a cool wash for hours without sun.
+    let mut days: Vec<(usize, usize, chrono::NaiveDate)> = Vec::new();
     for (i, r) in data.iter().enumerate() {
-        if let Some(p) = r.precipitation {
-            if p > 0.0 {
-                let kind = PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref());
-                let (red, green, blue, alpha) = precip_color(kind);
-                let h = (p / max_p) * (PRECIP_BOT - PRECIP_TOP);
-                let x = cx(i) - 9.0;
-                let y = PRECIP_BOT - h;
-                cr.set_source_rgba(red, green, blue, alpha);
-                cr.rectangle(x, y, 18.0, h);
+        let Some(date) = api::parse_ts(&r.timestamp).map(|ts| ts.date_naive()) else {
+            continue;
+        };
+        match days.last_mut() {
+            Some((_, end, day)) if *day == date => *end = i + 1,
+            _ => days.push((i, i + 1, date)),
+        }
+    }
+    for (index, (start, end, _)) in days.iter().enumerate() {
+        if index % 2 == 1 {
+            cr.set_source_rgba(fr, fg_g, fb, 0.035);
+            cr.rectangle(
+                *start as f64 * COL_W,
+                TEMP_TOP - 6.0,
+                (*end - *start) as f64 * COL_W,
+                PRECIP_BOT - (TEMP_TOP - 6.0),
+            );
+            cr.fill().ok();
+        }
+    }
+    let mut night_start: Option<usize> = None;
+    for i in 0..=data.len() {
+        let night = data
+            .get(i)
+            .and_then(|r| r.solar)
+            .is_some_and(|solar| solar <= 0.0);
+        if night && night_start.is_none() {
+            night_start = Some(i);
+        } else if !night {
+            if let Some(start) = night_start.take() {
+                cr.set_source_rgba(0.32, 0.45, 0.65, 0.07);
+                cr.rectangle(
+                    start as f64 * COL_W,
+                    TEMP_TOP - 6.0,
+                    (i - start) as f64 * COL_W,
+                    PRECIP_BOT - (TEMP_TOP - 6.0),
+                );
                 cr.fill().ok();
-                if kind == PrecipKind::Snow {
-                    cr.set_source_rgba(0.35, 0.55, 0.80, 0.9);
-                    cr.set_line_width(1.0);
-                    cr.rectangle(x + 0.5, y + 0.5, 17.0, (h - 1.0).max(0.5));
-                    cr.stroke().ok();
+            }
+        }
+    }
+
+    // Faint guides make the vertical scale readable without adding noise.
+    let guide_bot = if mode == HourlyMode::Wind { PRECIP_BOT } else { TEMP_BOT };
+    cr.set_source_rgba(fr, fg_g, fb, 0.08);
+    cr.set_line_width(1.0);
+    for step in 0..=2 {
+        let y = TEMP_TOP + step as f64 / 2.0 * (guide_bot - TEMP_TOP);
+        cr.move_to(0.0, y);
+        cr.line_to(width, y);
+        cr.stroke().ok();
+    }
+
+    // Baseline separates the plot from the secondary row.
+    cr.set_source_rgba(fr, fg_g, fb, 0.12);
+    cr.move_to(0.0, PRECIP_BOT + 0.5);
+    cr.line_to(width, PRECIP_BOT + 0.5);
+    cr.stroke().ok();
+
+    if let Some(index) = hover.filter(|index| *index < data.len()) {
+        cr.set_source_rgba(fr, fg_g, fb, 0.06);
+        cr.rectangle(index as f64 * COL_W, TEMP_TOP - 6.0, COL_W, PRECIP_BOT - TEMP_TOP + 6.0);
+        cr.fill().ok();
+    }
+
+    let selected_dot: Option<(f64, (f64, f64, f64))> = match mode {
+        HourlyMode::Weather => {
+            let temps: Vec<f64> = data.iter().filter_map(|r| r.temperature).collect();
+            let (tmin, tmax) = extremes(&temps);
+            let max_p = data.iter().filter_map(|r| r.precipitation).fold(1.0_f64, f64::max);
+            let temp_y = |t: f64| TEMP_BOT - (t - tmin) / (tmax - tmin) * (TEMP_BOT - TEMP_TOP);
+
+            // precipitation bars
+            for (i, r) in data.iter().enumerate() {
+                if let Some(p) = r.precipitation {
+                    if p > 0.0 {
+                        let kind = PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref());
+                        let (red, green, blue, alpha) = precip_color(kind);
+                        let h = (p / max_p) * (PRECIP_BOT - PRECIP_TOP);
+                        let x = cx(i) - 9.0;
+                        let y = PRECIP_BOT - h;
+                        cr.set_source_rgba(red, green, blue, alpha);
+                        super::rounded_rect(cr, x, y, 18.0, h.max(1.0), 3.0);
+                        cr.fill().ok();
+                        if kind == PrecipKind::Snow {
+                            cr.set_source_rgba(0.35, 0.55, 0.80, 0.9);
+                            cr.set_line_width(1.0);
+                            cr.rectangle(x + 0.5, y + 0.5, 17.0, (h - 1.0).max(0.5));
+                            cr.stroke().ok();
+                        }
+                    }
                 }
             }
-        }
-    }
-    // precipitation amount labels
-    cr.set_source_rgba(fr, fg_g, fb, 0.9);
-    for (i, r) in data.iter().enumerate() {
-        if let Some(p) = r.precipitation {
-            if p > 0.0 && i % 3 == 0 {
-                let h = (p / max_p) * (PRECIP_BOT - PRECIP_TOP);
-                text_center(cr, &units.precip(p), cx(i), PRECIP_BOT - h - 4.0);
+            cr.set_source_rgba(fr, fg_g, fb, 0.9);
+            for (i, r) in data.iter().enumerate() {
+                if let Some(p) = r.precipitation {
+                    if p > 0.0 && i % 3 == 0 {
+                        let h = (p / max_p) * (PRECIP_BOT - PRECIP_TOP);
+                        text_center(cr, &units.precip(p), cx(i), PRECIP_BOT - h - 4.0);
+                    }
+                }
             }
-        }
-    }
 
-    // temperature line
-    cr.set_source_rgb(1.0, 0.47, 0.0);
-    cr.set_line_width(2.5);
-    let mut started = false;
-    for (i, r) in data.iter().enumerate() {
-        if let Some(t) = r.temperature {
-            let y = TEMP_BOT - (t - tmin) / (tmax - tmin) * (TEMP_BOT - TEMP_TOP);
-            if !started { cr.move_to(cx(i), y); started = true; } else { cr.line_to(cx(i), y); }
-        }
-    }
-    cr.stroke().ok();
-    // temperature labels
-    cr.set_source_rgba(fr, fg_g, fb, 0.9);
-    for (i, r) in data.iter().enumerate() {
-        if let Some(t) = r.temperature {
-            if i % 3 == 0 {
-                let y = TEMP_BOT - (t - tmin) / (tmax - tmin) * (TEMP_BOT - TEMP_TOP);
-                text_center(cr, &units.temperature_value(t), cx(i), y - 8.0);
+            // Temperature curve: flat subtle tint below + crisp line.
+            let points: Vec<(f64, f64)> = data
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| r.temperature.map(|t| (cx(i), temp_y(t))))
+                .collect();
+            if let (Some(&(first_x, _)), Some(&(last_x, _))) = (points.first(), points.last()) {
+                trace_monotone(cr, &points);
+                cr.line_to(last_x, TEMP_BOT);
+                cr.line_to(first_x, TEMP_BOT);
+                cr.close_path();
+                cr.set_source_rgba(line.0, line.1, line.2, 0.10);
+                cr.fill().ok();
+
+                trace_monotone(cr, &points);
+                cr.set_source_rgb(line.0, line.1, line.2);
+                cr.set_line_width(2.5);
+                cr.stroke().ok();
             }
-        }
-    }
+            cr.set_source_rgba(fr, fg_g, fb, 0.9);
+            for (i, r) in data.iter().enumerate() {
+                if let Some(t) = r.temperature {
+                    if i % 3 == 0 {
+                        text_center(cr, &units.temperature_value(t), cx(i), temp_y(t) - 8.0);
+                    }
+                }
+            }
 
-    // probability + time axis
-    for (i, r) in data.iter().enumerate() {
-        if let Some(p) = r.precipitation_probability {
-            cr.set_source_rgba(0.208, 0.518, 0.894, 0.9);
-            text_center(cr, &units.percent(p), cx(i), PROB_Y);
+            // probability row
+            for (i, r) in data.iter().enumerate() {
+                if let Some(p) = r.precipitation_probability {
+                    cr.set_source_rgb(prob.0, prob.1, prob.2);
+                    text_center(cr, &units.percent(p), cx(i), PROB_Y);
+                }
+            }
+
+            selected
+                .and_then(|idx| data.get(idx))
+                .and_then(|r| r.temperature)
+                .map(|t| (temp_y(t), line))
         }
+        HourlyMode::Wind => {
+            let max_w = data
+                .iter()
+                .flat_map(|r| [r.wind_speed, r.wind_gust_speed])
+                .flatten()
+                .fold(10.0_f64, f64::max);
+            let wind_top = TEMP_TOP + 12.0;
+            let wind_bot = PRECIP_BOT - 6.0;
+            let wind_y = |v: f64| wind_bot - (v / max_w).clamp(0.0, 1.0) * (wind_bot - wind_top);
+
+            let gusts: Vec<(f64, f64)> = data
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| r.wind_gust_speed.map(|g| (cx(i), wind_y(g))))
+                .collect();
+            if gusts.len() >= 2 {
+                trace_monotone(cr, &gusts);
+                cr.set_source_rgba(line.0, line.1, line.2, 0.78);
+                cr.set_line_width(1.8);
+                cr.set_dash(&[4.0, 3.0], 0.0);
+                cr.stroke().ok();
+                cr.set_dash(&[], 0.0);
+            }
+
+            let winds: Vec<(f64, f64)> = data
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| r.wind_speed.map(|s| (cx(i), wind_y(s))))
+                .collect();
+            if let (Some(&(first_x, _)), Some(&(last_x, _))) = (winds.first(), winds.last()) {
+                trace_monotone(cr, &winds);
+                cr.line_to(last_x, PRECIP_BOT);
+                cr.line_to(first_x, PRECIP_BOT);
+                cr.close_path();
+                cr.set_source_rgba(prob.0, prob.1, prob.2, 0.12);
+                cr.fill().ok();
+
+                trace_monotone(cr, &winds);
+                cr.set_source_rgb(prob.0, prob.1, prob.2);
+                cr.set_line_width(2.5);
+                cr.stroke().ok();
+            }
+
+            cr.set_source_rgba(fr, fg_g, fb, 0.9);
+            for (i, r) in data.iter().enumerate() {
+                if let Some(s) = r.wind_speed {
+                    if i % 3 == 0 {
+                        text_center(cr, &units.wind(s), cx(i), wind_y(s) - 8.0);
+                    }
+                }
+                if let Some(dir) = r.wind_direction {
+                    cr.set_source_rgba(fr, fg_g, fb, 0.65);
+                    text_center(cr, &crate::units::direction(dir), cx(i), PROB_Y);
+                    cr.set_source_rgba(fr, fg_g, fb, 0.9);
+                }
+            }
+
+            selected
+                .and_then(|idx| data.get(idx))
+                .and_then(|r| r.wind_speed)
+                .map(|s| (wind_y(s), prob))
+        }
+    };
+
+    // time axis
+    for (i, r) in data.iter().enumerate() {
         if let Some(ts) = api::parse_ts(&r.timestamp) {
             cr.set_source_rgba(fr, fg_g, fb, 0.7);
             if ts.hour() == 0 && i > 0 {
                 cr.set_source_rgba(fr, fg_g, fb, 0.9);
                 text_center(cr, &weekday_short(ts.weekday()), cx(i), TIME_Y);
-                cr.set_source_rgba(fr, fg_g, fb, 0.15);
-                cr.move_to(cx(i) - COL_W / 2.0, TEMP_TOP);
-                cr.line_to(cx(i) - COL_W / 2.0, PRECIP_BOT);
-                cr.stroke().ok();
             } else if i % 3 == 0 {
                 text_center(cr, &units.clock(&ts), cx(i), TIME_Y);
             }
@@ -383,23 +833,29 @@ fn draw(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, data: &[WeatherRecord
         cr.move_to(x, TEMP_TOP - 4.0);
         cr.line_to(x, PRECIP_BOT);
         cr.stroke().ok();
-        if let Some(t) = data[index].temperature {
-            let y = TEMP_BOT - (t - tmin) / (tmax - tmin) * (TEMP_BOT - TEMP_TOP);
-            cr.set_source_rgb(1.0, 0.47, 0.0);
+        if let Some((y, col)) = selected_dot {
+            cr.set_source_rgb(col.0, col.1, col.2);
             cr.arc(x, y, 4.0, 0.0, std::f64::consts::TAU);
             cr.fill().ok();
         }
     }
 
-    // "now" marker
-    cr.set_source_rgba(fr, fg_g, fb, 0.5);
+    // "now" marker with a small pill so it reads like a live anchor.
+    let accent = if mode == HourlyMode::Wind { prob } else { line };
+    cr.set_source_rgba(fr, fg_g, fb, 0.35);
     cr.set_dash(&[4.0, 4.0], 0.0);
-    cr.move_to(now_x, TEMP_TOP - 6.0);
+    cr.move_to(now_x, 16.0);
     cr.line_to(now_x, PRECIP_BOT);
     cr.stroke().ok();
     cr.set_dash(&[], 0.0);
-    cr.set_source_rgba(fr, fg_g, fb, 0.9);
-    text_center(cr, &tr("Now"), now_x, TEMP_TOP - 10.0);
+    let now_label = tr("Now");
+    let pill_w = cr.text_extents(&now_label).map(|e| e.x_advance()).unwrap_or(24.0) + 12.0;
+    let pill_x = (now_x - pill_w / 2.0).clamp(1.0, (width - pill_w - 1.0).max(1.0));
+    super::rounded_rect(cr, pill_x, 0.0, pill_w, 15.0, 7.5);
+    cr.set_source_rgba(accent.0, accent.1, accent.2, 0.16);
+    cr.fill().ok();
+    cr.set_source_rgb(accent.0, accent.1, accent.2);
+    text_center(cr, &now_label, now_x, 11.0);
 }
 
 #[cfg(test)]
@@ -416,6 +872,7 @@ mod tests {
             condition: Some("rain".into()),
             icon: None,
             solar: None,
+            sunshine: None,
             wind_speed: Some(18.0),
             wind_direction: Some(270.0),
             wind_gust_speed: Some(32.0),
@@ -491,5 +948,32 @@ mod tests {
         record.condition = Some("snow".into());
         let text = hour_summary(&record, &test_units());
         assert!(text.contains("0.4 mm Snow"), "{text}");
+    }
+
+    #[test]
+    fn monotone_tangents_do_not_overshoot() {
+        let xs = [0.0, 1.0, 2.0];
+        let rising = [0.0, 1.0, 2.0];
+        assert_eq!(monotone_tangents(&xs, &rising), vec![1.0, 1.0, 1.0]);
+
+        let peak = [0.0, 4.0, 0.0];
+        let m = monotone_tangents(&xs, &peak);
+        assert_eq!(m[1], 0.0, "a peak must stay flat, not swing past it");
+
+        let plateau = [2.0, 2.0, 2.0];
+        assert_eq!(monotone_tangents(&xs, &plateau), vec![0.0, 0.0, 0.0]);
+
+        let curb = [0.0, 1.0, 1.0];
+        let m = monotone_tangents(&xs, &curb);
+        assert!(m.iter().all(|v| v.is_finite()));
+        assert!(m.iter().all(|v| *v >= 0.0));
+    }
+
+    #[test]
+    fn wind_summary_reports_peaks() {
+        let records = vec![record()];
+        let text = summary_line(&records, None, HourlyMode::Wind, &test_units());
+        assert!(text.contains("18.0 km/h"), "{text}");
+        assert!(text.contains("32.0 km/h"), "{text}");
     }
 }

@@ -6,7 +6,6 @@ use super::current::CurrentSection;
 use super::daily::DailySection;
 use super::hourly::HourlySection;
 use super::map::MapSection;
-use super::report::ReportSection;
 use super::settings_window;
 use crate::air;
 use crate::api;
@@ -116,12 +115,11 @@ struct Ctx {
     hourly: HourlySection,
     daily: DailySection,
     alerts: AlertsSection,
-    report_ui: ReportSection,
     map: MapSection,
     win: adw::ApplicationWindow,
     city_label: gtk::Label,
     rain_btn: gtk::Button,
-    rain_label: gtk::Label,
+    history_btn: gtk::Button,
     toast: adw::ToastOverlay,
     scrolled: gtk::ScrolledWindow,
     debounce: Rc<Cell<u64>>,
@@ -162,24 +160,28 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.set_tooltip_text(Some(&tr("Refresh")));
     // Umbrella in the title bar: open when rain is due within two hours.
-    let rain_label = gtk::Label::new(None);
+    let rain_icon = gtk::Image::from_icon_name("umbrella-symbolic");
+    rain_icon.set_pixel_size(16);
     let rain_btn = gtk::Button::new();
     rain_btn.add_css_class("flat");
-    rain_btn.set_child(Some(&rain_label));
+    rain_btn.set_child(Some(&rain_icon));
     rain_btn.set_tooltip_text(Some(&tr("Show the rain radar")));
     rain_btn.set_visible(false);
     let settings_btn = gtk::Button::from_icon_name("emblem-system-symbolic");
     settings_btn.set_tooltip_text(Some(&tr("Settings")));
+    let history_btn = gtk::Button::from_icon_name("x-office-calendar-symbolic");
+    history_btn.set_tooltip_text(Some(&tr("Past weather")));
+    history_btn.set_sensitive(false);
     header.pack_start(&city_btn);
     header.pack_start(&rain_btn);
     header.pack_start(&refresh_btn);
     header.pack_end(&settings_btn);
+    header.pack_end(&history_btn);
 
     let current = CurrentSection::new(&win);
     let hourly = HourlySection::new(units);
     let daily = DailySection::new();
     let alerts = AlertsSection::new();
-    let report_ui = ReportSection::new(&win);
     let map = MapSection::new(&settings, units);
     map.set_autoplay(settings.boolean("autoplay"));
 
@@ -194,7 +196,6 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     right.set_valign(gtk::Align::Start);
     right.append(&map.section.root);
     right.append(&alerts.section.root);
-    right.append(&report_ui.root);
 
     let columns = gtk::Box::new(gtk::Orientation::Vertical, 24);
     columns.append(&left);
@@ -208,6 +209,17 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     content.append(&current.section.root);
     content.append(&columns);
     // Metric tiles live at the very bottom.
+    let tiles_head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let tiles_title = gtk::Label::new(Some(&tr("Details")));
+    tiles_title.add_css_class("title-3");
+    tiles_title.set_xalign(0.0);
+    tiles_title.set_hexpand(true);
+    let customize_btn = gtk::Button::with_label(&tr("Customize"));
+    customize_btn.add_css_class("flat");
+    customize_btn.set_valign(gtk::Align::Center);
+    tiles_head.append(&tiles_title);
+    tiles_head.append(&customize_btn);
+    content.append(&tiles_head);
     content.append(&current.tiles);
     // One consolidated source list at the very bottom. The sun-times link used
     // to sit under the dashboard and duplicated sunrise-sunset.org.
@@ -248,6 +260,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     toast.set_child(Some(&scrolled));
 
     let toolbar = adw::ToolbarView::new();
+    toolbar.set_top_bar_style(adw::ToolbarStyle::Flat);
     toolbar.add_top_bar(&header);
     toolbar.set_content(Some(&toast));
     win.set_content(Some(&toolbar));
@@ -256,6 +269,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     bp.add_setter(map.map_widget(), "height-request", Some(&glib::Value::from(300)));
     bp.add_setter(&header, "show-title", Some(&glib::Value::from(false)));
     bp.add_setter(&city_label, "max-width-chars", Some(&glib::Value::from(12)));
+    bp.add_setter(&current.hero_columns, "orientation", Some(&gtk::Orientation::Vertical.to_value()));
     win.add_breakpoint(bp);
 
     let wide = adw::Breakpoint::new(adw::BreakpointCondition::parse("min-width: 1100sp").unwrap());
@@ -264,7 +278,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     wide.add_setter(&columns, "spacing", Some(&glib::Value::from(32)));
     wide.add_setter(&clamp, "maximum-size", Some(&glib::Value::from(1440)));
     wide.add_setter(&clamp, "tightening-threshold", Some(&glib::Value::from(1200)));
-    wide.add_setter(&current.tiles, "max-children-per-line", Some(&glib::Value::from(6u32)));
+    wide.add_setter(&current.tiles, "max-children-per-line", Some(&glib::Value::from(4u32)));
     win.add_breakpoint(wide);
 
     apply_color_scheme(&settings);
@@ -291,11 +305,11 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             air_error_shown: false, sun_error_shown: false, offline_toast_shown: false,
         })),
         settings: settings.clone(),
-        current, hourly, daily, alerts, report_ui, map,
+        current, hourly, daily, alerts, map,
         win: win.clone(),
         city_label: city_label.clone(),
         rain_btn: rain_btn.clone(),
-        rain_label: rain_label.clone(),
+        history_btn: history_btn.clone(),
         toast: toast.clone(),
         scrolled: scrolled.clone(),
         debounce: Rc::new(Cell::new(0)),
@@ -310,9 +324,21 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     }
     {
         let c = ctx.clone();
-        ctx.current.connect_storm_clicked(move || c.show_radar());
+        history_btn.connect_clicked(move |_| c.open_history());
+    }
+    {
+        let c = ctx.clone();
+        ctx.current.connect_radar_clicked(move || c.show_radar());
+    }
+    {
+        let c = ctx.clone();
+        ctx.current.connect_report_clicked(move || c.show_report());
     }
 
+    {
+        let c = ctx.clone();
+        customize_btn.connect_clicked(move |_| c.open_settings(true));
+    }
     {
         let action = gtk::gio::SimpleAction::new("location", None);
         let button = city_btn.clone();
@@ -322,7 +348,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     {
         let c = ctx.clone();
         let action = gtk::gio::SimpleAction::new("settings", None);
-        action.connect_activate(move |_, _| c.open_settings());
+        action.connect_activate(move |_, _| c.open_settings(false));
         win.add_action(&action);
     }
     {
@@ -381,7 +407,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
 
     {
         let c = ctx.clone();
-        settings_btn.connect_clicked(move |_| c.open_settings());
+        settings_btn.connect_clicked(move |_| c.open_settings(false));
     }
     {
         let c = ctx.clone();
@@ -397,11 +423,16 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 c.sync_widget_config(None);
             } else if key == "color-scheme" {
                 apply_color_scheme(&c.settings);
+            } else if key == "weather-background" {
+                c.apply_weather_bg();
+                c.sync_widget_config(None);
             } else if key == "autoplay" {
                 c.map.set_autoplay(c.settings.boolean("autoplay"));
             } else if key == "pollen-filter" {
                 c.render_current();
                 c.sync_widget_config(None);
+            } else if key == "hidden-tiles" || key == "pinned-tiles" {
+                c.render_current();
             } else if matches!(
                 key,
                 "notify-warnings" | "notify-rain" | "notify-storms" | "notify-pollen" | "background-granted"
@@ -428,6 +459,25 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     }
 
     ctx.resolve_location();
+
+    // GTK focuses the first control on the first map and scrolls the dashboard
+    // down to it; keep the scroll container focused at the top instead.
+    {
+        let scrolled = scrolled.clone();
+        let once = Rc::new(Cell::new(false));
+        win.connect_map(move |_| {
+            if once.replace(true) {
+                return;
+            }
+            let scrolled = scrolled.clone();
+            glib::idle_add_local_once(move || {
+                // Focusing the scroll container keeps keyboard scrolling and
+                // Space working without selecting a control further down.
+                scrolled.grab_focus();
+                scrolled.vadjustment().set_value(0.0);
+            });
+        });
+    }
 
     win
 }
@@ -659,7 +709,7 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
 
         if let Some((ref al, _)) = cached_alerts {
             if !super::alerts::visible_alerts(al, now_utc).is_empty() {
-                let warn_icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
+                let warn_icon = gtk::Image::from_icon_name("warning-symbolic");
                 warn_icon.set_pixel_size(14);
                 warn_icon.add_css_class("warning");
                 warn_icon.set_valign(gtk::Align::Center);
@@ -706,6 +756,19 @@ fn apply_color_scheme(settings: &Settings) {
     });
 }
 
+fn set_weather_bg(win: &adw::ApplicationWindow, enabled: bool, icon: Option<&str>) {
+    win.remove_css_class("weather-bg");
+    for cls in super::WEATHER_BG_CLASSES {
+        win.remove_css_class(cls);
+    }
+    if enabled {
+        if let Some(icon) = icon {
+            win.add_css_class("weather-bg");
+            win.add_css_class(super::weather_bg_class(Some(icon)));
+        }
+    }
+}
+
 /// Keep a failed fetch just inside its TTL so `check_ttl` retries in about two
 /// minutes instead of waiting the full interval.
 fn retry_after(ttl_secs: u64) -> Option<SystemTime> {
@@ -738,6 +801,18 @@ fn day_start<Tz: chrono::TimeZone>(now: chrono::DateTime<Tz>) -> chrono::DateTim
         })
 }
 
+/// Today's forecast minimum and maximum from the loaded hourly records.
+fn today_range(weather: Option<&api::WeatherResponse>) -> Option<(f64, f64)> {
+    let today = chrono::Local::now().date_naive();
+    let day = super::daily::aggregate(&weather?.weather)
+        .into_iter()
+        .find(|day| day.date == today)?;
+    match (day.tmin, day.tmax) {
+        (Some(low), Some(high)) => Some((low, high)),
+        _ => None,
+    }
+}
+
 /// One line per failed background request; the UI stays quiet after the first toast.
 fn log_fetch<T, E: std::fmt::Debug>(what: &str, result: &Result<Result<T, String>, E>) {
     match result {
@@ -758,12 +833,17 @@ impl Ctx {
         Some(next)
     }
 
-    fn open_settings(&self) {
+    fn open_settings(&self, tiles_first: bool) {
         if self.settings_dialog.borrow().is_some() {
             return;
         }
         let c = self.clone();
-        let dialog = settings_window::build(&self.settings, &self.win, move || c.schedule_resolve());
+        let dialog = settings_window::build(
+            &self.settings,
+            &self.win,
+            tiles_first,
+            move || c.schedule_resolve(),
+        );
         let slot = Rc::clone(&self.settings_dialog);
         dialog.connect_closed(move |_| {
             *slot.borrow_mut() = None;
@@ -814,7 +894,7 @@ impl Ctx {
                 let msg = tr("Location unavailable. Choose a city in the settings.");
                 self.toast(&msg);
                 self.location_failed(&msg);
-                self.open_settings();
+                self.open_settings(false);
             }
             return;
         }
@@ -845,7 +925,7 @@ impl Ctx {
                         c.toast(&msg);
                         if name.is_empty() {
                             c.location_failed(&msg);
-                            c.open_settings();
+                            c.open_settings(false);
                         }
                     }
                 }
@@ -869,9 +949,42 @@ impl Ctx {
         let tooltip = super::current::nowcast_text(Some(nc), units)
             .unwrap_or_else(|| tr("Dry for the next 2 hours"));
         self.rain_btn.set_tooltip_text(Some(&tooltip));
+        self.rain_btn.update_property(&[gtk::accessible::Property::Label(&tooltip)]);
         let rain = matches!(nc, Nowcast::Raining { .. } | Nowcast::Starting { .. });
-        self.rain_label.set_text(if rain { "☂️" } else { "🌂" });
+        if rain {
+            self.rain_btn.add_css_class("accent");
+            self.rain_btn.remove_css_class("dim-label");
+        } else {
+            self.rain_btn.remove_css_class("accent");
+            self.rain_btn.add_css_class("dim-label");
+        }
         self.rain_btn.set_visible(true);
+    }
+
+    /// Opens the historical weather dialog for the current place.
+    fn open_history(&self) {
+        if self.win.visible_dialog().is_some() {
+            return;
+        }
+        let (have_location, lat, lon, tz, place, units) = {
+            let s = self.state.borrow();
+            (s.have_location, s.lat, s.lon, s.tz.clone(), s.place.clone(), s.units)
+        };
+        if !have_location {
+            return;
+        }
+        super::history::show_dialog(&self.win, lat, lon, tz, place, units);
+    }
+
+    /// Opens the full DWD weather situation collected in the hero teaser.
+    fn show_report(&self) {
+        let (report, units) = {
+            let s = self.state.borrow();
+            (s.report.clone(), s.units)
+        };
+        if let Some(report) = report {
+            super::report::show_dialog(&self.win, &report, units);
+        }
     }
 
     /// Scrolls the dashboard to the radar and starts playback.
@@ -921,11 +1034,13 @@ impl Ctx {
             s.offline_toast_shown = false;
         }
         self.set_place(&tr("My location"));
+        self.history_btn.set_sensitive(false);
         let units = self.state.borrow().units;
         self.set_rain(None, &units);
         self.current.set_storm_nowcast(None, &units);
         self.current.clear_tiles();
-        self.report_ui.clear();
+        self.current.set_report(None);
+        set_weather_bg(&self.win, false, None);
         self.map.update(Vec::new());
         self.map.update_storms(storms::StormData::default());
         self.map.update_warnings(warning_map::WarningMap::default());
@@ -941,6 +1056,7 @@ impl Ctx {
             s.automatic = automatic;
         }
         self.set_place(&place);
+        self.history_btn.set_sensitive(true);
         self.sync_widget_config(automatic.then_some((lat, lon, place.as_str())));
         self.map.set_location(lat, lon);
         self.load_cached(lat, lon);
@@ -1085,10 +1201,21 @@ impl Ctx {
         if rep_stale { self.fetch_report(); }
     }
 
+    fn apply_weather_bg(&self) {
+        let icon = self
+            .state
+            .borrow()
+            .current
+            .as_ref()
+            .and_then(|c| c.weather.icon.clone());
+        set_weather_bg(&self.win, self.settings.boolean("weather-background"), icon.as_deref());
+    }
+
     fn render_all(&self) {
         let pollen_filter = PollenKind::from_keys(&self.settings.strv("pollen-filter"));
         let s = self.state.borrow();
         let units = s.units;
+        let today = today_range(s.weather.as_ref());
         if let Some(c) = &s.current {
             self.current.update(
                 c,
@@ -1099,6 +1226,7 @@ impl Ctx {
                 s.pollen.as_ref(),
                 s.biowetter.as_ref(),
                 s.fire_danger.as_ref(),
+                today,
                 &pollen_filter,
                 &self.settings,
                 &units,
@@ -1111,14 +1239,17 @@ impl Ctx {
             self.daily.update(&w.weather, &units);
         }
         if let Some(a) = &s.alerts { self.alerts.update(a, &units); }
-        self.report_ui.update(s.report.as_ref(), &units);
+        self.current.set_report(s.report.as_ref());
         self.set_place(&s.place);
+        drop(s);
+        self.apply_weather_bg();
     }
 
     /// Rebuild the dashboard after current weather, air or sun data changes.
     fn render_current(&self) {
         let pollen_filter = PollenKind::from_keys(&self.settings.strv("pollen-filter"));
         let s = self.state.borrow();
+        let today = today_range(s.weather.as_ref());
         if let Some(c) = &s.current {
             self.current.update(
                 c,
@@ -1129,11 +1260,14 @@ impl Ctx {
                 s.pollen.as_ref(),
                 s.biowetter.as_ref(),
                 s.fire_danger.as_ref(),
+                today,
                 &pollen_filter,
                 &self.settings,
                 &s.units,
             );
         }
+        drop(s);
+        self.apply_weather_bg();
     }
 
     fn fetch_current(&self) {
@@ -1763,13 +1897,12 @@ impl Ctx {
             match res {
                 Ok(Ok(rep)) => {
                     crate::cache::save("report", lat, lon, &rep);
-                    let units = {
+                    {
                         let mut s = c.state.borrow_mut();
                         s.report = Some(rep.clone());
                         s.t_report = Some(SystemTime::now());
-                        s.units
-                    };
-                    c.report_ui.update(Some(&rep), &units);
+                    }
+                    c.current.set_report(Some(&rep));
                 }
                 other => {
                     log_fetch("weather report", &other);

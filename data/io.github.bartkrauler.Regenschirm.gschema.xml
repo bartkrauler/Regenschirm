@@ -88,6 +88,10 @@
       <default>"system"</default>
       <summary>Color scheme</summary>
     </key>
+    <key name="weather-background" type="b">
+      <default>true</default>
+      <summary>Tint the window background to match the current weather</summary>
+    </key>
     <key name="autoplay" type="b">
       <default>false</default>
       <summary>Start the radar loop automatically</summary>
@@ -125,6 +129,14 @@
     <key name="pollen-filter" type="as">
       <default>[]</default>
       <summary>Selected pollen types (empty means all types)</summary>
+    </key>
+    <key name="hidden-tiles" type="as">
+      <default>[]</default>
+      <summary>Dashboard metric tiles that are hidden</summary>
+    </key>
+    <key name="pinned-tiles" type="as">
+      <default>["wind", "humidity", "uv-index"]</default>
+      <summary>Metric tiles pinned to the current weather card (at most four)</summary>
     </key>
     <key name="map-show-warnings" type="b">
       <default>true</default>

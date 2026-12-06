@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <path class="transparent-fill foreground-stroke" fill="none" stroke="#2e3436" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M1.6 8S4.2 3.8 8 3.8 14.4 8 14.4 8 11.8 12.2 8 12.2 1.6 8 1.6 8Z"/>
+  <circle class="transparent-fill foreground-stroke" cx="8" cy="8" r="2" fill="none" stroke="#2e3436" stroke-width="1.6"/>
+</svg>

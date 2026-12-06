@@ -107,18 +107,34 @@ export function t(key, de) {
 
 export function weatherIcon(apiIcon) {
     switch (apiIcon ?? '') {
-    case 'clear-day': return 'weather-clear-symbolic';
-    case 'clear-night': return 'weather-clear-night-symbolic';
-    case 'partly-cloudy-day': return 'weather-few-clouds-symbolic';
-    case 'partly-cloudy-night': return 'weather-few-clouds-night-symbolic';
-    case 'fog': return 'weather-fog-symbolic';
-    case 'rain': return 'weather-showers-symbolic';
-    case 'sleet': return 'weather-showers-scattered-symbolic';
-    case 'snow': return 'weather-snow-symbolic';
-    case 'hail': return 'weather-showers-symbolic';
-    case 'thunderstorm': return 'weather-storm-symbolic';
-    case 'wind': return 'weather-windy-symbolic';
-    default: return 'weather-overcast-symbolic';
+    case 'clear-day': return 'regenschirm-clear-day';
+    case 'clear-night': return 'regenschirm-clear-night';
+    case 'partly-cloudy-day': return 'regenschirm-partly-cloudy-day';
+    case 'partly-cloudy-night': return 'regenschirm-partly-cloudy-night';
+    case 'fog': return 'regenschirm-fog';
+    case 'rain': return 'regenschirm-rain';
+    case 'sleet': return 'regenschirm-sleet';
+    case 'snow': return 'regenschirm-snow';
+    case 'hail': return 'regenschirm-hail';
+    case 'thunderstorm': return 'regenschirm-thunderstorm';
+    case 'wind': return 'regenschirm-wind';
+    default: return 'regenschirm-cloudy';
+    }
+}
+
+export function weatherBgClass(apiIcon) {
+    switch (apiIcon ?? '') {
+    case 'clear-day':
+    case 'partly-cloudy-day': return 'regenschirm-bg-clear-day';
+    case 'clear-night':
+    case 'partly-cloudy-night': return 'regenschirm-bg-clear-night';
+    case 'fog': return 'regenschirm-bg-fog';
+    case 'rain':
+    case 'sleet': return 'regenschirm-bg-rain';
+    case 'snow': return 'regenschirm-bg-snow';
+    case 'thunderstorm':
+    case 'hail': return 'regenschirm-bg-storm';
+    default: return 'regenschirm-bg-cloudy';
     }
 }
 
@@ -458,9 +474,9 @@ export function buildMetaLine(sunResp, airResp, nowMs, de, opts = {}) {
     const riseMs = sunResp?.sunrise ? Date.parse(sunResp.sunrise) : NaN;
     const setMs = sunResp?.sunset ? Date.parse(sunResp.sunset) : NaN;
     if (!Number.isNaN(riseMs) && nowMs < riseMs)
-        sun = {icon: 'daytime-sunrise-symbolic', text: formatClock(riseMs)};
+        sun = {icon: 'sun-times-symbolic', text: `↑ ${formatClock(riseMs)}`};
     else if (!Number.isNaN(setMs) && nowMs < setMs)
-        sun = {icon: 'daytime-sunset-symbolic', text: formatClock(setMs)};
+        sun = {icon: 'sun-times-symbolic', text: `↓ ${formatClock(setMs)}`};
     // After sunset both of today's events are past; hide instead of showing
     // this morning's sunrise as if it were upcoming.
 

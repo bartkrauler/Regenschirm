@@ -2,14 +2,14 @@
 //! placed at the very bottom of the window.
 
 use super::details::{self, MetricDetail, MetricKind};
-use super::{condition_text, section::Section, tint, weather_icon};
+use super::{condition_text, gauges, section::Section, tint, weather_icon};
 use crate::air::{AirResponse, AqiLevel, UvLevel};
 use crate::api;
 use crate::biowetter::{self, BiowetterReport};
 use crate::fire_danger::{self, FireDangerReport};
 use crate::i18n::{tr, tr_fmt};
 use crate::pollen::PollenKind;
-use crate::pressure::{self, Influence};
+use crate::pressure::{self, Influence, Trend};
 use crate::radar::Nowcast;
 use crate::settings::Settings;
 use crate::storms::StormNowcast;
@@ -22,6 +22,8 @@ use gtk::prelude::*;
 #[derive(Clone)]
 pub struct CurrentSection {
     pub section: Section,
+    /// Weather column and pinned favourites; stacked on narrow windows.
+    pub hero_columns: gtk::Box,
     place: gtk::Label,
     stamp: gtk::Label,
     station: gtk::Label,
@@ -29,19 +31,26 @@ pub struct CurrentSection {
     temp_unit: gtk::Label,
     icon: gtk::Image,
     condition: gtk::Label,
+    high_low: gtk::Label,
     feels_like: gtk::Label,
-    nowcast_row: gtk::Box,
+    nowcast_btn: gtk::Button,
     nowcast: gtk::Label,
     storm_btn: gtk::Button,
     storm_label: gtk::Label,
+    report_btn: gtk::Button,
+    report_label: gtk::Label,
+    pinned_row: gtk::FlowBox,
     pub tiles: gtk::FlowBox,
     parent: adw::ApplicationWindow,
 }
 
 impl CurrentSection {
     pub fn new(parent: &adw::ApplicationWindow) -> Self {
-        let section = Section::new(&tr("Now"));
-        let content = &section.content;
+        let section = Section::new("");
+
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        card.add_css_class("card");
+        card.add_css_class("hero-card");
 
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let place = gtk::Label::new(Some(&tr("My location")));
@@ -52,10 +61,11 @@ impl CurrentSection {
         let stamp = gtk::Label::new(None);
         stamp.add_css_class("dim-label");
         stamp.add_css_class("caption");
+        stamp.add_css_class("numeric");
         stamp.set_halign(gtk::Align::End);
         header.append(&place);
         header.append(&stamp);
-        content.append(&header);
+        card.append(&header);
 
         let station = gtk::Label::new(None);
         station.add_css_class("caption");
@@ -63,18 +73,22 @@ impl CurrentSection {
         station.set_halign(gtk::Align::Start);
         station.set_ellipsize(gtk::pango::EllipsizeMode::End);
         station.set_visible(false);
-        content.append(&station);
+        card.append(&station);
+
+        let hero_columns = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        let left = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        left.set_hexpand(true);
 
         let hero = gtk::Box::new(gtk::Orientation::Horizontal, 16);
         hero.set_halign(gtk::Align::Start);
-        let icon = gtk::Image::from_icon_name("weather-overcast-symbolic");
+        let icon = gtk::Image::from_icon_name("regenschirm-cloudy");
         icon.set_pixel_size(64);
         hero.append(&icon);
         let hero_text = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let temp_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         temp_row.set_valign(gtk::Align::Baseline);
         let temp = gtk::Label::new(Some("–"));
-        temp.add_css_class("title-1");
+        temp.add_css_class("hero-temp");
         let temp_unit = gtk::Label::new(None);
         temp_unit.add_css_class("title-3");
         temp_unit.add_css_class("dim-label");
@@ -84,6 +98,12 @@ impl CurrentSection {
         let condition = gtk::Label::new(None);
         condition.set_halign(gtk::Align::Start);
         condition.add_css_class("dim-label");
+        let high_low = gtk::Label::new(None);
+        high_low.set_halign(gtk::Align::Start);
+        high_low.add_css_class("caption");
+        high_low.add_css_class("dim-label");
+        high_low.add_css_class("numeric");
+        high_low.set_visible(false);
         let feels_like = gtk::Label::new(None);
         feels_like.set_halign(gtk::Align::Start);
         feels_like.add_css_class("caption");
@@ -91,25 +111,31 @@ impl CurrentSection {
         feels_like.set_visible(false);
         hero_text.append(&temp_row);
         hero_text.append(&condition);
+        hero_text.append(&high_low);
         hero_text.append(&feels_like);
         hero.append(&hero_text);
-        content.append(&hero);
+        left.append(&hero);
 
-        let nowcast_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let nowcast_icon = gtk::Image::from_icon_name("weather-showers-symbolic");
+        let nowcast_btn = gtk::Button::new();
+        nowcast_btn.add_css_class("flat");
+        nowcast_btn.set_halign(gtk::Align::Start);
+        let nowcast_inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let nowcast_icon = gtk::Image::from_icon_name("rain-symbolic");
         nowcast_icon.set_pixel_size(16);
         let nowcast = gtk::Label::new(None);
         nowcast.add_css_class("dim-label");
-        nowcast_row.append(&nowcast_icon);
-        nowcast_row.append(&nowcast);
-        nowcast_row.set_visible(false);
-        content.append(&nowcast_row);
+        nowcast_inner.append(&nowcast_icon);
+        nowcast_inner.append(&nowcast);
+        nowcast_btn.set_child(Some(&nowcast_inner));
+        nowcast_btn.set_tooltip_text(Some(&tr("Show the rain radar")));
+        nowcast_btn.set_visible(false);
+        left.append(&nowcast_btn);
 
         let storm_btn = gtk::Button::new();
         storm_btn.add_css_class("flat");
         storm_btn.set_halign(gtk::Align::Start);
         let storm_inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let storm_icon = gtk::Image::from_icon_name("weather-storm-symbolic");
+        let storm_icon = gtk::Image::from_icon_name("storm-symbolic");
         storm_icon.set_pixel_size(16);
         let storm_label = gtk::Label::new(None);
         storm_label.add_css_class("warning");
@@ -118,25 +144,92 @@ impl CurrentSection {
         storm_btn.set_child(Some(&storm_inner));
         storm_btn.set_tooltip_text(Some(&tr("Show the rain radar")));
         storm_btn.set_visible(false);
-        content.append(&storm_btn);
+        left.append(&storm_btn);
+
+        let pinned_row = gtk::FlowBox::new();
+        pinned_row.set_selection_mode(gtk::SelectionMode::None);
+        pinned_row.set_min_children_per_line(1);
+        pinned_row.set_max_children_per_line(2);
+        pinned_row.set_row_spacing(6);
+        pinned_row.set_column_spacing(6);
+        pinned_row.set_homogeneous(true);
+        pinned_row.set_halign(gtk::Align::End);
+        pinned_row.set_valign(gtk::Align::Center);
+        pinned_row.set_visible(false);
+
+        hero_columns.append(&left);
+        hero_columns.append(&pinned_row);
+        card.append(&hero_columns);
+
+        let report_btn = gtk::Button::new();
+        report_btn.add_css_class("flat");
+        report_btn.add_css_class("hero-report");
+        report_btn.set_visible(false);
+        let report_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let report_icon = gtk::Image::from_icon_name("dialog-information-symbolic");
+        report_icon.set_pixel_size(16);
+        report_icon.set_valign(gtk::Align::Center);
+        let report_label = gtk::Label::new(None);
+        report_label.set_hexpand(true);
+        report_label.set_xalign(0.0);
+        report_label.add_css_class("caption");
+        report_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let chevron = gtk::Image::from_icon_name("go-next-symbolic");
+        chevron.add_css_class("dim-label");
+        chevron.set_pixel_size(14);
+        report_row.append(&report_icon);
+        report_row.append(&report_label);
+        report_row.append(&chevron);
+        report_btn.set_child(Some(&report_row));
+        report_btn.set_visible(false);
+        card.append(&report_btn);
+        section.content.append(&card);
 
         let tiles = gtk::FlowBox::new();
         tiles.set_selection_mode(gtk::SelectionMode::None);
         tiles.set_min_children_per_line(2);
-        tiles.set_max_children_per_line(4);
+        tiles.set_max_children_per_line(3);
         tiles.set_row_spacing(8);
         tiles.set_column_spacing(8);
         tiles.set_homogeneous(true);
 
         Self {
-            section, place, stamp, station, temp, temp_unit, icon, condition, feels_like,
-            nowcast_row, nowcast, storm_btn, storm_label, tiles,
-            parent: parent.clone(),
+            section, hero_columns, place, stamp, station, temp, temp_unit, icon, condition,
+            high_low, feels_like, nowcast_btn, nowcast, storm_btn, storm_label, report_btn,
+            report_label, pinned_row, tiles, parent: parent.clone(),
         }
     }
 
-    pub fn connect_storm_clicked(&self, f: impl Fn() + 'static) {
+    pub fn connect_radar_clicked(&self, f: impl Fn() + 'static) {
+        let f = std::rc::Rc::new(f);
+        let a = f.clone();
+        self.nowcast_btn.connect_clicked(move |_| a());
         self.storm_btn.connect_clicked(move |_| f());
+    }
+
+    pub fn connect_report_clicked(&self, f: impl Fn() + 'static) {
+        self.report_btn.connect_clicked(move |_| f());
+    }
+
+    /// Headline teaser for the DWD weather situation; hidden outside Germany.
+    pub fn set_report(&self, report: Option<&crate::report::DwdReport>) {
+        let Some(report) = report.filter(|r| !r.headline.is_empty() || !r.area_name.is_empty())
+        else {
+            self.report_btn.set_visible(false);
+            return;
+        };
+        let text = if report.headline.is_empty() {
+            tr("Weather situation (DWD)")
+        } else {
+            format!("{} · {}", tr("Weather situation (DWD)"), report.headline)
+        };
+        self.report_label.set_text(&text);
+        self.report_btn.set_tooltip_text(Some(&text));
+        self.report_btn.update_property(&[gtk::accessible::Property::Label(&format!(
+            "{text}. {}",
+            tr("Show details")
+        ))]);
+        self.report_btn.set_visible(true);
     }
 
     pub fn set_place(&self, name: &str) {
@@ -148,9 +241,13 @@ impl CurrentSection {
         match nowcast_text(nc, units) {
             Some(text) => {
                 self.nowcast.set_text(&text);
-                self.nowcast_row.set_visible(true);
+                self.nowcast_btn.update_property(&[gtk::accessible::Property::Label(&format!(
+                    "{text}. {}",
+                    tr("Show the rain radar")
+                ))]);
+                self.nowcast_btn.set_visible(true);
             }
-            None => self.nowcast_row.set_visible(false),
+            None => self.nowcast_btn.set_visible(false),
         }
     }
 
@@ -159,6 +256,10 @@ impl CurrentSection {
         match storm_nowcast_text(nc, units) {
             Some(text) => {
                 self.storm_label.set_text(&text);
+                self.storm_btn.update_property(&[gtk::accessible::Property::Label(&format!(
+                    "{text}. {}",
+                    tr("Show the rain radar")
+                ))]);
                 self.storm_btn.set_visible(true);
             }
             None => self.storm_btn.set_visible(false),
@@ -167,6 +268,8 @@ impl CurrentSection {
 
     pub fn clear_tiles(&self) {
         while let Some(child) = self.tiles.first_child() { self.tiles.remove(&child); }
+        while let Some(child) = self.pinned_row.first_child() { self.pinned_row.remove(&child); }
+        self.pinned_row.set_visible(false);
         self.station.set_visible(false);
     }
 
@@ -181,6 +284,7 @@ impl CurrentSection {
         pollen_report: Option<&crate::pollen::PollenReport>,
         bio: Option<&BiowetterReport>,
         fire: Option<&FireDangerReport>,
+        today: Option<(f64, f64)>,
         pollen_filter: &[PollenKind],
         settings: &Settings,
         units: &Units,
@@ -206,6 +310,19 @@ impl CurrentSection {
         }
         self.icon.set_icon_name(Some(weather_icon(w.icon.as_deref())));
         self.condition.set_text(&condition_text(w.condition.as_deref()));
+        match today {
+            Some((low, high)) => {
+                self.high_low.set_text(&tr_fmt(
+                    "High {high} · Low {low}",
+                    &[
+                        ("high", &units.temperature(high)),
+                        ("low", &units.temperature(low)),
+                    ],
+                ));
+                self.high_low.set_visible(true);
+            }
+            None => self.high_low.set_visible(false),
+        }
         match w.temperature {
             Some(t) => {
                 let at = crate::units::apparent_temperature(
@@ -233,138 +350,266 @@ impl CurrentSection {
             .or_else(|| om_peak.as_ref().map(|(v, _)| v.round().clamp(0.0, 20.0) as u8));
         let uv_peak = uv_peak_val.map(|v| (v, uv_peak_time.clone()));
 
-        let add = |kind: MetricKind,
-                   icon: &str,
-                   label: &str,
-                   value: Option<String>,
-                   tint: Option<&str>,
-                   raw: Option<f64>| {
-            if let Some(value) = value {
-                let detail = MetricDetail {
-                    kind,
-                    value: value.clone(),
-                    raw,
-                    pressure: pressure.cloned(),
-                    pollen: pollen_report.cloned(),
-                    solar_wm2: (kind == MetricKind::Sunshine).then_some(solar_wm2).flatten(),
-                    dwd_uv: (kind == MetricKind::UvIndex).then(|| dwd_uv.cloned()).flatten(),
-                    uv_peak: (kind == MetricKind::UvIndex).then(|| uv_peak.clone()).flatten(),
-                    biowetter: (kind == MetricKind::Biowetter).then(|| bio.cloned()).flatten(),
-                    fire_danger: (kind == MetricKind::FireDanger).then(|| fire.cloned()).flatten(),
-                    settings: (kind == MetricKind::Pollen).then(|| settings.clone()),
-                };
-                let parent = self.parent.clone();
-                let units = *units;
-                let tile = super::metric_tile(icon, label, &value, tint, move || {
-                    details::show(&parent, &detail, units);
-                });
-                self.tiles.insert(&tile, -1);
+        let hidden = settings.strv("hidden-tiles");
+        let pinned: Vec<MetricKind> = settings
+            .strv("pinned-tiles")
+            .iter()
+            .filter_map(|key| MetricKind::from_key(key))
+            .filter(|kind| !hidden.iter().any(|key| key == kind.as_key()))
+            .take(4)
+            .collect();
+
+        let make_detail = |kind: MetricKind, value: String, raw: Option<f64>| MetricDetail {
+            kind,
+            value,
+            raw,
+            gusts: (kind == MetricKind::Wind).then_some(w.wind_gust_speed_10).flatten(),
+            dew_point: (kind == MetricKind::Humidity).then_some(w.dew_point).flatten(),
+            sun: (kind == MetricKind::Sun).then(|| sun_resp.cloned()).flatten(),
+            air: (kind == MetricKind::AirQuality).then(|| air.map(|a| a.current.clone())).flatten(),
+            pressure: pressure.cloned(),
+            pollen: pollen_report.cloned(),
+            solar_wm2: (kind == MetricKind::Sunshine).then_some(solar_wm2).flatten(),
+            dwd_uv: (kind == MetricKind::UvIndex).then(|| dwd_uv.cloned()).flatten(),
+            uv_peak: (kind == MetricKind::UvIndex).then(|| uv_peak.clone()).flatten(),
+            biowetter: (kind == MetricKind::Biowetter).then(|| bio.cloned()).flatten(),
+            fire_danger: (kind == MetricKind::FireDanger).then(|| fire.cloned()).flatten(),
+            settings: (kind == MetricKind::Pollen).then(|| settings.clone()),
+        };
+
+        let pin_or_place = |kind: MetricKind,
+                            chip_text: &str,
+                            detail: MetricDetail,
+                            build_card: &dyn Fn(&adw::ApplicationWindow, MetricDetail, Units) -> gtk::Button| {
+            if hidden.iter().any(|key| key == kind.as_key()) {
+                return;
+            }
+            let parent = self.parent.clone();
+            let units = *units;
+            if pinned.contains(&kind) {
+                let full = format!("{} · {}. {}", kind.title(), chip_text, tr("Show details"));
+                let chip = super::pinned_chip(kind.icon(), chip_text);
+                chip.set_tooltip_text(Some(&full));
+                chip.update_property(&[gtk::accessible::Property::Label(&full)]);
+                chip.connect_clicked(move |_| details::show(&parent, &detail, units));
+                self.pinned_row.insert(&chip, -1);
+            } else {
+                let card = build_card(&parent, detail, units);
+                self.tiles.insert(&card, -1);
             }
         };
 
-        // Weather: wind, atmosphere, sky.
+        let add = |kind: MetricKind,
+                   value: Option<String>,
+                   subtitle: Option<String>,
+                   tint: Option<&str>,
+                   raw: Option<f64>| {
+            let Some(value) = value else { return };
+            let detail = make_detail(kind, value.clone(), raw);
+            let tint = tint.map(str::to_string);
+            pin_or_place(kind, &value, detail, &|parent, detail, units| {
+                let p = parent.clone();
+                let d = detail.clone();
+                super::metric_tile(
+                    kind.icon(),
+                    &kind.title(),
+                    &detail.value,
+                    subtitle.as_deref(),
+                    tint.as_deref(),
+                    move || details::show(&p, &d, units),
+                )
+            });
+        };
+
+        // ---- Flagship Bento cards with mini visualisations ----
+
+        // Wind + gusts + compass dial.
         let wind = match (w.wind_speed_10, w.wind_direction_10) {
             (Some(s), Some(d)) => Some(format!("{} {}", crate::units::direction(d), units.wind(s))),
             (Some(s), None) => Some(units.wind(s)),
             _ => None,
         };
-        add(MetricKind::Wind, "weather-windy-symbolic", &tr("Wind"), wind,
-            w.wind_speed_10.and_then(tint::wind), w.wind_speed_10);
-        add(MetricKind::Gusts, "weather-windy-symbolic", &tr("Gusts"),
-            w.wind_gust_speed_10.map(|v| units.wind(v)),
-            w.wind_gust_speed_10.and_then(tint::wind), w.wind_gust_speed_10);
-        let pressure_tint = pressure.and_then(|p| match p.influence {
-            Influence::High => Some(tint::BLUE),
-            Influence::Low => Some(tint::RED),
-            Influence::Neutral => None,
-        });
-        add(MetricKind::Pressure, "pressure-symbolic", &tr("Pressure"),
-            w.pressure_msl.map(|v| units.pressure(v)), pressure_tint, w.pressure_msl);
-        add(MetricKind::Visibility, "view-reveal-symbolic", &tr("Visibility"),
-            w.visibility.map(|v| units.visibility(v)),
-            w.visibility.and_then(tint::visibility), w.visibility);
-        add(MetricKind::Humidity, "humidity-symbolic", &tr("Humidity"),
-            w.relative_humidity.map(|v| units.percent(v)),
-            w.relative_humidity.and_then(tint::humidity), w.relative_humidity);
-        add(MetricKind::DewPoint, "humidity-symbolic", &tr("Dew point"),
-            w.dew_point.map(|v| units.temperature(v)),
-            w.dew_point.and_then(tint::dew_point), w.dew_point);
-        let cloud_tint = w.cloud_cover.and_then(tint::cloud_cover);
-        add(MetricKind::CloudCover, "weather-overcast-symbolic", &tr("Cloud cover"),
-            w.cloud_cover.map(|v| units.percent(v)), cloud_tint.as_deref(), w.cloud_cover);
-        add(MetricKind::Precipitation, "weather-showers-symbolic", &tr("Precipitation (1 h)"),
-            w.precipitation_60.map(|v| units.precip(v)),
-            w.precipitation_60.and_then(tint::precipitation), w.precipitation_60);
-        add(MetricKind::Sunshine, "weather-clear-symbolic", &tr("Sunshine (1 h)"),
-            w.sunshine_60.map(|v| units.minutes(v)),
-            w.sunshine_60.and_then(tint::sunshine), w.sunshine_60);
+        if let Some(value) = wind {
+            let gusts_sub = w
+                .wind_gust_speed_10
+                .map(|g| format!("{} {}", tr("Gusts"), units.wind(g)));
+            let detail = make_detail(MetricKind::Wind, value.clone(), w.wind_speed_10);
+            let dir = w.wind_direction_10;
+            let spd = w.wind_speed_10;
+            pin_or_place(MetricKind::Wind, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                let col = value_column(&detail.value, gusts_sub.as_deref());
+                body.append(&col);
+                body.append(&gauges::wind_compass(dir, spd));
+                bento_card(MetricKind::Wind, None, &body, parent, detail, units)
+            });
+        }
 
-        // Sun.
-        add(MetricKind::Sunrise, "daytime-sunrise-symbolic", &tr("Sunrise"),
-            sun_resp.and_then(|s| s.sunrise.as_deref()).map(|s| clock(s, units)), Some(tint::ORANGE), None);
-        add(MetricKind::Sunset, "daytime-sunset-symbolic", &tr("Sunset"),
-            sun_resp.and_then(|s| s.sunset.as_deref()).map(|s| clock(s, units)), Some(tint::BLUE), None);
-        let day_length = sun_resp.and_then(|s| s.day_length);
-        add(MetricKind::DayLength, "preferences-system-time-symbolic", &tr("Day length"),
-            day_length.map(duration), day_length.and_then(|s| tint::day_length(s as f64)),
-            day_length.map(|s| s as f64));
+        // Humidity + dew point + horizontal fill bar with comfort-zone marks.
+        if let Some(rh) = w.relative_humidity {
+            let value = units.percent(rh);
+            let dp_sub = w
+                .dew_point
+                .map(|d| format!("{} {}", tr("Dew point"), units.temperature(d)));
+            let bar_rgb = match tint::humidity(rh) {
+                Some(tint::GREEN) => (0.20, 0.78, 0.45),
+                Some(tint::YELLOW) => (0.90, 0.68, 0.10),
+                _ => (0.95, 0.48, 0.12),
+            };
+            let detail = make_detail(MetricKind::Humidity, value.clone(), Some(rh));
+            pin_or_place(MetricKind::Humidity, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, dp_sub.as_deref()));
+                body.append(&gauges::horizontal_meter(rh / 100.0, bar_rgb, Some((0.30, 0.70))));
+                bento_card(MetricKind::Humidity, None, &body, parent, detail, units)
+            });
+        }
 
-        // Air quality. Round first so the number and its band always agree.
+        // Pressure + regional influence/trend + tick ruler.
+        if let Some(hpa) = w.pressure_msl {
+            let value = units.pressure(hpa);
+            let pressure_tint = pressure.and_then(|p| match p.influence {
+                Influence::High => Some(tint::BLUE),
+                Influence::Low => Some(tint::RED),
+                Influence::Neutral => None,
+            });
+            let sub = pressure.and_then(pressure_short_sub);
+            let detail = make_detail(MetricKind::Pressure, value.clone(), Some(hpa));
+            pin_or_place(MetricKind::Pressure, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, sub.as_deref()));
+                body.append(&gauges::pressure_scale(hpa));
+                bento_card(MetricKind::Pressure, pressure_tint, &body, parent, detail, units)
+            });
+        }
+
+        // UV index + peak + horizontal level bar.
         let a = air.map(|a| &a.current);
-        let aqi = a.and_then(|a| a.european_aqi).map(|v| v.round());
-        add(MetricKind::AirQuality, "air-quality-symbolic", &tr("Air quality"),
-            aqi.map(|v| format!("{} · {}", units.number(v, 0), tr(AqiLevel::from_aqi(v).key()))),
-            aqi.map(|v| tint::aqi(AqiLevel::from_aqi(v))), aqi);
-        // Round first so the number and its band always agree; DWD UV peak prioritized.
         let uv = a.and_then(|a| a.uv_index).map(|v| v.round());
-        let (uv_val_str, uv_tint, uv_raw) = match uv {
+        let (uv_val_str, uv_sub, uv_raw, uv_lvl) = match uv {
             Some(v) => {
-                let text = match (uv_peak_val, uv_peak_time.as_deref()) {
+                let lvl = UvLevel::from_index(v);
+                let sub = match (uv_peak_val, uv_peak_time.as_deref()) {
                     (Some(p), Some(t)) if (p as f64) > v && p >= 1 => {
-                        format!("{} · {} {} ({})", units.number(v, 0), tr("Max"), p, t)
+                        Some(format!("{} {} ({})", tr("Max"), p, t))
                     }
                     (Some(p), None) if (p as f64) > v && p >= 1 => {
-                        format!("{} · {} {}", units.number(v, 0), tr("Max"), p)
+                        Some(format!("{} {}", tr("Max"), p))
                     }
-                    _ => format!("{} · {}", units.number(v, 0), tr(UvLevel::from_index(v).key())),
+                    _ => None,
                 };
-                (Some(text), Some(tint::uv(UvLevel::from_index(v))), Some(v))
+                let text = format!("{} · {}", units.number(v, 0), tr(lvl.key()));
+                (Some(text), sub, Some(v), Some(lvl))
             }
             None => match (uv_peak_val, uv_peak_time.as_deref()) {
                 (Some(p), Some(t)) if p >= 1 => {
                     let lvl = UvLevel::from_index(p as f64);
                     (
-                        Some(format!("{} {} ({}) · {}", tr("Max"), p, t, tr(lvl.key()))),
-                        Some(tint::uv(lvl)),
+                        Some(format!("{} {} · {}", tr("Max"), p, tr(lvl.key()))),
+                        Some(t.to_string()),
                         Some(p as f64),
+                        Some(lvl),
                     )
                 }
                 (Some(p), _) => {
                     let lvl = UvLevel::from_index(p as f64);
                     (
                         Some(format!("{} {} · {}", tr("Max"), p, tr(lvl.key()))),
-                        Some(tint::uv(lvl)),
+                        None,
                         Some(p as f64),
+                        Some(lvl),
                     )
                 }
-                (None, _) => (None, None, None),
+                (None, _) => (None, None, None, None),
             },
         };
-        add(MetricKind::UvIndex, "weather-clear-symbolic", &tr("UV index"),
-            uv_val_str, uv_tint, uv_raw);
-        add(MetricKind::Pm25, "particles-symbolic", "PM2.5",
-            a.and_then(|a| a.pm2_5).map(|v| units.concentration(v)),
-            a.and_then(|a| a.pm2_5).map(tint::pm2_5), a.and_then(|a| a.pm2_5));
-        add(MetricKind::Pm10, "particles-symbolic", "PM10",
-            a.and_then(|a| a.pm10).map(|v| units.concentration(v)),
-            a.and_then(|a| a.pm10).map(tint::pm10), a.and_then(|a| a.pm10));
-        add(MetricKind::Ozone, "gas-symbolic", &tr("Ozone"),
-            a.and_then(|a| a.ozone).map(|v| units.concentration(v)),
-            a.and_then(|a| a.ozone).map(tint::ozone), a.and_then(|a| a.ozone));
-        add(MetricKind::NitrogenDioxide, "gas-symbolic", &tr("Nitrogen dioxide"),
-            a.and_then(|a| a.nitrogen_dioxide).map(|v| units.concentration(v)),
-            a.and_then(|a| a.nitrogen_dioxide).map(tint::nitrogen_dioxide),
-            a.and_then(|a| a.nitrogen_dioxide));
+        if let Some(value) = uv_val_str {
+            let detail = make_detail(MetricKind::UvIndex, value.clone(), uv_raw);
+            let frac = uv_raw.unwrap_or(0.0) / 11.0;
+            let color = uv_meter_rgb(uv_lvl.unwrap_or(UvLevel::Low));
+            pin_or_place(MetricKind::UvIndex, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, uv_sub.as_deref()));
+                body.append(&gauges::horizontal_meter(frac, color, None));
+                bento_card(MetricKind::UvIndex, None, &body, parent, detail, units)
+            });
+        }
+
+        // Air quality + segmented EU-AQI bar (pollutants live inside its detail dialog).
+        let aqi = a.and_then(|a| a.european_aqi).map(|v| v.round());
+        if let Some(v) = aqi {
+            let lvl = AqiLevel::from_aqi(v);
+            let value = format!("{} · {}", units.number(v, 0), tr(lvl.key()));
+            let detail = make_detail(MetricKind::AirQuality, value.clone(), Some(v));
+            pin_or_place(MetricKind::AirQuality, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, None));
+                body.append(&gauges::aqi_bar(v));
+                bento_card(MetricKind::AirQuality, None, &body, parent, detail, units)
+            });
+        }
+
+        // Sun: sunrise, sunset, day length + horizon sun arc.
+        if let Some(s) = sun_resp.filter(|s| s.sunrise.is_some() || s.sunset.is_some()) {
+            let sr = s.sunrise.as_deref().map(|t| clock(t, units));
+            let ss = s.sunset.as_deref().map(|t| clock(t, units));
+            let summary = match (&sr, &ss) {
+                (Some(a), Some(b)) => format!("↑ {a} · ↓ {b}"),
+                (Some(a), None) => format!("↑ {a}"),
+                (None, Some(b)) => format!("↓ {b}"),
+                (None, None) => "–".into(),
+            };
+            let dl_sub = s.day_length.map(duration);
+            let detail = make_detail(MetricKind::Sun, summary.clone(), s.day_length.map(|d| d as f64));
+            let sr_raw = s.sunrise.clone();
+            let ss_raw = s.sunset.clone();
+            pin_or_place(MetricKind::Sun, &summary, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                let times = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                times.set_hexpand(true);
+                times.set_valign(gtk::Align::Center);
+                if let Some(ref a) = sr {
+                    let l = gtk::Label::new(Some(&format!("↑ {a}")));
+                    l.add_css_class("heading");
+                    l.add_css_class("numeric");
+                    l.set_xalign(0.0);
+                    times.append(&l);
+                }
+                if let Some(ref b) = ss {
+                    let l = gtk::Label::new(Some(&format!("↓ {b}")));
+                    l.add_css_class("heading");
+                    l.add_css_class("numeric");
+                    l.set_xalign(0.0);
+                    times.append(&l);
+                }
+                if let Some(ref d) = dl_sub {
+                    let l = gtk::Label::new(Some(d));
+                    l.add_css_class("caption");
+                    l.add_css_class("dim-label");
+                    l.add_css_class("numeric");
+                    l.set_xalign(0.0);
+                    times.append(&l);
+                }
+                body.append(&times);
+                body.append(&gauges::sun_arc(sr_raw.as_deref(), ss_raw.as_deref()));
+                bento_card(MetricKind::Sun, None, &body, parent, detail, units)
+            });
+        }
+
+        // ---- Secondary atmospheric, health & hazard cards ----
+        add(MetricKind::Visibility,
+            w.visibility.map(|v| units.visibility(v)), None,
+            w.visibility.and_then(tint::visibility), w.visibility);
+        let cloud_tint = w.cloud_cover.and_then(tint::cloud_cover);
+        add(MetricKind::CloudCover,
+            w.cloud_cover.map(|v| units.percent(v)), None,
+            cloud_tint.as_deref(), w.cloud_cover);
+        add(MetricKind::Precipitation,
+            w.precipitation_60.map(|v| units.precip(v)), None,
+            w.precipitation_60.and_then(tint::precipitation), w.precipitation_60);
+        add(MetricKind::Sunshine,
+            w.sunshine_60.map(|v| units.minutes(v)), None,
+            w.sunshine_60.and_then(tint::sunshine), w.sunshine_60);
 
         if let Some(report) = pollen_report {
             let (value, tone) = match report.highest_today_filtered(pollen_filter) {
@@ -375,32 +620,123 @@ impl CurrentSection {
                 None if report.has_today_data_filtered(pollen_filter) => (tr("No load"), None),
                 None => (tr("No data"), None),
             };
-            add(MetricKind::Pollen, "weather-windy-symbolic", &tr("Pollen"),
-                Some(value), tone, None);
+            add(MetricKind::Pollen, Some(value), None, tone, None);
         }
 
         if let Some(bio_rep) = bio {
             if let Some((eff, level)) = bio_rep.highest_for(today_local, now_local.hour()) {
                 let text = format!("{} · {}", biowetter::tile_effect_name(&eff.name), level.label());
-                add(MetricKind::Biowetter, "weather-few-clouds-symbolic", &tr("Bioweather"),
-                    Some(text), tint::biowetter(level), None);
+                add(MetricKind::Biowetter, Some(text), None, tint::biowetter(level), None);
             }
         }
 
         if let Some(fire_rep) = fire {
             if let Some(level) = fire_rep.today(today_local).filter(|&l| l >= 3) {
                 let text = format!("{level} · {}", fire_danger::level_label(level));
-                add(MetricKind::FireDanger, "dialog-warning-symbolic", &tr("Fire danger"),
-                    Some(text), tint::fire_danger(level), Some(level as f64));
+                add(MetricKind::FireDanger, Some(text), None, tint::fire_danger(level), Some(level as f64));
             }
         }
 
         // Moon last.
         if sun_resp.map(|s| s.moon_phase.is_some() || s.moon_illumination.is_some()).unwrap_or(false) {
-            self.tiles.insert(&moon_tile(sun_resp, units, &self.parent), -1);
+            let parts = moon_parts(sun_resp, units);
+            if !hidden.iter().any(|key| key == MetricKind::Moon.as_key()) {
+                if pinned.contains(&MetricKind::Moon) {
+                    let full = format!(
+                        "{} · {}. {}",
+                        MetricKind::Moon.title(),
+                        parts.head,
+                        tr("Show details"),
+                    );
+                    let chip = super::pinned_chip(MetricKind::Moon.icon(), &parts.head);
+                    chip.set_tooltip_text(Some(&full));
+                    chip.update_property(&[gtk::accessible::Property::Label(&full)]);
+                    let detail = moon_detail(&parts);
+                    let parent = self.parent.clone();
+                    let units = *units;
+                    chip.connect_clicked(move |_| details::show(&parent, &detail, units));
+                    self.pinned_row.insert(&chip, -1);
+                } else {
+                    self.tiles.insert(&moon_tile(&parts, units, &self.parent), -1);
+                }
+            }
         }
 
+        self.pinned_row.set_visible(self.pinned_row.first_child().is_some());
         self.section.show();
+    }
+}
+
+fn value_column(value: &str, subtitle: Option<&str>) -> gtk::Box {
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 1);
+    col.set_hexpand(true);
+    col.set_valign(gtk::Align::Center);
+    let v = gtk::Label::new(Some(value));
+    v.add_css_class("title-4");
+    v.add_css_class("numeric");
+    v.set_xalign(0.0);
+    v.set_wrap(true);
+    v.set_max_width_chars(16);
+    col.append(&v);
+    if let Some(sub) = subtitle {
+        let s = gtk::Label::new(Some(sub));
+        s.add_css_class("caption");
+        s.add_css_class("dim-label");
+        s.add_css_class("numeric");
+        s.set_xalign(0.0);
+        s.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        s.set_max_width_chars(20);
+        col.append(&s);
+    }
+    col
+}
+
+fn bento_card(
+    kind: MetricKind,
+    tint: Option<&str>,
+    body: &impl IsA<gtk::Widget>,
+    parent: &adw::ApplicationWindow,
+    detail: MetricDetail,
+    units: Units,
+) -> gtk::Button {
+    let (card, inner) = super::tile_shell(None);
+    inner.append(&super::tile_header(kind.icon(), &kind.title(), tint));
+    inner.append(body);
+    let accessible = format!("{}: {}. {}", kind.title(), detail.value, tr("Show details"));
+    card.update_property(&[gtk::accessible::Property::Label(&accessible)]);
+    card.set_tooltip_text(Some(&tr("Show details")));
+    let parent = parent.clone();
+    card.connect_clicked(move |_| details::show(&parent, &detail, units));
+    card
+}
+
+fn pressure_short_sub(p: &pressure::Analysis) -> Option<String> {
+    let infl = match p.influence {
+        Influence::High => Some(tr("High pressure")),
+        Influence::Low => Some(tr("Low pressure")),
+        Influence::Neutral => None,
+    };
+    let trend = match p.trend {
+        Trend::Rising => Some(("↗", tr("Rising"))),
+        Trend::Falling => Some(("↘", tr("Falling"))),
+        Trend::Steady => Some(("→", tr("Steady"))),
+        Trend::Unknown => None,
+    };
+    match (infl, trend) {
+        (Some(a), Some((arrow, _))) => Some(format!("{a} {arrow}")),
+        (Some(a), None) => Some(a),
+        (None, Some((arrow, label))) => Some(format!("{label} {arrow}")),
+        (None, None) => None,
+    }
+}
+
+fn uv_meter_rgb(level: UvLevel) -> (f64, f64, f64) {
+    match level {
+        UvLevel::Low => (0.20, 0.78, 0.45),
+        UvLevel::Moderate => (0.90, 0.68, 0.10),
+        UvLevel::High => (0.98, 0.48, 0.12),
+        UvLevel::VeryHigh => (0.88, 0.22, 0.24),
+        UvLevel::Extreme => (0.64, 0.28, 0.78),
     }
 }
 
@@ -472,21 +808,24 @@ fn duration(seconds: u64) -> String {
     ])
 }
 
-/// Moon tile: the card itself is the moon; the lit fraction follows the phase.
-fn moon_tile(
-    resp: Option<&SunResponse>,
-    units: &Units,
-    parent: &adw::ApplicationWindow,
-) -> gtk::Button {
-    let (card, inner) = super::tile_shell(None);
+struct MoonParts {
+    head: String,
+    phase_label: String,
+    detail_value: String,
+    illumination: Option<f64>,
+    lit_fraction: f64,
+    waxing: bool,
+}
+
+fn moon_parts(resp: Option<&SunResponse>, units: &Units) -> MoonParts {
     let phase = resp.and_then(|s| s.moon_phase.as_deref()).unwrap_or("");
-    let illum = resp.and_then(|s| s.moon_illumination);
+    let illumination = resp.and_then(|s| s.moon_illumination);
     // The API reports slightly less than 100 % for a full moon; render it full
     // instead of leaving a thin shadow sliver that looks like a glitch.
-    let value = if phase == "Full Moon" { 100.0 } else { illum.unwrap_or(0.0) };
+    let lit_fraction = if phase == "Full Moon" { 100.0 } else { illumination.unwrap_or(0.0) };
 
     let phase_name = tr(sun::moon_phase_key(phase));
-    let sub_text = match illum {
+    let sub_text = match illumination {
         Some(v) => format!("{} %", units.number(v, 1)),
         None => "–".into(),
     };
@@ -507,35 +846,34 @@ fn moon_tile(
     } else {
         "↓"
     };
-    let head_text = if arrow.is_empty() {
+    let head = if arrow.is_empty() {
         format!("{} · {}", tr("Moon"), sub_text)
     } else {
         format!("{} · {} {}", tr("Moon"), sub_text, arrow)
     };
+    MoonParts {
+        head,
+        phase_label,
+        detail_value: if illumination.is_some() {
+            format!("{phase_name} · {sub_text}")
+        } else {
+            phase_name
+        },
+        illumination,
+        lit_fraction,
+        waxing: sun::is_waxing(phase),
+    }
+}
 
-    let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let icon = gtk::Image::from_icon_name("weather-clear-night-symbolic");
-    icon.set_pixel_size(18);
-    icon.set_valign(gtk::Align::Center);
-    let label = gtk::Label::new(Some(&head_text));
-    label.add_css_class("caption");
-    label.add_css_class("dim-label");
-    head.append(&icon);
-    head.append(&label);
-
-    let name = gtk::Label::new(Some(&phase_label));
-    name.add_css_class("title-4");
-    name.set_xalign(0.0);
-    // Keep the tile on one value line so it does not make the homogeneous
-    // FlowBox taller than the other metric tiles.
-    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    name.set_lines(1);
-    name.set_max_width_chars(16);
-
-    let detail = MetricDetail {
+fn moon_detail(parts: &MoonParts) -> MetricDetail {
+    MetricDetail {
         kind: MetricKind::Moon,
-        value: if illum.is_some() { format!("{phase_name} · {sub_text}") } else { phase_name },
-        raw: illum,
+        value: parts.detail_value.clone(),
+        raw: parts.illumination,
+        gusts: None,
+        dew_point: None,
+        sun: None,
+        air: None,
         pressure: None,
         pollen: None,
         solar_wm2: None,
@@ -544,7 +882,34 @@ fn moon_tile(
         biowetter: None,
         fire_danger: None,
         settings: None,
-    };
+    }
+}
+
+/// Moon tile: the card itself is the moon; the lit fraction follows the phase.
+fn moon_tile(parts: &MoonParts, units: &Units, parent: &adw::ApplicationWindow) -> gtk::Button {
+    let (card, inner) = super::tile_shell(None);
+
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let icon = gtk::Image::from_icon_name("moon-symbolic");
+    icon.set_pixel_size(18);
+    icon.set_valign(gtk::Align::Center);
+    let label = gtk::Label::new(Some(&parts.head));
+    label.add_css_class("caption");
+    label.add_css_class("dim-label");
+    label.add_css_class("numeric");
+    head.append(&icon);
+    head.append(&label);
+
+    let name = gtk::Label::new(Some(&parts.phase_label));
+    name.add_css_class("title-4");
+    name.set_xalign(0.0);
+    // Keep the tile on one value line so it does not make the homogeneous
+    // FlowBox taller than the other metric tiles.
+    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    name.set_lines(1);
+    name.set_max_width_chars(16);
+
+    let detail = moon_detail(parts);
     let units = *units;
     let parent = parent.clone();
     let accessible = format!("{}: {}. {}", tr("Moon"), detail.value, tr("Show details"));
@@ -552,7 +917,12 @@ fn moon_tile(
     card.set_tooltip_text(Some(&tr("Show details")));
     card.connect_clicked(move |_| details::show(&parent, &detail, units));
 
-    super::set_moon_gradient(&card, value, sun::is_waxing(phase), adw::StyleManager::default().is_dark());
+    super::set_moon_gradient(
+        &card,
+        parts.lit_fraction,
+        parts.waxing,
+        adw::StyleManager::default().is_dark(),
+    );
     inner.append(&head);
     inner.append(&name);
     card

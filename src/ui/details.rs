@@ -1,13 +1,15 @@
 //! Educational detail windows for the dashboard tiles.
 
 use super::tint::{self, BLUE, GREEN, ORANGE, RED, VIOLET, YELLOW};
-use crate::air::{AQI_BOUNDS, AqiLevel, UV_BOUNDS, UvLevel};
+use crate::air::{AQI_BOUNDS, AirCurrent, AqiLevel, UV_BOUNDS, UvLevel};
+use crate::api;
 use crate::biowetter::{self, BioLevel, BiowetterReport};
 use crate::fire_danger::{self, FireDangerReport};
 use crate::i18n::{tr, tr_fmt};
 use crate::pollen::PollenKind;
 use crate::pressure::{Analysis, Influence, Trend};
 use crate::settings::Settings;
+use crate::sun::SunResponse;
 use crate::units::{Units, WindUnit};
 use crate::uv::DwdUvReport;
 use adw::prelude::*;
@@ -15,27 +17,85 @@ use adw::prelude::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetricKind {
     Wind,
-    Gusts,
     Pressure,
     Visibility,
     Humidity,
-    DewPoint,
     CloudCover,
     Precipitation,
     Sunshine,
-    Sunrise,
-    Sunset,
-    DayLength,
+    Sun,
     AirQuality,
     UvIndex,
-    Pm25,
-    Pm10,
-    Ozone,
-    NitrogenDioxide,
     Moon,
     Pollen,
     Biowetter,
     FireDanger,
+}
+
+impl MetricKind {
+    pub const ALL: [Self; 14] = [
+        Self::Wind,
+        Self::Humidity,
+        Self::Pressure,
+        Self::UvIndex,
+        Self::AirQuality,
+        Self::Sun,
+        Self::Visibility,
+        Self::CloudCover,
+        Self::Precipitation,
+        Self::Sunshine,
+        Self::Pollen,
+        Self::Biowetter,
+        Self::FireDanger,
+        Self::Moon,
+    ];
+
+    /// Stable GSettings identifier, independent of labels and order.
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Wind => "wind",
+            Self::Pressure => "pressure",
+            Self::Visibility => "visibility",
+            Self::Humidity => "humidity",
+            Self::CloudCover => "cloud-cover",
+            Self::Precipitation => "precipitation",
+            Self::Sunshine => "sunshine",
+            Self::Sun => "sun",
+            Self::AirQuality => "air-quality",
+            Self::UvIndex => "uv-index",
+            Self::Moon => "moon",
+            Self::Pollen => "pollen",
+            Self::Biowetter => "biowetter",
+            Self::FireDanger => "fire-danger",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|kind| kind.as_key() == key)
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Wind => "wind-symbolic",
+            Self::Pressure => "pressure-symbolic",
+            Self::Visibility => "visibility-symbolic",
+            Self::Humidity => "humidity-symbolic",
+            Self::CloudCover => "cloud-symbolic",
+            Self::Precipitation => "rain-symbolic",
+            Self::Sunshine => "sun-symbolic",
+            Self::Sun => "sun-times-symbolic",
+            Self::AirQuality => "air-quality-symbolic",
+            Self::UvIndex => "uv-symbolic",
+            Self::Moon => "moon-symbolic",
+            Self::Pollen => "pollen-symbolic",
+            Self::Biowetter => "bioweather-symbolic",
+            Self::FireDanger => "fire-danger-symbolic",
+        }
+    }
+
+    pub fn title(self) -> String {
+        tr(kind_title_key(self))
+    }
 }
 
 /// All data needed to render a tile's popup, captured at tile-build time.
@@ -44,6 +104,10 @@ pub struct MetricDetail {
     pub kind: MetricKind,
     pub value: String,
     pub raw: Option<f64>,
+    pub gusts: Option<f64>,
+    pub dew_point: Option<f64>,
+    pub sun: Option<SunResponse>,
+    pub air: Option<AirCurrent>,
     pub pressure: Option<Analysis>,
     pub pollen: Option<crate::pollen::PollenReport>,
     pub solar_wm2: Option<f64>,
@@ -105,7 +169,7 @@ fn css(value: &str) -> Option<String> {
 }
 
 pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units) {
-    let title = kind_title(detail.kind);
+    let title = detail.kind.title();
     let win = adw::PreferencesDialog::builder().title(&title).build();
     win.set_search_enabled(false);
     win.set_content_width(460);
@@ -116,21 +180,97 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
 
     let current = adw::PreferencesGroup::new();
     current.set_title(&tr("Current value"));
-    let row = action_row();
-    // The value itself is the title: a wide suffix label squeezes the title
-    // and subtitle into a one-letter column with long German phase names.
-    row.set_title(&detail.value);
-    row.set_subtitle(&assessment(detail, units));
-    current.add(&row);
-    if detail.kind == MetricKind::Sunshine {
-        if let Some(wm2) = detail.solar_wm2 {
-            let solar_row = action_row();
-            solar_row.set_title(&format!("{} W/m²", units.number(wm2, 0)));
-            solar_row.set_subtitle(&tr("Mean global solar irradiance (1 h)"));
-            current.add(&solar_row);
+    if detail.kind == MetricKind::Sun {
+        if let Some(sun) = &detail.sun {
+            if let Some(sr) = sun.sunrise.as_deref().and_then(api::parse_ts) {
+                let r = action_row();
+                r.set_title(&units.clock(&sr));
+                r.set_subtitle(&tr("Sunrise"));
+                current.add(&r);
+            }
+            if let Some(ss) = sun.sunset.as_deref().and_then(api::parse_ts) {
+                let r = action_row();
+                r.set_title(&units.clock(&ss));
+                r.set_subtitle(&tr("Sunset"));
+                current.add(&r);
+            }
+            if let Some(secs) = sun.day_length {
+                let r = action_row();
+                r.set_title(&tr_fmt("{hours} h {minutes} min", &[
+                    ("hours", &(secs / 3600).to_string()),
+                    ("minutes", &((secs % 3600) / 60).to_string()),
+                ]));
+                r.set_subtitle(&tr("Day length"));
+                current.add(&r);
+            }
+        }
+    } else {
+        let row = action_row();
+        // The value itself is the title: a wide suffix label squeezes the title
+        // and subtitle into a one-letter column with long German phase names.
+        row.set_title(&detail.value);
+        row.set_subtitle(&assessment(detail, units));
+        current.add(&row);
+        if detail.kind == MetricKind::Wind {
+            if let Some(gust) = detail.gusts {
+                let gust_row = action_row();
+                gust_row.set_title(&units.wind(gust));
+                let bands = wind_scale(units, true);
+                let note = bands
+                    .iter()
+                    .find(|b| b.contains(gust))
+                    .map(|b| format!("{} · {}", tr("Gusts"), b.meaning))
+                    .unwrap_or_else(|| tr("Gusts"));
+                gust_row.set_subtitle(&note);
+                if let Some(class) = tint::wind(gust) {
+                    let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                    swatch.add_css_class("metric-swatch");
+                    swatch.add_css_class(class);
+                    swatch.set_valign(gtk::Align::Center);
+                    gust_row.add_prefix(&swatch);
+                }
+                current.add(&gust_row);
+            }
+        }
+        if detail.kind == MetricKind::Humidity {
+            if let Some(dp) = detail.dew_point {
+                let dp_row = action_row();
+                dp_row.set_title(&units.temperature(dp));
+                let bands = dew_point_scale(units);
+                let note = bands
+                    .iter()
+                    .find(|b| b.contains(dp))
+                    .map(|b| format!("{} · {}", tr("Dew point"), b.meaning))
+                    .unwrap_or_else(|| tr("Dew point"));
+                dp_row.set_subtitle(&note);
+                if let Some(class) = tint::dew_point(dp) {
+                    let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                    swatch.add_css_class("metric-swatch");
+                    swatch.add_css_class(class);
+                    swatch.set_valign(gtk::Align::Center);
+                    dp_row.add_prefix(&swatch);
+                }
+                current.add(&dp_row);
+            }
+        }
+        if detail.kind == MetricKind::Sunshine {
+            if let Some(wm2) = detail.solar_wm2 {
+                let solar_row = action_row();
+                solar_row.set_title(&format!("{} W/m²", units.number(wm2, 0)));
+                solar_row.set_subtitle(&tr("Mean global solar irradiance (1 h)"));
+                current.add(&solar_row);
+            }
         }
     }
     page.add(&current);
+
+    if detail.kind == MetricKind::AirQuality {
+        if let Some(air) = &detail.air {
+            if let Some(g) = pollutants_group(air, units) {
+                page.add(&g);
+            }
+        }
+    }
 
     if detail.kind == MetricKind::UvIndex {
         if let Some(uv_rep) = &detail.dwd_uv {
@@ -465,6 +605,42 @@ fn fire_danger_group(report: &FireDangerReport, units: Units) -> adw::Preference
     group
 }
 
+fn pollutants_group(air: &AirCurrent, units: Units) -> Option<adw::PreferencesGroup> {
+    let entries: [(&str, Option<f64>, &[f64; 4], fn(f64) -> &'static str); 4] = [
+        ("PM2.5", air.pm2_5, &tint::PM2_5_LIMITS, tint::pm2_5),
+        ("PM10", air.pm10, &tint::PM10_LIMITS, tint::pm10),
+        ("Ozone", air.ozone, &tint::OZONE_LIMITS, tint::ozone),
+        ("Nitrogen dioxide", air.nitrogen_dioxide, &tint::NITROGEN_DIOXIDE_LIMITS, tint::nitrogen_dioxide),
+    ];
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&tr("Pollutants"));
+    let mut any = false;
+    for (name, value, limits, color_fn) in entries {
+        let Some(v) = value else { continue };
+        any = true;
+        let row = action_row();
+        row.set_title(&tr(name));
+        let meaning = pollutant_scale(limits, units)
+            .into_iter()
+            .find(|b| b.contains(v))
+            .map(|b| b.meaning)
+            .unwrap_or_default();
+        let sub = if meaning.is_empty() {
+            units.concentration(v)
+        } else {
+            format!("{} · {meaning}", units.concentration(v))
+        };
+        row.set_subtitle(&sub);
+        let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        swatch.add_css_class("metric-swatch");
+        swatch.add_css_class(color_fn(v));
+        swatch.set_valign(gtk::Align::Center);
+        row.add_prefix(&swatch);
+        group.add(&row);
+    }
+    any.then_some(group)
+}
+
 fn pollen_level_text(level: Option<crate::pollen::PollenLevel>) -> String {
     match level {
         Some(level) => level.label(),
@@ -472,30 +648,18 @@ fn pollen_level_text(level: Option<crate::pollen::PollenLevel>) -> String {
     }
 }
 
-fn kind_title(kind: MetricKind) -> String {
-    tr(kind_title_key(kind))
-}
-
 fn kind_title_key(kind: MetricKind) -> &'static str {
     match kind {
         MetricKind::Wind => "Wind",
-        MetricKind::Gusts => "Gusts",
         MetricKind::Pressure => "Pressure",
         MetricKind::Visibility => "Visibility",
         MetricKind::Humidity => "Humidity",
-        MetricKind::DewPoint => "Dew point",
         MetricKind::CloudCover => "Cloud cover",
         MetricKind::Precipitation => "Precipitation (1 h)",
         MetricKind::Sunshine => "Sunshine (1 h)",
-        MetricKind::Sunrise => "Sunrise",
-        MetricKind::Sunset => "Sunset",
-        MetricKind::DayLength => "Day length",
+        MetricKind::Sun => "Sun times",
         MetricKind::AirQuality => "Air quality",
         MetricKind::UvIndex => "UV index",
-        MetricKind::Pm25 => "PM2.5",
-        MetricKind::Pm10 => "PM10",
-        MetricKind::Ozone => "Ozone",
-        MetricKind::NitrogenDioxide => "Nitrogen dioxide",
         MetricKind::Moon => "Moon",
         MetricKind::Pollen => "Pollen",
         MetricKind::Biowetter => "Bioweather",
@@ -508,9 +672,6 @@ fn description(kind: MetricKind) -> String {
         MetricKind::Wind => {
             "Wind is the average movement of air near the ground over the past ten minutes. The direction names where the wind comes from: a westerly wind blows from west to east."
         }
-        MetricKind::Gusts => {
-            "Gusts are short-lived peaks in wind speed that can be much stronger than the average wind. The value is the strongest gust of the past ten minutes."
-        }
         MetricKind::Pressure => {
             "Air pressure is the weight of the atmosphere at sea level. High and low describe relative pressure distributions, not two fixed values. The trend over about three hours shows whether pressure is rising, falling or almost steady."
         }
@@ -519,9 +680,6 @@ fn description(kind: MetricKind) -> String {
         }
         MetricKind::Humidity => {
             "Relative humidity says how much water vapour the air holds compared with the maximum possible at its current temperature. Warm air can hold much more moisture than cold air."
-        }
-        MetricKind::DewPoint => {
-            "The dew point is the temperature to which air must cool for its water vapour to condense. Unlike relative humidity, it directly reflects the absolute amount of moisture in the air."
         }
         MetricKind::CloudCover => {
             "Cloud cover is the proportion of the sky covered by clouds. It does not by itself say whether rain will fall."
@@ -532,32 +690,14 @@ fn description(kind: MetricKind) -> String {
         MetricKind::Sunshine => {
             "Sunshine is the number of minutes with direct sunlight during the past hour. Day length and UV intensity are separate values."
         }
-        MetricKind::Sunrise => {
-            "Sunrise is the local time at which the upper edge of the sun appears on the horizon. Times are calculated for the selected location."
-        }
-        MetricKind::Sunset => {
-            "Sunset is the local time at which the upper edge of the sun disappears below the horizon. Times are calculated for the selected location."
-        }
-        MetricKind::DayLength => {
-            "Day length is the time between sunrise and sunset. It changes with the season and depends on latitude; the gold intensity merely visualises this variation."
+        MetricKind::Sun => {
+            "Sunrise and sunset mark the local times at which the upper edge of the sun crosses the horizon. Day length is the span between them."
         }
         MetricKind::AirQuality => {
             "The European Air Quality Index summarises several pollutants into one value. Higher values mean worse air quality."
         }
         MetricKind::UvIndex => {
             "The UV index measures the strength of sunburn-effective ultraviolet radiation. Higher values require more protection; it is not the same as temperature or sunshine duration."
-        }
-        MetricKind::Pm25 => {
-            "PM2.5 denotes fine particles with an aerodynamic diameter of up to 2.5 micrometres. They can penetrate deep into the respiratory tract; higher concentrations are less favourable."
-        }
-        MetricKind::Pm10 => {
-            "PM10 denotes particles with an aerodynamic diameter of up to 10 micrometres, including dust and pollen-sized particles."
-        }
-        MetricKind::Ozone => {
-            "Ground-level ozone is an air pollutant and should not be confused with the stratospheric ozone layer that protects us from UV radiation."
-        }
-        MetricKind::NitrogenDioxide => {
-            "Nitrogen dioxide mainly forms during combustion, especially in road traffic. Higher concentrations indicate more polluted air."
         }
         MetricKind::Moon => {
             "The moon phase describes the shape of the illuminated part as seen from Earth. Its illumination is independent of cloud cover and therefore not the same as visibility."
@@ -577,9 +717,6 @@ fn description(kind: MetricKind) -> String {
 fn good_to_know(kind: MetricKind) -> String {
     tr(match kind {
         MetricKind::Wind => {
-            "The colour scale is a rough orientation for everyday wind speeds, not an official warning level."
-        }
-        MetricKind::Gusts => {
             "A high average wind speed is not required for strong gusts; short peaks can occur even in a moderate breeze."
         }
         MetricKind::Pressure => {
@@ -589,9 +726,6 @@ fn good_to_know(kind: MetricKind) -> String {
             "A high value is generally favourable; the cause of poor visibility can vary greatly."
         }
         MetricKind::Humidity => {
-            "The colour scale is a rough outdoor-comfort orientation. Indoor or health assessments need more context."
-        }
-        MetricKind::DewPoint => {
             "A high dew point can make heat feel more oppressive because sweat evaporates more slowly."
         }
         MetricKind::CloudCover => {
@@ -603,32 +737,14 @@ fn good_to_know(kind: MetricKind) -> String {
         MetricKind::Sunshine => {
             "Even without sunshine, UV radiation can be strong enough to require protection."
         }
-        MetricKind::Sunrise => {
+        MetricKind::Sun => {
             "Atmospheric refraction and the local horizon can shift the visible time slightly."
-        }
-        MetricKind::Sunset => {
-            "Atmospheric refraction and the local horizon can shift the visible time slightly."
-        }
-        MetricKind::DayLength => {
-            "Short and long days are a natural seasonal effect, not a quality rating."
         }
         MetricKind::AirQuality => {
-            "Individual pollutants can differ from the overall index; the separate pollutant tiles show more detail."
+            "Individual pollutants can differ from the overall index; the pollutant list above shows the main components."
         }
         MetricKind::UvIndex => {
             "UV can be high even when it is cool or partly cloudy. Shade does not replace sun protection."
-        }
-        MetricKind::Pm25 => {
-            "The colour bands are a simplified app scale, not a complete official EEA pollutant table."
-        }
-        MetricKind::Pm10 => {
-            "The colour bands are a simplified app scale, not a complete official EEA pollutant table."
-        }
-        MetricKind::Ozone => {
-            "Ozone levels often peak on sunny afternoons because sunlight drives their formation."
-        }
-        MetricKind::NitrogenDioxide => {
-            "Concentrations are usually higher near busy roads than in open countryside."
         }
         MetricKind::Moon => {
             "A full moon can be hidden by clouds, while a thin crescent is easy to see in a clear sky."
@@ -657,14 +773,8 @@ fn source_text(detail: &MetricDetail) -> String {
                 "Open-Meteo (CAMS)".to_string()
             }
         }
-        MetricKind::AirQuality
-        | MetricKind::Pm25
-        | MetricKind::Pm10
-        | MetricKind::Ozone
-        | MetricKind::NitrogenDioxide => "Open-Meteo (CAMS)".to_string(),
-        MetricKind::Sunrise | MetricKind::Sunset | MetricKind::DayLength | MetricKind::Moon => {
-            "sunrise-sunset.org".to_string()
-        }
+        MetricKind::AirQuality => "Open-Meteo (CAMS)".to_string(),
+        MetricKind::Sun | MetricKind::Moon => "sunrise-sunset.org".to_string(),
         MetricKind::Pollen | MetricKind::Biowetter | MetricKind::FireDanger => {
             tr("Deutscher Wetterdienst (DWD)")
         }
@@ -680,9 +790,6 @@ fn assessment(detail: &MetricDetail, units: Units) -> String {
         return tr(
             "The illuminated fraction describes the phase, but not whether the moon is visible through clouds.",
         );
-    }
-    if matches!(detail.kind, MetricKind::Sunrise | MetricKind::Sunset) {
-        return tr_fmt("The calculated time is {value}.", &[("value", &detail.value)]);
     }
     let Some(raw) = detail.raw else {
         return tr_fmt("The current value is {value}.", &[("value", &detail.value)]);
@@ -760,23 +867,16 @@ fn pressure_trend_sentence(analysis: &Analysis, units: Units) -> String {
 fn scale_for(kind: MetricKind, units: Units) -> Vec<Band> {
     match kind {
         MetricKind::Wind => wind_scale(units, false),
-        MetricKind::Gusts => wind_scale(units, true),
         MetricKind::Pressure => pressure_scale(),
         MetricKind::Visibility => visibility_scale(units),
         MetricKind::Humidity => humidity_scale(units),
-        MetricKind::DewPoint => dew_point_scale(units),
         MetricKind::CloudCover => cloud_scale(),
         MetricKind::Precipitation => precipitation_scale(units),
         MetricKind::Sunshine => sunshine_scale(units),
-        MetricKind::DayLength => day_length_scale(),
         MetricKind::AirQuality => aqi_scale(units),
         MetricKind::UvIndex => uv_scale(units),
-        MetricKind::Pm25 => pollutant_scale(&tint::PM2_5_LIMITS, units),
-        MetricKind::Pm10 => pollutant_scale(&tint::PM10_LIMITS, units),
-        MetricKind::Ozone => pollutant_scale(&tint::OZONE_LIMITS, units),
-        MetricKind::NitrogenDioxide => pollutant_scale(&tint::NITROGEN_DIOXIDE_LIMITS, units),
         MetricKind::FireDanger => fire_danger_scale(),
-        MetricKind::Sunrise | MetricKind::Sunset | MetricKind::Moon | MetricKind::Pollen | MetricKind::Biowetter => Vec::new(),
+        MetricKind::Sun | MetricKind::Moon | MetricKind::Pollen | MetricKind::Biowetter => Vec::new(),
     }
 }
 
@@ -1150,45 +1250,6 @@ fn sunshine_scale(units: Units) -> Vec<Band> {
     ]
 }
 
-fn day_length_scale() -> Vec<Band> {
-    let l = tint::DAYLIGHT_LIMITS;
-    vec![
-        band(
-            f64::NEG_INFINITY,
-            true,
-            Some(l[0]),
-            false,
-            tr_fmt("< {hours} h", &[("hours", &(l[0] / 3600.0).to_string())]),
-            tr("short day"),
-            css("tint-gold-1"),
-        ),
-        band(
-            l[0],
-            true,
-            Some(l[1]),
-            false,
-            tr_fmt(
-                "{from} – < {to} h",
-                &[
-                    ("from", &(l[0] / 3600.0).to_string()),
-                    ("to", &(l[1] / 3600.0).to_string()),
-                ],
-            ),
-            tr("medium-length day"),
-            css("tint-gold-2"),
-        ),
-        band(
-            l[1],
-            true,
-            None,
-            false,
-            tr_fmt("≥ {hours} h", &[("hours", &(l[1] / 3600.0).to_string())]),
-            tr("long day"),
-            css("tint-gold-3"),
-        ),
-    ]
-}
-
 fn aqi_scale(units: Units) -> Vec<Band> {
     let levels = [
         AqiLevel::Good,
@@ -1323,26 +1384,33 @@ mod tests {
     }
 
     #[test]
+    fn metric_keys_roundtrip() {
+        for kind in MetricKind::ALL {
+            assert_eq!(MetricKind::from_key(kind.as_key()), Some(kind));
+        }
+        assert_eq!(MetricKind::from_key("unknown"), None);
+    }
+
+    #[test]
     fn each_numeric_scale_has_exactly_one_band() {
         let u = units();
-        for kind in [
-            MetricKind::Wind,
-            MetricKind::Gusts,
-            MetricKind::Visibility,
-            MetricKind::Humidity,
-            MetricKind::DewPoint,
-            MetricKind::Precipitation,
-            MetricKind::Sunshine,
-            MetricKind::DayLength,
-            MetricKind::AirQuality,
-            MetricKind::UvIndex,
-            MetricKind::Pm25,
-            MetricKind::Pm10,
-            MetricKind::Ozone,
-            MetricKind::NitrogenDioxide,
-            MetricKind::FireDanger,
-        ] {
-            let bands = scale_for(kind, u);
+        let scales: Vec<(&str, Vec<Band>)> = vec![
+            ("Wind", scale_for(MetricKind::Wind, u)),
+            ("Gusts", wind_scale(u, true)),
+            ("Visibility", scale_for(MetricKind::Visibility, u)),
+            ("Humidity", scale_for(MetricKind::Humidity, u)),
+            ("DewPoint", dew_point_scale(u)),
+            ("Precipitation", scale_for(MetricKind::Precipitation, u)),
+            ("Sunshine", scale_for(MetricKind::Sunshine, u)),
+            ("AirQuality", scale_for(MetricKind::AirQuality, u)),
+            ("UvIndex", scale_for(MetricKind::UvIndex, u)),
+            ("PM2.5", pollutant_scale(&tint::PM2_5_LIMITS, u)),
+            ("PM10", pollutant_scale(&tint::PM10_LIMITS, u)),
+            ("Ozone", pollutant_scale(&tint::OZONE_LIMITS, u)),
+            ("NO2", pollutant_scale(&tint::NITROGEN_DIOXIDE_LIMITS, u)),
+            ("FireDanger", scale_for(MetricKind::FireDanger, u)),
+        ];
+        for (name, bands) in scales {
             // The limits themselves are where a band edge slips: every one must
             // belong to exactly one band, and so must the values just around it.
             let limits = tint::WIND_LIMITS.iter()
@@ -1350,7 +1418,6 @@ mod tests {
                 .chain(&tint::HUMIDITY_COMFORT)
                 .chain(&tint::HUMIDITY_BOUNDS)
                 .chain(&tint::DEW_POINT_LIMITS)
-                .chain(&tint::DAYLIGHT_LIMITS)
                 .chain(&tint::PRECIPITATION_LIMITS)
                 .chain(&tint::SUNSHINE_LIMITS)
                 .chain(&tint::PM2_5_LIMITS)
@@ -1369,7 +1436,7 @@ mod tests {
                 let matches = bands.iter().filter(|b| b.contains(value)).count();
                 assert_eq!(
                     matches, 1,
-                    "expected one band in {kind:?} at {value}, got {matches}"
+                    "expected one band in {name} at {value}, got {matches}"
                 );
             }
         }
@@ -1410,6 +1477,10 @@ mod tests {
             kind: MetricKind::CloudCover,
             value: "88 %".into(),
             raw: Some(88.0),
+            gusts: None,
+            dew_point: None,
+            sun: None,
+            air: None,
             pressure: None,
             pollen: None,
             solar_wm2: None,

@@ -338,20 +338,17 @@ impl MapSection {
         map_overlay.add_overlay(&storm_area);
         map_overlay.set_measure_overlay(&storm_area, false);
 
-        // Layer switcher above the map.
-        let layer_bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        layer_bar.add_css_class("linked");
+        // Layer switcher floats above the map.
+        let layer_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         layer_bar.set_halign(gtk::Align::Start);
 
-        let rain_toggle = gtk::ToggleButton::with_label(&tr("Rain"));
-        rain_toggle.set_active(true);
+        let rain_toggle = layer_toggle("rain-symbolic", &tr("Rain"), true);
         rain_toggle.connect_toggled({
             let radar_layer = radar_layer.clone();
             move |b| radar_layer.set_visible(b.is_active())
         });
 
-        let storm_toggle = gtk::ToggleButton::with_label(&tr("Thunderstorms"));
-        storm_toggle.set_active(true);
+        let storm_toggle = layer_toggle("storm-symbolic", &tr("Thunderstorms"), true);
         storm_toggle.connect_toggled({
             let show_storms = show_storms.clone();
             let storm_area = storm_area.clone();
@@ -361,8 +358,7 @@ impl MapSection {
             }
         });
 
-        let warn_toggle = gtk::ToggleButton::with_label(&tr("Warnings"));
-        warn_toggle.set_active(show_warnings.get());
+        let warn_toggle = layer_toggle("warning-symbolic", &tr("Warnings"), show_warnings.get());
         warn_toggle.connect_toggled({
             let settings = settings.clone();
             let show_warnings = show_warnings.clone();
@@ -378,7 +374,16 @@ impl MapSection {
         layer_bar.append(&rain_toggle);
         layer_bar.append(&storm_toggle);
         layer_bar.append(&warn_toggle);
-        section.content.append(&layer_bar);
+        // Floating above the map keeps the controls where the eye already is.
+        let layer_wrap = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        layer_wrap.add_css_class("map-layers");
+        layer_wrap.set_halign(gtk::Align::Start);
+        layer_wrap.set_valign(gtk::Align::Start);
+        layer_wrap.set_margin_start(12);
+        layer_wrap.set_margin_top(12);
+        layer_wrap.append(&layer_bar);
+        map_overlay.add_overlay(&layer_wrap);
+        map_overlay.set_measure_overlay(&layer_wrap, false);
 
         // Click on a warning polygon to inspect its details.
         if let Some(map_widget) = simple_map.map() {
@@ -442,7 +447,8 @@ impl MapSection {
         map_card.append(&map_overlay);
         section.content.append(&map_card);
 
-        // Playbar: play/pause, seek slider, current frame time.
+        // Playbar sits cleanly in the footer of the map card so it never covers
+        // the map scale or attribution.
         let play_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
         play_btn.add_css_class("flat");
         play_btn.add_css_class("circular");
@@ -457,18 +463,37 @@ impl MapSection {
 
         let time_label = gtk::Label::new(Some(&tr("No radar data")));
         time_label.add_css_class("caption");
+        time_label.add_css_class("numeric");
+        time_label.add_css_class("map-time");
         time_label.set_halign(gtk::Align::End);
-        time_label.set_xalign(1.0);
-        time_label.set_width_chars(14);
+        time_label.set_xalign(0.5);
 
-        let playbar = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let playbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        playbar.add_css_class("map-playbar");
         playbar.append(&play_btn);
         playbar.append(&slider);
         playbar.append(&time_label);
-        section.content.append(&playbar);
+        map_card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        map_card.append(&playbar);
 
         // Legend + coverage note.
-        section.content.append(&legend(units.comma));
+        let legend = legend(units.comma);
+        legend.storm.set_visible(show_storms.get());
+        legend.area.set_visible(show_storms.get());
+        legend.warn.set_visible(show_warnings.get());
+        section.content.append(&legend.root);
+        storm_toggle.connect_toggled({
+            let bolt = legend.storm.clone();
+            let area = legend.area.clone();
+            move |b| {
+                bolt.set_visible(b.is_active());
+                area.set_visible(b.is_active());
+            }
+        });
+        warn_toggle.connect_toggled({
+            let warn = legend.warn.clone();
+            move |b| warn.set_visible(b.is_active())
+        });
         let note = gtk::Label::new(Some(&tr("Radar covers Germany and nearby areas only")));
         note.add_css_class("caption");
         note.add_css_class("dim-label");
@@ -659,14 +684,27 @@ impl MapSection {
         self.slider.set_sensitive(true);
         self.play_btn.set_sensitive(true);
 
-        // Select the frame closest to "now"; autoplay starts the loop at the
-        // oldest frame so the first pass shows the full two hours.
+        // Centre the frame closest to "now" so the timeline is symmetric and
+        // the thumb sits under the "now" reading.
         let now = chrono::Local::now();
-        let idx = self.timestamps.borrow().iter().enumerate()
+        let now_idx = self.timestamps.borrow().iter().enumerate()
             .filter_map(|(i, t)| crate::api::parse_ts(t).map(|ts| (i, (ts - now.with_timezone(&ts.timezone())).num_seconds().abs())))
             .min_by_key(|(_, d)| *d)
             .map(|(i, _)| i)
             .unwrap_or(0);
+        let radius = now_idx.min(n - 1 - now_idx);
+        if radius * 2 + 1 < n {
+            let start = now_idx - radius;
+            let end = now_idx + radius;
+            let timestamps = self.timestamps.borrow()[start..=end].to_vec();
+            let grids = self.grids.borrow()[start..=end].to_vec();
+            *self.timestamps.borrow_mut() = timestamps;
+            *self.grids.borrow_mut() = grids;
+        }
+        let n = self.grids.borrow().len();
+        let idx = (n - 1) / 2;
+        self.slider.set_range(0.0, (n - 1) as f64);
+
         let auto_start = first && self.autoplay.get();
         if !self.playing.get() {
             let start = if auto_start { 0 } else { idx };
@@ -900,45 +938,49 @@ fn draw_bolt(cr: &gtk::cairo::Context, cx: f64, cy: f64, scale: f64) {
     let _ = cr.fill();
 }
 
-fn legend(comma: bool) -> gtk::Widget {
-    let flow = gtk::FlowBox::new();
-    flow.set_selection_mode(gtk::SelectionMode::None);
-    flow.set_max_children_per_line(6);
-    flow.set_min_children_per_line(3);
-    flow.set_column_spacing(10);
-    flow.set_row_spacing(4);
-    let items: [([u8; 3], &str); 6] = [
-        ([0x99, 0xc1, 0xf1], if comma { "<0,5" } else { "<0.5" }),
-        ([0x35, 0x84, 0xe4], if comma { "0,5–2" } else { "0.5–2" }),
-        ([0x33, 0xd1, 0x7a], "2–5"),
-        ([0xf6, 0xd3, 0x2d], "5–10"),
-        ([0xff, 0x78, 0x00], "10–20"),
-        ([0xe0, 0x1b, 0x24], ">20"),
-    ];
-    for (c, label) in items {
-        let item = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let swatch = gtk::DrawingArea::new();
-        swatch.set_content_width(14);
-        swatch.set_content_height(14);
-        swatch.set_valign(gtk::Align::Center);
-        let (r, g, b) = (c[0] as f64 / 255.0, c[1] as f64 / 255.0, c[2] as f64 / 255.0);
-        swatch.set_draw_func(move |_a, cr, w, h| {
-            cr.set_source_rgb(r, g, b);
-            cr.rectangle(0.0, 0.0, w as f64, h as f64);
-            cr.fill().ok();
-        });
-        let l = gtk::Label::new(Some(label));
-        l.add_css_class("caption");
-        item.append(&swatch);
-        item.append(&l);
-        flow.insert(&item, -1);
-    }
-    let caption = gtk::Label::new(Some("mm/h"));
-    caption.add_css_class("caption");
-    caption.add_css_class("dim-label");
-    let precip_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    precip_row.append(&flow);
-    precip_row.append(&caption);
+fn layer_toggle(icon: &str, label: &str, active: bool) -> gtk::ToggleButton {
+    let toggle = gtk::ToggleButton::new();
+    toggle.set_active(active);
+    toggle.add_css_class("flat");
+    toggle.add_css_class("map-layer-toggle");
+    toggle.set_tooltip_text(Some(label));
+    toggle.update_property(&[gtk::accessible::Property::Label(label)]);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    let img = gtk::Image::from_icon_name(icon);
+    img.set_pixel_size(14);
+    img.set_valign(gtk::Align::Center);
+    let text = gtk::Label::new(Some(label));
+    text.add_css_class("caption");
+    row.append(&img);
+    row.append(&text);
+    toggle.set_child(Some(&row));
+    toggle
+}
+
+struct Legend {
+    root: gtk::Widget,
+    storm: gtk::Widget,
+    area: gtk::Widget,
+    warn: gtk::Widget,
+}
+
+fn legend(comma: bool) -> Legend {
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let title = gtk::Label::new(Some(&tr("Radar intensity")));
+    title.add_css_class("caption");
+    title.add_css_class("dim-label");
+    title.set_xalign(0.0);
+    title.set_hexpand(true);
+    let unit = gtk::Label::new(Some("mm/h"));
+    unit.add_css_class("caption");
+    unit.add_css_class("dim-label");
+    head.append(&title);
+    head.append(&unit);
+
+    let bar = gtk::DrawingArea::new();
+    bar.set_content_height(32);
+    bar.set_hexpand(true);
+    bar.set_draw_func(move |area, cr, w, h| draw_intensity(area, cr, w, h, comma));
 
     let bolt_swatch = gtk::DrawingArea::new();
     bolt_swatch.set_content_width(16);
@@ -958,7 +1000,7 @@ fn legend(comma: bool) -> gtk::Widget {
     area_swatch.set_content_height(14);
     area_swatch.set_valign(gtk::Align::Center);
     area_swatch.set_draw_func(|_a, cr, w, h| {
-        cr.rectangle(1.0, 1.0, w as f64 - 2.0, h as f64 - 2.0);
+        super::rounded_rect(cr, 1.0, 1.0, w as f64 - 2.0, h as f64 - 2.0, 3.0);
         cr.set_source_rgba(0.753, 0.380, 0.796, 0.28);
         let _ = cr.fill_preserve();
         cr.set_line_width(1.6);
@@ -976,7 +1018,7 @@ fn legend(comma: bool) -> gtk::Widget {
     warn_swatch.set_content_height(14);
     warn_swatch.set_valign(gtk::Align::Center);
     warn_swatch.set_draw_func(|_a, cr, w, h| {
-        cr.rectangle(1.0, 1.0, w as f64 - 2.0, h as f64 - 2.0);
+        super::rounded_rect(cr, 1.0, 1.0, w as f64 - 2.0, h as f64 - 2.0, 3.0);
         cr.set_source_rgba(1.0, 0.47, 0.0, 0.25);
         let _ = cr.fill_preserve();
         cr.set_line_width(1.6);
@@ -999,10 +1041,55 @@ fn legend(comma: bool) -> gtk::Widget {
     storm_row.insert(&area_item, -1);
     storm_row.insert(&warn_item, -1);
 
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    root.append(&precip_row);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    root.append(&head);
+    root.append(&bar);
     root.append(&storm_row);
-    root.upcast()
+
+    Legend {
+        root: root.upcast(),
+        storm: bolt_item.upcast(),
+        area: area_item.upcast(),
+        warn: warn_item.upcast(),
+    }
+}
+
+fn draw_intensity(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, w: i32, h: i32, comma: bool) {
+    const COLORS: [[u8; 3]; 6] = [
+        [0x99, 0xc1, 0xf1],
+        [0x35, 0x84, 0xe4],
+        [0x33, 0xd1, 0x7a],
+        [0xf6, 0xd3, 0x2d],
+        [0xff, 0x78, 0x00],
+        [0xe0, 0x1b, 0x24],
+    ];
+    let labels: [&str; 6] = if comma {
+        ["<0,5", "0,5–2", "2–5", "5–10", "10–20", ">20"]
+    } else {
+        ["<0.5", "0.5–2", "2–5", "5–10", "10–20", ">20"]
+    };
+    let (wf, _hf) = (w as f64, h as f64);
+    let seg = wf / 6.0;
+    let bar_h = 10.0;
+    cr.save().ok();
+    super::rounded_rect(cr, 0.0, 0.0, wf, bar_h, 5.0);
+    cr.clip();
+    for (i, c) in COLORS.iter().enumerate() {
+        cr.set_source_rgb(c[0] as f64 / 255.0, c[1] as f64 / 255.0, c[2] as f64 / 255.0);
+        cr.rectangle(i as f64 * seg, 0.0, seg + 0.5, bar_h);
+        cr.fill().ok();
+    }
+    cr.restore().ok();
+
+    let fg = area.color();
+    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
+    cr.set_font_size(10.0);
+    cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.7);
+    for (i, label) in labels.iter().enumerate() {
+        let ext = cr.text_extents(label).unwrap();
+        cr.move_to(seg * (i as f64 + 0.5) - ext.x_advance() / 2.0, 27.0);
+        let _ = cr.show_text(label);
+    }
 }
 
 #[cfg(test)]

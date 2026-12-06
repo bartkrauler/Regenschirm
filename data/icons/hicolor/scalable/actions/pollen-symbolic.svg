@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <circle class="transparent-fill foreground-stroke" cx="8" cy="8" r="1.9" fill="none" stroke="#2e3436" stroke-width="1.5"/>
+  <circle cx="8" cy="3.2" r="1.5" fill="#2e3436"/>
+  <circle cx="12.6" cy="6.5" r="1.5" fill="#2e3436"/>
+  <circle cx="10.8" cy="11.9" r="1.5" fill="#2e3436"/>
+  <circle cx="5.2" cy="11.9" r="1.5" fill="#2e3436"/>
+  <circle cx="3.4" cy="6.5" r="1.5" fill="#2e3436"/>
+</svg>

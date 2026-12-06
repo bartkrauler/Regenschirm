@@ -17,10 +17,12 @@ pub struct Section {
 impl Section {
     pub fn new(title: &str) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        let heading = gtk::Label::new(Some(title));
-        heading.add_css_class("title-3");
-        heading.set_halign(gtk::Align::Start);
-        root.append(&heading);
+        if !title.is_empty() {
+            let heading = gtk::Label::new(Some(title));
+            heading.add_css_class("title-3");
+            heading.set_halign(gtk::Align::Start);
+            root.append(&heading);
+        }
 
         let stack = gtk::Stack::new();
         stack.set_vhomogeneous(false);

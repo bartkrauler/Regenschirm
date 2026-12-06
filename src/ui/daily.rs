@@ -27,6 +27,8 @@ pub struct Day {
     pub icon: Option<String>,
     pub wind_max: Option<f64>,
     pub gust_max: Option<f64>,
+    /// Sum of the hourly sunshine minutes; `None` when the station has no sensor.
+    pub sunshine_min: Option<f64>,
     /// morning (6-11), afternoon (12-17), evening (18-23)
     pub periods: [Option<DayPeriod>; 3],
 }
@@ -40,6 +42,7 @@ struct Accum {
     icon_dist: i32,
     wind_max: Option<f64>,
     gust_max: Option<f64>,
+    sunshine_min: Option<f64>,
     period_tmax: [Option<f64>; 3],
     period_precip: [f64; 3],
     period_precip_kind: [Option<PrecipKind>; 3],
@@ -58,6 +61,7 @@ impl Default for Accum {
             icon_dist: i32::MAX,
             wind_max: None,
             gust_max: None,
+            sunshine_min: None,
             period_tmax: [None; 3],
             period_precip: [0.0; 3],
             period_precip_kind: [None; 3],
@@ -89,6 +93,9 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
         if let Some(p) = r.precipitation_probability { e.prob_max = e.prob_max.max(p); }
         if let Some(w) = r.wind_speed { e.wind_max = Some(e.wind_max.map_or(w, |v| v.max(w))); }
         if let Some(g) = r.wind_gust_speed { e.gust_max = Some(e.gust_max.map_or(g, |v| v.max(g))); }
+        if let Some(s) = r.sunshine.filter(|v| v.is_finite() && *v >= 0.0) {
+            e.sunshine_min = Some(e.sunshine_min.unwrap_or(0.0) + s);
+        }
         let dist = (ts.hour() as i32 - 12).abs();
         if dist < e.icon_dist { e.icon_dist = dist; e.icon = r.icon.clone(); }
 
@@ -136,6 +143,7 @@ pub fn aggregate(records: &[WeatherRecord]) -> Vec<Day> {
             icon: e.icon,
             wind_max: e.wind_max,
             gust_max: e.gust_max,
+            sunshine_min: e.sunshine_min,
             periods,
         }
     }).collect()
@@ -160,24 +168,35 @@ impl DailySection {
         let gmax = days.iter().filter_map(|d| d.tmax).fold(f64::MIN, f64::max);
         let span = if gmax - gmin < 0.1 { 1.0 } else { gmax - gmin };
         let today = chrono::Local::now().date_naive();
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        card.add_css_class("card");
 
-        for d in days.iter().take(10) {
-            content.append(&row(d, units, gmin, span, today));
+        for (index, d) in days.iter().take(10).enumerate() {
+            if index > 0 {
+                card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            }
+            card.append(&row(d, units, gmin, span, today));
         }
+        content.append(&card);
         self.section.show();
     }
 }
 
 fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -> gtk::Widget {
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    b.set_margin_top(4);
-    b.set_margin_bottom(4);
+    b.set_margin_top(6);
+    b.set_margin_bottom(6);
+    b.set_margin_start(12);
+    b.set_margin_end(12);
     b.set_hexpand(true);
 
     let name = if d.date == today { tr("Today") } else { weekday_short(d.date.weekday()) };
     let day = gtk::Label::new(Some(&name));
     day.set_width_chars(6);
     day.set_xalign(0.0);
+    if d.date == today {
+        day.add_css_class("daily-today");
+    }
     b.append(&day);
 
     let icon = gtk::Image::from_icon_name(super::weather_icon(d.icon.as_deref()));
@@ -186,6 +205,10 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
 
     let prob = gtk::Label::new(Some(&units.percent(d.prob_max)));
     prob.add_css_class("caption");
+    prob.add_css_class("numeric");
+    if d.prob_max <= 0.0 {
+        prob.add_css_class("dim-label");
+    }
     prob.set_width_chars(5);
     prob.set_xalign(1.0);
     b.append(&prob);
@@ -193,45 +216,75 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
     let precip = gtk::Label::new(Some(&units.precip(d.precip_sum)));
     precip.add_css_class("caption");
     precip.add_css_class("dim-label");
+    precip.add_css_class("numeric");
     precip.set_width_chars(7);
     precip.set_xalign(1.0);
     b.append(&precip);
 
-    let bar = gtk::DrawingArea::new();
-    bar.set_content_height(12);
-    bar.set_hexpand(true);
-    bar.set_valign(gtk::Align::Center);
-    if let (Some(tmin), Some(tmax)) = (d.tmin, d.tmax) {
-        bar.set_draw_func(move |area, cr, w, h| {
-            let fg = area.color();
-            let w = w as f64;
-            let h = h as f64;
-            cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.12);
-            cr.rectangle(0.0, 2.0, w, h - 4.0);
-            cr.fill().ok();
-            let x1 = ((tmin - gmin) / span) * w;
-            let x2 = ((tmax - gmin) / span) * w;
-            let grad = gtk::cairo::LinearGradient::new(x1, 0.0, x2.max(x1 + 1.0), 0.0);
-            grad.add_color_stop_rgb(0.0, 0.208, 0.518, 0.894);
-            grad.add_color_stop_rgb(1.0, 1.0, 0.47, 0.0);
-            cr.set_source(&grad).ok();
-            cr.rectangle(x1, 2.0, (x2 - x1).max(4.0), h - 4.0);
-            cr.fill().ok();
-        });
-    }
-    b.append(&bar);
+    b.append(&temp_bar(d.tmin, d.tmax, gmin, span));
 
     let tmin = gtk::Label::new(Some(&d.tmin.map(|t| units.temperature_value(t)).unwrap_or_else(|| "–".into())));
     tmin.add_css_class("dim-label");
+    tmin.add_css_class("numeric");
     tmin.set_width_chars(5);
     tmin.set_xalign(1.0);
     b.append(&tmin);
 
     let tmax = gtk::Label::new(Some(&d.tmax.map(|t| units.temperature_value(t)).unwrap_or_else(|| "–".into())));
+    tmax.add_css_class("numeric");
     tmax.set_width_chars(5);
     tmax.set_xalign(1.0);
     b.append(&tmax);
 
+    let Some(details) = day_details(d, units, false) else {
+        return b.upcast();
+    };
+    let expander = gtk::Expander::new(None);
+    expander.set_label_widget(Some(&b));
+    expander.set_child(Some(&details));
+    expander.upcast()
+}
+
+/// Month-style temperature range bar shared by the forecast and history rows.
+pub(crate) fn temp_bar(
+    tmin: Option<f64>,
+    tmax: Option<f64>,
+    gmin: f64,
+    span: f64,
+) -> gtk::DrawingArea {
+    let bar = gtk::DrawingArea::new();
+    bar.set_content_height(12);
+    bar.set_hexpand(true);
+    bar.set_valign(gtk::Align::Center);
+    if let (Some(tmin), Some(tmax)) = (tmin, tmax) {
+        bar.set_draw_func(move |area, cr, w, h| {
+            let fg = area.color();
+            let w = w as f64;
+            let h = h as f64;
+            let light_theme = (fg.red() as f64 + fg.green() as f64 + fg.blue() as f64) < 1.5;
+            let (blue, orange) = if light_theme {
+                ((0.13, 0.40, 0.75), (0.85, 0.33, 0.0))
+            } else {
+                ((0.208, 0.518, 0.894), (1.0, 0.47, 0.0))
+            };
+            cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.12);
+            super::rounded_rect(cr, 0.0, 2.0, w, h - 4.0, (h - 4.0) / 2.0);
+            cr.fill().ok();
+            let x1 = ((tmin - gmin) / span) * w;
+            let x2 = ((tmax - gmin) / span) * w;
+            let grad = gtk::cairo::LinearGradient::new(x1, 0.0, x2.max(x1 + 1.0), 0.0);
+            grad.add_color_stop_rgb(0.0, blue.0, blue.1, blue.2);
+            grad.add_color_stop_rgb(1.0, orange.0, orange.1, orange.2);
+            cr.set_source(&grad).ok();
+            super::rounded_rect(cr, x1, 2.0, (x2 - x1).max(4.0), h - 4.0, (h - 4.0) / 2.0);
+            cr.fill().ok();
+        });
+    }
+    bar
+}
+
+/// Expanded day details; the sunshine line is added where the history asks for it.
+pub(crate) fn day_details(d: &Day, units: &Units, show_sunshine: bool) -> Option<gtk::Box> {
     let details = gtk::Box::new(gtk::Orientation::Vertical, 4);
     details.set_margin_top(6);
     details.set_margin_start(12);
@@ -279,13 +332,25 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
         details.append(&label);
     }
 
-    if !has_details {
-        return b.upcast();
+    if show_sunshine {
+        if let Some(minutes) = d.sunshine_min {
+            has_details = true;
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let icon = gtk::Image::from_icon_name("weather-clear-symbolic");
+            icon.set_pixel_size(16);
+            let label = gtk::Label::new(Some(&tr_fmt(
+                "Sunshine · {hours} h",
+                &[("hours", &units.number(minutes / 60.0, 1))],
+            )));
+            label.set_xalign(0.0);
+            label.add_css_class("caption");
+            line.append(&icon);
+            line.append(&label);
+            details.append(&line);
+        }
     }
-    let expander = gtk::Expander::new(None);
-    expander.set_label_widget(Some(&b));
-    expander.set_child(Some(&details));
-    expander.upcast()
+
+    has_details.then_some(details)
 }
 
 #[cfg(test)]
@@ -296,7 +361,8 @@ mod tests {
         WeatherRecord {
             timestamp: ts.to_string(), temperature: temp, precipitation: precip,
             precipitation_probability: prob, relative_humidity: None, condition: None,
-            icon: None, solar: None, wind_speed: None, wind_direction: None, wind_gust_speed: None,
+            icon: None, solar: None, sunshine: None, wind_speed: None, wind_direction: None,
+            wind_gust_speed: None,
         }
     }
 
@@ -351,5 +417,21 @@ mod tests {
         let days = aggregate(&[r1, r2]);
         assert_eq!(days[0].periods[0].as_ref().unwrap().precip_kind, Some(PrecipKind::Snow));
         assert_eq!(days[0].periods[1].as_ref().unwrap().precip_kind, Some(PrecipKind::Rain));
+    }
+
+    #[test]
+    fn sums_sunshine_minutes_but_keeps_missing_sensors_missing() {
+        let mut first = rec("2026-11-23T08:00:00+01:00", Some(5.0), None, None);
+        first.sunshine = Some(20.0);
+        let mut second = rec("2026-11-23T14:00:00+01:00", Some(12.0), None, None);
+        second.sunshine = Some(35.0);
+        let days = aggregate(&[first, second]);
+        assert_eq!(days[0].sunshine_min, Some(55.0));
+
+        let zero = rec("2026-11-24T12:00:00+01:00", Some(3.0), None, None);
+        assert_eq!(aggregate(&[zero])[0].sunshine_min, None);
+        let mut dark = rec("2026-11-25T12:00:00+01:00", Some(3.0), None, None);
+        dark.sunshine = Some(0.0);
+        assert_eq!(aggregate(&[dark])[0].sunshine_min, Some(0.0));
     }
 }

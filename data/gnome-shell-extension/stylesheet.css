@@ -24,19 +24,23 @@
 }
 
 .regenschirm-hero-icon {
-    icon-size: 36px;
+    icon-size: 40px;
 }
 
 .regenschirm-hero-temp {
-    font-size: 1.45em;
-    font-weight: 700;
-    font-feature-settings: "tnum";
+    font-size: 1.9em;
+    font-weight: 300;
+    letter-spacing: -0.02em;
 }
 
 .regenschirm-range {
     font-size: 0.9em;
     font-weight: 600;
     font-feature-settings: "tnum";
+}
+
+.regenschirm-wind-box {
+    spacing: 4px;
 }
 
 .regenschirm-dim {
@@ -47,31 +51,26 @@
 
 .regenschirm-alert {
     spacing: 6px;
-    padding: 5px 8px;
-    border-radius: 8px;
-    border-left: 3px solid #3584e4;
-    background-color: rgba(53, 132, 228, 0.18);
+    padding: 6px 9px;
+    border-radius: 10px;
+    background-color: rgba(53, 132, 228, 0.16);
     font-size: 0.818em;
 }
 
 .regenschirm-alert.severity-minor {
-    border-left-color: #3584e4;
-    background-color: rgba(53, 132, 228, 0.18);
+    background-color: rgba(53, 132, 228, 0.16);
 }
 
 .regenschirm-alert.severity-moderate {
-    border-left-color: #f6d32d;
-    background-color: rgba(246, 211, 45, 0.22);
+    background-color: rgba(246, 211, 45, 0.14);
 }
 
 .regenschirm-alert.severity-severe {
-    border-left-color: #ff7800;
-    background-color: rgba(255, 120, 0, 0.22);
+    background-color: rgba(255, 120, 0, 0.16);
 }
 
 .regenschirm-alert.severity-extreme {
-    border-left-color: #e01b24;
-    background-color: rgba(224, 27, 36, 0.25);
+    background-color: rgba(224, 27, 36, 0.18);
 }
 
 .regenschirm-alert-text {
@@ -93,17 +92,16 @@
 .regenschirm-nowcast-rain {
     opacity: 1;
     padding: 4px 8px;
-    border-radius: 8px;
-    background-color: rgba(53, 132, 228, 0.2);
+    border-radius: 10px;
+    background-color: rgba(53, 132, 228, 0.16);
     font-weight: 600;
 }
 
 .regenschirm-storm {
     spacing: 6px;
-    padding: 4px 8px;
-    border-radius: 8px;
-    border-left: 3px solid #ff7800;
-    background-color: rgba(255, 120, 0, 0.22);
+    padding: 6px 9px;
+    border-radius: 10px;
+    background-color: rgba(255, 120, 0, 0.16);
     font-size: 0.818em;
     font-weight: 600;
 }
@@ -111,6 +109,9 @@
 .regenschirm-grid {
     spacing-rows: 3px;
     spacing-columns: 6px;
+    padding: 6px 4px;
+    border-radius: 10px;
+    background-color: rgba(127, 127, 127, 0.07);
 }
 
 .regenschirm-grid .weather-forecast-time {
@@ -120,7 +121,6 @@
 }
 
 .regenschirm-grid .weather-forecast-icon {
-    icon-size: 1.75em;
     margin-bottom: 1px;
 }
 
@@ -150,21 +150,80 @@
 }
 
 .regenschirm-badge {
-    font-size: 0.75em;
-    font-weight: 600;
-    padding: 2px 6px;
-    border-radius: 6px;
+    spacing: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
     font-feature-settings: "tnum";
 }
 
+.regenschirm-badge-label {
+    font-size: 0.75em;
+    font-weight: 600;
+    font-feature-settings: "tnum";
+}
+
+.regenschirm-badge-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+}
+
+.regenschirm-badge-dot-warn {
+    background-color: #e5a50a;
+}
+
+.regenschirm-badge-dot-high {
+    background-color: #ff7800;
+}
+
+.regenschirm-badge-dot-danger {
+    background-color: #e01b24;
+}
+
 .regenschirm-badge-warn {
-    background-color: rgba(246, 211, 45, 0.24);
+    background-color: rgba(246, 211, 45, 0.12);
 }
 
 .regenschirm-badge-high {
-    background-color: rgba(255, 120, 0, 0.24);
+    background-color: rgba(255, 120, 0, 0.14);
 }
 
 .regenschirm-badge-danger {
-    background-color: rgba(224, 27, 36, 0.28);
+    background-color: rgba(224, 27, 36, 0.16);
+}
+
+/* Flat, weather-matched window tint; disabled from the app settings. */
+.regenschirm-bg-clear-day {
+    background-color: rgba(56, 189, 248, 0.10);
+    border-radius: 10px;
+}
+
+.regenschirm-bg-clear-night {
+    background-color: rgba(29, 78, 216, 0.16);
+    border-radius: 10px;
+}
+
+.regenschirm-bg-cloudy {
+    background-color: rgba(100, 116, 139, 0.10);
+    border-radius: 10px;
+}
+
+.regenschirm-bg-fog {
+    background-color: rgba(148, 163, 184, 0.12);
+    border-radius: 10px;
+}
+
+.regenschirm-bg-rain {
+    background-color: rgba(2, 132, 199, 0.14);
+    border-radius: 10px;
+}
+
+.regenschirm-bg-snow {
+    background-color: rgba(125, 211, 252, 0.14);
+    border-radius: 10px;
+}
+
+.regenschirm-bg-storm {
+    background-color: rgba(99, 102, 241, 0.16);
+    border-radius: 10px;
 }

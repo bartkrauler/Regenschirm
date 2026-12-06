@@ -6,19 +6,34 @@ use crate::settings::Settings;
 use crate::units::Units;
 use crate::widget::{self, ExtensionStatus};
 use adw::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+use super::details::MetricKind;
+
+const DEFAULT_PINS: [&str; 3] = ["wind", "humidity", "uv-index"];
+
+type TileControls = Rc<RefCell<Vec<(MetricKind, gtk::Switch, gtk::ToggleButton)>>>;
 
 pub fn build(
     settings: &Settings,
     parent: &adw::ApplicationWindow,
+    tiles_first: bool,
     on_location: impl Fn() + 'static,
 ) -> adw::PreferencesDialog {
     let on_location = Rc::new(on_location);
     let win = adw::PreferencesDialog::builder().title(tr("Settings")).build();
     win.set_search_enabled(false);
 
-    let page = adw::PreferencesPage::new();
+    let general = adw::PreferencesPage::new();
+    general.set_title(&tr("General"));
+    general.set_icon_name(Some("preferences-system-symbolic"));
+
+    let tiles = tiles_page(settings);
+
+    let notify_page = adw::PreferencesPage::new();
+    notify_page.set_title(&tr("Notifications"));
+    notify_page.set_icon_name(Some("preferences-system-notifications-symbolic"));
 
     // ---- Location ----
     let loc = adw::PreferencesGroup::new();
@@ -78,7 +93,7 @@ pub fn build(
             });
         });
     }
-    page.add(&loc);
+    general.add(&loc);
 
     // ---- Language ----
     let lang_group = adw::PreferencesGroup::new();
@@ -86,7 +101,7 @@ pub fn build(
     lang_group.set_description(Some(tr("Applies after restart").as_str()));
     lang_group.add(&combo(settings, "language", &tr("Language"),
         &[("System", "system"), ("Deutsch", "de"), ("English", "en")]));
-    page.add(&lang_group);
+    general.add(&lang_group);
 
     // ---- Units ----
     let units = adw::PreferencesGroup::new();
@@ -97,14 +112,23 @@ pub fn build(
     units.add(&combo(settings, "unit-pressure", &tr("Pressure"), &[("hPa", "hpa"), ("mmHg", "mmhg"), ("inHg", "inhg")]));
     units.add(&combo(settings, "unit-precipitation", &tr("Precipitation"), &[("mm", "mm"), ("in", "in")]));
     units.add(&combo(settings, "unit-visibility", &tr("Visibility"), &[("m", "m"), ("km", "km")]));
-    page.add(&units);
+    general.add(&units);
 
     // ---- Appearance ----
     let appearance = adw::PreferencesGroup::new();
     appearance.set_title(&tr("Appearance"));
     appearance.add(&combo(settings, "color-scheme", &tr("Color scheme"),
         &[("System", "system"), ("Light", "light"), ("Dark", "dark")]));
-    page.add(&appearance);
+    let weather_bg = adw::SwitchRow::new();
+    weather_bg.set_title(&tr("Weather background"));
+    weather_bg.set_subtitle(&tr("Tint the window to match the current weather"));
+    weather_bg.set_active(settings.boolean("weather-background"));
+    {
+        let s = settings.clone();
+        weather_bg.connect_active_notify(move |r| s.set_boolean("weather-background", r.is_active()));
+    }
+    appearance.add(&weather_bg);
+    general.add(&appearance);
 
     // ---- Radar ----
     let radar = adw::PreferencesGroup::new();
@@ -118,7 +142,7 @@ pub fn build(
         autoplay.connect_active_notify(move |r| s.set_boolean("autoplay", r.is_active()));
     }
     radar.add(&autoplay);
-    page.add(&radar);
+    general.add(&radar);
 
     // ---- Notifications ----
     let notifications = adw::PreferencesGroup::new();
@@ -192,10 +216,10 @@ pub fn build(
     notifications.add(&storms);
     notifications.add(&pollen);
     notifications.add(&status_row);
-    page.add(&notifications);
+    notify_page.add(&notifications);
 
     // ---- GNOME Notification Center ----
-    page.add(&shell_widget_group(settings));
+    notify_page.add(&shell_widget_group(settings));
 
     // ---- About ----
     let about_group = adw::PreferencesGroup::new();
@@ -214,7 +238,7 @@ pub fn build(
         });
     }
     about_group.add(&about_row);
-    page.add(&about_group);
+    general.add(&about_group);
 
     // ---- Quit ----
     let app_group = adw::PreferencesGroup::new();
@@ -229,10 +253,180 @@ pub fn build(
         });
     }
     app_group.add(&quit_row);
-    page.add(&app_group);
+    general.add(&app_group);
 
-    win.add(&page);
+    if tiles_first {
+        win.add(&tiles);
+        win.add(&general);
+    } else {
+        win.add(&general);
+        win.add(&tiles);
+    }
+    win.add(&notify_page);
     win
+}
+
+fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
+    const GROUPS: [(&str, &[MetricKind]); 4] = [
+        ("Weather", &[
+            MetricKind::Wind,
+            MetricKind::Humidity,
+            MetricKind::Pressure,
+            MetricKind::Visibility,
+            MetricKind::CloudCover,
+            MetricKind::Precipitation,
+            MetricKind::Sunshine,
+        ]),
+        ("Sun and moon", &[
+            MetricKind::Sun,
+            MetricKind::Moon,
+        ]),
+        ("Air quality", &[
+            MetricKind::AirQuality,
+            MetricKind::UvIndex,
+        ]),
+        ("Health and hazards", &[
+            MetricKind::Pollen,
+            MetricKind::Biowetter,
+            MetricKind::FireDanger,
+        ]),
+    ];
+
+    let page = adw::PreferencesPage::new();
+    page.set_title(&tr("Tiles"));
+    page.set_icon_name(Some("view-grid-symbolic"));
+
+    let controls: TileControls = Rc::new(RefCell::new(Vec::new()));
+    let hidden = settings.strv("hidden-tiles");
+    let pinned = settings.strv("pinned-tiles");
+
+    for (title, kinds) in GROUPS {
+        let group = adw::PreferencesGroup::new();
+        group.set_title(&tr(title));
+        for kind in kinds {
+            let key = kind.as_key().to_string();
+
+            let row = adw::ActionRow::builder().use_markup(false).build();
+            row.set_title(&kind.title());
+            if let Some(note) = tile_note(*kind) {
+                row.set_subtitle(&note);
+            }
+            row.add_prefix(&gtk::Image::from_icon_name(kind.icon()));
+
+            let pin = gtk::ToggleButton::new();
+            pin.set_icon_name("view-pin-symbolic");
+            pin.add_css_class("flat");
+            pin.set_valign(gtk::Align::Center);
+            pin.set_tooltip_text(Some(&tr("Pin to the top")));
+            pin.update_property(&[gtk::accessible::Property::Label(&tr("Pin to the top"))]);
+
+            let show = gtk::Switch::new();
+            show.set_valign(gtk::Align::Center);
+            show.set_tooltip_text(Some(&tr("Show on the dashboard")));
+            show.update_property(&[gtk::accessible::Property::Label(&tr("Show on the dashboard"))]);
+
+            let suffix = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            suffix.append(&pin);
+            suffix.append(&show);
+            row.add_suffix(&suffix);
+            group.add(&row);
+
+            let visible = !hidden.iter().any(|k| k == &key);
+            let is_pinned = pinned.iter().any(|k| k == &key);
+            show.set_active(visible);
+            pin.set_active(is_pinned);
+            pin.set_sensitive(visible);
+
+            show.connect_active_notify({
+                let s = settings.clone();
+                let key = key.clone();
+                let pin = pin.clone();
+                let controls = controls.clone();
+                move |sw| {
+                    let on = sw.is_active();
+                    pin.set_sensitive(on);
+                    let mut hidden = s.strv("hidden-tiles");
+                    hidden.retain(|k| k != &key);
+                    if !on {
+                        hidden.push(key.clone());
+                    }
+                    s.set_strv("hidden-tiles", &hidden);
+                    if !on && pin.is_active() {
+                        pin.set_active(false);
+                    }
+                    sync_pins(&controls, &s.strv("pinned-tiles"));
+                }
+            });
+            pin.connect_toggled({
+                let s = settings.clone();
+                let key = key.clone();
+                let controls = controls.clone();
+                move |p| {
+                    let mut pinned = s.strv("pinned-tiles");
+                    if p.is_active() {
+                        pinned.retain(|k| k != &key);
+                        pinned.push(key.clone());
+                        // Four fit; a fifth replaces the oldest pin.
+                        if pinned.len() > 4 {
+                            pinned.remove(0);
+                        }
+                    } else {
+                        pinned.retain(|k| k != &key);
+                    }
+                    s.set_strv("pinned-tiles", &pinned);
+                    sync_pins(&controls, &pinned);
+                }
+            });
+
+            controls.borrow_mut().push((*kind, show, pin));
+        }
+        page.add(&group);
+    }
+
+    let intro = adw::PreferencesGroup::new();
+    intro.set_description(Some(&tr(
+        "Pinned favourites appear at the top of the current weather card. Up to four fit; a fifth replaces the oldest.",
+    )));
+    let reset = adw::ActionRow::new();
+    reset.set_title(&tr("Reset to defaults"));
+    reset.set_activatable(true);
+    reset.add_prefix(&gtk::Image::from_icon_name("edit-undo-symbolic"));
+    reset.connect_activated({
+        let s = settings.clone();
+        let controls = controls.clone();
+        move |_| {
+            s.set_strv("hidden-tiles", &[]);
+            let defaults: Vec<String> = DEFAULT_PINS.iter().map(|k| k.to_string()).collect();
+            s.set_strv("pinned-tiles", &defaults);
+            for (kind, show, pin) in controls.borrow().iter() {
+                show.set_active(true);
+                pin.set_active(DEFAULT_PINS.contains(&kind.as_key()));
+                pin.set_sensitive(true);
+            }
+        }
+    });
+    intro.add(&reset);
+    page.add(&intro);
+
+    page
+}
+
+fn sync_pins(controls: &TileControls, pinned: &[String]) {
+    for (kind, _, pin) in controls.borrow().iter() {
+        let on = pinned.iter().any(|key| key == kind.as_key());
+        if pin.is_active() != on {
+            pin.set_active(on);
+        }
+    }
+}
+
+fn tile_note(kind: MetricKind) -> Option<String> {
+    match kind {
+        MetricKind::FireDanger => Some(tr("Only appears at danger level 3 and above.")),
+        MetricKind::Biowetter => Some(tr("Only appears when a hazard is forecast.")),
+        MetricKind::Pollen => Some(tr("Uses your personal pollen filter.")),
+        _ => None,
+    }
 }
 
 fn notify_switch(

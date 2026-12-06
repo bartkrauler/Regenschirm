@@ -99,6 +99,27 @@ pub fn weather(lat: f64, lon: f64, date: &str, last_date: &str, tz: &str) -> Api
     get_json("/weather", &p)
 }
 
+/// Like `weather`, but treats HTTP 404 (no station observations for that
+/// date/place) as `Ok(None)` so a single missing year does not hide the rest.
+pub fn weather_optional(
+    lat: f64,
+    lon: f64,
+    date: &str,
+    last_date: &str,
+    tz: &str,
+) -> ApiResult<Option<WeatherResponse>> {
+    let mut p = loc_params(lat, lon, tz);
+    p.push(("date", date.to_string()));
+    p.push(("last_date", last_date.to_string()));
+    match get_body(&format!("{BASE}/weather"), &p, BODY_LIMIT) {
+        Ok(body) => serde_json::from_str(&body)
+            .map(Some)
+            .map_err(|e| format!("parse failed: {e}")),
+        Err(ureq::Error::StatusCode(404)) => Ok(None),
+        Err(e) => Err(format!("request failed: {e}")),
+    }
+}
+
 pub fn alerts(lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse> {
     get_json("/alerts", &loc_params(lat, lon, tz))
 }
@@ -180,6 +201,8 @@ pub struct WeatherRecord {
     #[serde(default)] pub condition: Option<String>,
     #[serde(default)] pub icon: Option<String>,
     #[serde(default)] pub solar: Option<f64>,
+    /// Sunshine duration in minutes for the preceding hour.
+    #[serde(default)] pub sunshine: Option<f64>,
     #[serde(default)] pub wind_speed: Option<f64>,
     #[serde(default)] pub wind_direction: Option<f64>,
     #[serde(default)] pub wind_gust_speed: Option<f64>,
