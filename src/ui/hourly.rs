@@ -179,7 +179,7 @@ impl HourlySection {
             let data = data.clone();
             let hover = hover.clone();
             let hover_motion = hover.clone();
-            let area_for_hover = area.clone();
+            let area_for_hover = area.downgrade();
             let motion = gtk::EventControllerMotion::new();
             motion.connect_motion(move |_, x, _| {
                 let index = if data.borrow().is_empty() {
@@ -192,16 +192,20 @@ impl HourlySection {
                 };
                 if hover_motion.get() != index {
                     hover_motion.set(index);
-                    area_for_hover.set_cursor_from_name(index.map(|_| "pointer"));
-                    area_for_hover.queue_draw();
+                    if let Some(area) = area_for_hover.upgrade() {
+                        area.set_cursor_from_name(index.map(|_| "pointer"));
+                        area.queue_draw();
+                    }
                 }
             });
-            let area_for_leave = area.clone();
+            let area_for_leave = area.downgrade();
             let hover_leave = hover.clone();
             motion.connect_leave(move |_| {
                 if hover_leave.replace(None).is_some() {
-                    area_for_leave.set_cursor_from_name(None);
-                    area_for_leave.queue_draw();
+                    if let Some(area) = area_for_leave.upgrade() {
+                        area.set_cursor_from_name(None);
+                        area.queue_draw();
+                    }
                 }
             });
             area.add_controller(motion);
@@ -214,7 +218,7 @@ impl HourlySection {
             let selected = selected.clone();
             let mode = mode.clone();
             let summary = summary.clone();
-            let area_for_click = area.clone();
+            let area_for_click = area.downgrade();
             let gesture = gtk::GestureClick::new();
             gesture.connect_released(move |_, _n, x, _y| {
                 let data = data.borrow();
@@ -226,7 +230,9 @@ impl HourlySection {
                 let next = if selected.get() == Some(index) { None } else { Some(index) };
                 selected.set(next);
                 summary.set_text(&summary_line(&data, next, mode.get(), &units.borrow()));
-                area_for_click.queue_draw();
+                if let Some(area) = area_for_click.upgrade() {
+                    area.queue_draw();
+                }
             });
             area.add_controller(gesture);
         }
@@ -370,15 +376,25 @@ fn summary_line(
     }
     let max_p = records.iter().filter_map(|r| r.precipitation).fold(0.0_f64, f64::max);
     let temps: Vec<f64> = records.iter().filter_map(|r| r.temperature).collect();
-    let (tmin, tmax) = extremes(&temps);
-    tr_fmt(
-        "Peak precipitation {peak} · temperature {min} to {max}",
-        &[
-            ("peak", &units.precip(max_p)),
-            ("min", &units.temperature(tmin)),
-            ("max", &units.temperature(tmax)),
-        ],
-    )
+    let mut text = tr_fmt(
+        "Peak precipitation {peak}",
+        &[("peak", &units.precip(max_p))],
+    );
+    // Use the real range here; `extremes` pads its result for the chart axis.
+    if let (Some(tmin), Some(tmax)) = (
+        temps.iter().copied().reduce(f64::min),
+        temps.iter().copied().reduce(f64::max),
+    ) {
+        text.push_str(" · ");
+        text.push_str(&tr_fmt(
+            "temperature {min} to {max}",
+            &[
+                ("min", &units.temperature(tmin)),
+                ("max", &units.temperature(tmax)),
+            ],
+        ));
+    }
+    text
 }
 
 fn hour_summary(record: &WeatherRecord, units: &Units) -> String {
@@ -973,5 +989,22 @@ mod tests {
         let text = summary_line(&records, None, HourlyMode::Wind, &test_units());
         assert!(text.contains("18.0 km/h"), "{text}");
         assert!(text.contains("32.0 km/h"), "{text}");
+    }
+
+    #[test]
+    fn weather_summary_uses_real_or_missing_temperatures() {
+        let mut first = record();
+        first.temperature = Some(3.0);
+        let mut second = record();
+        second.temperature = Some(3.0);
+        let flat = summary_line(&[first, second], None, HourlyMode::Weather, &test_units());
+        assert!(flat.contains("temperature 3.0 °C to 3.0 °C"), "{flat}");
+
+        let mut first = record();
+        first.temperature = None;
+        let mut second = record();
+        second.temperature = None;
+        let missing = summary_line(&[first, second], None, HourlyMode::Weather, &test_units());
+        assert!(!missing.contains("temperature"), "{missing}");
     }
 }

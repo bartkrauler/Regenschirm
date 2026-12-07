@@ -61,8 +61,7 @@ impl Units {
                 "km" => VisUnit::Km,
                 _ => VisUnit::M,
             },
-            comma: s.string("language") == "de"
-                || (s.string("language") == "system" && system_lang_de()),
+            comma: is_german(s),
             clock_12h: system_clock_12h(),
         }
     }
@@ -194,21 +193,29 @@ fn system_lang_de() -> bool {
     is_de(language.as_deref(), vars.each_ref().map(|v| v.as_deref()))
 }
 
+/// Is the UI German? Reads only GSettings and the environment, never the
+/// Settings portal, so it is cheap enough for every settings change.
+pub fn is_german(s: &Settings) -> bool {
+    s.string("language") == "de" || (s.string("language") == "system" && system_lang_de())
+}
+
 /// Does the desktop use a 12-hour clock? A Flatpak's GSettings only ever sees
 /// schema defaults, so the Settings portal is asked for the desktop's own value;
 /// GSettings stays as the fallback for builds without a portal.
 ///
-/// shortcut: a portal answer is read once, so a changed clock format applies
-/// after a restart; listen to the portal's SettingChanged signal to make it live.
+/// shortcut: the portal (or its GSettings fallback) is read once, so a changed
+/// clock format applies after a restart; listen to SettingChanged to make it live.
 fn system_clock_12h() -> bool {
     static FROM_PORTAL: OnceLock<bool> = OnceLock::new();
     if let Some(twelve) = FROM_PORTAL.get() {
         return *twelve;
     }
-    match portal_clock_format() {
-        Some(format) => *FROM_PORTAL.get_or_init(|| format == "12h"),
-        None => gsettings_clock_12h(),
-    }
+    // Cache a missing portal answer too. Otherwise every settings read blocks
+    // the GTK main thread on the same 1-second portal timeout again.
+    let resolved = portal_clock_format()
+        .map(|format| format == "12h")
+        .unwrap_or_else(gsettings_clock_12h);
+    *FROM_PORTAL.get_or_init(|| resolved)
 }
 
 fn portal_clock_format() -> Option<String> {

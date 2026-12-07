@@ -112,7 +112,7 @@ pub struct MetricDetail {
     pub pollen: Option<crate::pollen::PollenReport>,
     pub solar_wm2: Option<f64>,
     pub dwd_uv: Option<DwdUvReport>,
-    pub uv_peak: Option<(u8, Option<String>)>,
+    pub uv_peak_time: Option<String>,
     pub biowetter: Option<BiowetterReport>,
     pub fire_danger: Option<FireDangerReport>,
     pub settings: Option<Settings>,
@@ -274,7 +274,7 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
 
     if detail.kind == MetricKind::UvIndex {
         if let Some(uv_rep) = &detail.dwd_uv {
-            if let Some(g) = dwd_uv_group(uv_rep, detail.uv_peak.as_ref().and_then(|(_, t)| t.as_deref()), units) {
+            if let Some(g) = dwd_uv_group(uv_rep, detail.uv_peak_time.as_deref(), units) {
                 page.add(&g);
             }
         }
@@ -1485,7 +1485,7 @@ mod tests {
             pollen: None,
             solar_wm2: None,
             dwd_uv: None,
-            uv_peak: None,
+            uv_peak_time: None,
             biowetter: None,
             fire_danger: None,
             settings: None,

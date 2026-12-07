@@ -200,8 +200,11 @@ msgstr "Abspielen"
 msgid "Poor"
 msgstr "Schlecht"
 
-msgid "Peak precipitation {peak} · temperature {min} to {max}"
-msgstr "Höchster Niederschlag {peak} · Temperatur {min} bis {max}"
+msgid "Peak precipitation {peak}"
+msgstr "Höchster Niederschlag {peak}"
+
+msgid "temperature {min} to {max}"
+msgstr "Temperatur {min} bis {max}"
 
 msgid "Precipitation"
 msgstr "Niederschlag"

@@ -206,8 +206,20 @@ fn fetch_window(
     );
     let areas_cql = areas_cql(&bbox, &area_since, &until);
 
-    let cells_res = get_wfs("dwd:Gewitterzellen", "LATLON,AUTOWARN_RUNTIME,LIGHTNING_RATE,CELL_CATEGORY_KON", &cells_cql);
-    let areas_res = get_wfs("dwd:NCEW_EU", "POLYGON_GEOOBJECT,VALID_DATE,OBJECT_TYPE_ID", &areas_cql);
+    // Independent WFS layers: fetch both at once so a slow GeoServer does not
+    // double the wait.
+    let (cells_res, areas_res) = std::thread::scope(|scope| {
+        let cells = scope.spawn(|| {
+            get_wfs("dwd:Gewitterzellen", "LATLON,AUTOWARN_RUNTIME,LIGHTNING_RATE,CELL_CATEGORY_KON", &cells_cql)
+        });
+        let areas = scope.spawn(|| {
+            get_wfs("dwd:NCEW_EU", "POLYGON_GEOOBJECT,VALID_DATE,OBJECT_TYPE_ID", &areas_cql)
+        });
+        (
+            cells.join().unwrap_or_else(|_| Err("storms cells worker failed".into())),
+            areas.join().unwrap_or_else(|_| Err("storms areas worker failed".into())),
+        )
+    });
 
     assemble(
         cells_res.and_then(|body| parse_cells(&body)),

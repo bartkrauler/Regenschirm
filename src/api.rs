@@ -69,6 +69,29 @@ pub fn get_bytes_url(url: &str, params: &[(&str, String)], limit: u64) -> ApiRes
         .map_err(|e| format!("request failed: {e}"))
 }
 
+/// Like `get_bytes_url`, but HTTP 404 is "not available" instead of an error.
+pub fn get_bytes_url_optional(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+) -> ApiResult<Option<Vec<u8>>> {
+    let mut req = http_agent().get(url);
+    for (k, v) in params {
+        req = req.query(k, v);
+    }
+    let mut resp = match req.call() {
+        Ok(resp) => resp,
+        Err(ureq::Error::StatusCode(404)) => return Ok(None),
+        Err(e) => return Err(format!("request failed: {e}")),
+    };
+    resp.body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_vec()
+        .map(Some)
+        .map_err(|e| format!("request failed: {e}"))
+}
+
 /// GET a JSON document from any host with a custom body-size cap.
 pub fn get_json_url_limited<T: DeserializeOwned>(
     url: &str,
@@ -133,7 +156,7 @@ pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz:
     match get_body(&format!("{BASE}/radar"), &p, RADAR_BODY_LIMIT) {
         Ok(body) => serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}")),
         // Bright Sky returns 404 outside radar coverage; keep the base map visible.
-        Err(ureq::Error::StatusCode(404)) => Ok(RadarResponse { radar: Vec::new(), bbox: None, latlon_position: None }),
+        Err(ureq::Error::StatusCode(404)) => Ok(RadarResponse { radar: Vec::new(), bbox: None }),
         Err(e) => Err(format!("request failed: {e}")),
     }
 }
@@ -159,7 +182,6 @@ impl CurrentResponse {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct WeatherSource {
     pub id: i64,
-    #[serde(default)] pub dwd_station_id: Option<String>,
     #[serde(default)] pub station_name: Option<String>,
     #[serde(default)] pub height: Option<f64>,
     #[serde(default)] pub distance: Option<f64>,
@@ -183,7 +205,6 @@ pub struct CurrentWeather {
     #[serde(default)] pub wind_speed_10: Option<f64>,
     #[serde(default)] pub wind_direction_10: Option<f64>,
     #[serde(default)] pub wind_gust_speed_10: Option<f64>,
-    #[serde(default)] pub wind_gust_direction_10: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -218,8 +239,6 @@ pub struct AlertsResponse {
 pub struct Alert {
     pub id: i64,
     #[serde(default)] pub severity: Option<String>,
-    #[serde(default)] pub urgency: Option<String>,
-    pub effective: String,
     pub onset: String,
     #[serde(default)] pub expires: Option<String>,
     #[serde(default)] pub event_de: Option<String>,
@@ -259,8 +278,6 @@ fn pick(de: &Option<String>, en: &Option<String>, want_de: bool) -> String {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PlaceLocation {
     #[serde(default)] pub name: Option<String>,
-    #[serde(default)] pub name_short: Option<String>,
-    #[serde(default)] pub district: Option<String>,
     #[serde(default)] pub state: Option<String>,
 }
 
@@ -268,20 +285,12 @@ pub struct PlaceLocation {
 pub struct RadarResponse {
     pub radar: Vec<RadarFrame>,
     #[serde(default)] pub bbox: Option<Vec<i32>>,
-    #[serde(default)] pub latlon_position: Option<LatLonPos>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RadarFrame {
     pub timestamp: String,
-    #[serde(default)] pub source: Option<String>,
     pub precipitation_5: String,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-pub struct LatLonPos {
-    pub x: f64,
-    pub y: f64,
 }
 
 #[cfg(test)]
@@ -321,7 +330,6 @@ mod tests {
         assert_eq!(r.radar.len(), 25);
         let bbox = r.bbox.unwrap();
         assert_eq!(bbox.len(), 4);
-        assert!(r.latlon_position.is_some());
     }
 
     #[test]

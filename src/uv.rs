@@ -3,7 +3,7 @@
 
 use crate::api::{get_json_url, ApiResult};
 use crate::pollen::distance_km;
-use chrono::{Duration, NaiveDate};
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 pub const URL: &str = "https://opendata.dwd.de/climate_environment/health/alerts/uvi.json";
@@ -35,12 +35,10 @@ impl DwdUvReport {
     }
 
     pub fn effective_forecast_day(&self, date: NaiveDate) -> String {
-        if self.for_date(date).is_some() {
-            let Ok(issued) = NaiveDate::parse_from_str(self.forecast_day.trim(), "%Y-%m-%d") else {
-                return self.forecast_day.clone();
-            };
-            let shift = date.signed_duration_since(issued).num_days();
-            (issued + Duration::days(shift)).to_string()
+        if self.for_date(date).is_some()
+            && NaiveDate::parse_from_str(self.forecast_day.trim(), "%Y-%m-%d").is_ok()
+        {
+            date.to_string()
         } else {
             self.forecast_day.clone()
         }
@@ -130,12 +128,12 @@ pub fn nearest_station(lat: f64, lon: f64) -> Option<&'static str> {
         .map(|(_, name)| name)
 }
 
-pub fn fetch(lat: f64, lon: f64) -> ApiResult<DwdUvReport> {
+pub fn fetch(lat: f64, lon: f64) -> ApiResult<Option<DwdUvReport>> {
     let Some(station) = nearest_station(lat, lon) else {
-        return Err("outside the DWD UV regions".into());
+        return Ok(None);
     };
     let resp: Response = get_json_url(URL, &[])?;
-    report_for(resp, station).ok_or_else(|| format!("UV station '{station}' missing"))
+    Ok(report_for(resp, station))
 }
 
 fn report_for(resp: Response, station: &str) -> Option<DwdUvReport> {
@@ -194,9 +192,9 @@ mod tests {
         };
         let d0 = NaiveDate::from_ymd_opt(2026, 6, 21).unwrap();
         assert_eq!(rep.for_date(d0), Some((6, Some(7), Some(5))));
-        assert_eq!(rep.for_date(d0 + Duration::days(1)), Some((7, Some(5), None)));
-        assert_eq!(rep.for_date(d0 + Duration::days(2)), Some((5, None, None)));
-        assert_eq!(rep.for_date(d0 + Duration::days(3)), None);
-        assert_eq!(rep.for_date(d0 - Duration::days(1)), None);
+        assert_eq!(rep.for_date(d0 + chrono::Duration::days(1)), Some((7, Some(5), None)));
+        assert_eq!(rep.for_date(d0 + chrono::Duration::days(2)), Some((5, None, None)));
+        assert_eq!(rep.for_date(d0 + chrono::Duration::days(3)), None);
+        assert_eq!(rep.for_date(d0 - chrono::Duration::days(1)), None);
     }
 }

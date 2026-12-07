@@ -234,7 +234,7 @@ export function formatClock(ms, twelveHour = systemClock12h()) {
     return `${String(h).padStart(2, '0')}:${mm}`;
 }
 
-export function formatAlertExpiry(expiresIso, nowMs, de) {
+export function formatAlertExpiry(expiresIso, nowMs, de, twelveHour = systemClock12h()) {
     if (!expiresIso)
         return '';
     const ms = Date.parse(expiresIso);
@@ -245,7 +245,7 @@ export function formatAlertExpiry(expiresIso, nowMs, de) {
     const sameDay = exp.getFullYear() === now.getFullYear() &&
         exp.getMonth() === now.getMonth() &&
         exp.getDate() === now.getDate();
-    const clock = formatClock(ms);
+    const clock = formatClock(ms, twelveHour);
     const timeStr = sameDay
         ? clock
         : `${(de ? WEEKDAYS_DE : WEEKDAYS_EN)[exp.getDay()]} ${clock}`;
@@ -377,7 +377,7 @@ export function decodeRadarNowcast(radarResp, nowMs) {
     const frames = radarResp?.radar;
     const bbox = radarResp?.bbox;
     const pos = radarResp?.latlon_position;
-    if (!Array.isArray(frames) || frames.length === 0 ||
+    if (!Array.isArray(frames) || frames.length === 0 || frames.length > 64 ||
         !Array.isArray(bbox) || bbox.length !== 4 ||
         typeof pos?.x !== 'number' || typeof pos?.y !== 'number')
         return null;
@@ -390,29 +390,41 @@ export function decodeRadarNowcast(radarResp, nowMs) {
         return null;
 
     const expectedBytes = width * height * 2;
-    if (!Number.isSafeInteger(expectedBytes) || expectedBytes > 8 * 1024 * 1024)
+    // The widget asks for a ~1 km crop, so a real grid is tiny. Cap both the
+    // bytes and the frame count: this runs synchronously on the compositor
+    // thread and must never inflate a multi-gigabyte payload.
+    if (!Number.isSafeInteger(expectedBytes) || expectedBytes > 64 * 1024)
         return null;
     const byteOffset = (row * width + col) * 2;
-    const samples = [];
-
-    for (const f of frames) {
-        const ms = Date.parse(f?.timestamp ?? '');
-        if (Number.isNaN(ms) || typeof f?.precipitation_5 !== 'string')
-            continue;
-        try {
-            const raw = inflateZlib(GLib.base64_decode(f.precipitation_5), expectedBytes);
-            if (raw.length !== expectedBytes)
+    // Decode each response once; _render() runs every minute while the
+    // calendar is open and must not re-inflate the same frames. Key the cache
+    // on the frame array so a spread/edited response is decoded again.
+    let samples;
+    const cached = radarResp.__regenschirmSamples;
+    if (cached && cached.frames === frames) {
+        samples = cached.samples;
+    } else {
+        samples = [];
+        for (const f of frames) {
+            const ms = Date.parse(f?.timestamp ?? '');
+            if (Number.isNaN(ms) || typeof f?.precipitation_5 !== 'string')
                 continue;
-            const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-            samples.push({ms, value: view.getInt16(byteOffset, true)});
-        } catch {
-            continue;
+            try {
+                const raw = inflateZlib(GLib.base64_decode(f.precipitation_5), expectedBytes);
+                if (raw.length !== expectedBytes)
+                    continue;
+                const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+                samples.push({ms, value: view.getInt16(byteOffset, true)});
+            } catch {
+                continue;
+            }
         }
+        samples.sort((a, b) => a.ms - b.ms);
+        radarResp.__regenschirmSamples = {frames, samples};
     }
 
     if (samples.length === 0)
         return null;
-    samples.sort((a, b) => a.ms - b.ms);
 
     let current = -1;
     for (let i = samples.length - 1; i >= 0; i--) {

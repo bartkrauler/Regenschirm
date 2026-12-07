@@ -499,8 +499,6 @@ class RegenschirmSection extends St.Button {
         if (this._destroyed)
             return;
         this._reloadConfig();
-        this._refreshIfStale();
-        this._render();
         this._startRefreshTimer();
     }
 
@@ -517,16 +515,39 @@ class RegenschirmSection extends St.Button {
         Main.panel.closeCalendar();
     }
 
-    _stopGeoclue() {
-        if (this._gclue && this._gclueSignalId) {
-            this._gclue.disconnect(this._gclueSignalId);
-            this._gclueSignalId = 0;
+    _stopClient(client) {
+        if (!client)
+            return;
+        try {
+            client.call_stop(null, (source, result) => {
+                try {
+                    source.call_stop_finish(result);
+                } catch {
+                    // Client already gone.
+                }
+            });
+        } catch {
+            // Client already gone.
         }
+    }
+
+    _stopGeoclue() {
+        if (this._gclue) {
+            if (this._gclueSignalId) {
+                this._gclue.disconnect(this._gclueSignalId);
+                this._gclueSignalId = 0;
+            }
+            // Disconnecting the signal is not enough: GeoClue keeps tracking
+            // and the shell location indicator stays on until the client stops.
+            this._stopClient(this._gclue.get_client());
+        }
+        this._gclue = null;
     }
 
     _resolveLocation(forceReset) {
         if (this._destroyed)
             return;
+        const previousLocation = this._location;
         const mode = this._config.location_mode ?? 'auto';
         const cfgHasCoords = validCoords(this._config.lat, this._config.lon, mode === 'city');
 
@@ -567,6 +588,13 @@ class RegenschirmSection extends St.Button {
             if (!this._location)
                 this._tryIpLocation();
         }
+
+        // The async GeoClue path (or a same-place config change) may not have
+        // updated or rendered anything.
+        if (this._location === previousLocation) {
+            this._refreshIfStale();
+            this._render();
+        }
     }
 
     async _startGeoclue() {
@@ -590,8 +618,10 @@ class RegenschirmSection extends St.Button {
                 Geoclue.AccuracyLevel.CITY,
                 this._cancellable
             );
-            if (this._destroyed)
+            if (this._destroyed || (this._config.location_mode ?? 'auto') !== 'auto') {
+                this._stopClient(service.get_client());
                 return;
+            }
             this._gclue = service;
             this._gclue.get_client().distance_threshold = 5000;
             if ((this._config.location_mode ?? 'auto') === 'auto') {
@@ -809,7 +839,15 @@ class RegenschirmSection extends St.Button {
             tasks.push(
                 this._getJson('https://api.brightsky.dev/current_weather', {lat, lon, tz}, gen)
                     .then(r => {
-                        if (!r || r.__notFound || !r.weather)
+                        if (!r)
+                            return;
+                        if (r.__notFound) {
+                            // No station here: respect the TTL instead of retrying
+                            // this endpoint on every calendar open.
+                            this._data.tCurrent = Date.now();
+                            return;
+                        }
+                        if (!r.weather)
                             return;
                         this._data.current = r;
                         this._data.tCurrent = Date.now();
@@ -830,7 +868,13 @@ class RegenschirmSection extends St.Button {
                     last_date: toLocalIso(weatherEnd),
                 }, gen)
                     .then(r => {
-                        if (!r || r.__notFound || !Array.isArray(r.weather))
+                        if (!r)
+                            return;
+                        if (r.__notFound) {
+                            this._data.tWeather = Date.now();
+                            return;
+                        }
+                        if (!Array.isArray(r.weather))
                             return;
                         this._data.weather = r;
                         this._data.tWeather = Date.now();
@@ -847,8 +891,12 @@ class RegenschirmSection extends St.Button {
             tasks.push(
                 this._getJson('https://api.brightsky.dev/alerts', {lat, lon, tz}, gen)
                     .then(r => {
-                        if (!r || r.__notFound)
+                        if (!r)
                             return;
+                        if (r.__notFound) {
+                            this._data.tAlerts = Date.now();
+                            return;
+                        }
                         this._data.alerts = r;
                         this._data.tAlerts = Date.now();
                         const apiPlace = r.location?.name;
@@ -905,8 +953,12 @@ class RegenschirmSection extends St.Button {
                     CQL_FILTER: cql,
                 }, gen)
                     .then(r => {
-                        if (!r || r.__notFound)
+                        if (!r)
                             return;
+                        if (r.__notFound) {
+                            this._data.tStorms = Date.now();
+                            return;
+                        }
                         this._data.storms = r;
                         this._data.tStorms = Date.now();
                     })
@@ -929,8 +981,12 @@ class RegenschirmSection extends St.Button {
                     timezone: 'auto',
                 }, gen)
                     .then(r => {
-                        if (!r || r.__notFound)
+                        if (!r)
                             return;
+                        if (r.__notFound) {
+                            this._data.tAir = Date.now();
+                            return;
+                        }
                         this._data.air = r;
                         this._data.tAir = Date.now();
                     })
@@ -946,8 +1002,12 @@ class RegenschirmSection extends St.Button {
             tasks.push(
                 this._getJson('https://opendata.dwd.de/climate_environment/health/alerts/uvi.json', {}, gen)
                     .then(r => {
-                        if (!r || r.__notFound)
+                        if (!r)
                             return;
+                        if (r.__notFound) {
+                            this._data.tDwdUv = Date.now();
+                            return;
+                        }
                         this._data.dwdUv = r;
                         this._data.tDwdUv = Date.now();
                     })
@@ -963,8 +1023,12 @@ class RegenschirmSection extends St.Button {
             tasks.push(
                 this._getJson('https://opendata.dwd.de/climate_environment/health/alerts/s31fg.json', {}, gen)
                     .then(r => {
-                        if (!r || r.__notFound)
+                        if (!r)
                             return;
+                        if (r.__notFound) {
+                            this._data.tPollen = Date.now();
+                            return;
+                        }
                         this._data.pollen = r;
                         this._data.tPollen = Date.now();
                     })
@@ -982,8 +1046,12 @@ class RegenschirmSection extends St.Button {
                     lat, lng: lon, date: 'today',
                 }, gen)
                     .then(r => {
-                        if (!r || r.__notFound)
+                        if (!r)
                             return;
+                        if (r.__notFound) {
+                            this._data.tSun = Date.now();
+                            return;
+                        }
                         this._data.sun = r;
                         this._data.tSun = Date.now();
                     })

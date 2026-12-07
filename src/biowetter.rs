@@ -259,12 +259,12 @@ struct RawRecomm {
     value: String,
 }
 
-pub fn fetch(lat: f64, lon: f64) -> ApiResult<BiowetterReport> {
+pub fn fetch(lat: f64, lon: f64) -> ApiResult<Option<BiowetterReport>> {
     let Some(zone_id) = nearest_zone(lat, lon) else {
-        return Err("outside the DWD bioweather regions".into());
+        return Ok(None);
     };
     let resp: RawResponse = get_json_url(URL, &[])?;
-    report_for(resp, zone_id).ok_or_else(|| format!("bioweather zone '{zone_id}' missing"))
+    Ok(report_for(resp, zone_id))
 }
 
 fn convert_period(raw: RawPeriod, half: DayHalf) -> BioPeriod {

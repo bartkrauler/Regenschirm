@@ -1,7 +1,7 @@
 //! DWD Forest Fire Danger Index (Waldbrandgefahrenindex / WBI, no API key).
 //! Fetches the DWD station table and the nearest station's 5-day forecast.
 
-use crate::api::{get_bytes_url, ApiResult};
+use crate::api::{get_bytes_url, get_bytes_url_optional, ApiResult};
 use crate::cache;
 use crate::i18n::tr;
 use crate::pollen::distance_km;
@@ -109,7 +109,7 @@ pub fn parse_forecast_gz(
     station: &WbiStation,
     dist_km: f64,
     today: NaiveDate,
-) -> ApiResult<FireDangerReport> {
+) -> ApiResult<Option<FireDangerReport>> {
     let mut text = String::new();
     flate2::read::GzDecoder::new(gz)
         .take(MAX_BYTES as u64 + 1)
@@ -126,7 +126,7 @@ pub fn parse_forecast_csv(
     station: &WbiStation,
     dist_km: f64,
     today: NaiveDate,
-) -> ApiResult<FireDangerReport> {
+) -> ApiResult<Option<FireDangerReport>> {
     let line = csv
         .lines()
         .rev()
@@ -143,7 +143,8 @@ pub fn parse_forecast_csv(
         .map_err(|e| format!("WBI date: {e}"))?;
     let age_days = today.signed_duration_since(termin).num_days();
     if !(0..=2).contains(&age_days) {
-        return Err("WBI forecast is outdated".into());
+        // DWD stops publishing the index outside the forest fire season.
+        return Ok(None);
     }
     // Keep column positions fixed so missing/invalid slots never shift later dates onto today.
     let days: Vec<FireDangerDay> = cols[2..]
@@ -163,29 +164,35 @@ pub fn parse_forecast_csv(
         .take(5)
         .collect();
     if days.is_empty() {
-        return Err("WBI forecast has no valid levels".into());
+        return Ok(None);
     }
-    Ok(FireDangerReport {
+    Ok(Some(FireDangerReport {
         station_name: station.name.clone(),
         distance_km: dist_km,
         issued_date: termin.to_string(),
         days,
-    })
+    }))
 }
 
-pub fn fetch(lat: f64, lon: f64) -> ApiResult<FireDangerReport> {
+pub fn fetch(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
     if !(47.2..=55.1).contains(&lat) || !(5.8..=15.1).contains(&lon) {
-        return Err("outside the DWD fire danger region".into());
+        return Ok(None);
     }
     let stations = load_stations()?;
-    let (dist, station) = stations
+    let Some((dist, station)) = stations
         .iter()
         .map(|s| (distance_km(lat, lon, s.lat, s.lon), s))
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .filter(|(d, _)| *d <= 120.0)
-        .ok_or("no nearby DWD fire danger station")?;
+    else {
+        return Ok(None);
+    };
     let url = format!("{FORECAST_PREFIX}{}{FORECAST_SUFFIX}", station.id);
-    let gz = get_bytes_url(&url, &[], MAX_BYTES as u64)?;
+    // The file disappears outside the forest fire season; 404 is "no data",
+    // every other network or parse error must keep the cached warning alive.
+    let Some(gz) = get_bytes_url_optional(&url, &[], MAX_BYTES as u64)? else {
+        return Ok(None);
+    };
     parse_forecast_gz(&gz, station, dist, Local::now().date_naive())
 }
 
@@ -219,7 +226,7 @@ mod tests {
         let gz = enc.finish().unwrap();
 
         let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
-        let rep = parse_forecast_gz(&gz, &station, 5.2, today).unwrap();
+        let rep = parse_forecast_gz(&gz, &station, 5.2, today).unwrap().expect("report");
         // Missing wbi_0 must NOT pull tomorrow's level (3) onto today.
         assert_eq!(rep.today(today), None);
         assert_eq!(rep.days[0].date, "2026-07-11");
@@ -227,11 +234,11 @@ mod tests {
 
         // On July 11, July 11's slot is today.
         let next_day = NaiveDate::from_ymd_opt(2026, 7, 11).unwrap();
-        let rep2 = parse_forecast_gz(&gz, &station, 5.2, next_day).unwrap();
+        let rep2 = parse_forecast_gz(&gz, &station, 5.2, next_day).unwrap().expect("report");
         assert_eq!(rep2.today(next_day), Some(3));
 
         // More than 2 days stale is rejected.
         let stale = NaiveDate::from_ymd_opt(2026, 7, 15).unwrap();
-        assert!(parse_forecast_gz(&gz, &station, 5.2, stale).is_err());
+        assert!(parse_forecast_gz(&gz, &station, 5.2, stale).unwrap().is_none());
     }
 }

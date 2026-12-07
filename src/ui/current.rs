@@ -41,7 +41,7 @@ pub struct CurrentSection {
     report_label: gtk::Label,
     pinned_row: gtk::FlowBox,
     pub tiles: gtk::FlowBox,
-    parent: adw::ApplicationWindow,
+    parent: glib::WeakRef<adw::ApplicationWindow>,
 }
 
 impl CurrentSection {
@@ -195,7 +195,7 @@ impl CurrentSection {
         Self {
             section, hero_columns, place, stamp, station, temp, temp_unit, icon, condition,
             high_low, feels_like, nowcast_btn, nowcast, storm_btn, storm_label, report_btn,
-            report_label, pinned_row, tiles, parent: parent.clone(),
+            report_label, pinned_row, tiles, parent: parent.downgrade(),
         }
     }
 
@@ -289,65 +289,12 @@ impl CurrentSection {
         units: &Units,
     ) {
         self.clear_tiles();
-
         let w = &resp.weather;
-        if let Some(ts) = api::parse_ts(&w.timestamp) {
-            self.stamp.set_text(&tr_fmt("As of {time}", &[("time", &units.clock(&ts))]));
-        }
-        if let Some(text) = station_line(resp, units) {
-            self.station.set_text(&text);
-            self.station.set_visible(true);
-        } else {
-            self.station.set_visible(false);
-        }
-        match w.temperature {
-            Some(t) => {
-                self.temp.set_text(&units.temperature_value(t));
-                self.temp_unit.set_text(units.temperature_suffix());
-            }
-            None => { self.temp.set_text("–"); self.temp_unit.set_text(""); }
-        }
-        self.icon.set_icon_name(Some(weather_icon(w.icon.as_deref())));
-        self.condition.set_text(&condition_text(w.condition.as_deref()));
-        match today {
-            Some((low, high)) => {
-                self.high_low.set_text(&tr_fmt(
-                    "High {high} · Low {low}",
-                    &[
-                        ("high", &units.temperature(high)),
-                        ("low", &units.temperature(low)),
-                    ],
-                ));
-                self.high_low.set_visible(true);
-            }
-            None => self.high_low.set_visible(false),
-        }
-        match w.temperature {
-            Some(t) => {
-                let at = crate::units::apparent_temperature(
-                    t,
-                    w.relative_humidity,
-                    w.wind_speed_10,
-                );
-                self.feels_like.set_text(&tr_fmt(
-                    "Feels like {temp}",
-                    &[("temp", &units.temperature(at))],
-                ));
-                self.feels_like.set_visible(true);
-            }
-            None => self.feels_like.set_visible(false),
-        }
-
-        let now_local = chrono::Local::now();
-        let today_local = now_local.date_naive();
         let solar_wm2 = w.solar_60.filter(|v| v.is_finite() && *v >= 0.0).map(|kwh| kwh * 1000.0);
-        let om_peak = air.and_then(|a| a.today_uv_peak());
-        let uv_peak_time = om_peak.as_ref().map(|(_, hhmm)| format_hhmm(hhmm, units.clock_12h));
-        let uv_peak_val = dwd_uv
-            .and_then(|r| r.for_date(today_local))
-            .map(|(today, _, _)| today)
-            .or_else(|| om_peak.as_ref().map(|(v, _)| v.round().clamp(0.0, 20.0) as u8));
-        let uv_peak = uv_peak_val.map(|v| (v, uv_peak_time.clone()));
+        let (today_local, uv_peak_val, uv_peak_time) =
+            self.update_hero(resp, air, dwd_uv, today, units);
+        let now_local = chrono::Local::now();
+        let parent = self.parent.upgrade();
 
         let hidden = settings.strv("hidden-tiles");
         let pinned: Vec<MetricKind> = settings
@@ -370,7 +317,7 @@ impl CurrentSection {
             pollen: pollen_report.cloned(),
             solar_wm2: (kind == MetricKind::Sunshine).then_some(solar_wm2).flatten(),
             dwd_uv: (kind == MetricKind::UvIndex).then(|| dwd_uv.cloned()).flatten(),
-            uv_peak: (kind == MetricKind::UvIndex).then(|| uv_peak.clone()).flatten(),
+            uv_peak_time: (kind == MetricKind::UvIndex).then(|| uv_peak_time.clone()).flatten(),
             biowetter: (kind == MetricKind::Biowetter).then(|| bio.cloned()).flatten(),
             fire_danger: (kind == MetricKind::FireDanger).then(|| fire.cloned()).flatten(),
             settings: (kind == MetricKind::Pollen).then(|| settings.clone()),
@@ -383,17 +330,23 @@ impl CurrentSection {
             if hidden.iter().any(|key| key == kind.as_key()) {
                 return;
             }
-            let parent = self.parent.clone();
             let units = *units;
             if pinned.contains(&kind) {
+                let Some(parent) = parent.as_ref() else { return; };
+                let weak = parent.downgrade();
                 let full = format!("{} · {}. {}", kind.title(), chip_text, tr("Show details"));
                 let chip = super::pinned_chip(kind.icon(), chip_text);
                 chip.set_tooltip_text(Some(&full));
                 chip.update_property(&[gtk::accessible::Property::Label(&full)]);
-                chip.connect_clicked(move |_| details::show(&parent, &detail, units));
+                chip.connect_clicked(move |_| {
+                    if let Some(parent) = weak.upgrade() {
+                        details::show(&parent, &detail, units);
+                    }
+                });
                 self.pinned_row.insert(&chip, -1);
             } else {
-                let card = build_card(&parent, detail, units);
+                let Some(parent) = parent.as_ref() else { return; };
+                let card = build_card(parent, detail, units);
                 self.tiles.insert(&card, -1);
             }
         };
@@ -406,14 +359,18 @@ impl CurrentSection {
             let detail = make_detail(kind, value.clone(), raw);
             let tint = tint.map(str::to_string);
             pin_or_place(kind, &value, detail, &|parent, detail, units| {
-                let p = parent.clone();
+                let p = parent.downgrade();
                 let d = detail.clone();
                 super::metric_tile(
                     kind.icon(),
                     &kind.title(),
                     &detail.value,
                     tint.as_deref(),
-                    move || details::show(&p, &d, units),
+                    move || {
+                        if let Some(parent) = p.upgrade() {
+                            details::show(&parent, &d, units);
+                        }
+                    },
                 )
             });
         };
@@ -637,25 +594,83 @@ impl CurrentSection {
         // Moon last.
         if sun_resp.map(|s| s.moon_phase.is_some() || s.moon_illumination.is_some()).unwrap_or(false) {
             let parts = moon_parts(sun_resp, units);
-            if !hidden.iter().any(|key| key == MetricKind::Moon.as_key()) {
-                if pinned.contains(&MetricKind::Moon) {
-                    let full = format!("{}. {}", parts.head, tr("Show details"));
-                    let chip = super::pinned_chip(MetricKind::Moon.icon(), &parts.head);
-                    chip.set_tooltip_text(Some(&full));
-                    chip.update_property(&[gtk::accessible::Property::Label(&full)]);
-                    let detail = moon_detail(&parts);
-                    let parent = self.parent.clone();
-                    let units = *units;
-                    chip.connect_clicked(move |_| details::show(&parent, &detail, units));
-                    self.pinned_row.insert(&chip, -1);
-                } else {
-                    self.tiles.insert(&moon_tile(&parts, units, &self.parent), -1);
-                }
-            }
+            let detail = moon_detail(&parts);
+            let prefix = format!("{} · ", tr("Moon"));
+            let chip_text = parts.head.strip_prefix(&prefix).unwrap_or(&parts.head);
+            pin_or_place(MetricKind::Moon, chip_text, detail, &|parent, _detail, units| {
+                moon_tile(&parts, &units, parent)
+            });
         }
 
         self.pinned_row.set_visible(self.pinned_row.first_child().is_some());
         self.section.show();
+    }
+
+    /// Update the hero card and return the UV peak used by the tiles.
+    fn update_hero(
+        &self,
+        resp: &api::CurrentResponse,
+        air: Option<&AirResponse>,
+        dwd_uv: Option<&DwdUvReport>,
+        today: Option<(f64, f64)>,
+        units: &Units,
+    ) -> (chrono::NaiveDate, Option<u8>, Option<String>) {
+        let w = &resp.weather;
+        if let Some(ts) = api::parse_ts(&w.timestamp) {
+            self.stamp.set_text(&tr_fmt("As of {time}", &[("time", &units.clock(&ts))]));
+        }
+        if let Some(text) = station_line(resp, units) {
+            self.station.set_text(&text);
+            self.station.set_visible(true);
+        } else {
+            self.station.set_visible(false);
+        }
+        match w.temperature {
+            Some(t) => {
+                self.temp.set_text(&units.temperature_value(t));
+                self.temp_unit.set_text(units.temperature_suffix());
+            }
+            None => { self.temp.set_text("–"); self.temp_unit.set_text(""); }
+        }
+        self.icon.set_icon_name(Some(weather_icon(w.icon.as_deref())));
+        self.condition.set_text(&condition_text(w.condition.as_deref()));
+        match today {
+            Some((low, high)) => {
+                self.high_low.set_text(&tr_fmt(
+                    "High {high} · Low {low}",
+                    &[
+                        ("high", &units.temperature(high)),
+                        ("low", &units.temperature(low)),
+                    ],
+                ));
+                self.high_low.set_visible(true);
+            }
+            None => self.high_low.set_visible(false),
+        }
+        match w.temperature {
+            Some(t) => {
+                let at = crate::units::apparent_temperature(
+                    t,
+                    w.relative_humidity,
+                    w.wind_speed_10,
+                );
+                self.feels_like.set_text(&tr_fmt(
+                    "Feels like {temp}",
+                    &[("temp", &units.temperature(at))],
+                ));
+                self.feels_like.set_visible(true);
+            }
+            None => self.feels_like.set_visible(false),
+        }
+
+        let today_local = chrono::Local::now().date_naive();
+        let om_peak = air.and_then(|a| a.today_uv_peak());
+        let uv_peak_time = om_peak.as_ref().map(|(_, hhmm)| format_hhmm(hhmm, units.clock_12h));
+        let uv_peak_val = dwd_uv
+            .and_then(|r| r.for_date(today_local))
+            .map(|(today, _, _)| today)
+            .or_else(|| om_peak.as_ref().map(|(v, _)| v.round().clamp(0.0, 20.0) as u8));
+        (today_local, uv_peak_val, uv_peak_time)
     }
 }
 
@@ -697,8 +712,12 @@ fn bento_card(
     let accessible = format!("{}: {}. {}", kind.title(), detail.value, tr("Show details"));
     card.update_property(&[gtk::accessible::Property::Label(&accessible)]);
     card.set_tooltip_text(Some(&tr("Show details")));
-    let parent = parent.clone();
-    card.connect_clicked(move |_| details::show(&parent, &detail, units));
+    let parent = parent.downgrade();
+    card.connect_clicked(move |_| {
+        if let Some(parent) = parent.upgrade() {
+            details::show(&parent, &detail, units);
+        }
+    });
     card
 }
 
@@ -870,7 +889,7 @@ fn moon_detail(parts: &MoonParts) -> MetricDetail {
         pollen: None,
         solar_wm2: None,
         dwd_uv: None,
-        uv_peak: None,
+        uv_peak_time: None,
         biowetter: None,
         fire_danger: None,
         settings: None,
@@ -903,11 +922,15 @@ fn moon_tile(parts: &MoonParts, units: &Units, parent: &adw::ApplicationWindow) 
 
     let detail = moon_detail(parts);
     let units = *units;
-    let parent = parent.clone();
+    let parent = parent.downgrade();
     let accessible = format!("{}: {}. {}", tr("Moon"), detail.value, tr("Show details"));
     card.update_property(&[gtk::accessible::Property::Label(&accessible)]);
     card.set_tooltip_text(Some(&tr("Show details")));
-    card.connect_clicked(move |_| details::show(&parent, &detail, units));
+    card.connect_clicked(move |_| {
+        if let Some(parent) = parent.upgrade() {
+            details::show(&parent, &detail, units);
+        }
+    });
 
     super::set_moon_gradient(
         &card,

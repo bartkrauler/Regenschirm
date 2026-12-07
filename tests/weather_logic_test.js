@@ -12,9 +12,11 @@ import {
     buildMetaLine,
     decodeRadarNowcast,
     decodeStormNowcast,
+    formatAlertExpiry,
     formatClock,
     formatNowcast,
     formatStormNowcast,
+    formatWindSummary,
     inflateZlib,
     isGerman,
     pickPollenBadge,
@@ -202,5 +204,76 @@ const stormNc = decodeStormNowcast(stormFc, 52.52, 13.405, stormNow);
 assert(stormNc?.state === 'starting' && stormNc.startsInMin === 20, `unexpected storm ${JSON.stringify(stormNc)}`);
 assert(formatStormNowcast(stormNc, false).includes('20 min'), 'formatted storm nowcast');
 assert(decodeStormNowcast(stormFc, 48.1, 11.5, stormNow) === null, 'storm outside polygon');
+
+// Radar episodes: the fixture is dry, so build tiny compressed 3x3 grids.
+const dryFrame = 'eNpjYEAHAAASAAE=';
+const wetFrame = 'eNpjYIAATgYYAAAAbAAK';
+const rainFrame = 'eNpjZWBFgwAB1AAu';
+function fakeRadar(values) {
+    return {
+        radar: values.map(([timestamp, precipitation_5]) => ({timestamp, precipitation_5})),
+        bbox: [0, 0, 2, 2],
+        latlon_position: {x: 1, y: 1},
+    };
+}
+const tooManyFrames = fakeRadar(Array.from({length: 65}, () => ['2026-11-23T12:00:00Z', dryFrame]));
+assert(decodeRadarNowcast(tooManyFrames, now) === null, 'more than 64 frames must be rejected');
+const starting = decodeRadarNowcast(fakeRadar([
+    ['2026-11-23T12:00:00Z', dryFrame],
+    ['2026-11-23T12:05:00Z', wetFrame],
+    ['2026-11-23T12:10:00Z', dryFrame],
+]), Date.parse('2026-11-23T12:00:00Z'));
+assert(starting?.state === 'starting' && starting.startsInMin === 5,
+    `expected rain starting in 5 min, got ${JSON.stringify(starting)}`);
+assert(starting.endsAtMs === Date.parse('2026-11-23T12:10:00Z'), 'rain end time');
+const raining = decodeRadarNowcast(fakeRadar([
+    ['2026-11-23T12:00:00Z', rainFrame],
+    ['2026-11-23T12:05:00Z', dryFrame],
+]), Date.parse('2026-11-23T12:00:00Z'));
+assert(raining?.state === 'raining' && raining.endsAtMs === Date.parse('2026-11-23T12:05:00Z'),
+    `expected running rain, got ${JSON.stringify(raining)}`);
+assert(formatNowcast(raining, false).text.includes('Raining'), 'raining text');
+
+assert(formatWindSummary(20, 90, 45, 'kmh', false) === 'Gusts 45 km/h',
+    'a much stronger gust replaces the average wind');
+assert(formatWindSummary(20, 90, 25, 'kmh', false) === 'E 20 km/h',
+    'ordinary wind shows direction and speed');
+
+const alertNow = new Date(2026, 10, 23, 12, 0).getTime();
+assert(formatAlertExpiry(new Date(2026, 10, 23, 18, 0).toISOString(), alertNow, false, false) === 'until 18:00',
+    'same-day alert expiry');
+assert(formatAlertExpiry(new Date(2026, 10, 24, 18, 0).toISOString(), alertNow, false, false) === 'until Tue 18:00',
+    'next-day alert expiry');
+
+const stormBucket = Math.floor(Date.parse('2026-11-29T14:00:00Z') / 300000);
+const activeFc = {
+    features: [
+        {
+            geometry: {type: 'Polygon', coordinates: [[[13.3, 52.4], [13.5, 52.4], [13.5, 52.6], [13.3, 52.6], [13.3, 52.4]]]},
+            properties: {OBJECT_TYPE_ID: 2, VALID_DATE: new Date(stormBucket * 300000).toISOString()},
+        },
+        {
+            geometry: {type: 'Polygon', coordinates: [[[13.3, 52.4], [13.5, 52.4], [13.5, 52.6], [13.3, 52.6], [13.3, 52.4]]]},
+            properties: {OBJECT_TYPE_ID: 2, VALID_DATE: new Date((stormBucket + 1) * 300000).toISOString()},
+        },
+    ],
+};
+const activeStorm = decodeStormNowcast(activeFc, 52.52, 13.405, stormBucket * 300000);
+assert(activeStorm?.state === 'active' && activeStorm.endsAtMs === (stormBucket + 2) * 300000,
+    `unexpected active storm ${JSON.stringify(activeStorm)}`);
+
+const holeFc = {
+    features: [{
+        geometry: {type: 'MultiPolygon', coordinates: [[
+            [[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]],
+            [[13.3, 52.3], [13.7, 52.3], [13.7, 52.7], [13.3, 52.7], [13.3, 52.3]],
+        ]]},
+        properties: {OBJECT_TYPE_ID: 2, VALID_DATE: new Date(stormBucket * 300000).toISOString()},
+    }],
+};
+assert(decodeStormNowcast(holeFc, 52.5, 13.5, stormBucket * 300000) === null,
+    'a point in a polygon hole is not in the storm');
+assert(decodeStormNowcast(holeFc, 52.1, 13.1, stormBucket * 300000)?.state === 'active',
+    'a point in the outer ring is in the storm');
 
 print('weatherLogic: all checks passed');

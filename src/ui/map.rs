@@ -6,6 +6,7 @@ use crate::radar::{self, RadarGrid};
 use crate::settings::Settings;
 use crate::storms::{self, StormData};
 use crate::warning_map::{WarningArea, WarningMap};
+use glib::prelude::*;
 use glib::subclass::prelude::*;
 use shumate::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -88,7 +89,14 @@ fn fulfill<F>(
     F: FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
 {
     glib::MainContext::default().spawn_local(async move {
-        let res = gio::spawn_blocking(work).await;
+        let cancelled = cancellable.clone();
+        let res = gio::spawn_blocking(move || {
+            if cancelled.as_ref().is_some_and(|c| c.is_cancelled()) {
+                return Err("cancelled".to_string());
+            }
+            work()
+        })
+        .await;
         if cancellable.map(|c| c.is_cancelled()).unwrap_or(false) { return; }
         match res {
             Ok(Ok(bytes)) => req.emit_data(&glib::Bytes::from(&bytes[..]), true),
@@ -261,6 +269,7 @@ pub struct MapSection {
     grids: Rc<RefCell<Vec<Arc<RadarGrid>>>>,
     timestamps: Rc<RefCell<Vec<String>>>,
     units: Units,
+    handler_ids: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>>,
 }
 
 use super::section::Section;
@@ -395,7 +404,9 @@ impl MapSection {
                 move |_, _, x, y| press_xy.set((x, y))
             });
             click.connect_released({
-                let map_widget = map_widget.clone();
+                // The gesture controller belongs to map_widget; capturing it
+                // strongly would make the widget keep itself alive.
+                let map_widget = map_widget.downgrade();
                 let vp = viewport.clone();
                 let warnings = warnings.clone();
                 let show_warnings = show_warnings.clone();
@@ -409,6 +420,7 @@ impl MapSection {
                     if (x - px).hypot(y - py) > 6.0 {
                         return;
                     }
+                    let Some(map_widget) = map_widget.upgrade() else { return; };
                     let (lat, lon) = vp.widget_coords_to_location(&map_widget, x, y);
                     let guard = warnings.borrow();
                     let Some(hit) = guard.hit_test(lat, lon) else { return };
@@ -507,6 +519,8 @@ impl MapSection {
         let playing = Rc::new(Cell::new(false));
         let autoplay = Rc::new(Cell::new(false));
         let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let handler_ids: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>> =
+            Rc::new(RefCell::new(Vec::new()));
 
         {
             let this = Self {
@@ -519,19 +533,22 @@ impl MapSection {
                 slider: slider.clone(), play_btn: play_btn.clone(), time_label: time_label.clone(),
                 playing: playing.clone(), autoplay: autoplay.clone(), timer: timer.clone(),
                 grids: grids.clone(), timestamps: timestamps.clone(), units,
+                handler_ids: handler_ids.clone(),
             };
-            slider.connect_value_changed({
+            let id = slider.connect_value_changed({
                 let this = this.clone();
                 move |s| this.select_frame(s.value() as usize)
             });
-            slider.connect_change_value({
+            handler_ids.borrow_mut().push((slider.clone().upcast(), id));
+            let id = slider.connect_change_value({
                 let this = this.clone();
                 move |_, _, _| {
                     this.set_playing(false);
                     glib::Propagation::Proceed
                 }
             });
-            play_btn.connect_clicked({
+            handler_ids.borrow_mut().push((slider.clone().upcast(), id));
+            let id = play_btn.connect_clicked({
                 let this = this.clone();
                 move |_| {
                     if this.playing.get() {
@@ -545,18 +562,34 @@ impl MapSection {
                     }
                 }
             });
+            handler_ids.borrow_mut().push((play_btn.clone().upcast(), id));
             // Stop the playback timer when the window hides in the background.
-            simple_map.connect_unmap({
+            let id = simple_map.connect_unmap({
                 let this = this.clone();
                 move |_| this.set_playing(false)
             });
+            handler_ids.borrow_mut().push((simple_map.clone().upcast(), id));
         }
 
         Self {
             section, simple_map, osm, radar_grid, radar_layer,
             storm_area, storms, warnings, storm_bucket, marker_layer,
             slider, play_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
+            handler_ids,
         }
+    }
+
+    /// Break the signal cycles and drop radar state when the window closes.
+    pub fn dispose(&self) {
+        for (object, id) in self.handler_ids.borrow_mut().drain(..) {
+            object.disconnect(id);
+        }
+        if let Some(id) = self.timer.borrow_mut().take() {
+            id.remove();
+        }
+        self.grids.borrow_mut().clear();
+        self.timestamps.borrow_mut().clear();
+        *self.radar_grid.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Swap the base tiles for their darkened variant. The renderer is rebuilt
@@ -576,6 +609,9 @@ impl MapSection {
     pub fn map_widget(&self) -> &shumate::SimpleMap { &self.simple_map }
 
     fn set_playing(&self, on: bool) {
+        if on && self.grids.borrow().len() <= 1 {
+            return;
+        }
         self.playing.set(on);
         self.play_btn.set_icon_name(if on { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" });
         self.play_btn.set_tooltip_text(Some(&tr(if on { "Pause" } else { "Play" })));
@@ -604,7 +640,7 @@ impl MapSection {
         self.autoplay.set(on);
         if !on {
             self.set_playing(false);
-        } else if !self.grids.borrow().is_empty() && !self.playing.get() {
+        } else if self.grids.borrow().len() > 1 && !self.playing.get() {
             self.slider.set_value(0.0);
             self.set_playing(true);
         }
@@ -617,7 +653,7 @@ impl MapSection {
             return;
         }
         let count = self.grids.borrow().len();
-        if count == 0 {
+        if count <= 1 {
             return;
         }
         if self.slider.value() as usize + 1 >= count {
@@ -690,11 +726,18 @@ impl MapSection {
             .map(|(i, _)| i)
             .unwrap_or(0);
         let idx = now_idx;
-        self.slider.set_range(0.0, (n - 1) as f64);
-        self.slider.set_sensitive(true);
-        self.play_btn.set_sensitive(true);
+        // GTK asserts when min == max, which happens on lopsided DWD answers
+        // with a single frame. Show that frame with the controls disabled.
+        if n > 1 {
+            self.slider.set_range(0.0, (n - 1) as f64);
+        }
+        self.slider.set_sensitive(n > 1);
+        self.play_btn.set_sensitive(n > 1);
+        if n == 1 {
+            self.set_playing(false);
+        }
 
-        let auto_start = first && self.autoplay.get();
+        let auto_start = first && self.autoplay.get() && n > 1;
         if !self.playing.get() {
             let start = if auto_start { 0 } else { idx };
             self.slider.set_value(start as f64);

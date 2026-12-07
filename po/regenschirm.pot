@@ -200,7 +200,10 @@ msgstr ""
 msgid "Poor"
 msgstr ""
 
-msgid "Peak precipitation {peak} · temperature {min} to {max}"
+msgid "Peak precipitation {peak}"
+msgstr ""
+
+msgid "temperature {min} to {max}"
 msgstr ""
 
 msgid "Precipitation"

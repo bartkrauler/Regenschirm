@@ -238,13 +238,12 @@ pub fn nearest_region(lat: f64, lon: f64) -> Option<(i32, i32)> {
         .map(|(_, region, partregion)| (region, partregion))
 }
 
-pub fn fetch(lat: f64, lon: f64) -> ApiResult<PollenReport> {
+pub fn fetch(lat: f64, lon: f64) -> ApiResult<Option<PollenReport>> {
     let Some((region_id, partregion_id)) = nearest_region(lat, lon) else {
-        return Err("outside the DWD pollen regions".into());
+        return Ok(None);
     };
     let response: Response = get_json_url(URL, &[])?;
-    report_for(response, region_id, partregion_id)
-        .ok_or_else(|| "pollen region missing from the DWD report".into())
+    Ok(report_for(response, region_id, partregion_id))
 }
 
 fn report_for(response: Response, region_id: i32, partregion_id: i32) -> Option<PollenReport> {

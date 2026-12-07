@@ -127,6 +127,9 @@ fn loc_key(settings: &Settings) -> LocKey {
 
 fn check(app: &adw::Application, settings: &Settings, busy: &Rc<Cell<bool>>) {
     if busy.get() || !settings.notifications_enabled() { return; }
+    // The dashboard and background checks would fetch the same data; every
+    // notification path already stays quiet while the window is active.
+    if window_active(app) { return; }
     busy.set(true);
 
     let name = settings.string("city-name");
@@ -189,7 +192,7 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
                 storms::fetch_local(lat, lon, utc_now).ok()
                     .and_then(|data| data.nowcast(lat, lon, utc_now, tz_offset))
             } else { None };
-            let pollen_rep = if want_pollen { pollen::fetch(lat, lon).ok() } else { None };
+            let pollen_rep = if want_pollen { pollen::fetch(lat, lon).ok().flatten() } else { None };
             (alerts, nowcast, storm_nc, pollen_rep)
         }).await.unwrap_or((None, None, None, None));
         busy.set(false);
@@ -249,13 +252,19 @@ fn filter_alerts<'a>(resp: &'a AlertsResponse, min_severity: &str) -> Vec<&'a Al
         .collect()
 }
 
+fn alert_diff<'a>(active: Vec<&'a Alert>, seen: &[String]) -> (Vec<String>, Vec<&'a Alert>) {
+    let current: Vec<String> = active.iter().map(|a| alert_key(a)).collect();
+    let new = active
+        .into_iter()
+        .filter(|a| !seen.contains(&alert_key(a)))
+        .collect();
+    (current, new)
+}
+
 fn notify_alerts(app: &adw::Application, settings: &Settings, resp: &AlertsResponse) {
     let seen = settings.strv("notified-alerts");
     let active = filter_alerts(resp, &settings.string("notify-warning-min-severity"));
-    let current: Vec<String> = active.iter().map(|a| alert_key(a)).collect();
-    let new: Vec<&Alert> = active.into_iter()
-        .filter(|a| !seen.contains(&alert_key(a)))
-        .collect();
+    let (current, new) = alert_diff(active, &seen);
     if new.is_empty() {
         // Keep only active alerts so the list cannot grow forever.
         settings.set_strv("notified-alerts", &current);
@@ -461,5 +470,76 @@ mod tests {
         assert!(!pollen_notify_allowed("2026-05-01", 7, ""));
         assert!(pollen_notify_allowed("2026-05-01", 8, ""));
         assert!(!pollen_notify_allowed("2026-05-01", 10, "2026-05-01"));
+    }
+
+    fn alert(id: i64, severity: &str) -> Alert {
+        Alert {
+            id,
+            severity: Some(severity.into()),
+            onset: "2026-12-01T00:00:00+01:00".into(),
+            expires: None,
+            event_de: None,
+            event_en: None,
+            headline_de: None,
+            headline_en: None,
+            description_de: None,
+            description_en: None,
+            instruction_de: None,
+            instruction_en: None,
+        }
+    }
+
+    #[test]
+    fn alert_diff_keeps_upgrades_and_prunes_old_keys() {
+        let minor = alert(1, "minor");
+        let severe = alert(1, "severe");
+        let (current, new) = alert_diff(vec![&minor, &severe], &[alert_key(&minor)]);
+        assert_eq!(current.len(), 2);
+        assert_eq!(new.len(), 1);
+        assert_eq!(new[0].severity.as_deref(), Some("severe"));
+
+        // Every active key is already known: nothing new, but the list is pruned.
+        let seen = vec![alert_key(&minor), alert_key(&severe)];
+        let (current, new) = alert_diff(vec![&minor, &severe], &seen);
+        assert_eq!(current.len(), 2);
+        assert!(new.is_empty());
+    }
+
+    fn pollen_report(today: PollenLevel) -> PollenReport {
+        PollenReport {
+            last_update: "2026-12-01".into(),
+            region: "Berlin".into(),
+            partregion: "Berlin".into(),
+            series: vec![(
+                PollenKind::Birke,
+                pollen::PollenSeries {
+                    today: Some(today),
+                    tomorrow: None,
+                    dayafter: None,
+                },
+            )],
+        }
+    }
+
+    #[test]
+    fn pollen_threshold_depends_on_the_personal_filter() {
+        let high = pollen_report(PollenLevel::ModerateToHigh);
+        assert_eq!(
+            pollen_notify_match(&high, &[]),
+            Some((PollenKind::Birke, PollenLevel::ModerateToHigh))
+        );
+        assert_eq!(
+            pollen_notify_match(&high, &[PollenKind::Birke]),
+            Some((PollenKind::Birke, PollenLevel::ModerateToHigh))
+        );
+
+        // A selected type alerts from Moderate, the all-types default from
+        // ModerateToHigh.
+        let moderate = pollen_report(PollenLevel::Moderate);
+        assert_eq!(pollen_notify_match(&moderate, &[]), None);
+        assert_eq!(
+            pollen_notify_match(&moderate, &[PollenKind::Birke]),
+            Some((PollenKind::Birke, PollenLevel::Moderate))
+        );
     }
 }

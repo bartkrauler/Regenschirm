@@ -14,7 +14,7 @@
     "--socket=wayland",
     "--socket=fallback-x11",
     "--device=dri",
-    "--filesystem=xdg-data/gnome-shell/extensions:create",
+    "--filesystem=xdg-data/gnome-shell/extensions/regenschirm@bartkrauler.github.io:create",
     "--talk-name=org.gnome.Shell.Extensions"
   ],
   "build-options": {

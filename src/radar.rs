@@ -28,8 +28,11 @@ pub struct RadarGrid {
 fn ecc2() -> f64 { 1.0 - (B * B) / (A * A) }
 
 fn t(phi_deg: f64) -> f64 {
+    t_with_e(phi_deg, ecc2().sqrt())
+}
+
+fn t_with_e(phi_deg: f64, e: f64) -> f64 {
     let phi = phi_deg.to_radians();
-    let e = ecc2().sqrt();
     let s = e * phi.sin();
     (std::f64::consts::FRAC_PI_4 - phi / 2.0).tan() / ((1.0 - s) / (1.0 + s)).powf(e / 2.0)
 }
@@ -155,6 +158,7 @@ pub fn nowcast(
 }
 
 /// Web-Mercator inverse: a pixel inside tile (z,x,y) -> (lat, lon).
+#[cfg(test)]
 pub fn tile_pixel_latlon(z: u32, x: u32, y: u32, px: f64, py: f64, size: f64) -> (f64, f64) {
     let n = 2f64.powi(z as i32);
     let lon = (x as f64 + px / size) / n * 360.0 - 180.0;
@@ -200,15 +204,59 @@ pub fn decode_all(resp: &crate::api::RadarResponse) -> Result<Vec<(String, Radar
 pub fn render_tile(grid: &RadarGrid, z: u32, x: u32, y: u32, size: u32) -> Result<Vec<u8>, String> {
     let s = size as usize;
     let mut rgba = vec![0u8; s * s * 4];
+    let n = 2f64.powi(z as i32);
+    let e = ecc2().sqrt();
+    let t_lat_ts = t(LAT_TS);
+    let mc = LAT_TS.to_radians().cos()
+        / (1.0 - ecc2() * LAT_TS.to_radians().sin().powi(2)).sqrt();
+
+    // Web-Mercator column and row terms only depend on their pixel index.
+    // Precomputing them removes a latitude/longitude projection per pixel.
+    let mut columns = Vec::with_capacity(s);
+    for px in 0..s {
+        let lon = (x as f64 + (px as f64 + 0.5) / size as f64) / n * 360.0 - 180.0;
+        let dl = (lon - LON0).to_radians();
+        columns.push((dl.sin(), dl.cos()));
+    }
+    let mut rows = Vec::with_capacity(s);
     for py in 0..s {
-        for px in 0..s {
-            let (lat, lon) = tile_pixel_latlon(z, x, y, px as f64 + 0.5, py as f64 + 0.5, size as f64);
-            if let Some(v) = grid.sample(lat, lon) {
-                let c = color_for(v);
+        let lat = (std::f64::consts::PI
+            * (1.0 - 2.0 * (y as f64 + (py as f64 + 0.5) / size as f64) / n))
+            .sinh()
+            .atan()
+            .to_degrees();
+        rows.push(A * mc * t_with_e(lat, e) / t_lat_ts);
+    }
+
+    let left = grid.left as f64;
+    let top = grid.top as f64;
+    let mut any_wet = false;
+    for (py, rho) in rows.into_iter().enumerate() {
+        for (px, &(sin, cos)) in columns.iter().enumerate() {
+            let x_m = X0 + rho * sin;
+            let y_m = Y0 - rho * cos;
+            let c = (x_m / 1000.0 - left).round() as i64;
+            let r = (-y_m / 1000.0 - top).round() as i64;
+            if c < 0 || r < 0 || c >= grid.width as i64 || r >= grid.height as i64 {
+                continue;
+            }
+            let v = grid.values[r as usize * grid.width + c as usize];
+            if v > 0 {
+                any_wet = true;
+                let color = color_for(v);
                 let i = (py * s + px) * 4;
-                rgba[i..i + 4].copy_from_slice(&c);
+                rgba[i..i + 4].copy_from_slice(&color);
             }
         }
+    }
+
+    if !any_wet && size == 256 {
+        // Most frames are dry. Reuse one transparent PNG instead of encoding
+        // the same empty tile again for every map tile and frame.
+        static EMPTY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        return Ok(EMPTY
+            .get_or_init(|| encode_png(&vec![0u8; 256 * 256 * 4], 256, 256).expect("empty PNG"))
+            .clone());
     }
     encode_png(&rgba, size, size)
 }
@@ -219,6 +267,7 @@ fn encode_png(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
         let mut enc = png::Encoder::new(&mut out, w, h);
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Fast);
         let mut writer = enc.write_header().map_err(|e| format!("png header: {e}"))?;
         writer.write_image_data(rgba).map_err(|e| format!("png data: {e}"))?;
     }
@@ -292,6 +341,30 @@ mod tests {
         assert_eq!(&png[0..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
     }
 
+    fn tile_alpha(png: &[u8]) -> Vec<u8> {
+        let mut reader = png::Decoder::new(png).read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        buf[..info.buffer_size()].chunks_exact(4).map(|p| p[3]).collect()
+    }
+
+    #[test]
+    fn render_tile_paints_wet_pixels_and_reuses_empty_png() {
+        let (cf, rf) = full_pixel(TEST_LAT, TEST_LON);
+        let (c, r) = (cf.round() as i32, rf.round() as i32);
+        // z10 tile containing Berlin; the 3x3 km grid covers a few pixels.
+        let wet = RadarGrid { values: vec![50; 9], width: 3, height: 3, top: r - 1, left: c - 1 };
+        let alpha = tile_alpha(&render_tile(&wet, 10, 550, 335, 256).unwrap());
+        assert!(alpha.iter().any(|a| *a > 0), "wet tile must paint pixels");
+
+        let dry = RadarGrid { values: vec![0; 9], width: 3, height: 3, top: r - 1, left: c - 1 };
+        let first = render_tile(&dry, 10, 550, 335, 256).unwrap();
+        let second = render_tile(&dry, 10, 550, 335, 256).unwrap();
+        assert_eq!(first, second, "empty tiles reuse the same PNG");
+        assert!(tile_alpha(&first).iter().all(|a| *a == 0), "empty tile is transparent");
+    }
+
     const TEST_LAT: f64 = 52.52;
     const TEST_LON: f64 = 13.405;
 
@@ -363,7 +436,7 @@ mod tests {
         // No frame at or before "now".
         assert_eq!(nowcast(&covered[2..], TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
         // Out-of-coverage 404 yields an empty RadarResponse without bbox.
-        let empty = crate::api::RadarResponse { radar: Vec::new(), bbox: None, latlon_position: None };
+        let empty = crate::api::RadarResponse { radar: Vec::new(), bbox: None };
         assert!(decode_all(&empty).unwrap().is_empty());
     }
 
@@ -378,7 +451,6 @@ mod tests {
                 ..frame.clone()
             }).collect(),
             bbox: fixture.bbox.clone(),
-            latlon_position: None,
         };
         assert!(matches!(decode_all(&too_many), Err(error) if error.contains("too many")));
 
@@ -388,13 +460,11 @@ mod tests {
         let payload = base64::engine::general_purpose::STANDARD.encode(enc.finish().unwrap());
         let big = crate::api::RadarFrame {
             timestamp: "2026-11-23T13:00:00+01:00".into(),
-            source: None,
             precipitation_5: payload,
         };
         let too_large = crate::api::RadarResponse {
             radar: vec![big; 7],
             bbox: Some(bbox.to_vec()),
-            latlon_position: None,
         };
         assert!(matches!(decode_all(&too_large), Err(error) if error.contains("too large")));
     }

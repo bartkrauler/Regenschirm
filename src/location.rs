@@ -47,47 +47,54 @@ pub struct Location {
 /// Ask the location portal once, falling back to an IP-based estimate. The
 /// callback runs on the GTK main loop.
 pub fn locate_async(callback: impl FnOnce(Result<Location, String>) + 'static) {
-    let (tx, rx) = futures_channel::oneshot::channel();
     glib::MainContext::default().spawn_local(async move {
-        // A panicking lookup drops the sender. Still answer, so callers reset
-        // their busy flag and show the normal error instead of hanging.
-        let res = rx.await.unwrap_or_else(|_| Err("location lookup stopped".into()));
+        // A panicking lookup still answers, so callers reset their busy flag and
+        // show the normal error instead of hanging.
+        let res = gio::spawn_blocking(move || {
+            let portal = run_portal(portal_location_inner());
+            match portal {
+                Ok((lat, lon)) => Ok(Location { lat, lon, city: None, ip: false }),
+                Err(portal_err) => ip_location()
+                    .map(|(lat, lon, city)| Location { lat, lon, city, ip: true })
+                    .map_err(|ip_err| format!("{portal_err}; {ip_err}")),
+            }
+        })
+        .await
+        .unwrap_or_else(|_| Err("location lookup stopped".into()));
         callback(res);
     });
-    std::thread::spawn(move || {
-        let portal = run_portal(portal_location());
-        let res = match portal {
-            Ok((lat, lon)) => Ok(Location { lat, lon, city: None, ip: false }),
-            Err(portal_err) => ip_location()
-                .map(|(lat, lon, city)| Location { lat, lon, city, ip: true })
-                .map_err(|ip_err| format!("{portal_err}; {ip_err}")),
-        };
-        let _ = tx.send(res);
-    });
-}
-
-async fn portal_location() -> Result<(f64, f64), String> {
-    tokio::time::timeout(Duration::from_secs(10), portal_location_inner())
-        .await
-        .map_err(|_| "location timed out".to_string())?
 }
 
 async fn portal_location_inner() -> Result<(f64, f64), String> {
     use ashpd::desktop::location::{Accuracy, CreateSessionOptions, LocationProxy};
     use futures_util::StreamExt;
 
-    let proxy = LocationProxy::new().await.map_err(|e| format!("location portal unavailable: {e}"))?;
-    let session = proxy
-        .create_session(CreateSessionOptions::default().set_accuracy(Accuracy::City))
-        .await.map_err(|e| format!("session: {e}"))?;
-    let mut stream = proxy.receive_location_updated().await.map_err(|e| format!("signal: {e}"))?;
-    let _request = proxy.start(&session, None, Default::default()).await.map_err(|e| format!("start: {e}"))?;
-    let loc = stream.next().await.ok_or_else(|| "no location received".to_string())?;
-    let _ = session.close().await;
+    let proxy = tokio::time::timeout(Duration::from_secs(10), LocationProxy::new())
+        .await
+        .map_err(|_| "location timed out".to_string())?
+        .map_err(|e| format!("location portal unavailable: {e}"))?;
+    let session = tokio::time::timeout(
+        Duration::from_secs(10),
+        proxy.create_session(CreateSessionOptions::default().set_accuracy(Accuracy::City)),
+    )
+    .await
+    .map_err(|_| "location timed out".to_string())?
+    .map_err(|e| format!("session: {e}"))?;
 
-    let (lat, lon) = (loc.latitude(), loc.longitude());
-    validate(lat, lon)?;
-    Ok((lat, lon))
+    // Close the session even when the wait fails or times out; ashpd does not
+    // close an open portal session on drop.
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut stream = proxy.receive_location_updated().await.map_err(|e| format!("signal: {e}"))?;
+        let _request = proxy.start(&session, None, Default::default()).await.map_err(|e| format!("start: {e}"))?;
+        let loc = stream.next().await.ok_or_else(|| "no location received".to_string())?;
+        let (lat, lon) = (loc.latitude(), loc.longitude());
+        validate(lat, lon)?;
+        Ok((lat, lon))
+    })
+    .await
+    .unwrap_or_else(|_| Err("location timed out".to_string()));
+    let _ = tokio::time::timeout(Duration::from_secs(2), session.close()).await;
+    result
 }
 
 fn validate(lat: f64, lon: f64) -> Result<(), String> {

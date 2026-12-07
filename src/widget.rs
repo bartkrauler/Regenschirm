@@ -5,7 +5,6 @@
 //! `org.gnome.Shell.Extensions` over D-Bus to enable/disable it.
 
 use crate::settings::Settings;
-use crate::units::Units;
 use gio::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -106,24 +105,47 @@ pub fn write_config(settings: &Settings, last_auto: Option<(f64, f64, &str)>) {
     let existing = fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str::<WidgetConfig>(&s).ok());
-    let cfg = build_config(settings, last_auto, existing.as_ref());
+    let input = ConfigInputs {
+        location_mode: settings.string("location-mode"),
+        city_name: settings.string("city-name"),
+        city_lat: settings.double("city-lat"),
+        city_lon: settings.double("city-lon"),
+        unit_temperature: settings.string("unit-temperature"),
+        unit_wind: settings.string("unit-wind"),
+        language: if crate::units::is_german(settings) { "de" } else { "en" }.to_string(),
+        pollen_filter: settings.strv("pollen-filter"),
+        weather_background: settings.boolean("weather-background"),
+    };
+    let cfg = build_config(&input, last_auto, existing.as_ref());
     if let Ok(json) = serde_json::to_string_pretty(&cfg) {
         let _ = crate::cache::write_atomic(&path, json.as_bytes());
     }
 }
 
+struct ConfigInputs {
+    location_mode: String,
+    city_name: String,
+    city_lat: f64,
+    city_lon: f64,
+    unit_temperature: String,
+    unit_wind: String,
+    language: String,
+    pollen_filter: Vec<String>,
+    weather_background: bool,
+}
+
 fn build_config(
-    settings: &Settings,
+    input: &ConfigInputs,
     last_auto: Option<(f64, f64, &str)>,
     existing: Option<&WidgetConfig>,
 ) -> WidgetConfig {
-    let mode = settings.string("location-mode");
-    let (lat, lon, place) = if mode == "city" {
-        let name = settings.string("city-name");
-        let lat = settings.double("city-lat");
-        let lon = settings.double("city-lon");
-        if !name.is_empty() || lat != 0.0 || lon != 0.0 {
-            (Some(lat), Some(lon), (!name.is_empty()).then_some(name))
+    let (lat, lon, place) = if input.location_mode == "city" {
+        if !input.city_name.is_empty() || input.city_lat != 0.0 || input.city_lon != 0.0 {
+            (
+                Some(input.city_lat),
+                Some(input.city_lon),
+                (!input.city_name.is_empty()).then(|| input.city_name.clone()),
+            )
         } else {
             (None, None, None)
         }
@@ -135,17 +157,16 @@ fn build_config(
         (None, None, None)
     };
 
-    let language = if Units::from_settings(settings).comma { "de" } else { "en" }.to_string();
     WidgetConfig {
-        location_mode: mode,
+        location_mode: input.location_mode.clone(),
         lat,
         lon,
         place,
-        unit_temperature: settings.string("unit-temperature"),
-        unit_wind: settings.string("unit-wind"),
-        language,
-        pollen_filter: settings.strv("pollen-filter"),
-        weather_background: settings.boolean("weather-background"),
+        unit_temperature: input.unit_temperature.clone(),
+        unit_wind: input.unit_wind.clone(),
+        language: input.language.clone(),
+        pollen_filter: input.pollen_filter.clone(),
+        weather_background: input.weather_background,
     }
 }
 
@@ -454,5 +475,61 @@ mod tests {
         let round: WidgetConfig = serde_json::from_str(&serde_json::to_string(&with_filter).unwrap()).unwrap();
         assert_eq!(round.pollen_filter, vec!["Birke", "Graeser"]);
         assert!(round.weather_background);
+    }
+
+    fn inputs(mode: &str, name: &str, lat: f64, lon: f64) -> ConfigInputs {
+        ConfigInputs {
+            location_mode: mode.to_string(),
+            city_name: name.to_string(),
+            city_lat: lat,
+            city_lon: lon,
+            unit_temperature: "c".into(),
+            unit_wind: "kmh".into(),
+            language: "de".into(),
+            pollen_filter: Vec::new(),
+            weather_background: true,
+        }
+    }
+
+    #[test]
+    fn widget_config_picks_city_auto_or_previous_location() {
+        let city = build_config(&inputs("city", "Berlin", 52.52, 13.4), None, None);
+        assert_eq!(city.location_mode, "city");
+        assert_eq!((city.lat, city.lon), (Some(52.52), Some(13.4)));
+        assert_eq!(city.place.as_deref(), Some("Berlin"));
+
+        // Automatic mode with no city set must not fall back to (0, 0).
+        let empty = build_config(&inputs("city", "", 0.0, 0.0), None, None);
+        assert_eq!((empty.lat, empty.lon, empty.place), (None, None, None));
+
+        let last = build_config(
+            &inputs("auto", "", 0.0, 0.0),
+            Some((48.1, 11.5, "München")),
+            None,
+        );
+        assert_eq!((last.lat, last.lon), (Some(48.1), Some(11.5)));
+        assert_eq!(last.place.as_deref(), Some("München"));
+
+        let previous = WidgetConfig {
+            location_mode: "auto".into(),
+            lat: Some(53.5),
+            lon: Some(9.9),
+            place: Some("Hamburg".into()),
+            unit_temperature: "c".into(),
+            unit_wind: "kmh".into(),
+            language: "de".into(),
+            pollen_filter: Vec::new(),
+            weather_background: true,
+        };
+        let preserved = build_config(&inputs("auto", "", 0.0, 0.0), None, Some(&previous));
+        assert_eq!((preserved.lat, preserved.lon), (Some(53.5), Some(9.9)));
+
+        // A previous city coordinate must not leak into automatic mode.
+        let city_previous = WidgetConfig {
+            location_mode: "city".into(),
+            ..previous
+        };
+        let reset = build_config(&inputs("auto", "", 0.0, 0.0), None, Some(&city_previous));
+        assert_eq!((reset.lat, reset.lon, reset.place), (None, None, None));
     }
 }

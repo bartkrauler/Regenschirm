@@ -53,6 +53,11 @@
   </supports>
 
   <releases>
+    <release version="1.3.2" date="2026-12-07">
+      <description>
+        <p>Fix location portal session leaks, stop GeoClue after leaving automatic mode, cap and cache Shell radar decoding, stop winter and out-of-Germany DWD retry loops, keep fire danger warnings through transient network errors, fix single-frame radar playback, prune dead API fields, and speed up radar tile rendering.</p>
+      </description>
+    </release>
     <release version="1.3.1" date="2026-12-07">
       <description>
         <p>Fix the GNOME Shell widget status icons, restore the missing no-warnings checkmark in the Flatpak, escape special characters in location and DWD report dialogs, refresh the hero high/low when the forecast arrives, keep all radar frames on lopsided responses, fetch past weather in parallel with real error handling, center the hourly weather icons, and keep the settings tabs in a stable order.</p>

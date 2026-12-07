@@ -114,13 +114,13 @@ struct RawElement {
     text: String,
 }
 
-pub fn fetch(lat: f64, lon: f64, state: Option<&str>) -> ApiResult<DwdReport> {
+pub fn fetch(lat: f64, lon: f64, state: Option<&str>) -> ApiResult<Option<DwdReport>> {
     let Some(region) = region_for(state, lat, lon) else {
-        return Err("outside the DWD report regions".into());
+        return Ok(None);
     };
     let url = format!("{BASE}/VHDL01_{region}_latest.json");
     let raw: RawReport = get_json_url(&url, &[])?;
-    Ok(parse_raw(region, raw))
+    Ok(Some(parse_raw(region, raw)))
 }
 
 fn parse_raw(region: &str, raw: RawReport) -> DwdReport {

@@ -3,7 +3,6 @@
 
 use crate::i18n::tr;
 use crate::settings::Settings;
-use crate::units::Units;
 use crate::widget::{self, ExtensionStatus};
 use adw::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -67,8 +66,8 @@ pub fn build(
 
     {
         let s = settings.clone();
-        // comma marks a German UI, including via the system language.
-        let lang = if Units::from_settings(settings).comma { "de" } else { "en" };
+        // German marks the UI language, including via the system language.
+        let lang = if crate::units::is_german(settings) { "de" } else { "en" };
         let city_row = city.clone();
         city.connect_apply(move |entry| {
             let query = entry.text().to_string();
