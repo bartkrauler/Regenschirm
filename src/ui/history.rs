@@ -163,7 +163,7 @@ pub fn show_dialog(
 
     let date_group = adw::PreferencesGroup::new();
     date_group.set_title(&tr("Date"));
-    date_group.set_description(Some(&place));
+    date_group.set_description(Some(&glib::markup_escape_text(&place)));
 
     let month_labels: Vec<String> = MONTHS.iter().map(|month| tr(month)).collect();
     let month_refs: Vec<&str> = month_labels.iter().map(|s| s.as_str()).collect();

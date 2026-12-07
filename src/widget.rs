@@ -44,11 +44,6 @@ const EXTENSION_ICONS: &[(&str, &str)] = &[
     ("regenschirm-hail.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-hail.svg")),
     ("regenschirm-thunderstorm.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-thunderstorm.svg")),
     ("regenschirm-wind.svg", include_str!("../data/icons/hicolor/scalable/actions/regenschirm-wind.svg")),
-    ("rain-symbolic.svg", include_str!("../data/icons/hicolor/scalable/actions/rain-symbolic.svg")),
-    ("storm-symbolic.svg", include_str!("../data/icons/hicolor/scalable/actions/storm-symbolic.svg")),
-    ("warning-symbolic.svg", include_str!("../data/icons/hicolor/scalable/actions/warning-symbolic.svg")),
-    ("sun-times-symbolic.svg", include_str!("../data/icons/hicolor/scalable/actions/sun-times-symbolic.svg")),
-    ("wind-symbolic.svg", include_str!("../data/icons/hicolor/scalable/actions/wind-symbolic.svg")),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,22 +156,15 @@ pub fn install_or_update_files(dir: &Path) -> Result<bool, String> {
     let icons_dir = dir.join("icons");
     fs::create_dir_all(&icons_dir).map_err(|e| format!("create icon dir: {e}"))?;
     let mut changed = false;
-    for (name, content) in EXTENSION_FILES {
-        let dest = dir.join(name);
-        let up_to_date = fs::read_to_string(&dest).ok().as_deref() == Some(*content);
-        if !up_to_date {
-            crate::cache::write_atomic(&dest, content.as_bytes())
-                .map_err(|e| format!("write {}: {e}", dest.display()))?;
-            changed = true;
-        }
-    }
-    for (name, content) in EXTENSION_ICONS {
-        let dest = icons_dir.join(name);
-        let up_to_date = fs::read_to_string(&dest).ok().as_deref() == Some(*content);
-        if !up_to_date {
-            crate::cache::write_atomic(&dest, content.as_bytes())
-                .map_err(|e| format!("write {}: {e}", dest.display()))?;
-            changed = true;
+    for (target, files) in [(dir, EXTENSION_FILES), (icons_dir.as_path(), EXTENSION_ICONS)] {
+        for (name, content) in files {
+            let dest = target.join(name);
+            let up_to_date = fs::read_to_string(&dest).ok().as_deref() == Some(*content);
+            if !up_to_date {
+                crate::cache::write_atomic(&dest, content.as_bytes())
+                    .map_err(|e| format!("write {}: {e}", dest.display()))?;
+                changed = true;
+            }
         }
     }
     Ok(changed)

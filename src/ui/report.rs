@@ -43,7 +43,7 @@ pub fn show_dialog(parent: &adw::ApplicationWindow, report: &DwdReport, units: U
         let g = adw::PreferencesGroup::new();
         g.set_title(&tr("Synoptic situation"));
         if !meta.is_empty() {
-            g.set_description(Some(&meta.join(" · ")));
+            g.set_description(Some(&glib::markup_escape_text(&meta.join(" · "))));
         }
         g.add(&text_label(&report.synoptic));
         page.add(&g);
@@ -51,7 +51,7 @@ pub fn show_dialog(parent: &adw::ApplicationWindow, report: &DwdReport, units: U
 
     for f in &report.forecasts {
         let g = adw::PreferencesGroup::new();
-        g.set_title(&f.title);
+        g.set_title(&glib::markup_escape_text(&f.title));
         g.add(&text_label(&f.text));
         page.add(&g);
     }

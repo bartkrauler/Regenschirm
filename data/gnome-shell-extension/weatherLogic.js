@@ -474,9 +474,9 @@ export function buildMetaLine(sunResp, airResp, nowMs, de, opts = {}) {
     const riseMs = sunResp?.sunrise ? Date.parse(sunResp.sunrise) : NaN;
     const setMs = sunResp?.sunset ? Date.parse(sunResp.sunset) : NaN;
     if (!Number.isNaN(riseMs) && nowMs < riseMs)
-        sun = {icon: 'sun-times-symbolic', text: `↑ ${formatClock(riseMs)}`};
+        sun = {icon: 'daytime-sunrise-symbolic', text: `↑ ${formatClock(riseMs)}`};
     else if (!Number.isNaN(setMs) && nowMs < setMs)
-        sun = {icon: 'sun-times-symbolic', text: `↓ ${formatClock(setMs)}`};
+        sun = {icon: 'daytime-sunset-symbolic', text: `↓ ${formatClock(setMs)}`};
     // After sunset both of today's events are past; hide instead of showing
     // this morning's sunrise as if it were upcoming.
 

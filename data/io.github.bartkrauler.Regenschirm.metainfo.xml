@@ -53,6 +53,11 @@
   </supports>
 
   <releases>
+    <release version="1.3.1" date="2026-12-07">
+      <description>
+        <p>Fix the GNOME Shell widget status icons, restore the missing no-warnings checkmark in the Flatpak, escape special characters in location and DWD report dialogs, refresh the hero high/low when the forecast arrives, keep all radar frames on lopsided responses, fetch past weather in parallel with real error handling, center the hourly weather icons, and keep the settings tabs in a stable order.</p>
+      </description>
+    </release>
     <release version="1.3.0" date="2026-12-06">
       <description>
         <p>Flat, weather-aware redesign with a subtle weather-matched window tint, colourful flat weather icons, consolidated Bento cards (sun arc, wind compass, AQI scale, UV and humidity meters) and configurable tile visibility with up to four pinned favourites. Adds a Wind tab to the 48-hour chart, a DWD weather-situation teaser in the Now card, floating radar layer controls with an integrated playbar and intensity legend, a past-weather dialog with five-year DWD history and sunshine hours, and a matching flat GNOME Shell widget.</p>

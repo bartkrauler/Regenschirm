@@ -181,7 +181,6 @@ impl CurrentSection {
         report_row.append(&report_label);
         report_row.append(&chevron);
         report_btn.set_child(Some(&report_row));
-        report_btn.set_visible(false);
         card.append(&report_btn);
         section.content.append(&card);
 
@@ -401,7 +400,6 @@ impl CurrentSection {
 
         let add = |kind: MetricKind,
                    value: Option<String>,
-                   subtitle: Option<String>,
                    tint: Option<&str>,
                    raw: Option<f64>| {
             let Some(value) = value else { return };
@@ -414,7 +412,6 @@ impl CurrentSection {
                     kind.icon(),
                     &kind.title(),
                     &detail.value,
-                    subtitle.as_deref(),
                     tint.as_deref(),
                     move || details::show(&p, &d, units),
                 )
@@ -598,17 +595,17 @@ impl CurrentSection {
 
         // ---- Secondary atmospheric, health & hazard cards ----
         add(MetricKind::Visibility,
-            w.visibility.map(|v| units.visibility(v)), None,
+            w.visibility.map(|v| units.visibility(v)),
             w.visibility.and_then(tint::visibility), w.visibility);
         let cloud_tint = w.cloud_cover.and_then(tint::cloud_cover);
         add(MetricKind::CloudCover,
-            w.cloud_cover.map(|v| units.percent(v)), None,
+            w.cloud_cover.map(|v| units.percent(v)),
             cloud_tint.as_deref(), w.cloud_cover);
         add(MetricKind::Precipitation,
-            w.precipitation_60.map(|v| units.precip(v)), None,
+            w.precipitation_60.map(|v| units.precip(v)),
             w.precipitation_60.and_then(tint::precipitation), w.precipitation_60);
         add(MetricKind::Sunshine,
-            w.sunshine_60.map(|v| units.minutes(v)), None,
+            w.sunshine_60.map(|v| units.minutes(v)),
             w.sunshine_60.and_then(tint::sunshine), w.sunshine_60);
 
         if let Some(report) = pollen_report {
@@ -620,20 +617,20 @@ impl CurrentSection {
                 None if report.has_today_data_filtered(pollen_filter) => (tr("No load"), None),
                 None => (tr("No data"), None),
             };
-            add(MetricKind::Pollen, Some(value), None, tone, None);
+            add(MetricKind::Pollen, Some(value), tone, None);
         }
 
         if let Some(bio_rep) = bio {
             if let Some((eff, level)) = bio_rep.highest_for(today_local, now_local.hour()) {
                 let text = format!("{} · {}", biowetter::tile_effect_name(&eff.name), level.label());
-                add(MetricKind::Biowetter, Some(text), None, tint::biowetter(level), None);
+                add(MetricKind::Biowetter, Some(text), tint::biowetter(level), None);
             }
         }
 
         if let Some(fire_rep) = fire {
             if let Some(level) = fire_rep.today(today_local).filter(|&l| l >= 3) {
                 let text = format!("{level} · {}", fire_danger::level_label(level));
-                add(MetricKind::FireDanger, Some(text), None, tint::fire_danger(level), Some(level as f64));
+                add(MetricKind::FireDanger, Some(text), tint::fire_danger(level), Some(level as f64));
             }
         }
 
@@ -642,12 +639,7 @@ impl CurrentSection {
             let parts = moon_parts(sun_resp, units);
             if !hidden.iter().any(|key| key == MetricKind::Moon.as_key()) {
                 if pinned.contains(&MetricKind::Moon) {
-                    let full = format!(
-                        "{} · {}. {}",
-                        MetricKind::Moon.title(),
-                        parts.head,
-                        tr("Show details"),
-                    );
+                    let full = format!("{}. {}", parts.head, tr("Show details"));
                     let chip = super::pinned_chip(MetricKind::Moon.icon(), &parts.head);
                     chip.set_tooltip_text(Some(&full));
                     chip.update_property(&[gtk::accessible::Property::Label(&full)]);
@@ -699,7 +691,7 @@ fn bento_card(
     detail: MetricDetail,
     units: Units,
 ) -> gtk::Button {
-    let (card, inner) = super::tile_shell(None);
+    let (card, inner) = super::tile_shell();
     inner.append(&super::tile_header(kind.icon(), &kind.title(), tint));
     inner.append(body);
     let accessible = format!("{}: {}. {}", kind.title(), detail.value, tr("Show details"));
@@ -887,7 +879,7 @@ fn moon_detail(parts: &MoonParts) -> MetricDetail {
 
 /// Moon tile: the card itself is the moon; the lit fraction follows the phase.
 fn moon_tile(parts: &MoonParts, units: &Units, parent: &adw::ApplicationWindow) -> gtk::Button {
-    let (card, inner) = super::tile_shell(None);
+    let (card, inner) = super::tile_shell();
 
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let icon = gtk::Image::from_icon_name("moon-symbolic");

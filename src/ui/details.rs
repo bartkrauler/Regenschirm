@@ -387,7 +387,7 @@ fn pollen_group(report: &crate::pollen::PollenReport, settings: Option<&Settings
         description.push('\n');
         description.push_str(&tr("Check your allergies to filter the dashboard tile, widget and notifications (leave unchecked for all types)."));
     }
-    group.set_description(Some(&description));
+    group.set_description(Some(&glib::markup_escape_text(&description)));
 
     let active_keys = settings.map(|s| s.strv("pollen-filter")).unwrap_or_default();
 
@@ -458,7 +458,7 @@ fn dwd_uv_group(report: &DwdUvReport, peak_time: Option<&str>, units: Units) -> 
             &[("station", &report.station), ("day", &eff_day)],
         )
     };
-    group.set_description(Some(&desc));
+    group.set_description(Some(&glib::markup_escape_text(&desc)));
 
     let today_label = match peak_time {
         Some(t) if today_val > 0 => tr_fmt("Today (peak around {time})", &[("time", t)]),
@@ -492,12 +492,12 @@ fn biowetter_groups(report: &BiowetterReport, de: bool) -> Vec<adw::PreferencesG
     if let Some(today) = report.period_for(today_date, now.hour()) {
         let group = adw::PreferencesGroup::new();
         group.set_title(&tr("Today's effects"));
-        group.set_description(Some(&format!(
+        group.set_description(Some(&glib::markup_escape_text(&format!(
             "{} · {} · {}",
             report.zone_name,
             today.display_label(today_date),
             report.last_update
-        )));
+        ))));
         for eff in &today.effects {
             let row = action_row();
             row.set_title(&biowetter::short_effect_name(&eff.name));
@@ -572,14 +572,14 @@ fn fire_danger_group(report: &FireDangerReport, units: Units) -> adw::Preference
     let group = adw::PreferencesGroup::new();
     group.set_title(&tr("5-day forecast"));
     let dist = units.number(report.distance_km, 1);
-    group.set_description(Some(&tr_fmt(
+    group.set_description(Some(&glib::markup_escape_text(&tr_fmt(
         "Station {station} ({dist} km) · {date}",
         &[
             ("station", &report.station_name),
             ("dist", &dist),
             ("date", &report.issued_date),
         ],
-    )));
+    ))));
 
     let today = chrono::Local::now().date_naive();
     for day in &report.days {

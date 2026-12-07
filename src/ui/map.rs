@@ -680,30 +680,19 @@ impl MapSection {
             self.section.show();
             return;
         }
-        self.slider.set_range(0.0, (n - 1) as f64);
-        self.slider.set_sensitive(true);
-        self.play_btn.set_sensitive(true);
-
-        // Centre the frame closest to "now" so the timeline is symmetric and
-        // the thumb sits under the "now" reading.
+        // The frame closest to "now" is the initial thumb; autoplay starts at
+        // the oldest frame. Never drop frames: DWD sometimes returns only one
+        // half of the run, and the missing half must not shorten the loop.
         let now = chrono::Local::now();
         let now_idx = self.timestamps.borrow().iter().enumerate()
             .filter_map(|(i, t)| crate::api::parse_ts(t).map(|ts| (i, (ts - now.with_timezone(&ts.timezone())).num_seconds().abs())))
             .min_by_key(|(_, d)| *d)
             .map(|(i, _)| i)
             .unwrap_or(0);
-        let radius = now_idx.min(n - 1 - now_idx);
-        if radius * 2 + 1 < n {
-            let start = now_idx - radius;
-            let end = now_idx + radius;
-            let timestamps = self.timestamps.borrow()[start..=end].to_vec();
-            let grids = self.grids.borrow()[start..=end].to_vec();
-            *self.timestamps.borrow_mut() = timestamps;
-            *self.grids.borrow_mut() = grids;
-        }
-        let n = self.grids.borrow().len();
-        let idx = (n - 1) / 2;
+        let idx = now_idx;
         self.slider.set_range(0.0, (n - 1) as f64);
+        self.slider.set_sensitive(true);
+        self.play_btn.set_sensitive(true);
 
         let auto_start = first && self.autoplay.get();
         if !self.playing.get() {
@@ -1048,9 +1037,10 @@ fn legend(comma: bool) -> Legend {
 
     Legend {
         root: root.upcast(),
-        storm: bolt_item.upcast(),
-        area: area_item.upcast(),
-        warn: warn_item.upcast(),
+        // Hide the FlowBoxChild wrapper; hiding the inner box leaves an empty slot.
+        storm: bolt_item.parent().expect("flow child"),
+        area: area_item.parent().expect("flow child"),
+        warn: warn_item.parent().expect("flow child"),
     }
 }
 

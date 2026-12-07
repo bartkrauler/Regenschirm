@@ -28,7 +28,7 @@ impl AlertsSection {
             card.add_css_class("card");
             card.set_margin_top(2);
             card.set_margin_bottom(2);
-            let icon = gtk::Image::from_icon_name("emblem-ok-symbolic");
+            let icon = gtk::Image::from_icon_name("object-select-symbolic");
             icon.add_css_class("dim-label");
             icon.set_valign(gtk::Align::Center);
             icon.set_margin_start(12);

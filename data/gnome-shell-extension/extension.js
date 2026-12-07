@@ -267,7 +267,7 @@ class RegenschirmSection extends St.Button {
             x_align: Clutter.ActorAlign.END,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._windIcon = this._icon('wind-symbolic', 14);
+        this._windIcon = this._themeIcon('weather-windy-symbolic', 14);
         this._windLabel = new St.Label({
             style_class: 'regenschirm-dim',
             x_align: Clutter.ActorAlign.END,
@@ -289,7 +289,7 @@ class RegenschirmSection extends St.Button {
             x_expand: true,
             visible: false,
         });
-        this._alertIcon = this._icon('warning-symbolic', 14);
+        this._alertIcon = this._themeIcon('dialog-warning-symbolic', 14);
         this._alertIcon.add_style_class_name('regenschirm-alert-icon');
         this._alertLabel = new St.Label({
             style_class: 'regenschirm-alert-text',
@@ -315,7 +315,7 @@ class RegenschirmSection extends St.Button {
             x_expand: true,
             visible: false,
         });
-        this._stormIcon = this._icon('storm-symbolic', 14);
+        this._stormIcon = this._themeIcon('weather-storm-symbolic', 14);
         this._stormLabel = new St.Label({
             x_expand: true,
             x_align: Clutter.ActorAlign.START,
@@ -332,7 +332,7 @@ class RegenschirmSection extends St.Button {
             x_expand: true,
             visible: false,
         });
-        this._nowcastIcon = this._icon('rain-symbolic', 14);
+        this._nowcastIcon = this._themeIcon('weather-showers-symbolic', 14);
         this._nowcastIcon.add_style_class_name('regenschirm-nowcast-icon');
         this._nowcastLabel = new St.Label({
             style_class: 'regenschirm-nowcast-text',
@@ -371,7 +371,7 @@ class RegenschirmSection extends St.Button {
             x_align: Clutter.ActorAlign.START,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._sunIcon = this._icon('sun-times-symbolic', 14);
+        this._sunIcon = this._themeIcon('daytime-sunset-symbolic', 14);
         this._sunLabel = new St.Label({
             style_class: 'regenschirm-dim',
             y_align: Clutter.ActorAlign.CENTER,
@@ -402,6 +402,16 @@ class RegenschirmSection extends St.Button {
     _icon(name, size) {
         return new St.Icon({
             gicon: this._fileIcon(name),
+            icon_size: size,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+    }
+
+    // Theme icons for the monochrome status glyphs: librsvg in libst ignores
+    // the stroke-only classes GTK uses in data/icons, so file icons would fill.
+    _themeIcon(name, size) {
+        return new St.Icon({
+            icon_name: name,
             icon_size: size,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -1164,7 +1174,7 @@ class RegenschirmSection extends St.Button {
         });
         if (meta) {
             if (meta.sun) {
-                this._sunIcon.gicon = this._fileIcon(meta.sun.icon);
+                this._sunIcon.icon_name = meta.sun.icon;
                 this._sunLabel.text = meta.sun.text;
                 this._sunBox.show();
             } else {

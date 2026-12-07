@@ -53,10 +53,10 @@ Afterwards, `flatpak update` or GNOME Software installs new releases automatical
 
 ### From a GitHub Release (Flatpak bundle)
 
-Download the latest `Regenschirm-v1.3.0-x86_64.flatpak` file from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
+Download the latest `Regenschirm-v1.3.1-x86_64.flatpak` file from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
 
 ```sh
-flatpak install --user Regenschirm-v1.3.0-x86_64.flatpak
+flatpak install --user Regenschirm-v1.3.1-x86_64.flatpak
 ```
 
 ### Build from source (Flatpak)

@@ -80,61 +80,59 @@ pub fn target_dates(
     }
 }
 
-/// One request per date over the shared keep-alive client. HTTP 404 counts as
-/// "no data" for that year; only a total failure is an error.
+/// One request per uncached date over the shared keep-alive client. HTTP 404
+/// counts as "no data" for that year; a request error fails the whole lookup so
+/// the dialog shows Retry instead of pretending the station has no records.
 pub fn fetch_dates(
     lat: f64,
     lon: f64,
     tz: &str,
     dates: &[NaiveDate],
 ) -> Result<Vec<HistoryEntry>, String> {
-    let mut entries = Vec::with_capacity(dates.len());
-    let mut had_ok = false;
-    let mut last_error = None;
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = dates
+            .iter()
+            .map(|&date| scope.spawn(move || fetch_date(lat, lon, tz, date)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err("history worker failed".to_string()))
+            })
+            .collect()
+    })
+}
 
-    for &date in dates {
-        let iso = date.format("%Y-%m-%d").to_string();
-        let key = format!("history_{iso}");
-        let response = match crate::cache::load::<api::WeatherResponse>(
-            &key,
-            lat,
-            lon,
-            crate::cache::MAX_AGE_SECS,
-        ) {
-            Some((response, _)) => {
-                had_ok = true;
-                Some(response)
-            }
-            None => match api::weather_optional(
+fn fetch_date(lat: f64, lon: f64, tz: &str, date: NaiveDate) -> Result<HistoryEntry, String> {
+    let iso = date.format("%Y-%m-%d").to_string();
+    let key = format!("history_{iso}");
+    let response = match crate::cache::load::<api::WeatherResponse>(
+        &key,
+        lat,
+        lon,
+        crate::cache::MAX_AGE_SECS,
+    ) {
+        Some((response, _)) => Some(response),
+        None => {
+            let response = api::weather_optional(
                 lat,
                 lon,
                 &format!("{iso}T00:00:00"),
                 &format!("{iso}T23:59:59"),
                 tz,
-            ) {
-                Ok(response) => {
-                    if let Some(response) = &response {
-                        crate::cache::save(&key, lat, lon, response);
-                    }
-                    had_ok = true;
-                    response
-                }
-                Err(error) => {
-                    last_error = Some(error);
-                    None
-                }
-            },
-        };
-        let day = response
-            .as_ref()
-            .and_then(|r| daily::aggregate(&r.weather).into_iter().find(|d| d.date == date));
-        entries.push(HistoryEntry { date, day });
-    }
-
-    match last_error {
-        Some(error) if !had_ok => Err(error),
-        _ => Ok(entries),
-    }
+            )?;
+            if let Some(response) = &response {
+                crate::cache::save(&key, lat, lon, response);
+            }
+            response
+        }
+    };
+    let day = response
+        .as_ref()
+        .and_then(|r| daily::aggregate(&r.weather).into_iter().find(|d| d.date == date));
+    Ok(HistoryEntry { date, day })
 }
 
 impl Summary {

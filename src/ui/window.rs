@@ -1352,6 +1352,8 @@ impl Ctx {
                     };
                     c.hourly.update(&resp.weather, &units);
                     c.daily.update(&resp.weather, &units);
+                    // The hero card takes today's high/low from the forecast.
+                    c.render_current();
                 }
                 other => {
                     log_fetch("forecast", &other);

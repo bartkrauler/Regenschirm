@@ -280,14 +280,12 @@ fn fill_icons(icons: &gtk::Box, records: &[WeatherRecord], mode: HourlyMode) {
     for r in records {
         match mode {
             HourlyMode::Weather => {
-                let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                cell.set_size_request(COL_W as i32, 30);
                 let icon = gtk::Image::from_icon_name(super::weather_icon(r.icon.as_deref()));
                 icon.set_pixel_size(22);
+                icon.set_size_request(COL_W as i32, 30);
                 icon.set_halign(gtk::Align::Center);
                 icon.set_valign(gtk::Align::Center);
-                cell.append(&icon);
-                icons.append(&cell);
+                icons.append(&icon);
             }
             HourlyMode::Wind => {
                 icons.append(&gauges::wind_arrow_cell(r.wind_direction, r.wind_speed, COL_W as i32));

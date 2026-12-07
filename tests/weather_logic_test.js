@@ -119,7 +119,7 @@ const sunriseMeta = buildMetaLine(
     Date.parse('2026-11-23T06:00:00+01:00'),
     false
 );
-assert(sunriseMeta?.sun?.icon === 'sun-times-symbolic', 'sun icon');
+assert(sunriseMeta?.sun?.icon === 'daytime-sunrise-symbolic', 'sun icon');
 assert(sunriseMeta?.sun?.text.startsWith('↑'), 'upcoming sunrise arrow');
 const sunsetMeta = buildMetaLine(
     {sunrise: '2026-11-23T07:30:00+01:00', sunset: '2026-11-23T16:30:00+01:00'},

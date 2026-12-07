@@ -255,14 +255,12 @@ pub fn build(
     app_group.add(&quit_row);
     general.add(&app_group);
 
-    if tiles_first {
-        win.add(&tiles);
-        win.add(&general);
-    } else {
-        win.add(&general);
-        win.add(&tiles);
-    }
+    win.add(&general);
+    win.add(&tiles);
     win.add(&notify_page);
+    if tiles_first {
+        win.set_visible_page(&tiles);
+    }
     win
 }
 
@@ -297,6 +295,8 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
     page.set_icon_name(Some("view-grid-symbolic"));
 
     let controls: TileControls = Rc::new(RefCell::new(Vec::new()));
+    // Programmatic writes (Reset) must not re-enter the handlers below.
+    let syncing = Rc::new(Cell::new(false));
     let hidden = settings.strv("hidden-tiles");
     let pinned = settings.strv("pinned-tiles");
 
@@ -342,7 +342,11 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
                 let key = key.clone();
                 let pin = pin.clone();
                 let controls = controls.clone();
+                let syncing = syncing.clone();
                 move |sw| {
+                    if syncing.get() {
+                        return;
+                    }
                     let on = sw.is_active();
                     pin.set_sensitive(on);
                     let mut hidden = s.strv("hidden-tiles");
@@ -361,7 +365,11 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
                 let s = settings.clone();
                 let key = key.clone();
                 let controls = controls.clone();
+                let syncing = syncing.clone();
                 move |p| {
+                    if syncing.get() {
+                        return;
+                    }
                     let mut pinned = s.strv("pinned-tiles");
                     if p.is_active() {
                         pinned.retain(|k| k != &key);
@@ -394,7 +402,9 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
     reset.connect_activated({
         let s = settings.clone();
         let controls = controls.clone();
+        let syncing = syncing.clone();
         move |_| {
+            syncing.set(true);
             s.set_strv("hidden-tiles", &[]);
             let defaults: Vec<String> = DEFAULT_PINS.iter().map(|k| k.to_string()).collect();
             s.set_strv("pinned-tiles", &defaults);
@@ -403,6 +413,7 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
                 pin.set_active(DEFAULT_PINS.contains(&kind.as_key()));
                 pin.set_sensitive(true);
             }
+            syncing.set(false);
         }
     });
     intro.add(&reset);
