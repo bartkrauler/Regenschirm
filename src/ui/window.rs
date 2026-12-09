@@ -932,6 +932,8 @@ fn today_range(weather: Option<&api::WeatherResponse>) -> Option<(f64, f64)> {
     }
 }
 
+const RADAR_CACHE_TTL_SECS: i64 = 30 * 60;
+
 /// Radar request centre and radius (metres) for a `radar-coverage` setting.
 /// Measured Bright Sky server times: 100 km ≈ 8 s, 150 km ≈ 5–11 s,
 /// 200 km ≈ 26 s, 300 km ≈ 60–100 s. "germany" centres on the country with
@@ -939,12 +941,14 @@ fn today_range(weather: Option<&api::WeatherResponse>) -> Option<(f64, f64)> {
 /// faster when Bright Sky serves it from cache) — small enough to finish,
 /// large enough that the square answer grid (rows ≈100–1100) covers all of
 /// Germany including Sylt (~47–55°N, 6–15°E); 450 km still clips Sylt.
-fn radar_request_for(coverage: &str, lat: f64, lon: f64) -> (f64, f64, u32) {
+fn radar_request_for(coverage: &str, lat: f64, lon: f64) -> (&'static str, f64, f64, u32) {
+    // Round to ~1 km so GPS jitter shares both Bright Sky's and our disk cache.
+    let round2 = |v: f64| (v * 100.0).round() / 100.0;
     match coverage {
-        "100km" => (lat, lon, 100_000),
-        "200km" => (lat, lon, 200_000),
-        "germany" => (51.0, 10.0, 500_000),
-        _ => (lat, lon, 150_000),
+        "100km" => ("100km", round2(lat), round2(lon), 100_000),
+        "200km" => ("200km", round2(lat), round2(lon), 200_000),
+        "germany" => ("germany", 51.0, 10.0, 500_000),
+        _ => ("150km", round2(lat), round2(lon), 150_000),
     }
 }
 
@@ -1816,7 +1820,8 @@ impl Ctx {
         };
         let Some(generation) = generation else { return; };
         let coverage = self.settings.string("radar-coverage");
-        let (req_lat, req_lon, distance) = radar_request_for(&coverage, lat, lon);
+        let (bucket, req_lat, req_lon, distance) = radar_request_for(&coverage, lat, lon);
+        let cache_name = format!("radar_{bucket}");
         // Show the spinner until a first set of frames has ever loaded, and
         // mark the attempt so a focus change cannot start a second request.
         let first = {
@@ -1826,6 +1831,43 @@ impl Ctx {
             first
         };
         if first { self.map.section.loading(); }
+        if first || supersede {
+            let c = self.clone();
+            let cache_name = cache_name.clone();
+            glib::MainContext::default().spawn_local(async move {
+                let cached = gio::spawn_blocking(move || {
+                    let (resp, saved) = crate::cache::load::<api::RadarResponse>(
+                        &cache_name,
+                        req_lat,
+                        req_lon,
+                        RADAR_CACHE_TTL_SECS,
+                    )?;
+                    if resp.radar.is_empty() { return None; }
+                    let frames = radar::decode_all(&resp).ok()?;
+                    Some((frames, saved))
+                })
+                .await
+                .ok()
+                .flatten();
+                // Only apply while this generation's live request is still in flight.
+                if c.fetch_gen.radar.get() != generation
+                    || c.fetch_gen.radar_flying.get() != Some(generation)
+                {
+                    return;
+                }
+                if let Some((frames, saved)) = cached {
+                    let nc = radar::nowcast(&frames, lat, lon, chrono::Utc::now());
+                    let units = {
+                        let mut s = c.state.borrow_mut();
+                        s.t_radar_ok = Some(saved);
+                        s.rain_nowcast = nc;
+                        s.units
+                    };
+                    c.set_rain(nc.as_ref(), &units);
+                    c.map.update(frames);
+                }
+            });
+        }
         let now = chrono::Local::now();
         // Align the window to 5-minute frame boundaries: identical parameters
         // within a bucket let Bright Sky serve its cached answer instead of
@@ -1841,6 +1883,9 @@ impl Ctx {
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
                 let resp = api::radar(req_lat, req_lon, distance, &date, &last, &tz)?;
+                if !resp.radar.is_empty() {
+                    crate::cache::save(&cache_name, req_lat, req_lon, &resp);
+                }
                 radar::decode_all(&resp)
             }).await;
             c.fetch_gen.finish(&c.fetch_gen.radar_flying, generation);
@@ -2081,14 +2126,14 @@ mod tests {
 
     #[test]
     fn radar_coverage_maps_to_request_centre_and_radius() {
-        assert_eq!(radar_request_for("100km", 52.0, 8.0), (52.0, 8.0, 100_000));
-        assert_eq!(radar_request_for("150km", 52.0, 8.0), (52.0, 8.0, 150_000));
-        assert_eq!(radar_request_for("200km", 52.0, 8.0), (52.0, 8.0, 200_000));
+        assert_eq!(radar_request_for("100km", 52.0, 8.0), ("100km", 52.0, 8.0, 100_000));
+        assert_eq!(radar_request_for("150km", 52.0, 8.0), ("150km", 52.0, 8.0, 150_000));
+        assert_eq!(radar_request_for("200km", 52.0191005, 8.531007), ("200km", 52.02, 8.53, 200_000));
         // Whole Germany: centred on the country at the largest practical radius.
-        assert_eq!(radar_request_for("germany", 52.0, 8.0), (51.0, 10.0, 500_000));
+        assert_eq!(radar_request_for("germany", 52.0, 8.0), ("germany", 51.0, 10.0, 500_000));
         // Unknown/legacy values fall back to the fast default at the user location.
-        assert_eq!(radar_request_for("bogus", 52.0, 8.0), (52.0, 8.0, 150_000));
-        assert_eq!(radar_request_for("", 52.0, 8.0), (52.0, 8.0, 150_000));
+        assert_eq!(radar_request_for("bogus", 52.0, 8.0), ("150km", 52.0, 8.0, 150_000));
+        assert_eq!(radar_request_for("", 52.0, 8.0), ("150km", 52.0, 8.0, 150_000));
     }
 
     #[test]

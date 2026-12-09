@@ -53,6 +53,11 @@
   </supports>
 
   <releases>
+    <release version="1.3.4" date="2026-12-09">
+      <description>
+        <p>Speed up precipitation radar playback and startup: render radar frames directly via a cached viewport lookup table instead of per-tile PNG encoding and glycin IPC decoding, decouple static DWD warning polygons from the 400 ms radar loop, place map controls cleanly above the radar overlay, cache recent radar responses on disk while rounding Bright Sky coordinates, and use fast PNG compression for darkened base tiles.</p>
+      </description>
+    </release>
     <release version="1.3.3" date="2026-12-09">
       <description>
         <p>Add a configurable radar area in Settings (100 km, 150 km, 200 km or whole Germany, reloads immediately), give large radar requests a longer timeout so the 300–500 km answers finish instead of timing out, and align radar request windows to 5-minute frame boundaries. Also includes a full audit pass: portal calls can no longer panic on the main thread, warnings are not re-notified after severity changes, manual refresh updates all tiles and does not duplicate in-flight downloads, storm and tile downloads carry explicit size caps, the warning map fetches a local instead of a whole-Germany area, historical weather stays cached for a year, and missing UV forecast days no longer display as UV 0.</p>

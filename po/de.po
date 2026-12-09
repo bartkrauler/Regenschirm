@@ -1312,3 +1312,9 @@ msgstr "Ganz Deutschland"
 
 msgid "Larger area = slower download from Bright Sky. Small is fastest and kindest to the server."
 msgstr "Größerer Ausschnitt = langsamere Abfrage bei Bright Sky. Klein ist am schnellsten und am schonendsten für den Server."
+
+msgid "Zoom in"
+msgstr "Vergrößern"
+
+msgid "Zoom out"
+msgstr "Verkleinern"

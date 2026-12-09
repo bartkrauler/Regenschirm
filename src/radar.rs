@@ -1,4 +1,4 @@
-//! Radar decoding, polar-stereographic reprojection and tile rendering.
+//! Radar decoding, polar-stereographic reprojection and viewport rendering.
 //!
 //! Bright Sky radar values are 0.01 mm per 5 minutes. The grid is a polar
 //! stereographic projection; pixel centres sit at X = 1000*col, Y = -1000*row
@@ -170,6 +170,7 @@ pub fn tile_pixel_latlon(z: u32, x: u32, y: u32, px: f64, py: f64, size: f64) ->
 }
 
 /// RGBA colour for a radar value; transparent when there is no rain.
+#[cfg(test)]
 pub fn color_for(value: i16) -> [u8; 4] {
     if value <= 0 { return [0, 0, 0, 0]; }
     let mmh = value as f64 * 0.12;
@@ -180,6 +181,26 @@ pub fn color_for(value: i16) -> [u8; 4] {
         else if mmh < 20.0 { (0xff, 0x78, 0x00) }
         else { (0xe0, 0x1b, 0x24) };
     [r, g, b, 191]
+}
+
+/// Premultiplied native-endian ARGB32 colour for Cairo `Format::ARgb32`.
+pub fn premul_argb_for(value: i16) -> u32 {
+    if value <= 0 { return 0; }
+    const fn premul(r: u8, g: u8, b: u8, a: u8) -> u32 {
+        let a32 = a as u32;
+        let r = (r as u32 * a32 + 127) / 255;
+        let g = (g as u32 * a32 + 127) / 255;
+        let b = (b as u32 * a32 + 127) / 255;
+        (a32 << 24) | (r << 16) | (g << 8) | b
+    }
+    // Integer thresholds match `color_for` (mm/h = value * 0.12) without float math.
+    let v12 = value as i32 * 12;
+    if v12 < 50 { premul(0x99, 0xc1, 0xf1, 191) }
+    else if v12 < 200 { premul(0x35, 0x84, 0xe4, 191) }
+    else if v12 < 500 { premul(0x33, 0xd1, 0x7a, 191) }
+    else if v12 < 1000 { premul(0xf6, 0xd3, 0x2d, 191) }
+    else if v12 < 2000 { premul(0xff, 0x78, 0x00, 191) }
+    else { premul(0xe0, 0x1b, 0x24, 191) }
 }
 
 /// Decode every frame of a radar response into (timestamp, grid) pairs.
@@ -203,78 +224,133 @@ pub fn decode_all(resp: &crate::api::RadarResponse) -> Result<Vec<(String, Radar
     Ok(out)
 }
 
-/// Render one 256x256 (or `size`) map tile as PNG bytes.
-pub fn render_tile(grid: &RadarGrid, z: u32, x: u32, y: u32, size: u32) -> Result<Vec<u8>, String> {
-    let s = size as usize;
-    let mut rgba = vec![0u8; s * s * 4];
-    let n = 2f64.powi(z as i32);
-    let e = ecc2().sqrt();
-    let t_lat_ts = t(LAT_TS);
-    let mc = LAT_TS.to_radians().cos()
-        / (1.0 - ecc2() * LAT_TS.to_radians().sin().powi(2)).sqrt();
+/// Precomputed mapping from viewport pixels to flat indices in a `RadarGrid`.
+/// Reused across every radar frame until the viewport or grid bounds change.
+pub struct ViewportLut {
+    width: usize,
+    height: usize,
+    indices: Vec<u32>,
+    has_overlap: bool,
+}
 
-    // Web-Mercator column and row terms only depend on their pixel index.
-    // Precomputing them removes a latitude/longitude projection per pixel.
-    let mut columns = Vec::with_capacity(s);
-    for px in 0..s {
-        let lon = (x as f64 + (px as f64 + 0.5) / size as f64) / n * 360.0 - 180.0;
-        let dl = (lon - LON0).to_radians();
-        columns.push((dl.sin(), dl.cos()));
-    }
-    let mut rows = Vec::with_capacity(s);
-    for py in 0..s {
-        let lat = (std::f64::consts::PI
-            * (1.0 - 2.0 * (y as f64 + (py as f64 + 0.5) / size as f64) / n))
-            .sinh()
-            .atan()
-            .to_degrees();
-        rows.push(A * mc * t_with_e(lat, e) / t_lat_ts);
-    }
+impl ViewportLut {
+    pub fn build(
+        grid: &RadarGrid,
+        width: usize,
+        height: usize,
+        center_lat: f64,
+        center_lon: f64,
+        zoom: f64,
+        rotation: f64,
+    ) -> Self {
+        let mut indices = vec![u32::MAX; width * height];
+        if width == 0 || height == 0 || grid.width == 0 || grid.height == 0 {
+            return Self { width, height, indices, has_overlap: false };
+        }
+        let map_size = 256.0 * 2f64.powf(zoom);
+        if !map_size.is_finite() || map_size <= 0.0 {
+            return Self { width, height, indices, has_overlap: false };
+        }
+        let cx = (center_lon + 180.0) / 360.0 * map_size;
+        let sin_lat = center_lat.clamp(-85.0511287798, 85.0511287798).to_radians().sin();
+        let cy = (0.5 - ((1.0 + sin_lat) / (1.0 - sin_lat)).ln() / (4.0 * std::f64::consts::PI))
+            * map_size;
+        let half_w = width as f64 * 0.5;
+        let half_h = height as f64 * 0.5;
+        let gw = grid.width as i64;
+        let gh = grid.height as i64;
+        let left = grid.left as f64;
+        let top = grid.top as f64;
+        let mut has_overlap = false;
 
-    let left = grid.left as f64;
-    let top = grid.top as f64;
-    let mut any_wet = false;
-    for (py, rho) in rows.into_iter().enumerate() {
-        for (px, &(sin, cos)) in columns.iter().enumerate() {
-            let x_m = X0 + rho * sin;
-            let y_m = Y0 - rho * cos;
-            let c = (x_m / 1000.0 - left).round() as i64;
-            let r = (-y_m / 1000.0 - top).round() as i64;
-            if c < 0 || r < 0 || c >= grid.width as i64 || r >= grid.height as i64 {
-                continue;
+        if rotation.abs() < 1e-6 {
+            let e = ecc2().sqrt();
+            let t_lat_ts = t(LAT_TS);
+            let mc = LAT_TS.to_radians().cos()
+                / (1.0 - ecc2() * LAT_TS.to_radians().sin().powi(2)).sqrt();
+            let scale_km = (A * mc / t_lat_ts) / 1000.0;
+            let x0_km = X0 / 1000.0 - left;
+            let y0_km = -Y0 / 1000.0 - top;
+
+            // Unrotated Web Mercator separates X (lon) and Y (lat), so trig runs
+            // once per column/row instead of once per pixel.
+            let mut columns = Vec::with_capacity(width);
+            for px in 0..width {
+                let wx = cx + (px as f64 + 0.5 - half_w);
+                let lon = (wx / map_size) * 360.0 - 180.0;
+                let dl = (lon - LON0).to_radians();
+                columns.push((dl.sin(), dl.cos()));
             }
-            let v = grid.values[r as usize * grid.width + c as usize];
-            if v > 0 {
-                any_wet = true;
-                let color = color_for(v);
-                let i = (py * s + px) * 4;
-                rgba[i..i + 4].copy_from_slice(&color);
+            for py in 0..height {
+                let wy = cy + (py as f64 + 0.5 - half_h);
+                if !(0.0..=map_size).contains(&wy) {
+                    continue;
+                }
+                let lat = (std::f64::consts::PI * (1.0 - 2.0 * wy / map_size))
+                    .sinh()
+                    .atan()
+                    .to_degrees();
+                let rho_km = scale_km * t_with_e(lat, e);
+                let row_off = py * width;
+                for (px, &(sin, cos)) in columns.iter().enumerate() {
+                    let c = (x0_km + rho_km * sin).round() as i64;
+                    let r = (y0_km + rho_km * cos).round() as i64;
+                    if c >= 0 && r >= 0 && c < gw && r < gh {
+                        indices[row_off + px] = (r as usize * grid.width + c as usize) as u32;
+                        has_overlap = true;
+                    }
+                }
+            }
+        } else {
+            let (sin_r, cos_r) = (-rotation).sin_cos();
+            for py in 0..height {
+                let dy = py as f64 + 0.5 - half_h;
+                let row_off = py * width;
+                for px in 0..width {
+                    let dx = px as f64 + 0.5 - half_w;
+                    let wx = cx + dx * cos_r - dy * sin_r;
+                    let wy = cy + dx * sin_r + dy * cos_r;
+                    if !(0.0..=map_size).contains(&wy) {
+                        continue;
+                    }
+                    let lon = (wx / map_size) * 360.0 - 180.0;
+                    let lat = (std::f64::consts::PI * (1.0 - 2.0 * wy / map_size))
+                        .sinh()
+                        .atan()
+                        .to_degrees();
+                    let (cf, rf) = full_pixel(lat, lon);
+                    let c = (cf - left).round() as i64;
+                    let r = (rf - top).round() as i64;
+                    if c >= 0 && r >= 0 && c < gw && r < gh {
+                        indices[row_off + px] = (r as usize * grid.width + c as usize) as u32;
+                        has_overlap = true;
+                    }
+                }
+            }
+        }
+
+        Self { width, height, indices, has_overlap }
+    }
+
+    pub fn has_overlap(&self) -> bool {
+        self.has_overlap
+    }
+
+    /// Paint a grid into a zeroed premultiplied Cairo ARGB32 pixel buffer.
+    pub fn paint_argb32(&self, grid: &RadarGrid, buf: &mut [u8], stride: usize) {
+        let values = &grid.values;
+        for py in 0..self.height {
+            let row_idx = &self.indices[py * self.width..(py + 1) * self.width];
+            let row_buf = &mut buf[py * stride..py * stride + self.width * 4];
+            for (&idx, dst) in row_idx.iter().zip(row_buf.chunks_exact_mut(4)) {
+                if let Some(&v) = values.get(idx as usize) {
+                    if v > 0 {
+                        dst.copy_from_slice(&premul_argb_for(v).to_ne_bytes());
+                    }
+                }
             }
         }
     }
-
-    if !any_wet && size == 256 {
-        // Most frames are dry. Reuse one transparent PNG instead of encoding
-        // the same empty tile again for every map tile and frame.
-        static EMPTY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-        return Ok(EMPTY
-            .get_or_init(|| encode_png(&vec![0u8; 256 * 256 * 4], 256, 256).expect("empty PNG"))
-            .clone());
-    }
-    encode_png(&rgba, size, size)
-}
-
-fn encode_png(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut out, w, h);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.set_compression(png::Compression::Fast);
-        let mut writer = enc.write_header().map_err(|e| format!("png header: {e}"))?;
-        writer.write_image_data(rgba).map_err(|e| format!("png data: {e}"))?;
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -338,34 +414,49 @@ mod tests {
     }
 
     #[test]
-    fn render_tile_is_png() {
-        let g = RadarGrid { values: vec![50; 4], width: 2, height: 2, top: 0, left: 0 };
-        let png = render_tile(&g, 8, 137, 86, 32).unwrap();
-        assert_eq!(&png[0..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
-    }
-
-    fn tile_alpha(png: &[u8]) -> Vec<u8> {
-        let mut reader = png::Decoder::new(png).read_info().unwrap();
-        let mut buf = vec![0; reader.output_buffer_size()];
-        let info = reader.next_frame(&mut buf).unwrap();
-        assert_eq!(info.color_type, png::ColorType::Rgba);
-        buf[..info.buffer_size()].chunks_exact(4).map(|p| p[3]).collect()
+    fn premul_argb_matches_color_for() {
+        for v in -5..=300 {
+            let [r, g, b, a] = color_for(v);
+            let expected = if a == 0 {
+                0
+            } else {
+                let scale = |c: u8| (c as u32 * a as u32 + 127) / 255;
+                ((a as u32) << 24) | (scale(r) << 16) | (scale(g) << 8) | scale(b)
+            };
+            assert_eq!(premul_argb_for(v), expected, "mismatch at value {v}");
+        }
     }
 
     #[test]
-    fn render_tile_paints_wet_pixels_and_reuses_empty_png() {
+    fn viewport_lut_paints_wet_skips_dry_and_detects_miss() {
         let (cf, rf) = full_pixel(TEST_LAT, TEST_LON);
         let (c, r) = (cf.round() as i32, rf.round() as i32);
-        // z10 tile containing Berlin; the 3x3 km grid covers a few pixels.
         let wet = RadarGrid { values: vec![50; 9], width: 3, height: 3, top: r - 1, left: c - 1 };
-        let alpha = tile_alpha(&render_tile(&wet, 10, 550, 335, 256).unwrap());
-        assert!(alpha.iter().any(|a| *a > 0), "wet tile must paint pixels");
+        let lut = ViewportLut::build(&wet, 64, 64, TEST_LAT, TEST_LON, 8.0, 0.0);
+        assert!(lut.has_overlap(), "Berlin grid must overlap Berlin viewport");
+
+        let mut buf = vec![0u8; 64 * 64 * 4];
+        lut.paint_argb32(&wet, &mut buf, 64 * 4);
+        let center_off = (32 * 64 + 32) * 4;
+        assert_eq!(
+            &buf[center_off..center_off + 4],
+            &premul_argb_for(50).to_ne_bytes(),
+            "viewport center must paint Berlin rain pixel"
+        );
 
         let dry = RadarGrid { values: vec![0; 9], width: 3, height: 3, top: r - 1, left: c - 1 };
-        let first = render_tile(&dry, 10, 550, 335, 256).unwrap();
-        let second = render_tile(&dry, 10, 550, 335, 256).unwrap();
-        assert_eq!(first, second, "empty tiles reuse the same PNG");
-        assert!(tile_alpha(&first).iter().all(|a| *a == 0), "empty tile is transparent");
+        let mut dry_buf = vec![0u8; 64 * 64 * 4];
+        lut.paint_argb32(&dry, &mut dry_buf, 64 * 4);
+        assert!(dry_buf.iter().all(|&b| b == 0), "dry grid must stay transparent");
+
+        let rotated = ViewportLut::build(&wet, 64, 64, TEST_LAT, TEST_LON, 8.0, 0.5);
+        assert!(rotated.has_overlap());
+        let mut rot_buf = vec![0u8; 64 * 64 * 4];
+        rotated.paint_argb32(&wet, &mut rot_buf, 64 * 4);
+        assert_eq!(&rot_buf[center_off..center_off + 4], &premul_argb_for(50).to_ne_bytes());
+
+        let outside = ViewportLut::build(&wet, 64, 64, 0.0, 0.0, 8.0, 0.0);
+        assert!(!outside.has_overlap(), "viewport at equator must not overlap Berlin grid");
     }
 
     const TEST_LAT: f64 = 52.52;

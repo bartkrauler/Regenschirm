@@ -1294,3 +1294,9 @@ msgstr ""
 
 msgid "No historical data available for this location"
 msgstr ""
+
+msgid "Zoom in"
+msgstr ""
+
+msgid "Zoom out"
+msgstr ""

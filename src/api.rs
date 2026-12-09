@@ -307,13 +307,13 @@ pub struct PlaceLocation {
     #[serde(default)] pub state: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RadarResponse {
     pub radar: Vec<RadarFrame>,
     #[serde(default)] pub bbox: Option<Vec<i32>>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RadarFrame {
     pub timestamp: String,
     pub precipitation_5: String,
@@ -356,6 +356,12 @@ mod tests {
         assert_eq!(r.radar.len(), 25);
         let bbox = r.bbox.unwrap();
         assert_eq!(bbox.len(), 4);
+        let roundtrip: RadarResponse = serde_json::from_slice(&serde_json::to_vec(&RadarResponse {
+            radar: r.radar.clone(),
+            bbox: Some(bbox.clone()),
+        }).unwrap()).unwrap();
+        assert_eq!(roundtrip.radar.len(), 25);
+        assert_eq!(roundtrip.bbox, Some(bbox));
     }
 
     #[test]

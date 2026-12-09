@@ -13,7 +13,6 @@ use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const TILE: u32 = 256;
@@ -184,65 +183,43 @@ fn darken_tile(bytes: &[u8]) -> Result<Vec<u8>, String> {
         let mut enc = png::Encoder::new(&mut out, info.width, info.height);
         enc.set_color(info.color_type);
         enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Fast);
         let mut writer = enc.write_header().map_err(|e| format!("tile encode: {e}"))?;
         writer.write_image_data(data).map_err(|e| format!("tile encode: {e}"))?;
     }
     Ok(out)
 }
 
-// ---------------- Radar data source (renders tiles from the grid) ----------------
+// ---------------- Direct radar viewport renderer ----------------
 
-mod radar_imp {
-    use super::*;
-    use shumate::subclass::prelude::*;
-    use std::future::Future;
-    use std::pin::Pin;
-
-    #[derive(Default)]
-    pub struct RadarSource {
-        pub grid: RefCell<Arc<Mutex<Option<Arc<RadarGrid>>>>>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for RadarSource {
-        const NAME: &'static str = "RegenschirmRadarSource";
-        type Type = super::RadarSource;
-        type ParentType = shumate::DataSource;
-    }
-    impl ObjectImpl for RadarSource {}
-    impl DataSourceImpl for RadarSource {
-        fn tile_data_future(&self, _x: i32, _y: i32, _z: i32)
-            -> Pin<Box<dyn Future<Output = Result<glib::Bytes, glib::Error>> + 'static>>
-        {
-            Box::pin(async {
-                Err(glib::Error::new(gio::IOErrorEnum::NotSupported, "use start_request"))
-            })
-        }
-
-        fn start_request(
-            &self, x: i32, y: i32, z: i32, cancellable: Option<gio::Cancellable>,
-        ) -> Option<shumate::DataSourceRequest> {
-            let req = shumate::DataSourceRequest::new(x, y, z);
-            let grid = self.grid.borrow().clone();
-            fulfill(req.clone(), cancellable, move || {
-                let g = grid.lock().unwrap_or_else(|e| e.into_inner()).clone()
-                    .ok_or_else(|| "no radar data".to_string())?;
-                radar::render_tile(&g, z as u32, x as u32, y as u32, TILE)
-            });
-            Some(req)
-        }
-    }
+#[derive(Clone, Copy, PartialEq)]
+struct LutKey {
+    w: i32,
+    h: i32,
+    lat: u64,
+    lon: u64,
+    zoom: u64,
+    rot: u64,
+    top: i32,
+    left: i32,
+    grid_w: usize,
+    grid_h: usize,
 }
 
-glib::wrapper! {
-    pub struct RadarSource(ObjectSubclass<radar_imp::RadarSource>) @extends shumate::DataSource;
+#[derive(Default)]
+struct RadarRenderCache {
+    lut_key: Option<LutKey>,
+    lut: Option<radar::ViewportLut>,
+    surface_key: Option<(usize, u64)>,
+    surface: Option<gtk::cairo::ImageSurface>,
 }
 
-impl RadarSource {
-    fn new(grid: Arc<Mutex<Option<Arc<RadarGrid>>>>) -> Self {
-        let obj: Self = glib::Object::new();
-        obj.imp().grid.replace(grid);
-        obj
+impl RadarRenderCache {
+    fn clear(&mut self) {
+        self.lut_key = None;
+        self.lut = None;
+        self.surface_key = None;
+        self.surface = None;
     }
 }
 
@@ -251,10 +228,16 @@ impl RadarSource {
 #[derive(Clone)]
 pub struct MapSection {
     pub section: Section,
-    simple_map: shumate::SimpleMap,
+    map: shumate::Map,
     osm: OsmSource,
-    radar_grid: Arc<Mutex<Option<Arc<RadarGrid>>>>,
-    radar_layer: shumate::MapLayer,
+    base_layer: shumate::MapLayer,
+    base_source: Rc<RefCell<shumate::RasterRenderer>>,
+    license: shumate::License,
+    radar_area: gtk::DrawingArea,
+    radar_cache: Rc<RefCell<RadarRenderCache>>,
+    current_frame: Rc<Cell<Option<usize>>>,
+    data_gen: Rc<Cell<u64>>,
+    warnings_area: gtk::DrawingArea,
     storm_area: gtk::DrawingArea,
     storms: Rc<RefCell<StormData>>,
     warnings: Rc<RefCell<WarningMap>>,
@@ -266,7 +249,7 @@ pub struct MapSection {
     playing: Rc<Cell<bool>>,
     autoplay: Rc<Cell<bool>>,
     timer: Rc<RefCell<Option<glib::SourceId>>>,
-    grids: Rc<RefCell<Vec<Arc<RadarGrid>>>>,
+    grids: Rc<RefCell<Vec<RadarGrid>>>,
     timestamps: Rc<RefCell<Vec<String>>>,
     units: Units,
     handler_ids: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>>,
@@ -279,12 +262,11 @@ impl MapSection {
     pub fn new(settings: &Settings, units: Units) -> Self {
         let tile_url = settings.string("tile-url");
         let section = Section::new(&tr("Precipitation radar"));
-        let simple_map = shumate::SimpleMap::new();
-        simple_map.set_show_zoom_buttons(true);
-        simple_map.set_height_request(480);
-        simple_map.set_vexpand(false);
+        let map = shumate::Map::new();
+        map.set_height_request(480);
+        map.set_vexpand(false);
 
-        let viewport = simple_map.viewport().expect("viewport");
+        let viewport = map.viewport().expect("viewport");
 
         // OSM base layer.
         let cache_dir = glib::user_cache_dir().join("regenschirm").join("tiles");
@@ -295,27 +277,94 @@ impl MapSection {
             "https://www.openstreetmap.org/copyright",
             0, 19, TILE, shumate::MapProjection::Mercator, &osm,
         );
-        simple_map.set_map_source(Some(&base));
-        if let Some(scale) = simple_map.scale() {
-            scale.set_unit(shumate::Unit::Metric);
+        viewport.set_reference_map_source(Some(&base));
+        let base_layer = shumate::MapLayer::new(&base, &viewport);
+        map.add_layer(&base_layer);
+        let base_source = Rc::new(RefCell::new(base.clone()));
+
+        let grids: Rc<RefCell<Vec<RadarGrid>>> = Rc::new(RefCell::new(Vec::new()));
+        let timestamps: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let current_frame: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
+        let data_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let radar_cache: Rc<RefCell<RadarRenderCache>> = Rc::new(RefCell::new(RadarRenderCache::default()));
+
+        // Radar overlay drawn directly from the decoded grid into a Cairo surface
+        // via a cached viewport LUT (skips PNG encode + glycin IPC decode per tile).
+        let radar_area = gtk::DrawingArea::new();
+        radar_area.set_hexpand(true);
+        radar_area.set_vexpand(true);
+        radar_area.set_can_target(false);
+        radar_area.set_can_focus(false);
+        {
+            let vp = viewport.clone();
+            let grids = grids.clone();
+            let current_frame = current_frame.clone();
+            let data_gen = data_gen.clone();
+            let cache = radar_cache.clone();
+            radar_area.set_draw_func(move |_area, cr, w, h| {
+                if w <= 0 || h <= 0 { return; }
+                let Some(idx) = current_frame.get() else { return; };
+                let grids_ref = grids.borrow();
+                let Some(grid) = grids_ref.get(idx) else { return; };
+                let (lat, lon, zoom, rot) = (vp.latitude(), vp.longitude(), vp.zoom_level(), vp.rotation());
+                let key = LutKey {
+                    w, h,
+                    lat: lat.to_bits(), lon: lon.to_bits(), zoom: zoom.to_bits(), rot: rot.to_bits(),
+                    top: grid.top, left: grid.left, grid_w: grid.width, grid_h: grid.height,
+                };
+                let mut cache = cache.borrow_mut();
+                if cache.lut_key != Some(key) {
+                    cache.lut = Some(radar::ViewportLut::build(
+                        grid, w as usize, h as usize, lat, lon, zoom, rot,
+                    ));
+                    cache.lut_key = Some(key);
+                    cache.surface_key = None;
+                    cache.surface = None;
+                }
+                let Some(lut) = cache.lut.as_ref() else { return; };
+                if !lut.has_overlap() { return; }
+                let frame_key = (idx, data_gen.get());
+                if cache.surface_key != Some(frame_key) {
+                    let Ok(stride) = gtk::cairo::Format::ARgb32.stride_for_width(w as u32) else { return; };
+                    let mut buf = vec![0u8; stride as usize * h as usize];
+                    lut.paint_argb32(grid, &mut buf, stride as usize);
+                    // Fresh surface per frame: GTK's recording surface keeps a ref
+                    // on the previous one, so mutating in place would fail with NonExclusive.
+                    let Ok(surface) = gtk::cairo::ImageSurface::create_for_data(
+                        buf, gtk::cairo::Format::ARgb32, w, h, stride,
+                    ) else { return; };
+                    cache.surface = Some(surface);
+                    cache.surface_key = Some(frame_key);
+                }
+                if let Some(surface) = cache.surface.as_ref() {
+                    let _ = cr.set_source_surface(surface, 0.0, 0.0);
+                    cr.source().set_filter(gtk::cairo::Filter::Nearest);
+                    let _ = cr.paint();
+                }
+            });
         }
 
-        // Radar overlay.
-        let radar_grid: Arc<Mutex<Option<Arc<RadarGrid>>>> = Arc::new(Mutex::new(None));
-        let radar_source = RadarSource::new(radar_grid.clone());
-        let radar_renderer = shumate::RasterRenderer::new_full(
-            "radar", "Radar", "", "", 0, 19, TILE, shumate::MapProjection::Mercator, &radar_source,
-        );
-        let radar_layer = shumate::MapLayer::new(&radar_renderer, &viewport);
-        simple_map.add_overlay_layer(&radar_layer);
-
-        // Vector overlays (DWD warning polygons underneath thunderstorm cells +
-        // lightning forecast areas), drawn directly in widget coordinates.
+        // Vector overlays split into two areas so static DWD warning polygons do
+        // not re-tessellate on every 400 ms radar tick.
         let storms: Rc<RefCell<StormData>> = Rc::new(RefCell::new(StormData::default()));
         let warnings: Rc<RefCell<WarningMap>> = Rc::new(RefCell::new(WarningMap::default()));
-        let show_storms = Rc::new(Cell::new(true));
         let show_warnings = Rc::new(Cell::new(settings.boolean("map-show-warnings")));
         let storm_bucket: Rc<Cell<Option<i64>>> = Rc::new(Cell::new(None));
+
+        let warnings_area = gtk::DrawingArea::new();
+        warnings_area.set_hexpand(true);
+        warnings_area.set_vexpand(true);
+        warnings_area.set_can_target(false);
+        warnings_area.set_can_focus(false);
+        warnings_area.set_visible(show_warnings.get());
+        {
+            let vp = viewport.clone();
+            let warnings = warnings.clone();
+            warnings_area.set_draw_func(move |area, cr, w, h| {
+                draw_warnings(area, cr, w, h, &vp, &warnings.borrow());
+            });
+        }
+
         let storm_area = gtk::DrawingArea::new();
         storm_area.set_hexpand(true);
         storm_area.set_vexpand(true);
@@ -324,26 +373,30 @@ impl MapSection {
         {
             let vp = viewport.clone();
             let storms = storms.clone();
-            let warnings = warnings.clone();
-            let show_storms = show_storms.clone();
-            let show_warnings = show_warnings.clone();
             let bucket = storm_bucket.clone();
             storm_area.set_draw_func(move |area, cr, w, h| {
-                if show_warnings.get() {
-                    draw_warnings(area, cr, w, h, &vp, &warnings.borrow());
-                }
-                if show_storms.get() {
-                    draw_storms(area, cr, w, h, &vp, &storms.borrow(), bucket.get());
-                }
+                draw_storms(area, cr, w, h, &vp, &storms.borrow(), bucket.get());
             });
         }
+
         viewport.connect_changed({
+            let radar_area = radar_area.clone();
+            let warnings_area = warnings_area.clone();
             let storm_area = storm_area.clone();
-            move |_| storm_area.queue_draw()
+            let storms = storms.clone();
+            move |_| {
+                if radar_area.is_visible() { radar_area.queue_draw(); }
+                if warnings_area.is_visible() { warnings_area.queue_draw(); }
+                if storm_area.is_visible() && !storms.borrow().is_empty() { storm_area.queue_draw(); }
+            }
         });
 
         let map_overlay = gtk::Overlay::new();
-        map_overlay.set_child(Some(&simple_map));
+        map_overlay.set_child(Some(&map));
+        map_overlay.add_overlay(&radar_area);
+        map_overlay.set_measure_overlay(&radar_area, false);
+        map_overlay.add_overlay(&warnings_area);
+        map_overlay.set_measure_overlay(&warnings_area, false);
         map_overlay.add_overlay(&storm_area);
         map_overlay.set_measure_overlay(&storm_area, false);
 
@@ -353,30 +406,26 @@ impl MapSection {
 
         let rain_toggle = layer_toggle("rain-symbolic", &tr("Rain"), true);
         rain_toggle.connect_toggled({
-            let radar_layer = radar_layer.clone();
-            move |b| radar_layer.set_visible(b.is_active())
+            let radar_area = radar_area.clone();
+            move |b| radar_area.set_visible(b.is_active())
         });
 
         let storm_toggle = layer_toggle("storm-symbolic", &tr("Thunderstorms"), true);
         storm_toggle.connect_toggled({
-            let show_storms = show_storms.clone();
             let storm_area = storm_area.clone();
-            move |b| {
-                show_storms.set(b.is_active());
-                storm_area.queue_draw();
-            }
+            move |b| storm_area.set_visible(b.is_active())
         });
 
         let warn_toggle = layer_toggle("warning-symbolic", &tr("Warnings"), show_warnings.get());
         warn_toggle.connect_toggled({
             let settings = settings.clone();
             let show_warnings = show_warnings.clone();
-            let storm_area = storm_area.clone();
+            let warnings_area = warnings_area.clone();
             move |b| {
                 let on = b.is_active();
                 show_warnings.set(on);
                 settings.set_boolean("map-show-warnings", on);
-                storm_area.queue_draw();
+                warnings_area.set_visible(on);
             }
         });
 
@@ -394,8 +443,68 @@ impl MapSection {
         map_overlay.add_overlay(&layer_wrap);
         map_overlay.set_measure_overlay(&layer_wrap, false);
 
+        // Map controls sit above the radar/warning overlays so rain never tints them.
+        let zoom_in = gtk::Button::from_icon_name("zoom-in-symbolic");
+        zoom_in.add_css_class("osd");
+        let zoom_in_label = tr("Zoom in");
+        zoom_in.set_tooltip_text(Some(&zoom_in_label));
+        zoom_in.update_property(&[gtk::accessible::Property::Label(&zoom_in_label)]);
+        zoom_in.connect_clicked({
+            let map = map.clone();
+            move |_| map.zoom_in()
+        });
+        let zoom_out = gtk::Button::from_icon_name("zoom-out-symbolic");
+        zoom_out.add_css_class("osd");
+        let zoom_out_label = tr("Zoom out");
+        zoom_out.set_tooltip_text(Some(&zoom_out_label));
+        zoom_out.update_property(&[gtk::accessible::Property::Label(&zoom_out_label)]);
+        zoom_out.connect_clicked({
+            let map = map.clone();
+            move |_| map.zoom_out()
+        });
+        let update_zoom_sensitivity = {
+            let zoom_in = zoom_in.clone();
+            let zoom_out = zoom_out.clone();
+            move |vp: &shumate::Viewport| {
+                let z = vp.zoom_level();
+                zoom_in.set_sensitive(z < vp.max_zoom_level() as f64);
+                zoom_out.set_sensitive(z > vp.min_zoom_level() as f64);
+            }
+        };
+        update_zoom_sensitivity(&viewport);
+        viewport.connect_zoom_level_notify(update_zoom_sensitivity);
+
+        let zoom_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        zoom_box.add_css_class("linked");
+        zoom_box.set_halign(gtk::Align::End);
+        zoom_box.set_valign(gtk::Align::Start);
+        zoom_box.set_margin_end(12);
+        zoom_box.set_margin_top(12);
+        zoom_box.append(&zoom_in);
+        zoom_box.append(&zoom_out);
+        map_overlay.add_overlay(&zoom_box);
+        map_overlay.set_measure_overlay(&zoom_box, false);
+
+        let scale = shumate::Scale::new(Some(&viewport));
+        scale.set_unit(shumate::Unit::Metric);
+        scale.set_halign(gtk::Align::Start);
+        scale.set_valign(gtk::Align::End);
+        scale.set_margin_start(12);
+        scale.set_margin_bottom(12);
+        map_overlay.add_overlay(&scale);
+        map_overlay.set_measure_overlay(&scale, false);
+
+        let license = shumate::License::new();
+        license.append_map_source(&base);
+        license.set_halign(gtk::Align::End);
+        license.set_valign(gtk::Align::End);
+        license.set_margin_end(12);
+        license.set_margin_bottom(12);
+        map_overlay.add_overlay(&license);
+        map_overlay.set_measure_overlay(&license, false);
+
         // Click on a warning polygon to inspect its details.
-        if let Some(map_widget) = simple_map.map() {
+        {
             let press_xy = Rc::new(Cell::new((0.0_f64, 0.0_f64)));
             let active_popover: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
             let click = gtk::GestureClick::new();
@@ -404,9 +513,9 @@ impl MapSection {
                 move |_, _, x, y| press_xy.set((x, y))
             });
             click.connect_released({
-                // The gesture controller belongs to map_widget; capturing it
+                // The gesture controller belongs to map; capturing it
                 // strongly would make the widget keep itself alive.
-                let map_widget = map_widget.downgrade();
+                let map_widget = map.downgrade();
                 let vp = viewport.clone();
                 let warnings = warnings.clone();
                 let show_warnings = show_warnings.clone();
@@ -448,7 +557,7 @@ impl MapSection {
                     pop.popup();
                 }
             });
-            map_widget.add_controller(click);
+            map.add_controller(click);
         }
 
         // Wrap in a card so the map gets the same rounded corners as the other
@@ -490,8 +599,8 @@ impl MapSection {
 
         // Legend + coverage note.
         let legend = legend(units.comma);
-        legend.storm.set_visible(show_storms.get());
-        legend.area.set_visible(show_storms.get());
+        legend.storm.set_visible(true);
+        legend.area.set_visible(true);
         legend.warn.set_visible(show_warnings.get());
         section.content.append(&legend.root);
         storm_toggle.connect_toggled({
@@ -513,8 +622,6 @@ impl MapSection {
         note.set_wrap(true);
         section.content.append(&note);
 
-        let grids: Rc<RefCell<Vec<Arc<RadarGrid>>>> = Rc::new(RefCell::new(Vec::new()));
-        let timestamps: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         let marker_layer: Rc<RefCell<Option<shumate::MarkerLayer>>> = Rc::new(RefCell::new(None));
         let playing = Rc::new(Cell::new(false));
         let autoplay = Rc::new(Cell::new(false));
@@ -524,10 +631,13 @@ impl MapSection {
 
         {
             let this = Self {
-                section: section.clone(), simple_map: simple_map.clone(), osm: osm.clone(),
-                radar_grid: radar_grid.clone(), radar_layer: radar_layer.clone(),
-                storm_area: storm_area.clone(), storms: storms.clone(),
-                warnings: warnings.clone(),
+                section: section.clone(), map: map.clone(), osm: osm.clone(),
+                base_layer: base_layer.clone(), base_source: base_source.clone(),
+                license: license.clone(),
+                radar_area: radar_area.clone(), radar_cache: radar_cache.clone(),
+                current_frame: current_frame.clone(), data_gen: data_gen.clone(),
+                warnings_area: warnings_area.clone(), storm_area: storm_area.clone(),
+                storms: storms.clone(), warnings: warnings.clone(),
                 storm_bucket: storm_bucket.clone(),
                 marker_layer: marker_layer.clone(),
                 slider: slider.clone(), play_btn: play_btn.clone(), time_label: time_label.clone(),
@@ -564,16 +674,17 @@ impl MapSection {
             });
             handler_ids.borrow_mut().push((play_btn.clone().upcast(), id));
             // Stop the playback timer when the window hides in the background.
-            let id = simple_map.connect_unmap({
+            let id = map.connect_unmap({
                 let this = this.clone();
                 move |_| this.set_playing(false)
             });
-            handler_ids.borrow_mut().push((simple_map.clone().upcast(), id));
+            handler_ids.borrow_mut().push((map.clone().upcast(), id));
         }
 
         Self {
-            section, simple_map, osm, radar_grid, radar_layer,
-            storm_area, storms, warnings, storm_bucket, marker_layer,
+            section, map, osm, base_layer, base_source, license,
+            radar_area, radar_cache, current_frame, data_gen,
+            warnings_area, storm_area, storms, warnings, storm_bucket, marker_layer,
             slider, play_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
             handler_ids,
         }
@@ -587,9 +698,10 @@ impl MapSection {
         if let Some(id) = self.timer.borrow_mut().take() {
             id.remove();
         }
+        self.current_frame.set(None);
+        self.radar_cache.borrow_mut().clear();
         self.grids.borrow_mut().clear();
         self.timestamps.borrow_mut().clear();
-        *self.radar_grid.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Swap the base tiles for their darkened variant. The renderer is rebuilt
@@ -603,10 +715,16 @@ impl MapSection {
             "https://www.openstreetmap.org/copyright",
             0, 19, TILE, shumate::MapProjection::Mercator, &self.osm,
         );
-        self.simple_map.set_map_source(Some(&base));
+        self.base_layer.set_map_source(&base);
+        if let Some(vp) = self.map.viewport() {
+            vp.set_reference_map_source(Some(&base));
+        }
+        let old = self.base_source.replace(base.clone());
+        self.license.remove_map_source(&old);
+        self.license.append_map_source(&base);
     }
 
-    pub fn map_widget(&self) -> &shumate::SimpleMap { &self.simple_map }
+    pub fn map_widget(&self) -> &shumate::Map { &self.map }
 
     fn set_playing(&self, on: bool) {
         if on && self.grids.borrow().len() <= 1 {
@@ -620,7 +738,7 @@ impl MapSection {
                 let this = self.clone();
                 let id = glib::timeout_add_local(Duration::from_millis(400), move || {
                     let n = this.grids.borrow().len();
-                    if !this.playing.get() || !this.simple_map.is_mapped() || n == 0 {
+                    if !this.playing.get() || !this.map.is_mapped() || n == 0 {
                         *this.timer.borrow_mut() = None;
                         if this.playing.get() { this.set_playing(false); }
                         return glib::ControlFlow::Break;
@@ -673,16 +791,15 @@ impl MapSection {
     }
 
     pub fn set_location(&self, lat: f64, lon: f64) {
-        let Some(map) = self.simple_map.map() else { return; };
-        map.go_to_full(lat, lon, 8.0);
-        let Some(viewport) = self.simple_map.viewport() else { return; };
+        self.map.go_to_full(lat, lon, 8.0);
+        let Some(viewport) = self.map.viewport() else { return; };
         if let Some(old) = self.marker_layer.borrow_mut().take() {
-            self.simple_map.remove_overlay_layer(&old);
+            self.map.remove_layer(&old);
         }
         let layer = shumate::MarkerLayer::new(&viewport);
         let marker = shumate::Marker::builder().latitude(lat).longitude(lon).build();
         layer.add_marker(&marker);
-        self.simple_map.add_overlay_layer(&layer);
+        self.map.add_layer(&layer);
         *self.marker_layer.borrow_mut() = Some(layer);
     }
 
@@ -693,16 +810,16 @@ impl MapSection {
 
     pub fn update_warnings(&self, data: WarningMap) {
         *self.warnings.borrow_mut() = data;
-        self.storm_area.queue_draw();
+        self.warnings_area.queue_draw();
     }
 
     /// frames: (timestamp, grid) pairs, already decoded on a worker thread.
     pub fn update(&self, frames: Vec<(String, RadarGrid)>) {
         let first = self.grids.borrow().is_empty();
-        let (timestamps, grids): (Vec<String>, Vec<Arc<RadarGrid>>) =
-            frames.into_iter().map(|(t, g)| (t, Arc::new(g))).unzip();
+        let (timestamps, grids): (Vec<String>, Vec<RadarGrid>) = frames.into_iter().unzip();
         *self.grids.borrow_mut() = grids;
         *self.timestamps.borrow_mut() = timestamps;
+        self.data_gen.set(self.data_gen.get().wrapping_add(1));
 
         let n = self.grids.borrow().len();
         if n == 0 {
@@ -710,8 +827,9 @@ impl MapSection {
             self.slider.set_sensitive(false);
             self.play_btn.set_sensitive(false);
             self.time_label.set_text(&tr("No radar data"));
-            *self.radar_grid.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            self.radar_layer.refresh();
+            self.current_frame.set(None);
+            self.radar_cache.borrow_mut().clear();
+            self.radar_area.queue_draw();
             self.storm_bucket.set(None);
             self.storm_area.queue_draw();
             self.section.show();
@@ -743,6 +861,9 @@ impl MapSection {
             let start = if auto_start { 0 } else { idx };
             self.slider.set_value(start as f64);
             self.select_frame(start);
+        } else {
+            let cur = (self.slider.value() as usize).min(n - 1);
+            self.select_frame(cur);
         }
         if auto_start {
             self.set_playing(true);
@@ -751,9 +872,9 @@ impl MapSection {
     }
 
     fn select_frame(&self, idx: usize) {
-        let grid = self.grids.borrow().get(idx).cloned();
-        *self.radar_grid.lock().unwrap_or_else(|e| e.into_inner()) = grid;
-        self.radar_layer.refresh();
+        let len = self.grids.borrow().len();
+        self.current_frame.set((idx < len).then_some(idx));
+        self.radar_area.queue_draw();
         if let Some(ts) = self.timestamps.borrow().get(idx).and_then(|t| crate::api::parse_ts(t)) {
             self.storm_bucket.set(Some(storms::bucket_epoch(ts.timestamp())));
             let now = chrono::Local::now().with_timezone(&ts.timezone());
@@ -765,7 +886,9 @@ impl MapSection {
         } else {
             self.storm_bucket.set(None);
         }
-        self.storm_area.queue_draw();
+        if !self.storms.borrow().is_empty() {
+            self.storm_area.queue_draw();
+        }
     }
 }
 
