@@ -14,8 +14,8 @@ pub struct DwdUvReport {
     pub forecast_day: String,
     pub station: String,
     pub today: u8,
-    pub tomorrow: u8,
-    pub dayafter: u8,
+    pub tomorrow: Option<u8>,
+    pub dayafter: Option<u8>,
 }
 
 impl DwdUvReport {
@@ -24,12 +24,13 @@ impl DwdUvReport {
     /// Returns `(today, tomorrow, dayafter)` or `None` if older than 2 days.
     pub fn for_date(&self, date: NaiveDate) -> Option<(u8, Option<u8>, Option<u8>)> {
         let Ok(issued) = NaiveDate::parse_from_str(self.forecast_day.trim(), "%Y-%m-%d") else {
-            return Some((self.today, Some(self.tomorrow), Some(self.dayafter)));
+            return Some((self.today, self.tomorrow, self.dayafter));
         };
         match date.signed_duration_since(issued).num_days() {
-            0 => Some((self.today, Some(self.tomorrow), Some(self.dayafter))),
-            1 => Some((self.tomorrow, Some(self.dayafter), None)),
-            2 => Some((self.dayafter, None, None)),
+            0 => Some((self.today, self.tomorrow, self.dayafter)),
+            // A missing slot must not become a fake 0 for the aligned day.
+            1 => self.tomorrow.map(|today| (today, self.dayafter, None)),
+            2 => self.dayafter.map(|today| (today, None, None)),
             _ => None,
         }
     }
@@ -144,8 +145,8 @@ fn report_for(resp: Response, station: &str) -> Option<DwdUvReport> {
         forecast_day: resp.forecast_day,
         station: entry.city,
         today: f.today?,
-        tomorrow: f.tomorrow.unwrap_or(0),
-        dayafter: f.dayafter_to.unwrap_or(0),
+        tomorrow: f.tomorrow,
+        dayafter: f.dayafter_to,
     })
 }
 
@@ -187,8 +188,8 @@ mod tests {
             forecast_day: "2026-06-21".into(),
             station: "Berlin".into(),
             today: 6,
-            tomorrow: 7,
-            dayafter: 5,
+            tomorrow: Some(7),
+            dayafter: Some(5),
         };
         let d0 = NaiveDate::from_ymd_opt(2026, 6, 21).unwrap();
         assert_eq!(rep.for_date(d0), Some((6, Some(7), Some(5))));
@@ -196,5 +197,10 @@ mod tests {
         assert_eq!(rep.for_date(d0 + chrono::Duration::days(2)), Some((5, None, None)));
         assert_eq!(rep.for_date(d0 + chrono::Duration::days(3)), None);
         assert_eq!(rep.for_date(d0 - chrono::Duration::days(1)), None);
+
+        // A missing slot stays missing; it must not align onto the next day as 0.
+        let partial = DwdUvReport { tomorrow: None, ..rep.clone() };
+        assert_eq!(partial.for_date(d0), Some((6, None, Some(5))));
+        assert_eq!(partial.for_date(d0 + chrono::Duration::days(1)), None);
     }
 }

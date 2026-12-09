@@ -228,6 +228,7 @@ fn portal_clock_format() -> Option<String> {
         };
         tokio::time::timeout(Duration::from_secs(1), read).await.ok()?.ok()
     })
+    .flatten()
 }
 
 fn gsettings_clock_12h() -> bool {

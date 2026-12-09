@@ -30,6 +30,7 @@ pub fn request_permission(reason: String) -> Option<bool> {
             .response().ok()?;
         Some(response.run_in_background() && response.auto_start())
     })
+    .flatten()
 }
 
 pub fn start(app: &adw::Application, settings: Settings, background_mode: bool) {
@@ -261,10 +262,21 @@ fn alert_diff<'a>(active: Vec<&'a Alert>, seen: &[String]) -> (Vec<String>, Vec<
     (current, new)
 }
 
+/// Keys of every visible alert, before the severity filter. Stored as "seen" so
+/// an alert filtered out by the minimum level (or downgraded below it) is not
+/// forgotten and re-notified when it qualifies again.
+fn all_alert_keys(resp: &AlertsResponse) -> Vec<String> {
+    crate::ui::alerts::visible_alerts(resp, chrono::Utc::now())
+        .iter()
+        .map(|a| alert_key(a))
+        .collect()
+}
+
 fn notify_alerts(app: &adw::Application, settings: &Settings, resp: &AlertsResponse) {
     let seen = settings.strv("notified-alerts");
     let active = filter_alerts(resp, &settings.string("notify-warning-min-severity"));
-    let (current, new) = alert_diff(active, &seen);
+    let (_, new) = alert_diff(active, &seen);
+    let current = all_alert_keys(resp);
     if new.is_empty() {
         // Keep only active alerts so the list cannot grow forever.
         settings.set_strv("notified-alerts", &current);
@@ -308,7 +320,6 @@ fn notify_rain(app: &adw::Application, settings: &Settings, nc: &Nowcast) {
         return;
     }
     if window_active(app) { return; }
-    settings.set_int64("last-rain-notify", now);
 
     let title = if starts_in_min <= 5 {
         tr("Rain in the next few minutes")
@@ -323,6 +334,7 @@ fn notify_rain(app: &adw::Application, settings: &Settings, nc: &Nowcast) {
     }
     n.set_default_action("app.show");
     app.send_notification(Some("rain"), &n);
+    settings.set_int64("last-rain-notify", now);
 }
 
 fn notify_storm(app: &adw::Application, settings: &Settings, nc: &StormNowcast) {
@@ -338,7 +350,6 @@ fn notify_storm(app: &adw::Application, settings: &Settings, nc: &StormNowcast) 
         return;
     }
     if window_active(app) { return; }
-    settings.set_int64("last-storm-notify", now);
 
     let title = if starts_in_min == 0 {
         tr("Thunderstorm in your area")
@@ -359,6 +370,7 @@ fn notify_storm(app: &adw::Application, settings: &Settings, nc: &StormNowcast) 
     n.set_priority(gio::NotificationPriority::High);
     n.set_default_action("app.show");
     app.send_notification(Some("storm"), &n);
+    settings.set_int64("last-storm-notify", now);
 }
 
 fn notify_pollen(app: &adw::Application, settings: &Settings, report: &PollenReport, today: &str) {
@@ -372,7 +384,6 @@ fn notify_pollen(app: &adw::Application, settings: &Settings, report: &PollenRep
     let selected = PollenKind::from_keys(&settings.strv("pollen-filter"));
     let Some((kind, level)) = pollen_notify_match(report, &selected) else { return; };
     if window_active(app) { return; }
-    settings.set_string("last-pollen-notify-date", today);
 
     let title = tr_fmt(
         "Pollen alert: {kind}",
@@ -385,6 +396,7 @@ fn notify_pollen(app: &adw::Application, settings: &Settings, report: &PollenRep
     )));
     n.set_default_action("app.show");
     app.send_notification(Some("pollen"), &n);
+    settings.set_string("last-pollen-notify-date", today);
 }
 
 fn window_active(app: &adw::Application) -> bool {
@@ -459,6 +471,18 @@ mod tests {
         resp.alerts[0].severity = None;
         assert_eq!(filter_alerts(&resp, "minor").len(), 1);
         assert!(filter_alerts(&resp, "moderate").is_empty());
+    }
+
+    #[test]
+    fn seen_keys_cover_alerts_below_the_minimum_level() {
+        // The stored "seen" list must keep a filtered-out alert, so a later
+        // downgrade/upgrade cycle does not notify it a second time.
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        resp.alerts[0].severity = Some("minor".into());
+        assert!(filter_alerts(&resp, "severe").is_empty());
+        assert_eq!(all_alert_keys(&resp), vec![alert_key(&resp.alerts[0])]);
     }
 
     #[test]

@@ -555,7 +555,7 @@ function distanceKm(aLat, aLon, bLat, bLon) {
     return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-const UV_STATIONS = [
+export const UV_STATIONS = [
     ['Arkona', 54.6817, 13.4367], ['Berlin', 52.5656, 13.3108], ['Bonn', 50.7, 7.0333],
     ['Bremen', 53.0464, 8.7994], ['Cottbus', 51.7686, 14.3169], ['Dresden', 51.1292, 13.7561],
     ['Düsseldorf', 51.2972, 6.77], ['Frankfurt/Main', 50.0464, 8.5986], ['Freiburg', 48.0017, 7.8461],
@@ -615,7 +615,7 @@ export function pickUvPeak(dwdUvResp, airResp, lat, lon, nowMs = Date.now()) {
     return peak > 0 ? Math.round(peak) : null;
 }
 
-const POLLEN_REGIONS = [
+export const POLLEN_REGIONS = [
     [10, 11, 54.4, 8.9], [10, 12, 54.0, 9.8], [20, -1, 53.7, 12.7],
     [30, 31, 53.2, 8.3], [30, 32, 52.8, 10.3], [40, 41, 51.3, 6.8],
     [40, 42, 51.9, 8.6], [40, 43, 51.0, 7.7], [50, -1, 52.4, 13.4],

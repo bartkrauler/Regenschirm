@@ -55,7 +55,10 @@ pub fn full_pixel(lat: f64, lon: f64) -> (f64, f64) {
 /// this only stops a hostile response from exhausting memory.
 const MAX_CELLS: u64 = 4_000_000;
 const MAX_FRAMES: usize = 64;
-const MAX_TOTAL_CELLS: u64 = 25_000_000;
+/// The largest real answer (49 frames of 1001×1001 cells for the 500 km
+/// whole-Germany request, ~49M cells) must fit; this bounds decoded memory
+/// to ~128 MiB.
+const MAX_TOTAL_CELLS: u64 = 64_000_000;
 
 /// Decode a base64+zlib `precipitation_5` payload into a sub-grid.
 pub fn decode(precip_b64: &str, bbox: &[i32]) -> Result<RadarGrid, String> {
@@ -462,8 +465,9 @@ mod tests {
             timestamp: "2026-11-23T13:00:00+01:00".into(),
             precipitation_5: payload,
         };
+        // 17 frames × 4M cells = 68M cells, past the 64M total cap.
         let too_large = crate::api::RadarResponse {
-            radar: vec![big; 7],
+            radar: vec![big; 17],
             bbox: Some(bbox.to_vec()),
         };
         assert!(matches!(decode_all(&too_large), Err(error) if error.contains("too large")));

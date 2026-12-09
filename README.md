@@ -24,7 +24,7 @@ A native GNOME (GTK4 / libadwaita) weather app for Germany written in Rust — w
 ## Features
 
 - **Current weather, 48-hour forecast & 10-day outlook** from Deutscher Wetterdienst (DWD) via [Bright Sky](https://brightsky.dev), including precipitation types (rain, sleet, snow, hail), nearest DWD observation station and solar irradiance
-- **Interactive rain radar & DWD warning map** (2 hours back, 2 hours ahead in 5-minute steps) with toggleable DWD municipality warning polygons (tap for details), thunderstorm cells & lightning areas, playback, dark map tiles and a title-bar umbrella indicator
+- **Interactive rain radar & DWD warning map** (2 hours back, 2 hours ahead in 5-minute steps) with toggleable DWD municipality warning polygons (tap for details), thunderstorm cells & lightning areas, playback, dark map tiles and a title-bar umbrella indicator; radar area configurable in Settings (100 km, 150 km, 200 km or whole Germany — larger areas download more slowly)
 - **Official DWD weather warnings & regional weather report** sorted by severity, plus the DWD synoptic situation and 4-day text forecast (`VHDL01`) in a dialog
 - **Rain & thunderstorm nowcasts in the Now card** (raining/storm until, or starting in N minutes) with clickable indicators jumping to the radar
 - **DWD pollen, bioweather, UV & forest fire danger:** personal allergy filter, DWD UV forecast with peak time, and contextual bioweather & forest fire danger (WBI ≥ 3) cards
@@ -53,10 +53,10 @@ Afterwards, `flatpak update` or GNOME Software installs new releases automatical
 
 ### From a GitHub Release (Flatpak bundle)
 
-Download the latest `Regenschirm-v1.3.2-x86_64.flatpak` file from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
+Download the latest `Regenschirm-v1.3.3-x86_64.flatpak` file from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it:
 
 ```sh
-flatpak install --user Regenschirm-v1.3.2-x86_64.flatpak
+flatpak install --user Regenschirm-v1.3.3-x86_64.flatpak
 ```
 
 ### Build from source (Flatpak)

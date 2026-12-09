@@ -112,7 +112,7 @@ fn fetch_date(lat: f64, lon: f64, tz: &str, date: NaiveDate) -> Result<HistoryEn
         &key,
         lat,
         lon,
-        crate::cache::MAX_AGE_SECS,
+        crate::cache::HISTORY_MAX_AGE_SECS,
     ) {
         Some((response, _)) => Some(response),
         None => {
@@ -123,8 +123,16 @@ fn fetch_date(lat: f64, lon: f64, tz: &str, date: NaiveDate) -> Result<HistoryEn
                 &format!("{iso}T23:59:59"),
                 tz,
             )?;
-            if let Some(response) = &response {
-                crate::cache::save(&key, lat, lon, response);
+            // Past days never change: also cache the 404/no-data answer (as an
+            // empty response) so it is not refetched on every dialog open.
+            match &response {
+                Some(response) => crate::cache::save(&key, lat, lon, response),
+                None => crate::cache::save(
+                    &key,
+                    lat,
+                    lon,
+                    &api::WeatherResponse { weather: Vec::new() },
+                ),
             }
             response
         }

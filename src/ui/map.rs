@@ -135,7 +135,7 @@ fn fetch_osm_tile(url_template: &str, cache_dir: &Path, x: i32, y: i32, z: i32, 
                 .build()
                 .call()
                 .map_err(|e| format!("tile: {e}"))?;
-            let bytes = resp.body_mut().read_to_vec().map_err(|e| format!("tile read: {e}"))?;
+            let bytes = resp.body_mut().with_config().limit(1024 * 1024).read_to_vec().map_err(|e| format!("tile read: {e}"))?;
             // Never cache error pages; they would poison the cache for a week.
             if !bytes.starts_with(PNG_MAGIC) { return Err("tile: not a PNG".into()); }
             let _ = crate::cache::write_atomic(&path, &bytes);
@@ -673,8 +673,9 @@ impl MapSection {
     }
 
     pub fn set_location(&self, lat: f64, lon: f64) {
-        self.simple_map.map().unwrap().go_to_full(lat, lon, 8.0);
-        let viewport = self.simple_map.viewport().unwrap();
+        let Some(map) = self.simple_map.map() else { return; };
+        map.go_to_full(lat, lon, 8.0);
+        let Some(viewport) = self.simple_map.viewport() else { return; };
         if let Some(old) = self.marker_layer.borrow_mut().take() {
             self.simple_map.remove_overlay_layer(&old);
         }
@@ -1119,9 +1120,10 @@ fn draw_intensity(area: &gtk::DrawingArea, cr: &gtk::cairo::Context, w: i32, h: 
     cr.set_font_size(10.0);
     cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.7);
     for (i, label) in labels.iter().enumerate() {
-        let ext = cr.text_extents(label).unwrap();
-        cr.move_to(seg * (i as f64 + 0.5) - ext.x_advance() / 2.0, 27.0);
-        let _ = cr.show_text(label);
+        if let Ok(ext) = cr.text_extents(label) {
+            cr.move_to(seg * (i as f64 + 0.5) - ext.x_advance() / 2.0, 27.0);
+            let _ = cr.show_text(label);
+        }
     }
 }
 

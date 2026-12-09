@@ -265,7 +265,11 @@ fn get_wfs(type_name: &str, properties: &str, cql: &str) -> ApiResult<String> {
         .query("CQL_FILTER", cql)
         .call()
         .map_err(|e| format!("storms request failed: {e}"))?;
+    // Explicit cap above ureq's 10 MiB default: a severe-day answer with up to
+    // 2000 polygon features must not silently drop a whole layer.
     resp.body_mut()
+        .with_config()
+        .limit(32 * 1024 * 1024)
         .read_to_string()
         .map_err(|e| format!("storms read failed: {e}"))
 }

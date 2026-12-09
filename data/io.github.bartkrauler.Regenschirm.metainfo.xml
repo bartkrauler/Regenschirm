@@ -53,6 +53,11 @@
   </supports>
 
   <releases>
+    <release version="1.3.3" date="2026-12-09">
+      <description>
+        <p>Add a configurable radar area in Settings (100 km, 150 km, 200 km or whole Germany, reloads immediately), give large radar requests a longer timeout so the 300–500 km answers finish instead of timing out, and align radar request windows to 5-minute frame boundaries. Also includes a full audit pass: portal calls can no longer panic on the main thread, warnings are not re-notified after severity changes, manual refresh updates all tiles and does not duplicate in-flight downloads, storm and tile downloads carry explicit size caps, the warning map fetches a local instead of a whole-Germany area, historical weather stays cached for a year, and missing UV forecast days no longer display as UV 0.</p>
+      </description>
+    </release>
     <release version="1.3.2" date="2026-12-07">
       <description>
         <p>Fix location portal session leaks, stop GeoClue after leaving automatic mode, cap and cache Shell radar decoding, stop winter and out-of-Germany DWD retry loops, keep fire danger warnings through transient network errors, fix single-frame radar playback, prune dead API fields, and speed up radar tile rendering.</p>

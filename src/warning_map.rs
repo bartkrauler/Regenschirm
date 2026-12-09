@@ -53,11 +53,22 @@ impl WarningMap {
     }
 }
 
-/// Fetch active German warning polygons. Outside Germany returns empty.
+/// Fetch active German warning polygons around `(lat, lon)`. Outside Germany
+/// returns empty. The map is centred on the user, so a local bbox (about
+/// ±3.5 degrees, clamped to Germany) is enough for the visible area and far
+/// cheaper than downloading the whole country every 10 minutes; polygons far
+/// outside the bbox simply do not appear until the next fetch.
 pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
     if !(46.5..=55.5).contains(&lat) || !(5.0..=16.0).contains(&lon) {
         return Ok(WarningMap::default());
     }
+    let bbox = format!(
+        "BBOX(THE_GEOM,{:.4},{:.4},{:.4},{:.4},'EPSG:4326')",
+        (lon - 3.5).max(5.5),
+        (lat - 3.5).max(47.0),
+        (lon + 3.5).min(15.5),
+        (lat + 3.5).min(55.5),
+    );
     let params = [
         ("service", "WFS".to_string()),
         ("version", "2.0.0".to_string()),
@@ -70,7 +81,7 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
                 .to_string(),
         ),
         ("count", "1500".to_string()),
-        ("CQL_FILTER", "BBOX(THE_GEOM,5.5,47.0,15.5,55.5,'EPSG:4326')".to_string()),
+        ("CQL_FILTER", bbox),
     ];
     let fc: FeatureCollection<Props> = get_json_url_limited(WFS_URL, &params, BODY_LIMIT)?;
     Ok(build(fc, now))

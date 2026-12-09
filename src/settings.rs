@@ -48,6 +48,7 @@ impl Settings {
     pub fn set_strv(&self, key: &str, value: &[String]) {
         let _ = self.gs.set_strv(key, value);
     }
+    pub fn reset(&self, key: &str) { self.gs.reset(key); }
 
     pub fn notifications_enabled(&self) -> bool {
         self.boolean("notify-warnings")

@@ -7,7 +7,10 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {
+    POLLEN_REGIONS,
     RAIN_THRESHOLD,
+    UV_STATIONS,
+    beaufort,
     buildHourlyView,
     buildMetaLine,
     decodeRadarNowcast,
@@ -275,5 +278,19 @@ assert(decodeStormNowcast(holeFc, 52.5, 13.5, stormBucket * 300000) === null,
     'a point in a polygon hole is not in the storm');
 assert(decodeStormNowcast(holeFc, 52.1, 13.1, stormBucket * 300000)?.state === 'active',
     'a point in the outer ring is in the storm');
+
+// Duplicated Rust tables must stay in sync with the shared fixtures
+// (src/uv.rs STATIONS, src/pollen.rs REGIONS, src/units.rs beaufort limits).
+assert(UV_STATIONS.length === 38, `UV station count drifted: ${UV_STATIONS.length}`);
+const fixtureCities = uvi.content.map(c => c.city).sort().join(',');
+assert(UV_STATIONS.map(([name]) => name).sort().join(',') === fixtureCities,
+    'UV station names must match the uvi fixture');
+const pollenPairs = new Set(POLLEN_REGIONS.map(([r, p]) => `${r}:${p}`));
+for (const c of pollen.content)
+    assert(pollenPairs.has(`${c.region_id}:${c.partregion_id}`),
+        `pollen region ${c.region_id}:${c.partregion_id} missing from JS table`);
+assert(beaufort(0) === 0 && beaufort(1) === 1 && beaufort(12) === 3 && beaufort(118) === 12,
+    'Beaufort limits must match src/units.rs');
+assert(beaufort(3.6 * 0.2) === 0 && beaufort(3.6 * 32.6) === 11, 'Beaufort edges must match src/units.rs');
 
 print('weatherLogic: all checks passed');

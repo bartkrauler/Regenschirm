@@ -14,6 +14,10 @@ pub const MAX_AGE_SECS: i64 = 24 * 60 * 60;
 /// Map tiles are re-downloaded after this age, so older files are dead weight.
 pub const TILE_MAX_AGE_SECS: i64 = 7 * 24 * 60 * 60;
 
+/// Historical days never change, so their cache entries live far longer than
+/// forecast entries (see `prune_dir`).
+pub const HISTORY_MAX_AGE_SECS: i64 = 365 * 24 * 60 * 60;
+
 #[derive(Serialize, Deserialize)]
 struct Entry<T> {
     saved_at: i64,
@@ -90,9 +94,15 @@ fn prune_dir(dir: &Path, max_age_secs: i64) {
     for entry in entries.flatten() {
         let Ok(meta) = entry.metadata() else { continue; };
         if !meta.is_file() { continue; }
+        // History files (`history_YYYY-MM-DD_...`) hold immutable past days.
+        let limit = if entry.file_name().to_string_lossy().starts_with("history_") {
+            HISTORY_MAX_AGE_SECS
+        } else {
+            max_age_secs
+        };
         let stale = meta.modified().ok()
             .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-            .map(|age| age.as_secs() as i64 > max_age_secs)
+            .map(|age| age.as_secs() as i64 > limit)
             .unwrap_or(false);
         if stale {
             let _ = std::fs::remove_file(entry.path());
@@ -191,14 +201,20 @@ mod tests {
         let dir = scratch("prune");
         let old = dir.join("old.json");
         let fresh = dir.join("fresh.json");
+        let history = dir.join("history_2020-01-01_52.52_13.40.json");
         std::fs::write(&old, b"old").unwrap();
         std::fs::write(&fresh, b"fresh").unwrap();
-        std::fs::File::options().write(true).open(&old).unwrap()
-            .set_times(std::fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(100)))
-            .unwrap();
+        std::fs::write(&history, b"history").unwrap();
+        for f in [&old, &history] {
+            std::fs::File::options().write(true).open(f).unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(100)))
+                .unwrap();
+        }
         prune_dir(&dir, 60);
         assert!(!old.exists());
         assert!(fresh.exists());
+        // Immutable history survives the short forecast limit.
+        assert!(history.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

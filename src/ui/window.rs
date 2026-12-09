@@ -77,6 +77,8 @@ struct State {
 }
 
 /// Monotonic request ids; only the newest request per source may update state.
+/// `*_flying` holds the generation currently in flight, so a repeated manual
+/// refresh does not start a second download whose result would be discarded.
 #[derive(Default)]
 struct FetchGen {
     current: Cell<u64>,
@@ -93,6 +95,20 @@ struct FetchGen {
     biowetter: Cell<u64>,
     fire_danger: Cell<u64>,
     report: Cell<u64>,
+    current_flying: Cell<Option<u64>>,
+    weather_flying: Cell<Option<u64>>,
+    alerts_flying: Cell<Option<u64>>,
+    radar_flying: Cell<Option<u64>>,
+    storms_flying: Cell<Option<u64>>,
+    warning_map_flying: Cell<Option<u64>>,
+    air_flying: Cell<Option<u64>>,
+    uv_flying: Cell<Option<u64>>,
+    sun_flying: Cell<Option<u64>>,
+    pressure_flying: Cell<Option<u64>>,
+    pollen_flying: Cell<Option<u64>>,
+    biowetter_flying: Cell<Option<u64>>,
+    fire_danger_flying: Cell<Option<u64>>,
+    report_flying: Cell<Option<u64>>,
 }
 
 impl FetchGen {
@@ -105,6 +121,43 @@ impl FetchGen {
         ] {
             g.set(g.get() + 1);
         }
+        for f in [
+            &self.current_flying, &self.weather_flying, &self.alerts_flying,
+            &self.radar_flying, &self.storms_flying, &self.warning_map_flying,
+            &self.air_flying, &self.uv_flying, &self.sun_flying,
+            &self.pressure_flying, &self.pollen_flying, &self.biowetter_flying,
+            &self.fire_danger_flying, &self.report_flying,
+        ] {
+            f.set(None);
+        }
+    }
+
+    /// Start a fetch unless the current generation is already in flight.
+    /// A superseded in-flight request (generation moved on) does not block.
+    fn begin(&self, counter: &Cell<u64>, flying: &Cell<Option<u64>>) -> Option<u64> {
+        if flying.get() == Some(counter.get()) && counter.get() != 0 {
+            return None;
+        }
+        let next = counter.get() + 1;
+        counter.set(next);
+        flying.set(Some(next));
+        Some(next)
+    }
+
+    fn finish(&self, flying: &Cell<Option<u64>>, generation: u64) {
+        if flying.get() == Some(generation) {
+            flying.set(None);
+        }
+    }
+
+    /// Always start a new generation, superseding any in-flight request.
+    /// Used when a dependent source must refetch even if its previous
+    /// request (for the old region) is still running.
+    fn begin_supersede(&self, counter: &Cell<u64>, flying: &Cell<Option<u64>>) -> Option<u64> {
+        let next = counter.get() + 1;
+        counter.set(next);
+        flying.set(Some(next));
+        Some(next)
     }
 }
 
@@ -126,6 +179,7 @@ struct Ctx {
     debounce: Rc<Cell<u64>>,
     loc_gen: Rc<Cell<u64>>,
     fetch_gen: Rc<FetchGen>,
+    render_pending: Rc<Cell<bool>>,
     settings_dialog: Rc<RefCell<Option<adw::PreferencesDialog>>>,
 }
 
@@ -316,6 +370,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         debounce: Rc::new(Cell::new(0)),
         loc_gen: Rc::new(Cell::new(0)),
         fetch_gen: Rc::new(FetchGen::default()),
+        render_pending: Rc::new(Cell::new(false)),
         settings_dialog: Rc::new(RefCell::new(None)),
     };
 
@@ -432,6 +487,10 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 c.sync_widget_config(None);
             } else if key == "autoplay" {
                 c.map.set_autoplay(c.settings.boolean("autoplay"));
+            } else if key == "radar-coverage" {
+                // Reload at once with the new area; an in-flight request for
+                // the old area is superseded and its result discarded.
+                c.fetch_radar(true);
             } else if key == "pollen-filter" {
                 c.render_current();
                 c.sync_widget_config(None);
@@ -873,6 +932,22 @@ fn today_range(weather: Option<&api::WeatherResponse>) -> Option<(f64, f64)> {
     }
 }
 
+/// Radar request centre and radius (metres) for a `radar-coverage` setting.
+/// Measured Bright Sky server times: 100 km ≈ 8 s, 150 km ≈ 5–11 s,
+/// 200 km ≈ 26 s, 300 km ≈ 60–100 s. "germany" centres on the country with
+/// a 500 km radius (1001×1001 cell answer, ~140–180 s on first request,
+/// faster when Bright Sky serves it from cache) — small enough to finish,
+/// large enough that the square answer grid (rows ≈100–1100) covers all of
+/// Germany including Sylt (~47–55°N, 6–15°E); 450 km still clips Sylt.
+fn radar_request_for(coverage: &str, lat: f64, lon: f64) -> (f64, f64, u32) {
+    match coverage {
+        "100km" => (lat, lon, 100_000),
+        "200km" => (lat, lon, 200_000),
+        "germany" => (51.0, 10.0, 500_000),
+        _ => (lat, lon, 150_000),
+    }
+}
+
 /// One line per failed background request; the UI stays quiet after the first toast.
 fn log_fetch<T, E: std::fmt::Debug>(what: &str, result: &Result<Result<T, String>, E>) {
     match result {
@@ -883,14 +958,29 @@ fn log_fetch<T, E: std::fmt::Debug>(what: &str, result: &Result<Result<T, String
 }
 
 impl Ctx {
-    /// Shared guard and generation bump for every background fetch.
-    fn next_fetch(&self, generation: &Cell<u64>) -> Option<u64> {
+    /// Shared guard and generation bump for every background fetch. Returns
+    /// `None` while the current generation is still in flight (coalescing pure
+    /// repeats such as refresh-button spam).
+    fn begin_fetch(
+        &self,
+        generation: &Cell<u64>,
+        flying: &Cell<Option<u64>>,
+    ) -> Option<u64> {
         if !self.state.borrow().have_location {
             return None;
         }
-        let next = generation.get() + 1;
-        generation.set(next);
-        Some(next)
+        self.fetch_gen.begin(generation, flying)
+    }
+
+    fn begin_fetch_supersede(
+        &self,
+        generation: &Cell<u64>,
+        flying: &Cell<Option<u64>>,
+    ) -> Option<u64> {
+        if !self.state.borrow().have_location {
+            return None;
+        }
+        self.fetch_gen.begin_supersede(generation, flying)
     }
 
     fn open_settings(&self, tiles_first: bool) {
@@ -1204,17 +1294,17 @@ impl Ctx {
         self.fetch_current();
         self.fetch_weather();
         self.fetch_alerts();
-        self.fetch_radar();
+        self.fetch_radar(false);
         self.fetch_storms();
         self.fetch_warning_map();
         self.fetch_air();
-        self.fetch_uv();
+        self.fetch_uv(true);
         self.fetch_sun();
-        self.fetch_pressure();
-        self.fetch_pollen();
-        self.fetch_biowetter();
-        self.fetch_fire_danger();
-        self.fetch_report();
+        self.fetch_pressure(true);
+        self.fetch_pollen(true);
+        self.fetch_biowetter(true);
+        self.fetch_fire_danger(true);
+        self.fetch_report(false);
     }
 
     fn check_ttl(&self) {
@@ -1259,17 +1349,17 @@ impl Ctx {
         if c { self.fetch_current(); }
         if w { self.fetch_weather(); }
         if a { self.fetch_alerts(); }
-        if r { self.fetch_radar(); }
+        if r { self.fetch_radar(false); }
         if st { self.fetch_storms(); }
         if wm { self.fetch_warning_map(); }
         if air { self.fetch_air(); }
-        if uv_stale { self.fetch_uv(); }
+        if uv_stale { self.fetch_uv(false); }
         if sun { self.fetch_sun(); }
-        if pressure { self.fetch_pressure(); }
-        if pollen_stale { self.fetch_pollen(); }
-        if bio_stale { self.fetch_biowetter(); }
-        if fire_stale { self.fetch_fire_danger(); }
-        if rep_stale { self.fetch_report(); }
+        if pressure { self.fetch_pressure(false); }
+        if pollen_stale { self.fetch_pollen(false); }
+        if bio_stale { self.fetch_biowetter(false); }
+        if fire_stale { self.fetch_fire_danger(false); }
+        if rep_stale { self.fetch_report(false); }
     }
 
     fn apply_weather_bg(&self) {
@@ -1319,7 +1409,22 @@ impl Ctx {
     }
 
     /// Rebuild the dashboard after current weather, air or sun data changes.
+    /// Coalesced onto an idle callback: at startup a dozen fetch completions
+    /// land in the same main-loop turn and must rebuild the tiles only once.
     fn render_current(&self) {
+        if self.render_pending.replace(true) {
+            return;
+        }
+        let c = self.clone();
+        glib::idle_add_local_once(move || {
+            c.render_pending.set(false);
+            if c.win.upgrade().is_some() {
+                c.render_current_now();
+            }
+        });
+    }
+
+    fn render_current_now(&self) {
         let pollen_filter = PollenKind::from_keys(&self.settings.strv("pollen-filter"));
         let s = self.state.borrow();
         let today = today_range(s.weather.as_ref());
@@ -1345,7 +1450,7 @@ impl Ctx {
 
     fn fetch_current(&self) {
         let (lat, lon, tz) = { let s = self.state.borrow(); (s.lat, s.lon, s.tz.clone()) };
-        let Some(generation) = self.next_fetch(&self.fetch_gen.current) else { return; };
+        let Some(generation) = self.begin_fetch(&self.fetch_gen.current, &self.fetch_gen.current_flying) else { return; };
         // Mark the attempt now so a focus change cannot start a second request.
         self.state.borrow_mut().t_current = Some(SystemTime::now());
         // Cached data stays on screen while the refresh runs.
@@ -1358,6 +1463,7 @@ impl Ctx {
                 let resp = api::current_weather(lat, lon, &tz)?;
                 Ok::<_, String>(resp)
             }).await;
+            c.fetch_gen.finish(&c.fetch_gen.current_flying, generation);
             if c.fetch_gen.current.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
@@ -1397,7 +1503,7 @@ impl Ctx {
 
     fn fetch_weather(&self) {
         let (lat, lon, tz) = { let s = self.state.borrow(); (s.lat, s.lon, s.tz.clone()) };
-        let Some(generation) = self.next_fetch(&self.fetch_gen.weather) else { return; };
+        let Some(generation) = self.begin_fetch(&self.fetch_gen.weather, &self.fetch_gen.weather_flying) else { return; };
         self.state.borrow_mut().t_weather = Some(SystemTime::now());
         if self.state.borrow().weather.is_none() {
             self.hourly.section.loading();
@@ -1412,6 +1518,7 @@ impl Ctx {
                 let resp = api::weather(lat, lon, &date, &last, &tz)?;
                 Ok::<_, String>(resp)
             }).await;
+            c.fetch_gen.finish(&c.fetch_gen.weather_flying, generation);
             if c.fetch_gen.weather.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
@@ -1461,7 +1568,7 @@ impl Ctx {
 
     fn fetch_alerts(&self) {
         let (lat, lon, tz) = { let s = self.state.borrow(); (s.lat, s.lon, s.tz.clone()) };
-        let Some(generation) = self.next_fetch(&self.fetch_gen.alerts) else { return; };
+        let Some(generation) = self.begin_fetch(&self.fetch_gen.alerts, &self.fetch_gen.alerts_flying) else { return; };
         self.state.borrow_mut().t_alerts = Some(SystemTime::now());
         if self.state.borrow().alerts.is_none() {
             self.alerts.section.loading();
@@ -1472,6 +1579,7 @@ impl Ctx {
                 let resp = api::alerts(lat, lon, &tz)?;
                 Ok::<_, String>(resp)
             }).await;
+            c.fetch_gen.finish(&c.fetch_gen.alerts_flying, generation);
             if c.fetch_gen.alerts.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
@@ -1495,7 +1603,8 @@ impl Ctx {
                     c.set_place(&place);
                     c.alerts.update(&resp, &units);
                     if refetch_report {
-                        c.fetch_report();
+                        // The in-flight report (if any) is for the old region.
+                        c.fetch_report(true);
                     }
                 }
                 other => {
@@ -1525,7 +1634,7 @@ impl Ctx {
 
     fn fetch_air(&self) {
         let (lat, lon) = { let s = self.state.borrow(); (s.lat, s.lon) };
-        let Some(generation) = self.next_fetch(&self.fetch_gen.air) else { return; };
+        let Some(generation) = self.begin_fetch(&self.fetch_gen.air, &self.fetch_gen.air_flying) else { return; };
         self.state.borrow_mut().t_air = Some(SystemTime::now());
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
@@ -1533,6 +1642,7 @@ impl Ctx {
                 let resp = air::fetch(lat, lon)?;
                 Ok::<_, String>(resp)
             }).await;
+            c.fetch_gen.finish(&c.fetch_gen.air_flying, generation);
             if c.fetch_gen.air.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
@@ -1572,7 +1682,7 @@ impl Ctx {
 
     fn fetch_sun(&self) {
         let (lat, lon) = { let s = self.state.borrow(); (s.lat, s.lon) };
-        let Some(generation) = self.next_fetch(&self.fetch_gen.sun) else { return; };
+        let Some(generation) = self.begin_fetch(&self.fetch_gen.sun, &self.fetch_gen.sun_flying) else { return; };
         self.state.borrow_mut().t_sun = Some(SystemTime::now());
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
@@ -1580,6 +1690,7 @@ impl Ctx {
                 let resp = sun::fetch(lat, lon)?;
                 Ok::<_, String>(resp)
             }).await;
+            c.fetch_gen.finish(&c.fetch_gen.sun_flying, generation);
             if c.fetch_gen.sun.get() != generation { return; }
             match res {
                 Ok(Ok(resp)) => {
@@ -1619,9 +1730,13 @@ impl Ctx {
 
     /// Shared fetch path for the slow DWD tiles: cache, TTL, generation guard,
     /// retry backoff, and clearing the tile when the feed has no data here.
+    /// `force` (manual refresh) bypasses the fresh check, but not the
+    /// in-flight guard.
     fn fetch_simple<T, F, S>(
         &self,
         pick_gen: fn(&FetchGen) -> &Cell<u64>,
+        pick_flying: fn(&FetchGen) -> &Cell<Option<u64>>,
+        force: bool,
         cache_name: &'static str,
         ttl_secs: u64,
         fresh: impl Fn(&State) -> bool,
@@ -1633,13 +1748,14 @@ impl Ctx {
         F: FnOnce(f64, f64) -> api::ApiResult<Option<T>> + Send + 'static,
         S: FnOnce(&mut State, Option<T>) + 'static,
     {
-        if fresh(&self.state.borrow()) { return; }
-        let Some(next) = self.next_fetch(pick_gen(&self.fetch_gen)) else { return; };
+        if !force && fresh(&self.state.borrow()) { return; }
+        let Some(next) = self.begin_fetch(pick_gen(&self.fetch_gen), pick_flying(&self.fetch_gen)) else { return; };
         let (lat, lon) = { let s = self.state.borrow(); (s.lat, s.lon) };
         mark(&mut self.state.borrow_mut(), Some(SystemTime::now()));
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || fetch(lat, lon)).await;
+            c.fetch_gen.finish(pick_flying(&c.fetch_gen), next);
             if pick_gen(&c.fetch_gen).get() != next { return; }
             match res {
                 Ok(Ok(Some(value))) => {
@@ -1663,9 +1779,11 @@ impl Ctx {
         });
     }
 
-    fn fetch_pressure(&self) {
+    fn fetch_pressure(&self, force: bool) {
         self.fetch_simple(
             |g| &g.pressure,
+            |g| &g.pressure_flying,
+            force,
             "pressure",
             3600,
             |s| s.pressure.is_some() && is_fresh(s.t_pressure, 3600),
@@ -1675,9 +1793,11 @@ impl Ctx {
         );
     }
 
-    fn fetch_pollen(&self) {
+    fn fetch_pollen(&self, force: bool) {
         self.fetch_simple(
             |g| &g.pollen,
+            |g| &g.pollen_flying,
+            force,
             "pollen",
             3 * 3600,
             |s| s.pollen.is_some() && is_fresh(s.t_pollen, 3 * 3600),
@@ -1687,9 +1807,16 @@ impl Ctx {
         );
     }
 
-    fn fetch_radar(&self) {
+    fn fetch_radar(&self, supersede: bool) {
         let (lat, lon, tz) = { let s = self.state.borrow(); (s.lat, s.lon, s.tz.clone()) };
-        let Some(generation) = self.next_fetch(&self.fetch_gen.radar) else { return; };
+        let generation = if supersede {
+            self.begin_fetch_supersede(&self.fetch_gen.radar, &self.fetch_gen.radar_flying)
+        } else {
+            self.begin_fetch(&self.fetch_gen.radar, &self.fetch_gen.radar_flying)
+        };
+        let Some(generation) = generation else { return; };
+        let coverage = self.settings.string("radar-coverage");
+        let (req_lat, req_lon, distance) = radar_request_for(&coverage, lat, lon);
         // Show the spinner until a first set of frames has ever loaded, and
         // mark the attempt so a focus change cannot start a second request.
         let first = {
@@ -1700,14 +1827,23 @@ impl Ctx {
         };
         if first { self.map.section.loading(); }
         let now = chrono::Local::now();
-        let date = (now - chrono::Duration::hours(2)).to_rfc3339();
-        let last = (now + chrono::Duration::hours(2)).to_rfc3339();
+        // Align the window to 5-minute frame boundaries: identical parameters
+        // within a bucket let Bright Sky serve its cached answer instead of
+        // rebuilding the grid for every refresh.
+        let floor5 = |t: chrono::DateTime<chrono::Local>| {
+            t - chrono::Duration::minutes((t.minute() % 5) as i64)
+                - chrono::Duration::seconds(t.second() as i64)
+                - chrono::Duration::nanoseconds(t.nanosecond() as i64)
+        };
+        let date = floor5(now - chrono::Duration::hours(2)).to_rfc3339();
+        let last = floor5(now + chrono::Duration::hours(2)).to_rfc3339();
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
-                let resp = api::radar(lat, lon, 300_000, &date, &last, &tz)?;
+                let resp = api::radar(req_lat, req_lon, distance, &date, &last, &tz)?;
                 radar::decode_all(&resp)
             }).await;
+            c.fetch_gen.finish(&c.fetch_gen.radar_flying, generation);
             if c.fetch_gen.radar.get() != generation { return; }
             match res {
                 Ok(Ok(frames)) => {
@@ -1749,7 +1885,7 @@ impl Ctx {
                     }
                     if first {
                         let cc = c.clone();
-                        c.map.section.error(&tr("Could not load the radar"), move || cc.fetch_radar());
+                        c.map.section.error(&tr("Could not load the radar"), move || cc.fetch_radar(false));
                     }
                 }
             }
@@ -1758,12 +1894,13 @@ impl Ctx {
 
     fn fetch_storms(&self) {
         let (lat, lon) = { let s = self.state.borrow(); (s.lat, s.lon) };
-        let Some(generation) = self.next_fetch(&self.fetch_gen.storms) else { return; };
+        let Some(generation) = self.begin_fetch(&self.fetch_gen.storms, &self.fetch_gen.storms_flying) else { return; };
         self.state.borrow_mut().t_storms = Some(SystemTime::now());
         let now = chrono::Utc::now();
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || storms::fetch(lat, lon, now)).await;
+            c.fetch_gen.finish(&c.fetch_gen.storms_flying, generation);
             if c.fetch_gen.storms.get() != generation { return; }
             match res {
                 Ok(Ok(data)) => {
@@ -1808,12 +1945,13 @@ impl Ctx {
 
     fn fetch_warning_map(&self) {
         let (lat, lon) = { let s = self.state.borrow(); (s.lat, s.lon) };
-        let Some(generation) = self.next_fetch(&self.fetch_gen.warning_map) else { return; };
+        let Some(generation) = self.begin_fetch(&self.fetch_gen.warning_map, &self.fetch_gen.warning_map_flying) else { return; };
         self.state.borrow_mut().t_warning_map = Some(SystemTime::now());
         let now = chrono::Utc::now();
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || warning_map::fetch(lat, lon, now)).await;
+            c.fetch_gen.finish(&c.fetch_gen.warning_map_flying, generation);
             if c.fetch_gen.warning_map.get() != generation { return; }
             match res {
                 Ok(Ok(data)) => {
@@ -1843,9 +1981,11 @@ impl Ctx {
         });
     }
 
-    fn fetch_uv(&self) {
+    fn fetch_uv(&self, force: bool) {
         self.fetch_simple(
             |g| &g.uv,
+            |g| &g.uv_flying,
+            force,
             "uv",
             3 * 3600,
             |s| s.uv.is_some() && is_fresh(s.t_uv, 3 * 3600),
@@ -1855,9 +1995,11 @@ impl Ctx {
         );
     }
 
-    fn fetch_biowetter(&self) {
+    fn fetch_biowetter(&self, force: bool) {
         self.fetch_simple(
             |g| &g.biowetter,
+            |g| &g.biowetter_flying,
+            force,
             "biowetter",
             3 * 3600,
             |s| s.biowetter.is_some() && is_fresh(s.t_biowetter, 3 * 3600),
@@ -1867,9 +2009,11 @@ impl Ctx {
         );
     }
 
-    fn fetch_fire_danger(&self) {
+    fn fetch_fire_danger(&self, force: bool) {
         self.fetch_simple(
             |g| &g.fire_danger,
+            |g| &g.fire_danger_flying,
+            force,
             "fire_danger",
             6 * 3600,
             |s| s.fire_danger.is_some() && is_fresh(s.t_fire_danger, 6 * 3600),
@@ -1879,16 +2023,22 @@ impl Ctx {
         );
     }
 
-    fn fetch_report(&self) {
+    fn fetch_report(&self, supersede: bool) {
         let (lat, lon, state_name) = {
             let s = self.state.borrow();
             (s.lat, s.lon, s.report_state.clone())
         };
-        let Some(generation) = self.next_fetch(&self.fetch_gen.report) else { return; };
+        let generation = if supersede {
+            self.begin_fetch_supersede(&self.fetch_gen.report, &self.fetch_gen.report_flying)
+        } else {
+            self.begin_fetch(&self.fetch_gen.report, &self.fetch_gen.report_flying)
+        };
+        let Some(generation) = generation else { return; };
         self.state.borrow_mut().t_report = Some(SystemTime::now());
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || report::fetch(lat, lon, state_name.as_deref())).await;
+            c.fetch_gen.finish(&c.fetch_gen.report_flying, generation);
             if c.fetch_gen.report.get() != generation { return; }
             match res {
                 Ok(Ok(Some(rep))) => {
@@ -1927,6 +2077,18 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/fixtures/alerts.json")).unwrap();
         assert_eq!(place_from_alerts(true, &alerts).as_deref(), Some("Berl. - Mitte"));
         assert_eq!(place_from_alerts(false, &alerts), None);
+    }
+
+    #[test]
+    fn radar_coverage_maps_to_request_centre_and_radius() {
+        assert_eq!(radar_request_for("100km", 52.0, 8.0), (52.0, 8.0, 100_000));
+        assert_eq!(radar_request_for("150km", 52.0, 8.0), (52.0, 8.0, 150_000));
+        assert_eq!(radar_request_for("200km", 52.0, 8.0), (52.0, 8.0, 200_000));
+        // Whole Germany: centred on the country at the largest practical radius.
+        assert_eq!(radar_request_for("germany", 52.0, 8.0), (51.0, 10.0, 500_000));
+        // Unknown/legacy values fall back to the fast default at the user location.
+        assert_eq!(radar_request_for("bogus", 52.0, 8.0), (52.0, 8.0, 150_000));
+        assert_eq!(radar_request_for("", 52.0, 8.0), (52.0, 8.0, 150_000));
     }
 
     #[test]

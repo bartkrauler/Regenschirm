@@ -96,6 +96,16 @@
       <default>false</default>
       <summary>Start the radar loop automatically</summary>
     </key>
+    <key name="radar-coverage" type="s">
+      <choices>
+        <choice value="100km"/>
+        <choice value="150km"/>
+        <choice value="200km"/>
+        <choice value="germany"/>
+      </choices>
+      <default>"150km"</default>
+      <summary>Radar request area (larger = slower download)</summary>
+    </key>
     <key name="tile-url" type="s">
       <default>"https://tile.openstreetmap.org/{z}/{x}/{y}.png"</default>
       <summary>OSM raster tile URL template</summary>

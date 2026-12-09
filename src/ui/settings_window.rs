@@ -10,8 +10,6 @@ use std::rc::Rc;
 
 use super::details::MetricKind;
 
-const DEFAULT_PINS: [&str; 3] = ["wind", "humidity", "uv-index"];
-
 type TileControls = Rc<RefCell<Vec<(MetricKind, gtk::Switch, gtk::ToggleButton)>>>;
 
 pub fn build(
@@ -132,6 +130,16 @@ pub fn build(
     // ---- Radar ----
     let radar = adw::PreferencesGroup::new();
     radar.set_title(&tr("Radar"));
+    radar.set_description(Some(
+        &tr("Larger area = slower download from Bright Sky. Small is fastest and kindest to the server."),
+    ));
+    let coverage = combo(settings, "radar-coverage", &tr("Radar coverage"), &[
+        ("Small (100 km)", "100km"),
+        ("Medium (150 km)", "150km"),
+        ("Large (200 km)", "200km"),
+        ("Whole Germany", "germany"),
+    ]);
+    radar.add(&coverage);
     let autoplay = adw::SwitchRow::new();
     autoplay.set_title(&tr("Autoplay"));
     autoplay.set_subtitle(&tr("Start the radar loop automatically"));
@@ -404,12 +412,13 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
         let syncing = syncing.clone();
         move |_| {
             syncing.set(true);
-            s.set_strv("hidden-tiles", &[]);
-            let defaults: Vec<String> = DEFAULT_PINS.iter().map(|k| k.to_string()).collect();
-            s.set_strv("pinned-tiles", &defaults);
+            // Schema defaults are the single source of truth for reset.
+            s.reset("hidden-tiles");
+            s.reset("pinned-tiles");
+            let pinned = s.strv("pinned-tiles");
             for (kind, show, pin) in controls.borrow().iter() {
                 show.set_active(true);
-                pin.set_active(DEFAULT_PINS.contains(&kind.as_key()));
+                pin.set_active(pinned.iter().any(|k| k == kind.as_key()));
                 pin.set_sensitive(true);
             }
             syncing.set(false);

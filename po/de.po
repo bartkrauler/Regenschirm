@@ -1294,3 +1294,21 @@ msgstr "Historisches Wetter konnte nicht geladen werden"
 
 msgid "No historical data available for this location"
 msgstr "Für diesen Ort sind keine historischen Daten verfügbar"
+
+msgid "Radar coverage"
+msgstr "Radar-Ausschnitt"
+
+msgid "Small (100 km)"
+msgstr "Klein (100 km)"
+
+msgid "Medium (150 km)"
+msgstr "Mittel (150 km)"
+
+msgid "Large (200 km)"
+msgstr "Groß (200 km)"
+
+msgid "Whole Germany"
+msgstr "Ganz Deutschland"
+
+msgid "Larger area = slower download from Bright Sky. Small is fastest and kindest to the server."
+msgstr "Größerer Ausschnitt = langsamere Abfrage bei Bright Sky. Klein ist am schnellsten und am schonendsten für den Server."

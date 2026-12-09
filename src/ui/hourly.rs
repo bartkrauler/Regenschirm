@@ -455,9 +455,10 @@ fn extremes(vals: &[f64]) -> (f64, f64) {
 }
 
 fn text_center(cr: &gtk::cairo::Context, s: &str, x: f64, y: f64) {
-    let ext = cr.text_extents(s).unwrap();
-    cr.move_to(x - ext.x_advance() / 2.0, y);
-    let _ = cr.show_text(s);
+    if let Ok(ext) = cr.text_extents(s) {
+        cr.move_to(x - ext.x_advance() / 2.0, y);
+        let _ = cr.show_text(s);
+    }
 }
 
 /// Temperature and probability colours that stay legible on both themes.

@@ -13,10 +13,16 @@ pub const BASE: &str = "https://api.brightsky.dev";
 /// ureq's own default; far more than any JSON answer except the radar.
 const BODY_LIMIT: u64 = 10 * 1024 * 1024;
 
-/// The radar answer holds up to 64 frames of a 601x601 grid. With rain over the
-/// whole grid zlib saves little, so the default limit fails exactly when the
-/// radar matters most. 64 frames of incompressible cells (plus base64) fit.
-const RADAR_BODY_LIMIT: u64 = 64 * 1024 * 1024;
+/// The radar answer holds up to 64 frames of a 601x601 grid (1001x1001 for
+/// the 500 km whole-Germany request). With rain over the whole grid zlib
+/// saves little, so the default limit fails exactly when the radar matters
+/// most. Sized for incompressible 1001x1001 frames plus base64 expansion.
+const RADAR_BODY_LIMIT: u64 = 128 * 1024 * 1024;
+
+/// Bright Sky needs well over the shared agent's 25 s to build a 300 km radar
+/// answer (measured 60–100 s). Only the radar request gets this longer budget;
+/// everything else keeps failing fast.
+const RADAR_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub type ApiResult<T> = Result<T, String>;
 
@@ -47,11 +53,23 @@ fn get_json<T: DeserializeOwned>(path: &str, params: &[(&str, String)]) -> ApiRe
 }
 
 fn get_body(url: &str, params: &[(&str, String)], limit: u64) -> Result<String, ureq::Error> {
+    get_body_timeout(url, params, limit, None)
+}
+
+fn get_body_timeout(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+    timeout: Option<Duration>,
+) -> Result<String, ureq::Error> {
     let mut req = http_agent().get(url);
     for (k, v) in params {
         req = req.query(k, v);
     }
-    let mut resp = req.call()?;
+    let mut resp = match timeout {
+        Some(timeout) => req.config().timeout_global(Some(timeout)).build().call()?,
+        None => req.call()?,
+    };
     resp.body_mut().with_config().limit(limit).lossy_utf8(true).read_to_string()
 }
 
@@ -153,7 +171,15 @@ pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz:
     p.push(("format", "compressed".to_string()));
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
-    match get_body(&format!("{BASE}/radar"), &p, RADAR_BODY_LIMIT) {
+    // Large-area requests need much longer than small ones (300 km measured
+    // ~100 s, the 500 km whole-Germany request ~140-180 s); give only those
+    // the bigger budget.
+    let timeout = if distance > 200_000 {
+        Duration::from_secs(300)
+    } else {
+        RADAR_TIMEOUT
+    };
+    match get_body_timeout(&format!("{BASE}/radar"), &p, RADAR_BODY_LIMIT, Some(timeout)) {
         Ok(body) => serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}")),
         // Bright Sky returns 404 outside radar coverage; keep the base map visible.
         Err(ureq::Error::StatusCode(404)) => Ok(RadarResponse { radar: Vec::new(), bbox: None }),

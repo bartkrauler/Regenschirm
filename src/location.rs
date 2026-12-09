@@ -9,30 +9,36 @@ use std::time::Duration;
 /// Single long-lived Tokio runtime for all `ashpd` portal calls. `ashpd` caches
 /// one global D-Bus connection whose driver task lives on the runtime that
 /// created it; a per-call runtime would kill that connection after the first call.
-static PORTAL_RT: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| {
+static PORTAL_RT: LazyLock<Option<tokio::runtime::Handle>> = LazyLock::new(|| {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        let rt = tokio::runtime::Builder::new_current_thread()
+        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .expect("tokio runtime");
-        let _ = tx.send(rt.handle().clone());
+        else {
+            let _ = tx.send(None);
+            return;
+        };
+        let _ = tx.send(Some(rt.handle().clone()));
         rt.block_on(std::future::pending::<()>());
     });
-    rx.recv().expect("portal runtime thread")
+    rx.recv().unwrap_or_default()
 });
 
 /// Run an async portal future on the shared runtime and block until it finishes.
-pub fn run_portal<F, T>(fut: F) -> T
+/// Returns `None` instead of panicking when the runtime or the future stops early,
+/// so main-thread callers (clock-format read) cannot abort the app.
+pub fn run_portal<F, T>(fut: F) -> Option<T>
 where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
+    let rt = PORTAL_RT.as_ref()?;
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    PORTAL_RT.spawn(async move {
+    rt.spawn(async move {
         let _ = tx.send(fut.await);
     });
-    rx.recv().expect("portal runtime stopped")
+    rx.recv().ok()
 }
 
 /// Result of a location lookup. `ip` marks the approximate IP fallback.
@@ -53,10 +59,13 @@ pub fn locate_async(callback: impl FnOnce(Result<Location, String>) + 'static) {
         let res = gio::spawn_blocking(move || {
             let portal = run_portal(portal_location_inner());
             match portal {
-                Ok((lat, lon)) => Ok(Location { lat, lon, city: None, ip: false }),
-                Err(portal_err) => ip_location()
+                Some(Ok((lat, lon))) => Ok(Location { lat, lon, city: None, ip: false }),
+                Some(Err(portal_err)) => ip_location()
                     .map(|(lat, lon, city)| Location { lat, lon, city, ip: true })
                     .map_err(|ip_err| format!("{portal_err}; {ip_err}")),
+                None => ip_location()
+                    .map(|(lat, lon, city)| Location { lat, lon, city, ip: true })
+                    .map_err(|ip_err| format!("location portal stopped; {ip_err}")),
             }
         })
         .await
@@ -122,7 +131,7 @@ fn ip_location() -> ApiResult<(f64, f64, Option<String>)> {
         .build()
         .call()
         .map_err(|e| format!("ip location: {e}"))?;
-    let body = resp.body_mut().read_to_string().map_err(|e| format!("ip location read: {e}"))?;
+    let body = resp.body_mut().with_config().limit(64 * 1024).read_to_string().map_err(|e| format!("ip location read: {e}"))?;
     let r: IpWhoIs = serde_json::from_str(&body).map_err(|e| format!("ip location parse: {e}"))?;
     if !r.success { return Err("ip location unavailable".into()); }
     let (lat, lon) = (
@@ -160,7 +169,7 @@ pub fn search_city(query: &str, lang: &str) -> ApiResult<Vec<Place>> {
         .query("limit", "5")
         .query("accept-language", lang)
         .call().map_err(|e| format!("search failed: {e}"))?;
-    let body = resp.body_mut().read_to_string().map_err(|e| format!("read: {e}"))?;
+    let body = resp.body_mut().with_config().limit(256 * 1024).read_to_string().map_err(|e| format!("read: {e}"))?;
     let results: Vec<NomResult> = serde_json::from_str(&body).map_err(|e| format!("parse: {e}"))?;
 
     let mut places = Vec::new();
