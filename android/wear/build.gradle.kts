@@ -17,8 +17,33 @@ android {
         versionName = "1.4.0"
     }
 
+    // Same signing key as the phone app: identical applicationId and signature
+    // keep Wear updates installable. Falls back to the debug key like `:app`.
+    val releaseSigningReady = listOf(
+        System.getenv("REGENSCHIRM_KEYSTORE_PATH"),
+        System.getenv("REGENSCHIRM_KEYSTORE_PASSWORD"),
+        System.getenv("REGENSCHIRM_KEY_ALIAS"),
+        System.getenv("REGENSCHIRM_KEY_PASSWORD"),
+    ).all { !it.isNullOrBlank() }
+
+    signingConfigs {
+        if (releaseSigningReady) {
+            create("release") {
+                storeFile = file(System.getenv("REGENSCHIRM_KEYSTORE_PATH"))
+                storePassword = System.getenv("REGENSCHIRM_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("REGENSCHIRM_KEY_ALIAS")
+                keyPassword = System.getenv("REGENSCHIRM_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = if (releaseSigningReady) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

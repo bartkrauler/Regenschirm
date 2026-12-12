@@ -65,6 +65,8 @@ The app ships **six Jetpack Glance homescreen widgets**, refreshed in the backgr
 
 A standalone Wear OS app (`android/wear`) built with Wear Compose Material 3 and rotary-crown support, again without Google Play Services. Swipeable pages cover the current weather, warnings and the DWD weather report, hourly and 10-day forecasts, all 14 measurements with detail views, a compact 100 km rain radar on OpenFreeMap dark tiles, past weather and settings — including voice search for cities. A Wear OS tile shows current weather, a 4-hour preview, the rain nowcast and a warning badge; three watchface complications cover temperature, rain nowcast and UV/AQI/pollen.
 
+Download `Regenschirm-v<version>-wear.apk` from the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page and install it on the watch, for example with `adb install -r Regenschirm-v<version>-wear.apk`.
+
 ## Installation & building
 
 ### Linux — GitHub Flatpak repository (with automatic updates)

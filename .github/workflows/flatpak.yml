@@ -51,7 +51,7 @@ jobs:
 
   android:
     if: startsWith(github.ref, 'refs/tags/v')
-    name: Build Android APK
+    name: Build Android APKs
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -122,30 +122,40 @@ jobs:
             echo "REGENSCHIRM_KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      - name: Build release APK
+      - name: Build release APKs
         working-directory: android
-        run: ./gradlew :app:assembleRelease --console=plain
+        run: ./gradlew :app:assembleRelease :wear:assembleRelease --console=plain
 
-      - name: Verify and stage APK
+      - name: Verify and stage APKs
         run: |
-          apk=$(find android/app/build/outputs/apk/release -name '*.apk' | head -n 1)
-          test -n "$apk"
-          apk_name="Regenschirm-${GITHUB_REF_NAME}-android.apk"
-          cp "$apk" "$apk_name"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk_name"
-          size=$(du -h "$apk_name" | cut -f1)
-          echo "APK: $PWD/$apk_name ($size)"
+          phone_apk=$(find android/app/build/outputs/apk/release -name '*.apk' | head -n 1)
+          wear_apk=$(find android/wear/build/outputs/apk/release -name '*.apk' | head -n 1)
+          test -n "$phone_apk"
+          test -n "$wear_apk"
+          phone_name="Regenschirm-${GITHUB_REF_NAME}-android.apk"
+          wear_name="Regenschirm-${GITHUB_REF_NAME}-wear.apk"
+          cp "$phone_apk" "$phone_name"
+          cp "$wear_apk" "$wear_name"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$phone_name"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$wear_name"
+          phone_size=$(du -h "$phone_name" | cut -f1)
+          wear_size=$(du -h "$wear_name" | cut -f1)
+          echo "Phone APK: $PWD/$phone_name ($phone_size)"
+          echo "Wear APK: $PWD/$wear_name ($wear_size)"
           {
-            echo "### Android APK"
-            echo "- Asset: \`$apk_name\` ($size)"
-            echo "- Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$apk_name"
+            echo "### Android APKs"
+            echo "- Phone: \`$phone_name\` ($phone_size)"
+            echo "- Wear OS: \`$wear_name\` ($wear_size)"
+            echo "- Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload APK
+      - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: apk
-          path: Regenschirm-${{ github.ref_name }}-android.apk
+          name: apks
+          path: |
+            Regenschirm-${{ github.ref_name }}-android.apk
+            Regenschirm-${{ github.ref_name }}-wear.apk
           if-no-files-found: error
 
   publish:
@@ -166,11 +176,11 @@ jobs:
         with:
           name: bundle
 
-      - name: Download APK
+      - name: Download APKs
         if: needs.android.result == 'success'
         uses: actions/download-artifact@v4
         with:
-          name: apk
+          name: apks
 
       - name: Attach artifacts to GitHub Release
         env:
@@ -178,10 +188,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           bundle="Regenschirm-${GITHUB_REF_NAME}-x86_64.flatpak"
-          apk="Regenschirm-${GITHUB_REF_NAME}-android.apk"
+          phone_apk="Regenschirm-${GITHUB_REF_NAME}-android.apk"
+          wear_apk="Regenschirm-${GITHUB_REF_NAME}-wear.apk"
           assets=("$bundle")
-          if [ -f "$apk" ]; then
-            assets+=("$apk")
+          if [ -f "$phone_apk" ]; then
+            assets+=("$phone_apk")
+          fi
+          if [ -f "$wear_apk" ]; then
+            assets+=("$wear_apk")
           fi
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Regenschirm ${GITHUB_REF_NAME#v}" "${assets[@]}"
