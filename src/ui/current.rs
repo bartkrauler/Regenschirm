@@ -16,15 +16,22 @@ use crate::storms::StormNowcast;
 use crate::sun::{self, SunResponse};
 use crate::units::Units;
 use crate::uv::DwdUvReport;
-use chrono::{DateTime, FixedOffset, Timelike};
+use chrono::Timelike;
 use gtk::prelude::*;
+use crate::units::{duration, format_hhmm};
+use regenschirm_core::viewmodel::{self, BriefingLevel, BriefingModel, BriefingTarget};
+pub use regenschirm_core::viewmodel::nowcast_text;
+#[cfg(test)]
+pub use regenschirm_core::viewmodel::storm_nowcast_text;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 #[derive(Clone)]
 pub struct CurrentSection {
     pub section: Section,
     /// Weather column and pinned favourites; stacked on narrow windows.
     pub hero_columns: gtk::Box,
-    place: gtk::Label,
     stamp: gtk::Label,
     station: gtk::Label,
     temp: gtk::Label,
@@ -33,12 +40,11 @@ pub struct CurrentSection {
     condition: gtk::Label,
     high_low: gtk::Label,
     feels_like: gtk::Label,
-    nowcast_btn: gtk::Button,
-    nowcast: gtk::Label,
-    storm_btn: gtk::Button,
-    storm_label: gtk::Label,
-    report_btn: gtk::Button,
-    report_label: gtk::Label,
+    briefing_btn: gtk::Button,
+    briefing_label: gtk::Label,
+    briefing_target: Rc<Cell<Option<BriefingTarget>>>,
+    metric_details: Rc<RefCell<HashMap<MetricKind, MetricDetail>>>,
+    units: Rc<Cell<Option<Units>>>,
     pinned_row: gtk::FlowBox,
     pub tiles: gtk::FlowBox,
     parent: glib::WeakRef<adw::ApplicationWindow>,
@@ -49,31 +55,27 @@ impl CurrentSection {
         let section = Section::new("");
 
         let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        card.add_css_class("card");
-        card.add_css_class("hero-card");
+        card.add_css_class("hero-open");
 
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let place = gtk::Label::new(Some(&tr("My location")));
-        place.add_css_class("title-2");
-        place.set_halign(gtk::Align::Start);
-        place.set_hexpand(true);
-        place.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        // The place stays in the header bar; the hero only repeats the station
+        // and observation time above the temperature.
         let stamp = gtk::Label::new(None);
         stamp.add_css_class("dim-label");
         stamp.add_css_class("caption");
         stamp.add_css_class("numeric");
         stamp.set_halign(gtk::Align::End);
-        header.append(&place);
-        header.append(&stamp);
-        card.append(&header);
 
         let station = gtk::Label::new(None);
         station.add_css_class("caption");
         station.add_css_class("dim-label");
         station.set_halign(gtk::Align::Start);
+        station.set_hexpand(true);
         station.set_ellipsize(gtk::pango::EllipsizeMode::End);
         station.set_visible(false);
-        card.append(&station);
+        let meta = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        meta.append(&station);
+        meta.append(&stamp);
+        card.append(&meta);
 
         let hero_columns = gtk::Box::new(gtk::Orientation::Horizontal, 16);
         let left = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -116,35 +118,27 @@ impl CurrentSection {
         hero.append(&hero_text);
         left.append(&hero);
 
-        let nowcast_btn = gtk::Button::new();
-        nowcast_btn.add_css_class("flat");
-        nowcast_btn.set_halign(gtk::Align::Start);
-        let nowcast_inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let nowcast_icon = gtk::Image::from_icon_name("rain-symbolic");
-        nowcast_icon.set_pixel_size(16);
-        let nowcast = gtk::Label::new(None);
-        nowcast.add_css_class("dim-label");
-        nowcast_inner.append(&nowcast_icon);
-        nowcast_inner.append(&nowcast);
-        nowcast_btn.set_child(Some(&nowcast_inner));
-        nowcast_btn.set_tooltip_text(Some(&tr("Show the rain radar")));
-        nowcast_btn.set_visible(false);
-        left.append(&nowcast_btn);
-
-        let storm_btn = gtk::Button::new();
-        storm_btn.add_css_class("flat");
-        storm_btn.set_halign(gtk::Align::Start);
-        let storm_inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let storm_icon = gtk::Image::from_icon_name("storm-symbolic");
-        storm_icon.set_pixel_size(16);
-        let storm_label = gtk::Label::new(None);
-        storm_label.add_css_class("warning");
-        storm_inner.append(&storm_icon);
-        storm_inner.append(&storm_label);
-        storm_btn.set_child(Some(&storm_inner));
-        storm_btn.set_tooltip_text(Some(&tr("Show the rain radar")));
-        storm_btn.set_visible(false);
-        left.append(&storm_btn);
+        // One briefing pill is the primary entry point; it routes to warnings,
+        // radar, the matching metric detail or the DWD report.
+        let briefing_btn = gtk::Button::new();
+        briefing_btn.add_css_class("briefing-pill");
+        briefing_btn.set_halign(gtk::Align::Start);
+        briefing_btn.set_visible(false);
+        let briefing_inner = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+        let briefing_icon = gtk::Image::from_icon_name("dialog-information-symbolic");
+        briefing_icon.set_pixel_size(16);
+        briefing_icon.set_valign(gtk::Align::Center);
+        let briefing_label = gtk::Label::new(None);
+        briefing_label.add_css_class("caption");
+        briefing_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let briefing_chevron = gtk::Image::from_icon_name("go-next-symbolic");
+        briefing_chevron.add_css_class("dim-label");
+        briefing_chevron.set_pixel_size(14);
+        briefing_inner.append(&briefing_icon);
+        briefing_inner.append(&briefing_label);
+        briefing_inner.append(&briefing_chevron);
+        briefing_btn.set_child(Some(&briefing_inner));
+        left.append(&briefing_btn);
 
         let pinned_row = gtk::FlowBox::new();
         pinned_row.set_selection_mode(gtk::SelectionMode::None);
@@ -160,28 +154,6 @@ impl CurrentSection {
         hero_columns.append(&left);
         hero_columns.append(&pinned_row);
         card.append(&hero_columns);
-
-        let report_btn = gtk::Button::new();
-        report_btn.add_css_class("flat");
-        report_btn.add_css_class("hero-report");
-        report_btn.set_visible(false);
-        let report_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let report_icon = gtk::Image::from_icon_name("dialog-information-symbolic");
-        report_icon.set_pixel_size(16);
-        report_icon.set_valign(gtk::Align::Center);
-        let report_label = gtk::Label::new(None);
-        report_label.set_hexpand(true);
-        report_label.set_xalign(0.0);
-        report_label.add_css_class("caption");
-        report_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        let chevron = gtk::Image::from_icon_name("go-next-symbolic");
-        chevron.add_css_class("dim-label");
-        chevron.set_pixel_size(14);
-        report_row.append(&report_icon);
-        report_row.append(&report_label);
-        report_row.append(&chevron);
-        report_btn.set_child(Some(&report_row));
-        card.append(&report_btn);
         section.content.append(&card);
 
         let tiles = gtk::FlowBox::new();
@@ -193,76 +165,63 @@ impl CurrentSection {
         tiles.set_homogeneous(true);
 
         Self {
-            section, hero_columns, place, stamp, station, temp, temp_unit, icon, condition,
-            high_low, feels_like, nowcast_btn, nowcast, storm_btn, storm_label, report_btn,
-            report_label, pinned_row, tiles, parent: parent.downgrade(),
+            section, hero_columns, stamp, station, temp, temp_unit, icon, condition,
+            high_low, feels_like, briefing_btn, briefing_label,
+            briefing_target: Rc::new(Cell::new(None)),
+            metric_details: Rc::new(RefCell::new(HashMap::new())),
+            units: Rc::new(Cell::new(None)),
+            pinned_row, tiles, parent: parent.downgrade(),
         }
     }
 
-    pub fn connect_radar_clicked(&self, f: impl Fn() + 'static) {
-        let f = std::rc::Rc::new(f);
-        let a = f.clone();
-        self.nowcast_btn.connect_clicked(move |_| a());
-        self.storm_btn.connect_clicked(move |_| f());
+    pub fn connect_briefing_clicked(&self, f: impl Fn(BriefingTarget) + 'static) {
+        let target = self.briefing_target.clone();
+        self.briefing_btn.connect_clicked(move |_| {
+            if let Some(target) = target.get() {
+                f(target);
+            }
+        });
     }
 
-    pub fn connect_report_clicked(&self, f: impl Fn() + 'static) {
-        self.report_btn.connect_clicked(move |_| f());
-    }
-
-    /// Headline teaser for the DWD weather situation; hidden outside Germany.
-    pub fn set_report(&self, report: Option<&crate::report::DwdReport>) {
-        let Some(report) = report.filter(|r| !r.headline.is_empty() || !r.area_name.is_empty())
-        else {
-            self.report_btn.set_visible(false);
+    fn set_briefing(&self, model: Option<&BriefingModel>) {
+        let Some(model) = model else {
+            self.briefing_link(None);
+            self.briefing_btn.set_visible(false);
             return;
         };
-        let text = if report.headline.is_empty() {
-            tr("Weather situation (DWD)")
-        } else {
-            format!("{} · {}", tr("Weather situation (DWD)"), report.headline)
-        };
-        self.report_label.set_text(&text);
-        self.report_btn.set_tooltip_text(Some(&text));
-        self.report_btn.update_property(&[gtk::accessible::Property::Label(&format!(
-            "{text}. {}",
+        self.briefing_label.set_text(&model.text);
+        self.briefing_btn.remove_css_class("briefing-civil");
+        if model.level == BriefingLevel::CivilAlert {
+            self.briefing_btn.add_css_class("briefing-civil");
+        }
+        self.briefing_btn.set_tooltip_text(Some(&model.text));
+        self.briefing_btn.update_property(&[gtk::accessible::Property::Label(&format!(
+            "{}. {}",
+            model.text,
             tr("Show details")
         ))]);
-        self.report_btn.set_visible(true);
+        self.briefing_link(Some(model.target));
+        self.briefing_btn.set_visible(true);
     }
 
-    pub fn set_place(&self, name: &str) {
-        self.place.set_text(name);
+    fn briefing_link(&self, target: Option<BriefingTarget>) {
+        self.briefing_target.set(target);
     }
 
-    /// Rain nowcast from the radar, shown only when rain is current or due.
-    pub fn set_nowcast(&self, nc: Option<&Nowcast>, units: &Units) {
-        match nowcast_text(nc, units) {
-            Some(text) => {
-                self.nowcast.set_text(&text);
-                self.nowcast_btn.update_property(&[gtk::accessible::Property::Label(&format!(
-                    "{text}. {}",
-                    tr("Show the rain radar")
-                ))]);
-                self.nowcast_btn.set_visible(true);
-            }
-            None => self.nowcast_btn.set_visible(false),
-        }
+    pub fn clear_briefing(&self) {
+        self.briefing_link(None);
+        self.briefing_btn.set_visible(false);
     }
 
-    /// Thunderstorm nowcast from DWD lightning polygons, shown when active/approaching.
-    pub fn set_storm_nowcast(&self, nc: Option<&StormNowcast>, units: &Units) {
-        match storm_nowcast_text(nc, units) {
-            Some(text) => {
-                self.storm_label.set_text(&text);
-                self.storm_btn.update_property(&[gtk::accessible::Property::Label(&format!(
-                    "{text}. {}",
-                    tr("Show the rain radar")
-                ))]);
-                self.storm_btn.set_visible(true);
-            }
-            None => self.storm_btn.set_visible(false),
-        }
+    /// Open the detail dialog the briefing pill points at.
+    pub fn show_metric(&self, kind: MetricKind) {
+        let detail = self.metric_details.borrow().get(&kind).cloned();
+        let (Some(parent), Some(detail), Some(units)) =
+            (self.parent.upgrade(), detail, self.units.get())
+        else {
+            return;
+        };
+        details::show(&parent, &detail, units);
     }
 
     pub fn clear_tiles(&self) {
@@ -285,16 +244,37 @@ impl CurrentSection {
         fire: Option<&FireDangerReport>,
         today: Option<(f64, f64)>,
         pollen_filter: &[PollenKind],
+        alerts: Option<&api::AlertsResponse>,
+        rain: Option<&Nowcast>,
+        storm: Option<&StormNowcast>,
+        report_headline: Option<&str>,
         settings: &Settings,
         units: &Units,
     ) {
         self.clear_tiles();
+        self.metric_details.borrow_mut().clear();
+        self.units.set(Some(*units));
         let w = &resp.weather;
         let solar_wm2 = w.solar_60.filter(|v| v.is_finite() && *v >= 0.0).map(|kwh| kwh * 1000.0);
         let (today_local, uv_peak_val, uv_peak_time) =
             self.update_hero(resp, air, dwd_uv, today, units);
         let now_local = chrono::Local::now();
         let parent = self.parent.upgrade();
+        let filter_keys: Vec<String> = pollen_filter.iter().map(|kind| kind.as_key().to_string()).collect();
+        let model = viewmodel::briefing(&viewmodel::BriefingInputs {
+            alerts,
+            storm,
+            rain,
+            gust_kmh: w.wind_gust_speed_10,
+            uv_index: uv_peak_val.map(|p| p as f64).or_else(|| air.and_then(|a| a.current.uv_index)),
+            pollen: pollen_report,
+            pollen_filter: &filter_keys,
+            aqi: air.and_then(|a| a.current.european_aqi),
+            report_headline,
+            now: chrono::Utc::now(),
+            units,
+        });
+        self.set_briefing(model.as_ref());
 
         let hidden = settings.strv("hidden-tiles");
         let pinned: Vec<MetricKind> = settings
@@ -305,22 +285,27 @@ impl CurrentSection {
             .take(4)
             .collect();
 
-        let make_detail = |kind: MetricKind, value: String, raw: Option<f64>| MetricDetail {
-            kind,
-            value,
-            raw,
-            gusts: (kind == MetricKind::Wind).then_some(w.wind_gust_speed_10).flatten(),
-            dew_point: (kind == MetricKind::Humidity).then_some(w.dew_point).flatten(),
-            sun: (kind == MetricKind::Sun).then(|| sun_resp.cloned()).flatten(),
-            air: (kind == MetricKind::AirQuality).then(|| air.map(|a| a.current.clone())).flatten(),
-            pressure: pressure.cloned(),
-            pollen: pollen_report.cloned(),
-            solar_wm2: (kind == MetricKind::Sunshine).then_some(solar_wm2).flatten(),
-            dwd_uv: (kind == MetricKind::UvIndex).then(|| dwd_uv.cloned()).flatten(),
-            uv_peak_time: (kind == MetricKind::UvIndex).then(|| uv_peak_time.clone()).flatten(),
-            biowetter: (kind == MetricKind::Biowetter).then(|| bio.cloned()).flatten(),
-            fire_danger: (kind == MetricKind::FireDanger).then(|| fire.cloned()).flatten(),
-            settings: (kind == MetricKind::Pollen).then(|| settings.clone()),
+        let detail_store = self.metric_details.clone();
+        let make_detail = |kind: MetricKind, value: String, raw: Option<f64>| {
+            let detail = MetricDetail {
+                kind,
+                value,
+                raw,
+                gusts: (kind == MetricKind::Wind).then_some(w.wind_gust_speed_10).flatten(),
+                dew_point: (kind == MetricKind::Humidity).then_some(w.dew_point).flatten(),
+                sun: (kind == MetricKind::Sun).then(|| sun_resp.cloned()).flatten(),
+                air: (kind == MetricKind::AirQuality).then(|| air.map(|a| a.current.clone())).flatten(),
+                pressure: pressure.cloned(),
+                pollen: pollen_report.cloned(),
+                solar_wm2: (kind == MetricKind::Sunshine).then_some(solar_wm2).flatten(),
+                dwd_uv: (kind == MetricKind::UvIndex).then(|| dwd_uv.cloned()).flatten(),
+                uv_peak_time: (kind == MetricKind::UvIndex).then(|| uv_peak_time.clone()).flatten(),
+                biowetter: (kind == MetricKind::Biowetter).then(|| bio.cloned()).flatten(),
+                fire_danger: (kind == MetricKind::FireDanger).then(|| fire.cloned()).flatten(),
+                settings: Some(settings.clone()),
+            };
+            detail_store.borrow_mut().insert(kind, detail.clone());
+            detail
         };
 
         let pin_or_place = |kind: MetricKind,
@@ -343,36 +328,14 @@ impl CurrentSection {
                         details::show(&parent, &detail, units);
                     }
                 });
+                attach_pin_menu(&chip, kind, settings);
                 self.pinned_row.insert(&chip, -1);
             } else {
                 let Some(parent) = parent.as_ref() else { return; };
                 let card = build_card(parent, detail, units);
+                attach_pin_menu(&card, kind, settings);
                 self.tiles.insert(&card, -1);
             }
-        };
-
-        let add = |kind: MetricKind,
-                   value: Option<String>,
-                   tint: Option<&str>,
-                   raw: Option<f64>| {
-            let Some(value) = value else { return };
-            let detail = make_detail(kind, value.clone(), raw);
-            let tint = tint.map(str::to_string);
-            pin_or_place(kind, &value, detail, &|parent, detail, units| {
-                let p = parent.downgrade();
-                let d = detail.clone();
-                super::metric_tile(
-                    kind.icon(),
-                    &kind.title(),
-                    &detail.value,
-                    tint.as_deref(),
-                    move || {
-                        if let Some(parent) = p.upgrade() {
-                            details::show(&parent, &d, units);
-                        }
-                    },
-                )
-            });
         };
 
         // ---- Flagship Bento cards with mini visualisations ----
@@ -395,7 +358,7 @@ impl CurrentSection {
                 let col = value_column(&detail.value, gusts_sub.as_deref());
                 body.append(&col);
                 body.append(&gauges::wind_compass(dir, spd));
-                bento_card(MetricKind::Wind, None, &body, parent, detail, units)
+                bento_card(MetricKind::Wind, w.wind_speed_10.and_then(tint::wind), &body, parent, detail, units)
             });
         }
 
@@ -415,7 +378,7 @@ impl CurrentSection {
                 let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 body.append(&value_column(&detail.value, dp_sub.as_deref()));
                 body.append(&gauges::horizontal_meter(rh / 100.0, bar_rgb, Some((0.30, 0.70))));
-                bento_card(MetricKind::Humidity, None, &body, parent, detail, units)
+                bento_card(MetricKind::Humidity, tint::humidity(rh), &body, parent, detail, units)
             });
         }
 
@@ -485,7 +448,7 @@ impl CurrentSection {
                 let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 body.append(&value_column(&detail.value, uv_sub.as_deref()));
                 body.append(&gauges::horizontal_meter(frac, color, None));
-                bento_card(MetricKind::UvIndex, None, &body, parent, detail, units)
+                bento_card(MetricKind::UvIndex, uv_lvl.map(tint::uv), &body, parent, detail, units)
             });
         }
 
@@ -499,7 +462,7 @@ impl CurrentSection {
                 let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 body.append(&value_column(&detail.value, None));
                 body.append(&gauges::aqi_bar(v));
-                bento_card(MetricKind::AirQuality, None, &body, parent, detail, units)
+                bento_card(MetricKind::AirQuality, Some(tint::aqi(lvl)), &body, parent, detail, units)
             });
         }
 
@@ -546,59 +509,140 @@ impl CurrentSection {
                 }
                 body.append(&times);
                 body.append(&gauges::sun_arc(sr_raw.as_deref(), ss_raw.as_deref()));
-                bento_card(MetricKind::Sun, None, &body, parent, detail, units)
+                bento_card(MetricKind::Sun, Some(regenschirm_core::tone::sun(regenschirm_core::sun::is_daytime(s, chrono::Utc::now()))), &body, parent, detail, units)
             });
         }
 
         // ---- Secondary atmospheric, health & hazard cards ----
-        add(MetricKind::Visibility,
-            w.visibility.map(|v| units.visibility(v)),
-            w.visibility.and_then(tint::visibility), w.visibility);
-        let cloud_tint = w.cloud_cover.and_then(tint::cloud_cover);
-        add(MetricKind::CloudCover,
-            w.cloud_cover.map(|v| units.percent(v)),
-            cloud_tint.as_deref(), w.cloud_cover);
-        add(MetricKind::Precipitation,
-            w.precipitation_60.map(|v| units.precip(v)),
-            w.precipitation_60.and_then(tint::precipitation), w.precipitation_60);
-        add(MetricKind::Sunshine,
-            w.sunshine_60.map(|v| units.minutes(v)),
-            w.sunshine_60.and_then(tint::sunshine), w.sunshine_60);
+        // Visibility: band label + receding horizon fading into haze.
+        if let Some(vis) = w.visibility {
+            let value = units.visibility(vis);
+            let sub = regenschirm_core::viewmodel::visibility_label(vis);
+            let accent = match tint::visibility(vis) {
+                Some(tint::GREEN) => (0.13, 0.77, 0.37),
+                Some(tint::YELLOW) => (0.98, 0.75, 0.14),
+                Some(tint::ORANGE) => (0.98, 0.45, 0.09),
+                _ => (0.94, 0.27, 0.27),
+            };
+            let detail = make_detail(MetricKind::Visibility, value.clone(), Some(vis));
+            pin_or_place(MetricKind::Visibility, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, Some(&sub)));
+                body.append(&gauges::visibility_horizon(vis, accent));
+                bento_card(MetricKind::Visibility, tint::visibility(vis), &body, parent, detail, units)
+            });
+        }
+        // Cloud cover: band label + day/night sky with the cloud deck from the right.
+        if let Some(cc) = w.cloud_cover {
+            let value = units.percent(cc);
+            let sub = regenschirm_core::viewmodel::cloud_cover_label(cc);
+            let is_day = sun_resp
+                .map(|s| regenschirm_core::sun::is_daytime(s, chrono::Utc::now()))
+                .unwrap_or(true);
+            let detail = make_detail(MetricKind::CloudCover, value.clone(), Some(cc));
+            pin_or_place(MetricKind::CloudCover, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, Some(&sub)));
+                body.append(&gauges::cloud_sky_bar(cc, is_day));
+                bento_card(MetricKind::CloudCover, tint::cloud_cover(cc).as_deref(), &body, parent, detail, units)
+            });
+        }
+        // Precipitation: band label + logarithmic rain meter.
+        if let Some(mm) = w.precipitation_60 {
+            let value = units.precip(mm);
+            let sub = regenschirm_core::viewmodel::precipitation_label(mm);
+            let detail = make_detail(MetricKind::Precipitation, value.clone(), Some(mm));
+            pin_or_place(MetricKind::Precipitation, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, Some(&sub)));
+                body.append(&gauges::precipitation_meter(mm));
+                bento_card(MetricKind::Precipitation, tint::precipitation(mm).as_deref(), &body, parent, detail, units)
+            });
+        }
 
+        // Sunshine: band label + gold fill bar with quarter-hour ticks.
+        if let Some(minutes) = w.sunshine_60 {
+            let value = units.minutes(minutes);
+            let sub = regenschirm_core::viewmodel::sunshine_label(minutes);
+            let detail = make_detail(MetricKind::Sunshine, value.clone(), Some(minutes));
+            pin_or_place(MetricKind::Sunshine, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, Some(&sub)));
+                body.append(&gauges::sunshine_bar(minutes));
+                bento_card(MetricKind::Sunshine, tint::sunshine(minutes).as_deref(), &body, parent, detail, units)
+            });
+        }
+
+        // Pollen: hazard band + six-step scale.
         if let Some(report) = pollen_report {
-            let (value, tone) = match report.highest_today_filtered(pollen_filter) {
-                Some((kind, level)) => (
-                    format!("{} · {}", kind.label(), level.label()),
-                    tint::pollen(level),
-                ),
+            const STEPS: [(f64, f64, f64); 6] = [
+                (0.98, 0.75, 0.14), (0.98, 0.75, 0.14),
+                (0.98, 0.45, 0.09), (0.98, 0.45, 0.09),
+                (0.94, 0.27, 0.27), (0.94, 0.27, 0.27),
+            ];
+            let (value, level) = match report.highest_today_filtered(pollen_filter) {
+                Some((kind, level)) => (format!("{} · {}", kind.label(), level.label()), Some(level)),
                 None if report.has_today_data_filtered(pollen_filter) => (tr("No load"), None),
                 None => (tr("No data"), None),
             };
-            add(MetricKind::Pollen, Some(value), tone, None);
+            let active = level.map(|l| l as i32 as usize).unwrap_or(0);
+            let detail = make_detail(MetricKind::Pollen, value.clone(), level.map(|l| l as i32 as f64));
+            pin_or_place(MetricKind::Pollen, &value, detail, &|parent, detail, units| {
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                body.append(&value_column(&detail.value, None));
+                body.append(&gauges::step_scale(active, &STEPS));
+                bento_card(MetricKind::Pollen, level.and_then(tint::pollen), &body, parent, detail, units)
+            });
         }
 
+        // Bioweather: hazard band + three-step scale.
         if let Some(bio_rep) = bio {
+            const STEPS: [(f64, f64, f64); 3] = [
+                (0.13, 0.77, 0.37), (0.98, 0.75, 0.14), (0.98, 0.45, 0.09),
+            ];
             if let Some((eff, level)) = bio_rep.highest_for(today_local, now_local.hour()) {
                 let text = format!("{} · {}", biowetter::tile_effect_name(&eff.name), level.label());
-                add(MetricKind::Biowetter, Some(text), tint::biowetter(level), None);
+                let active = match level {
+                    crate::biowetter::BioLevel::Positive | crate::biowetter::BioLevel::None => 1,
+                    crate::biowetter::BioLevel::Low => 2,
+                    crate::biowetter::BioLevel::High => 3,
+                };
+                let detail = make_detail(MetricKind::Biowetter, text.clone(), Some(level as i32 as f64));
+                pin_or_place(MetricKind::Biowetter, &text, detail, &|parent, detail, units| {
+                    let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                    body.append(&value_column(&detail.value, None));
+                    body.append(&gauges::step_scale(active, &STEPS));
+                    bento_card(MetricKind::Biowetter, tint::biowetter(level), &body, parent, detail, units)
+                });
             }
         }
 
+        // Forest fire danger: five-step scale (shown from level 3).
         if let Some(fire_rep) = fire {
+            const STEPS: [(f64, f64, f64); 5] = [
+                (0.13, 0.77, 0.37), (0.52, 0.80, 0.09),
+                (0.98, 0.75, 0.14), (0.98, 0.45, 0.09), (0.94, 0.27, 0.27),
+            ];
             if let Some(level) = fire_rep.today(today_local).filter(|&l| l >= 3) {
                 let text = format!("{level} · {}", fire_danger::level_label(level));
-                add(MetricKind::FireDanger, Some(text), tint::fire_danger(level), Some(level as f64));
+                let detail = make_detail(MetricKind::FireDanger, text.clone(), Some(level as f64));
+                pin_or_place(MetricKind::FireDanger, &text, detail, &|parent, detail, units| {
+                    let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                    body.append(&value_column(&detail.value, None));
+                    body.append(&gauges::step_scale(level as usize, &STEPS));
+                    bento_card(MetricKind::FireDanger, tint::fire_danger(level), &body, parent, detail, units)
+                });
             }
         }
 
         // Moon last.
         if sun_resp.map(|s| s.moon_phase.is_some() || s.moon_illumination.is_some()).unwrap_or(false) {
             let parts = moon_parts(sun_resp, units);
-            let detail = moon_detail(&parts);
+            let detail = moon_detail(&parts, settings);
             let prefix = format!("{} · ", tr("Moon"));
             let chip_text = parts.head.strip_prefix(&prefix).unwrap_or(&parts.head);
             pin_or_place(MetricKind::Moon, chip_text, detail, &|parent, _detail, units| {
-                moon_tile(&parts, &units, parent)
+                moon_tile(&parts, &units, settings, parent)
             });
         }
 
@@ -706,7 +750,7 @@ fn bento_card(
     detail: MetricDetail,
     units: Units,
 ) -> gtk::Button {
-    let (card, inner) = super::tile_shell();
+    let (card, inner) = super::tile_shell(tint);
     inner.append(&super::tile_header(kind.icon(), &kind.title(), tint));
     inner.append(body);
     let accessible = format!("{}: {}. {}", kind.title(), detail.value, tr("Show details"));
@@ -764,59 +808,12 @@ fn station_line(resp: &api::CurrentResponse, units: &Units) -> Option<String> {
     Some(parts.join(" · "))
 }
 
-fn format_hhmm(hhmm: &str, clock_12h: bool) -> String {
-    if !clock_12h {
-        return hhmm.to_string();
-    }
-    let mut parts = hhmm.split(':');
-    let (Some(h), Some(m)) = (
-        parts.next().and_then(|s| s.parse::<u32>().ok()),
-        parts.next(),
-    ) else {
-        return hhmm.to_string();
-    };
-    let suffix = if h < 12 { "AM" } else { "PM" };
-    let h12 = match h % 12 { 0 => 12, other => other };
-    format!("{h12}:{m} {suffix}")
-}
-
-pub fn storm_nowcast_text(nc: Option<&StormNowcast>, units: &Units) -> Option<String> {
-    let clock = |ts: &DateTime<FixedOffset>| units.clock(ts);
-    match nc? {
-        StormNowcast::Active { ends_at } => Some(match ends_at {
-            Some(end) => tr_fmt("Thunderstorm nearby · until about {time}", &[("time", &clock(end))]),
-            None => tr("Thunderstorm in your area"),
-        }),
-        StormNowcast::Approaching { starts_in_min, ends_at } => {
-            let mut text = if *starts_in_min <= 5 {
-                tr("Thunderstorm in the next few minutes")
-            } else {
-                tr_fmt(
-                    "Thunderstorm in about {minutes} minutes",
-                    &[("minutes", &starts_in_min.to_string())],
-                )
-            };
-            if let Some(end) = ends_at {
-                text.push_str(" · ");
-                text.push_str(&tr_fmt("until about {time}", &[("time", &clock(end))]));
-            }
-            Some(text)
-        }
-    }
-}
 
 /// Clock time in the API's timezone, or an en dash.
 fn clock(ts: &str, units: &Units) -> String {
     api::parse_ts(ts)
         .map(|t| units.clock(&t))
         .unwrap_or_else(|| "–".into())
-}
-
-fn duration(seconds: u64) -> String {
-    tr_fmt("{hours} h {minutes} min", &[
-        ("hours", &(seconds / 3600).to_string()),
-        ("minutes", &((seconds % 3600) / 60).to_string()),
-    ])
 }
 
 struct MoonParts {
@@ -876,7 +873,7 @@ fn moon_parts(resp: Option<&SunResponse>, units: &Units) -> MoonParts {
     }
 }
 
-fn moon_detail(parts: &MoonParts) -> MetricDetail {
+fn moon_detail(parts: &MoonParts, settings: &Settings) -> MetricDetail {
     MetricDetail {
         kind: MetricKind::Moon,
         value: parts.detail_value.clone(),
@@ -892,13 +889,18 @@ fn moon_detail(parts: &MoonParts) -> MetricDetail {
         uv_peak_time: None,
         biowetter: None,
         fire_danger: None,
-        settings: None,
+        settings: Some(settings.clone()),
     }
 }
 
 /// Moon tile: the card itself is the moon; the lit fraction follows the phase.
-fn moon_tile(parts: &MoonParts, units: &Units, parent: &adw::ApplicationWindow) -> gtk::Button {
-    let (card, inner) = super::tile_shell();
+fn moon_tile(
+    parts: &MoonParts,
+    units: &Units,
+    settings: &Settings,
+    parent: &adw::ApplicationWindow,
+) -> gtk::Button {
+    let (card, inner) = super::tile_shell(None);
 
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let icon = gtk::Image::from_icon_name("moon-symbolic");
@@ -920,7 +922,7 @@ fn moon_tile(parts: &MoonParts, units: &Units, parent: &adw::ApplicationWindow) 
     name.set_lines(1);
     name.set_max_width_chars(16);
 
-    let detail = moon_detail(parts);
+    let detail = moon_detail(parts, settings);
     let units = *units;
     let parent = parent.downgrade();
     let accessible = format!("{}: {}. {}", tr("Moon"), detail.value, tr("Show details"));
@@ -943,36 +945,56 @@ fn moon_tile(parts: &MoonParts, units: &Units, parent: &adw::ApplicationWindow) 
     card
 }
 
-/// Human readable radar nowcast, `None` when it is dry or unknown so the row
-/// stays hidden.
-pub fn nowcast_text(nc: Option<&Nowcast>, units: &Units) -> Option<String> {
-    let clock = |ts: &DateTime<FixedOffset>| units.clock(ts);
-    match nc? {
-        Nowcast::Dry => None,
-        Nowcast::Raining { ends_at } => Some(match ends_at {
-            Some(end) => tr_fmt("Raining · until about {time}", &[("time", &clock(end))]),
-            None => tr("Currently raining"),
-        }),
-        Nowcast::Starting { starts_in_min, ends_at } => {
-            let mut text = if *starts_in_min <= 5 {
-                tr("Rain in the next few minutes")
-            } else {
-                tr_fmt(
-                    "Rain in about {minutes} minutes",
-                    &[("minutes", &starts_in_min.to_string())],
-                )
-            };
-            if let Some(end) = ends_at {
-                text.push_str(" · ");
-                text.push_str(&tr_fmt("until about {time}", &[("time", &clock(end))]));
+/// Right-click menu on any tile or pinned chip: pin/unpin the metric.
+fn attach_pin_menu(widget: &impl IsA<gtk::Widget>, kind: MetricKind, settings: &Settings) {
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(3);
+    let target = widget.clone().upcast::<gtk::Widget>();
+    let settings = settings.clone();
+    gesture.connect_pressed(move |_, _, x, y| {
+        let pinned = settings.strv("pinned-tiles").iter().any(|k| k == kind.as_key());
+        let popover = Rc::new(gtk::Popover::new());
+        popover.set_parent(&target);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.set_has_arrow(false);
+        let btn = gtk::Button::new();
+        btn.add_css_class("flat");
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.append(&gtk::Image::from_icon_name("view-pin-symbolic"));
+        row.append(&gtk::Label::new(Some(&tr(if pinned {
+            "Unpin"
+        } else {
+            "Pin to the top"
+        }))));
+        btn.set_child(Some(&row));
+        popover.set_child(Some(&btn));
+        btn.connect_clicked({
+            let popover = popover.clone();
+            let settings = settings.clone();
+            move |_| {
+                popover.popdown();
+                if popover.parent().is_some() {
+                    popover.unparent();
+                }
+                let mut app = settings.app_settings();
+                app.toggle_tile_pin(kind.as_key());
+                settings.set_strv("pinned-tiles", &app.pinned_tiles);
             }
-            Some(text)
-        }
-    }
+        });
+        popover.connect_closed(|p| {
+            if p.parent().is_some() {
+                p.unparent();
+            }
+        });
+        popover.popup();
+    });
+    widget.add_controller(gesture);
 }
 
 #[cfg(test)]
 mod tests {
+    use chrono::{DateTime, FixedOffset};
+
     use super::*;
 
     fn at(hhmm: &str) -> DateTime<FixedOffset> {

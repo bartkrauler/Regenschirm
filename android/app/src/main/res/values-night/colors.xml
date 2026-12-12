@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_preview_bg">#1E2530</color>
+    <color name="widget_preview_strip">#2B3442</color>
+    <color name="widget_preview_on_surface">#F1F5F9</color>
+    <color name="widget_preview_muted">#A6B4C6</color>
+    <color name="widget_preview_accent_bg">#1A4978</color>
+    <color name="widget_preview_on_accent">#D1E4FF</color>
+    <color name="widget_preview_rain">#38BDF8</color>
+    <color name="widget_preview_aqi_bg">#4A3E1D</color>
+</resources>

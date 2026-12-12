@@ -70,7 +70,7 @@
       "buildsystem": "simple",
       "build-commands": [
         "cargo build --release --offline",
-        "cargo test --release --offline",
+        "cargo test --release --offline --workspace",
         "install -Dm755 target/release/regenschirm /app/bin/regenschirm",
         "install -Dm644 data/io.github.bartkrauler.Regenschirm.gschema.xml /app/share/glib-2.0/schemas/io.github.bartkrauler.Regenschirm.gschema.xml",
         "glib-compile-schemas /app/share/glib-2.0/schemas",
@@ -106,13 +106,23 @@
         "install -Dm644 data/icons/hicolor/scalable/actions/regenschirm-hail.svg /app/share/icons/hicolor/scalable/actions/regenschirm-hail.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/regenschirm-thunderstorm.svg /app/share/icons/hicolor/scalable/actions/regenschirm-thunderstorm.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/regenschirm-wind.svg /app/share/icons/hicolor/scalable/actions/regenschirm-wind.svg",
-        "gtk-update-icon-cache -f -t /app/share/icons/hicolor",
-        "msgfmt -o /app/share/locale/de/LC_MESSAGES/regenschirm.mo po/de.po"
+        "gtk-update-icon-cache -f -t /app/share/icons/hicolor"
       ],
       "sources": [
         {
           "type": "dir",
-          "path": "."
+          "path": ".",
+          "skip": [
+            "target",
+            "crates/regenschirm-ffi/target",
+            "android",
+            "build-dir",
+            "build-check",
+            "repo",
+            "screenshots",
+            ".flatpak-builder",
+            ".git"
+          ]
         },
         "cargo-sources.json"
       ]

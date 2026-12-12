@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_current_label">Wetter jetzt</string>
+    <string name="widget_forecast24_label">Wetter 24 h</string>
+    <string name="widget_forecast_week_label">Wetter Woche</string>
+    <string name="widget_forecast_full_label">Wetter komplett</string>
+    <string name="widget_air_quality_label">Luftqualität</string>
+    <string name="widget_radar_label">Regenradar</string>
+    <string name="widget_dry_two_hours">Trocken für mind. 2 Std.</string>
+    <string name="widget_dry_short">Trocken</string>
+    <string name="widget_air_quality_title">Luftqualität</string>
+    <string name="widget_preview_condition">Leicht bewölkt</string>
+    <string name="widget_preview_now_line">14° · Leicht bewölkt</string>
+    <string name="widget_preview_aqi_label">Annehmbar</string>
+    <string name="widget_preview_day_1">Mo</string>
+    <string name="widget_preview_day_2">Di</string>
+    <string name="widget_preview_day_3">Mi</string>
+    <string name="widget_preview_day_4">Do</string>
+    <string name="widget_preview_day_5">Fr</string>
+</resources>

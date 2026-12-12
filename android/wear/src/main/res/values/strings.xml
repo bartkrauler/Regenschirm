@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Regenschirm</string>
+    <string name="complication_temperature">Temperature</string>
+    <string name="complication_rain">Rain nowcast</string>
+    <string name="complication_uv">UV index</string>
+</resources>

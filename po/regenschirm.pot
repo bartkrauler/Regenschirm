@@ -20,6 +20,9 @@ msgstr ""
 msgid "Appearance"
 msgstr ""
 
+msgid "Append the state to the city name"
+msgstr ""
+
 msgid "Applies after restart"
 msgstr ""
 
@@ -246,6 +249,9 @@ msgid "Search city"
 msgstr ""
 
 msgid "Settings"
+msgstr ""
+
+msgid "Show state"
 msgstr ""
 
 msgid "Sleet"
@@ -1295,8 +1301,11 @@ msgstr ""
 msgid "No historical data available for this location"
 msgstr ""
 
-msgid "Zoom in"
+msgid "Reset north"
 msgstr ""
 
-msgid "Zoom out"
+msgid "Center on location"
+msgstr ""
+
+msgid "Jump to now"
 msgstr ""

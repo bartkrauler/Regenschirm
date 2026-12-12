@@ -1,0 +1,59 @@
+{
+  "identifier": "mow.DE-ST-ILS-20261210-001",
+  "sender": "DE-ST-ILS",
+  "sent": "2026-12-10T18:00:00+01:00",
+  "status": "Actual",
+  "msgType": "Alert",
+  "scope": "Public",
+  "code": ["DVN:3"],
+  "info": [
+    {
+      "language": "DE",
+      "category": ["Hazmat"],
+      "event": "Gefahrstoffausbreitung",
+      "urgency": "Immediate",
+      "severity": "Severe",
+      "certainty": "Observed",
+      "effective": "2026-12-10T18:00:00+01:00",
+      "expires": "2026-12-10T23:00:00+01:00",
+      "senderName": "Integrierte Leitstelle Saalekreis",
+      "headline": "Gefahrstoffausbreitung – Lüften Sie nicht",
+      "description": "Im Bereich Bennstedt tritt ein Stoff aus.<br/>Halten Sie Fenster und Türen geschlossen.<br />&quot;Achtung&quot;: Meiden Sie den Bereich &amp; folgen Sie den Hinweisen.",
+      "instruction": "Schalten Sie Lüftungen ab.<br/>Informieren Sie Nachbarn.",
+      "parameter": [
+        {
+          "valueName": "sender_langname",
+          "value": "Integrierte Leitstelle Saalekreis"
+        }
+      ],
+      "area": [
+        {
+          "areaDesc": "Bennstedt OT Zörnitz",
+          "geocode": [{"valueName": "AreaId", "value": "0"}]
+        }
+      ]
+    },
+    {
+      "language": "en",
+      "category": ["Hazmat"],
+      "event": "Hazardous material release",
+      "severity": "Severe",
+      "effective": "2026-12-10T18:00:00+01:00",
+      "expires": "2026-12-10T23:00:00+01:00",
+      "headline": "Hazardous material release – do not ventilate",
+      "description": "Keep windows and doors closed.",
+      "instruction": "Turn off ventilation.",
+      "parameter": [
+        {
+          "valueName": "sender_langname",
+          "value": "Saalekreis integrated control centre"
+        }
+      ],
+      "area": [
+        {
+          "areaDesc": "Bennstedt, Zörnitz"
+        }
+      ]
+    }
+  ]
+}

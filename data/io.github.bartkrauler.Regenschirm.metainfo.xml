@@ -53,6 +53,11 @@
   </supports>
 
   <releases>
+    <release version="1.4.0" date="2026-12-12">
+      <description>
+        <p>Add native Android and Wear OS apps sharing one platform-free Rust core with the Linux app: Material 3 / Jetpack Compose with six homescreen widgets, an adaptive layout, background notifications and no Google Play Services, plus a standalone Wear OS app with a tile and three watchface complications. Add civil-protection warnings from BBK / NINA (MoWaS, KATWARN, BIWAPP, LHP and police) on Linux, the GNOME Shell widget and Android. Move the Linux radar map to OpenFreeMap vector tiles, show warnings directly below the Now card, add a unified briefing row and an optional federal state suffix for city names.</p>
+      </description>
+    </release>
     <release version="1.3.4" date="2026-12-09">
       <description>
         <p>Speed up precipitation radar playback and startup: render radar frames directly via a cached viewport lookup table instead of per-tile PNG encoding and glycin IPC decoding, decouple static DWD warning polygons from the 400 ms radar loop, place map controls cleanly above the radar overlay, cache recent radar responses on disk while rounding Bright Sky coordinates, and use fast PNG compression for darkened base tiles.</p>

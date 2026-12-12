@@ -23,6 +23,9 @@ msgstr "+{m} min"
 msgid "Appearance"
 msgstr "Darstellung"
 
+msgid "Append the state to the city name"
+msgstr "Bundesland hinter dem Stadtnamen anzeigen"
+
 msgid "Applies after restart"
 msgstr "Gilt nach Neustart"
 
@@ -248,6 +251,9 @@ msgstr "Stadt suchen"
 msgid "Settings"
 msgstr "Einstellungen"
 
+msgid "Show state"
+msgstr "Bundesland anzeigen"
+
 msgid "Sleet"
 msgstr "Schneeregen"
 
@@ -294,9 +300,6 @@ msgstr "Di"
 
 msgid "Units"
 msgstr "Einheiten"
-
-msgid "Unknown"
-msgstr "Unbekannt"
 
 msgid "Use the device location"
 msgstr "Gerätestandort verwenden"
@@ -1142,6 +1145,9 @@ msgstr "Anpassen"
 msgid "Details"
 msgstr "Details"
 
+msgid "Measurements"
+msgstr "Messwerte"
+
 msgid "General"
 msgstr "Allgemein"
 
@@ -1204,15 +1210,6 @@ msgstr "Fenster dezent passend zum aktuellen Wetter einfärben"
 
 msgid "Weather background"
 msgstr "Wetter-Hintergrund"
-
-msgid "Falling"
-msgstr "Fallend"
-
-msgid "Rising"
-msgstr "Steigend"
-
-msgid "Steady"
-msgstr "Gleichbleibend"
 
 msgid "Past weather"
 msgstr "Wetter-Rückblick"
@@ -1313,8 +1310,158 @@ msgstr "Ganz Deutschland"
 msgid "Larger area = slower download from Bright Sky. Small is fastest and kindest to the server."
 msgstr "Größerer Ausschnitt = langsamere Abfrage bei Bright Sky. Klein ist am schnellsten und am schonendsten für den Server."
 
-msgid "Zoom in"
-msgstr "Vergrößern"
+msgid "Reset north"
+msgstr "Nach Norden ausrichten"
 
-msgid "Zoom out"
-msgstr "Verkleinern"
+msgid "Center on location"
+msgstr "Auf Standort zentrieren"
+
+msgid "About"
+msgstr "Über"
+
+msgid "Free and open-source weather app (GPL-3.0-or-later)."
+msgstr "Freie Open-Source-Wetter-App (GPL-3.0-or-later)."
+
+msgid "Built with Rust, Jetpack Compose and MapLibre."
+msgstr "Erstellt mit Rust, Jetpack Compose und MapLibre."
+
+msgid "min"
+msgstr "Min."
+
+msgid "Regenschirm"
+msgstr "Regenschirm"
+
+msgid "Deutscher Wetterdienst (DWD) via Bright Sky"
+msgstr "Deutscher Wetterdienst (DWD) über Bright Sky"
+
+msgid "Open-Meteo (CAMS)"
+msgstr "Open-Meteo (CAMS)"
+
+msgid "sunrise-sunset.org"
+msgstr "sunrise-sunset.org"
+
+msgid "English"
+msgstr "English"
+
+msgid "Deutsch"
+msgstr "Deutsch"
+
+msgid "Back"
+msgstr "Zurück"
+
+msgid "Back to start"
+msgstr "Zurück zum Start"
+
+msgid "Close"
+msgstr "Schließen"
+
+msgid "Average"
+msgstr "Durchschnitt"
+
+msgid "Search"
+msgstr "Suchen"
+
+msgid "Notify me about high pollen loads"
+msgstr "Bei hoher Pollenbelastung benachrichtigen"
+
+msgid "Leave all unchecked to show every pollen type."
+msgstr "Alle abwählen, um alle Pollenarten anzuzeigen."
+
+msgid "Your pollen types"
+msgstr "Deine Pollenarten"
+
+msgid "Peak today"
+msgstr "Spitzenwert heute"
+
+msgid "Trend"
+msgstr "Trend"
+
+msgid "Change"
+msgstr "Änderung"
+
+msgid "Rainy days"
+msgstr "Regentage"
+
+msgid "Single year"
+msgstr "Einzelnes Jahr"
+
+msgid "Search results"
+msgstr "Suchergebnisse"
+
+msgid "Search city (voice)"
+msgstr "Stadt suchen (Sprache)"
+
+msgid "Hourly"
+msgstr "Stündlich"
+
+msgid "Rain radar"
+msgstr "Regenradar"
+
+msgid "Data sources"
+msgstr "Datenquellen"
+
+msgid "Coverage"
+msgstr "Ausschnitt"
+
+msgid "UV forecast"
+msgstr "UV-Vorhersage"
+
+msgid "Warnings (short term)"
+msgstr "Warnlage kurzfristig"
+
+msgid "Warnings (medium term)"
+msgstr "Warnlage mittelfristig"
+
+msgid "Could not determine location"
+msgstr "Standort konnte nicht ermittelt werden"
+
+msgid "Could not load past weather"
+msgstr "Wetter-Rückblick konnte nicht geladen werden"
+
+msgid "Could not load the weather report"
+msgstr "Wetterbericht konnte nicht geladen werden"
+
+msgid "Rising"
+msgstr "Steigend"
+
+msgid "Falling"
+msgstr "Fallend"
+
+msgid "Steady"
+msgstr "Gleichbleibend"
+
+msgid "Unknown"
+msgstr "Unbekannt"
+
+msgid "Flood"
+msgstr "Hochwasser"
+
+msgid "Police"
+msgstr "Polizei"
+
+msgid "UV index up to {uv}"
+msgstr "UV-Index bis {uv}"
+
+msgid "Pollen: {kind} ({level})"
+msgstr "Pollen: {kind} ({level})"
+
+msgid "Civil protection warnings"
+msgstr "Bevölkerungsschutz-Warnungen"
+
+msgid "All-clear"
+msgstr "Entwarnung"
+
+msgid "PM2.5"
+msgstr "PM2.5"
+
+msgid "PM10"
+msgstr "PM10"
+
+msgid "Unpin"
+msgstr "Abheften"
+
+msgid "Pinned"
+msgstr "Angeheftet"
+
+msgid "Jump to now"
+msgstr "Zu Jetzt springen"

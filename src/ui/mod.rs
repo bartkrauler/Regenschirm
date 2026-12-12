@@ -14,57 +14,29 @@ pub mod settings_window;
 pub mod tint;
 pub mod window;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum PrecipKind {
-    Rain,
-    Sleet,
-    Snow,
-    Hail,
-}
-
-impl PrecipKind {
-    pub fn from_record(condition: Option<&str>, icon: Option<&str>) -> Self {
-        match condition.or(icon).unwrap_or("") {
-            "hail" => Self::Hail,
-            "snow" => Self::Snow,
-            "sleet" => Self::Sleet,
-            _ => Self::Rain,
-        }
-    }
-
-    pub fn label(self) -> String {
-        match self {
-            Self::Rain => crate::i18n::tr("Rain"),
-            Self::Sleet => crate::i18n::tr("Sleet"),
-            Self::Snow => crate::i18n::tr("Snow"),
-            Self::Hail => crate::i18n::tr("Hail"),
-        }
-    }
-}
-
+pub use regenschirm_core::daily::PrecipKind;
 use gtk::prelude::*;
 use std::sync::Once;
 
 const TINTS: &str = "
-.tint-green   { background-color: rgba(143, 240, 164, 0.22); }
-.tint-yellow  { background-color: rgba(249, 196, 64, 0.26); }
-.tint-orange  { background-color: rgba(255, 163, 72, 0.22); }
-.tint-red     { background-color: rgba(255, 123, 114, 0.22); }
-.tint-violet  { background-color: rgba(220, 138, 221, 0.22); }
-.tint-blue-1  { background-color: rgba(153, 193, 241, 0.12); }
-.tint-blue-2  { background-color: rgba(153, 193, 241, 0.18); }
-.tint-blue-3  { background-color: rgba(153, 193, 241, 0.24); }
-.tint-gold-1  { background-color: rgba(248, 228, 92, 0.12); }
-.tint-gold-2  { background-color: rgba(248, 228, 92, 0.18); }
-.tint-gold-3  { background-color: rgba(248, 228, 92, 0.24); }
-.metric-dot   { min-width: 8px; min-height: 8px; border-radius: 999px; }
-.dot-green    { background-color: #2ec27e; }
-.dot-yellow   { background-color: #e5a50a; }
-.dot-orange   { background-color: #ff7800; }
-.dot-red      { background-color: #e01b24; }
-.dot-violet   { background-color: #9141ac; }
-.dot-blue     { background-color: #3584e4; }
-.dot-gold     { background-color: #f6d32d; }
+.tint-green   { background-color: color-mix(in srgb, #22c55e 16%, @card_bg_color); }
+.tint-yellow  { background-color: color-mix(in srgb, #fbbf24 20%, @card_bg_color); }
+.tint-orange  { background-color: color-mix(in srgb, #f97316 22%, @card_bg_color); }
+.tint-red     { background-color: color-mix(in srgb, #ef4444 24%, @card_bg_color); }
+.tint-violet  { background-color: color-mix(in srgb, #8b5cf6 24%, @card_bg_color); }
+.tint-blue-1  { background-color: color-mix(in srgb, #38bdf8 14%, @card_bg_color); }
+.tint-blue-2  { background-color: color-mix(in srgb, #38bdf8 18%, @card_bg_color); }
+.tint-blue-3  { background-color: color-mix(in srgb, #38bdf8 24%, @card_bg_color); }
+.tint-gold-1  { background-color: color-mix(in srgb, #fbbf24 15%, @card_bg_color); }
+.tint-gold-2  { background-color: color-mix(in srgb, #fbbf24 20%, @card_bg_color); }
+.tint-gold-3  { background-color: color-mix(in srgb, #fbbf24 25%, @card_bg_color); }
+.tint-green .tile-icon { color: #22c55e; }
+.tint-yellow .tile-icon { color: #fbbf24; }
+.tint-orange .tile-icon { color: #f97316; }
+.tint-red .tile-icon { color: #ef4444; }
+.tint-violet .tile-icon { color: #8b5cf6; }
+.tint-blue-1 .tile-icon, .tint-blue-2 .tile-icon, .tint-blue-3 .tile-icon { color: #38bdf8; }
+.tint-gold-1 .tile-icon, .tint-gold-2 .tile-icon, .tint-gold-3 .tile-icon { color: #fbbf24; }
 .metric-tile  { padding: 0; border: none; box-shadow: none; background-image: none;
                 transition: box-shadow 150ms ease; }
 .metric-tile:hover { box-shadow: inset 0 0 0 1px alpha(currentColor, 0.22); }
@@ -73,9 +45,15 @@ const TINTS: &str = "
 .metric-swatch { min-width: 14px; min-height: 14px; border-radius: 4px; }
 .metric-swatch-neutral { border: 1px solid rgba(128, 128, 128, 0.45); }
 .pinned-chip { padding: 5px 12px; }
-.hero-card { padding: 14px 16px; }
+.hero-open { padding: 10px 4px 6px; background: none; border: none; box-shadow: none; }
 .hero-temp { font-size: 52px; font-weight: 300; letter-spacing: -0.02em; }
-.hero-report { padding: 4px 8px; border-radius: 8px; }
+.civil-hc-banner { background-color: #c01c28; color: #ffffff; border-radius: 12px; padding: 10px 14px; }
+.briefing-pill { padding: 7px 14px; border-radius: 999px; background-color: alpha(@window_fg_color, 0.08); }
+.briefing-pill:hover { background-color: alpha(@window_fg_color, 0.13); }
+.briefing-civil { background-color: color-mix(in srgb, #e01b24 22%, @window_bg_color); }
+.alert-badge { padding: 1px 8px; border-radius: 999px; background-color: alpha(@window_fg_color, 0.1); font-size: 0.8em; font-weight: 600; }
+.alert-badge-civil { background-color: alpha(#e01b24, 0.3); color: @window_fg_color; }
+.alert-card-civil { box-shadow: inset 0 0 0 1.5px alpha(#e01b24, 0.55); }
 .hourly-tabs { background-color: alpha(@window_fg_color, 0.06); border-radius: 999px; padding: 2px; }
 .hourly-tabs togglebutton { border-radius: 999px; padding: 3px 10px; min-height: 0; }
 .hourly-tabs togglebutton:checked { background-color: alpha(@window_fg_color, 0.14); font-weight: 600; }
@@ -97,8 +75,12 @@ const TINTS: &str = "
                                        background-image: none; border-radius: 999px;
                                        min-width: 14px; min-height: 14px; margin: -5px;
                                        box-shadow: 0 0 0 2px @card_bg_color; }
-.map-time { background-color: alpha(@window_fg_color, 0.07); border-radius: 999px;
-            padding: 3px 10px; min-width: 108px; }
+button.map-time { background-color: alpha(@window_fg_color, 0.07); background-image: none;
+                  border: none; box-shadow: none; border-radius: 999px;
+                  padding: 3px 10px; min-width: 108px; min-height: 0; }
+button.map-time:hover { background-color: alpha(@window_fg_color, 0.13); }
+button.map-time:active { background-color: alpha(@window_fg_color, 0.18); }
+button.map-time:disabled { background-color: alpha(@window_fg_color, 0.05); }
 .daily-today { font-weight: 600; }
 .cloud-scale { min-width: 14px; min-height: 14px; border-radius: 4px;
                background-image: linear-gradient(to right, rgb(242, 242, 242), rgb(85, 85, 85)); }
@@ -109,9 +91,19 @@ window.weather-fog         { background-color: color-mix(in srgb, #94a3b8 11%, @
 window.weather-rain        { background-color: color-mix(in srgb, #0284c7 12%, @window_bg_color); }
 window.weather-snow        { background-color: color-mix(in srgb, #7dd3fc 13%, @window_bg_color); }
 window.weather-storm       { background-color: color-mix(in srgb, #6366f1 14%, @window_bg_color); }
+window.weather-civil-alert { background-color: color-mix(in srgb, #e01b24 26%, @window_bg_color); }
 window.weather-bg headerbar { background-color: transparent; box-shadow: none; }
 @media (prefers-contrast: more) {
   window.weather-bg { background-color: @window_bg_color; }
+  .alert-badge-civil { background-color: #e01b24; color: #ffffff; }
+  .metric-tile { background-color: @card_bg_color; }
+  .metric-tile.tint-green { box-shadow: inset 0 0 0 2px #22c55e; }
+  .metric-tile.tint-yellow { box-shadow: inset 0 0 0 2px #fbbf24; }
+  .metric-tile.tint-orange { box-shadow: inset 0 0 0 2px #f97316; }
+  .metric-tile.tint-red { box-shadow: inset 0 0 0 2px #ef4444; }
+  .metric-tile.tint-violet { box-shadow: inset 0 0 0 2px #8b5cf6; }
+  .metric-tile.tint-blue-1, .metric-tile.tint-blue-2, .metric-tile.tint-blue-3 { box-shadow: inset 0 0 0 2px #38bdf8; }
+  .metric-tile.tint-gold-1, .metric-tile.tint-gold-2, .metric-tile.tint-gold-3 { box-shadow: inset 0 0 0 2px #fbbf24; }
 }
 ";
 
@@ -151,19 +143,13 @@ pub fn set_moon_gradient(card: &gtk::Button, illumination: f64, waxing: bool, da
     MOON_PROVIDER.with(|p| p.load_from_string(&moon_css(illumination, waxing, dark)));
 }
 
-/// The 101 cloud colours cover every whole percentage.
-fn cloud_rgb(percent: f64) -> (u8, u8, u8) {
-    let p = percent.clamp(0.0, 100.0) / 100.0;
-    let channel = (242.0 + (85.0 - 242.0) * p).round() as u8;
-    (channel, channel, channel)
-}
-
+/// Tile tint classes plus the 101 generated cloud-cover classes.
 fn tints_css() -> String {
     let mut css = String::from(TINTS);
     for percent in 0..=100 {
-        let (r, g, b) = cloud_rgb(percent as f64);
+        let hex = regenschirm_core::tone::cloud_tint_hex(percent as f64);
         css.push_str(&format!(
-            ".cloud-cover-{percent} {{ background-color: rgb({r}, {g}, {b}); }}\n"
+            ".cloud-cover-{percent} {{ background-color: color-mix(in srgb, {hex} 18%, @card_bg_color); }}\n"
         ));
     }
     css
@@ -185,25 +171,14 @@ pub fn install_tints() {
     });
 }
 
-/// Map a tint class name to a flat status dot class.
-fn tint_dot_class(tint: &str) -> Option<&'static str> {
-    match tint {
-        "tint-green" => Some("dot-green"),
-        "tint-yellow" => Some("dot-yellow"),
-        "tint-orange" => Some("dot-orange"),
-        "tint-red" => Some("dot-red"),
-        "tint-violet" => Some("dot-violet"),
-        "tint-blue-1" | "tint-blue-2" | "tint-blue-3" => Some("dot-blue"),
-        "tint-gold-1" | "tint-gold-2" | "tint-gold-3" => Some("dot-gold"),
-        _ => None,
-    }
-}
-
-/// A clickable rounded card plus its padded content box.
-pub fn tile_shell() -> (gtk::Button, gtk::Box) {
+/// A clickable rounded card plus its padded content box, optionally tinted.
+pub fn tile_shell(tint: Option<&str>) -> (gtk::Button, gtk::Box) {
     let card = gtk::Button::new();
     card.add_css_class("card");
     card.add_css_class("metric-tile");
+    if let Some(tint) = tint {
+        card.add_css_class(tint);
+    }
     card.set_hexpand(true);
     let inner = gtk::Box::new(gtk::Orientation::Vertical, 2);
     inner.set_margin_top(8);
@@ -215,13 +190,17 @@ pub fn tile_shell() -> (gtk::Button, gtk::Box) {
     (card, inner)
 }
 
-/// Header row shared by metric and Bento cards: icon, caption, optional status dot.
+/// Header row shared by metric and Bento cards: icon, caption.
 pub fn tile_header(icon: &str, label: &str, tint: Option<&str>) -> gtk::Box {
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let img = gtk::Image::from_icon_name(icon);
     img.set_pixel_size(16);
     img.set_valign(gtk::Align::Center);
-    img.add_css_class("dim-label");
+    if tint.is_some() {
+        img.add_css_class("tile-icon");
+    } else {
+        img.add_css_class("dim-label");
+    }
     let l = gtk::Label::new(Some(label));
     l.add_css_class("caption");
     l.add_css_class("dim-label");
@@ -230,44 +209,7 @@ pub fn tile_header(icon: &str, label: &str, tint: Option<&str>) -> gtk::Box {
     l.set_ellipsize(gtk::pango::EllipsizeMode::End);
     head.append(&img);
     head.append(&l);
-    if let Some(tint) = tint {
-        let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        dot.set_valign(gtk::Align::Center);
-        if let Some(cls) = tint_dot_class(tint) {
-            dot.add_css_class("metric-dot");
-            dot.add_css_class(cls);
-        } else {
-            dot.add_css_class("metric-dot");
-            dot.add_css_class(tint);
-        }
-        head.append(&dot);
-    }
     head
-}
-
-/// Rounded flat card with icon, dim label, prominent value, optional status dot.
-pub fn metric_tile(
-    icon: &str,
-    label: &str,
-    value: &str,
-    tint: Option<&str>,
-    on_click: impl Fn() + 'static,
-) -> gtk::Button {
-    let (card, inner) = tile_shell();
-    inner.append(&tile_header(icon, label, tint));
-    let v = gtk::Label::new(Some(value));
-    v.add_css_class("title-4");
-    v.add_css_class("numeric");
-    v.set_halign(gtk::Align::Start);
-    v.set_xalign(0.0);
-    v.set_wrap(true);
-    v.set_max_width_chars(16);
-    inner.append(&v);
-    let accessible = format!("{}: {}. {}", label, value, crate::i18n::tr("Show details"));
-    card.update_property(&[gtk::accessible::Property::Label(&accessible)]);
-    card.set_tooltip_text(Some(&crate::i18n::tr("Show details")));
-    card.connect_clicked(move |_| on_click());
-    card
 }
 
 /// Compact glance chip for a metric pinned to the current weather card.
@@ -334,7 +276,7 @@ pub fn weather_icon(api: Option<&str>) -> &'static str {
     }
 }
 
-pub const WEATHER_BG_CLASSES: [&str; 7] = [
+pub const WEATHER_BG_CLASSES: [&str; 8] = [
     "weather-clear-day",
     "weather-clear-night",
     "weather-cloudy",
@@ -342,20 +284,8 @@ pub const WEATHER_BG_CLASSES: [&str; 7] = [
     "weather-rain",
     "weather-snow",
     "weather-storm",
+    "weather-civil-alert",
 ];
-
-/// Map a Bright Sky icon alias to a flat atmospheric window-tint CSS class.
-pub fn weather_bg_class(api: Option<&str>) -> &'static str {
-    match api.unwrap_or("") {
-        "clear-day" | "partly-cloudy-day" => "weather-clear-day",
-        "clear-night" | "partly-cloudy-night" => "weather-clear-night",
-        "fog" => "weather-fog",
-        "rain" | "sleet" => "weather-rain",
-        "snow" => "weather-snow",
-        "thunderstorm" | "hail" => "weather-storm",
-        _ => "weather-cloudy",
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -379,15 +309,6 @@ mod tests {
     }
 
     #[test]
-    fn cloud_grays_are_clamped() {
-        assert_eq!(cloud_rgb(-10.0), (242, 242, 242));
-        assert_eq!(cloud_rgb(0.0), (242, 242, 242));
-        assert_eq!(cloud_rgb(50.0), (164, 164, 164));
-        assert_eq!(cloud_rgb(100.0), (85, 85, 85));
-        assert_eq!(cloud_rgb(120.0), (85, 85, 85));
-    }
-
-    #[test]
     fn css_contains_all_cloud_classes() {
         let css = tints_css();
         assert!(css.contains(".cloud-cover-0 "));
@@ -397,39 +318,13 @@ mod tests {
 
     #[test]
     fn weather_bg_maps_conditions() {
-        assert_eq!(weather_bg_class(Some("clear-day")), "weather-clear-day");
-        assert_eq!(weather_bg_class(Some("clear-night")), "weather-clear-night");
-        assert_eq!(weather_bg_class(Some("rain")), "weather-rain");
-        assert_eq!(weather_bg_class(Some("thunderstorm")), "weather-storm");
-        assert_eq!(weather_bg_class(None), "weather-cloudy");
+        use regenschirm_core::tone::WeatherBackdrop;
+        assert_eq!(WeatherBackdrop::from_icon(Some("clear-day")).css_class(), "weather-clear-day");
+        assert_eq!(WeatherBackdrop::from_icon(Some("clear-night")).css_class(), "weather-clear-night");
+        assert_eq!(WeatherBackdrop::from_icon(Some("rain")).css_class(), "weather-rain");
+        assert_eq!(WeatherBackdrop::from_icon(Some("thunderstorm")).css_class(), "weather-storm");
+        assert_eq!(WeatherBackdrop::from_icon(None).css_class(), "weather-cloudy");
     }
 }
 
-/// Translate a Bright Sky `condition` value.
-pub fn condition_text(condition: Option<&str>) -> String {
-    let key = match condition.unwrap_or("") {
-        "dry" => "Dry",
-        "fog" => "Fog",
-        "rain" => "Rain",
-        "sleet" => "Sleet",
-        "snow" => "Snow",
-        "hail" => "Hail",
-        "thunderstorm" => "Thunderstorm",
-        _ => "Unknown",
-    };
-    crate::i18n::tr(key)
-}
-
-/// Short translated weekday name.
-pub fn weekday_short(w: chrono::Weekday) -> String {
-    let key = match w {
-        chrono::Weekday::Mon => "Mon",
-        chrono::Weekday::Tue => "Tue",
-        chrono::Weekday::Wed => "Wed",
-        chrono::Weekday::Thu => "Thu",
-        chrono::Weekday::Fri => "Fri",
-        chrono::Weekday::Sat => "Sat",
-        chrono::Weekday::Sun => "Sun",
-    };
-    crate::i18n::tr(key)
-}
+pub use regenschirm_core::viewmodel::{condition_text, weekday_short};

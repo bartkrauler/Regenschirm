@@ -23,6 +23,8 @@ use crate::sun;
 use crate::units::Units;
 use crate::uv;
 use crate::warning_map;
+use regenschirm_core::settings::radar_request_for;
+use regenschirm_core::ttl::*;
 use adw::prelude::*;
 use chrono::Timelike;
 use serde::Serialize;
@@ -38,6 +40,8 @@ struct State {
     have_location: bool,
     /// The place came from the device, not from a city the user picked.
     automatic: bool,
+    /// Last automatic location resolution, for the periodic re-check.
+    t_location: Option<SystemTime>,
     units: Units,
     tz: String,
     current: Option<api::CurrentResponse>,
@@ -169,6 +173,8 @@ struct Ctx {
     hourly: HourlySection,
     daily: DailySection,
     alerts: AlertsSection,
+    civil_banner: gtk::Box,
+    civil_banner_label: gtk::Label,
     map: MapSection,
     win: glib::WeakRef<adw::ApplicationWindow>,
     city_label: gtk::Label,
@@ -186,7 +192,7 @@ struct Ctx {
 pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     super::install_tints();
     let settings = Settings::new();
-    let units = Units::from_settings(&settings);
+    let units = crate::units::from_settings(&settings);
     let tz = {
         let id = glib::TimeZone::local().identifier().to_string();
         if id.is_empty() { "Etc/UTC".to_string() } else { id }
@@ -203,7 +209,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let header = adw::HeaderBar::new();
     let city_label = gtk::Label::new(Some(&tr("My location")));
     city_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    city_label.set_max_width_chars(18);
+    city_label.set_max_width_chars(32);
     let city_icon = gtk::Image::from_icon_name("mark-location-symbolic");
     let city_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     city_box.append(&city_icon);
@@ -250,7 +256,6 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     right.set_hexpand(true);
     right.set_valign(gtk::Align::Start);
     right.append(&map.section.root);
-    right.append(&alerts.section.root);
 
     let columns = gtk::Box::new(gtk::Orientation::Vertical, 24);
     columns.append(&left);
@@ -261,7 +266,23 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     content.set_margin_bottom(12);
     content.set_margin_start(12);
     content.set_margin_end(12);
+    // High-contrast civil banner: shown only when the red window tint is off.
+    let civil_banner = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    civil_banner.add_css_class("civil-hc-banner");
+    let civil_banner_icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
+    civil_banner_icon.set_pixel_size(18);
+    civil_banner_icon.set_valign(gtk::Align::Center);
+    let civil_banner_label = gtk::Label::new(None);
+    civil_banner_label.set_wrap(true);
+    civil_banner_label.set_xalign(0.0);
+    civil_banner_label.set_hexpand(true);
+    civil_banner.append(&civil_banner_icon);
+    civil_banner.append(&civil_banner_label);
+    civil_banner.set_visible(false);
+    content.append(&civil_banner);
     content.append(&current.section.root);
+    // Warnings sit directly under the hero and disappear when there are none.
+    content.append(&alerts.section.root);
     content.append(&columns);
     // Metric tiles live at the very bottom.
     let tiles_head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -285,7 +306,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         source("DWD GeoServer", "https://maps.dwd.de"),
         source("Open-Meteo (CAMS)", "https://open-meteo.com"),
         source("DWD Pollenflug", "https://www.dwd.de/DE/leistungen/pollenflug/pollenflug.html"),
+        source("BBK / NINA (warnung.bund.de)", "https://warnung.bund.de"),
         source("sunrise-sunset.org", "https://sunrise-sunset.org"),
+        source("OpenFreeMap", "https://openfreemap.org"),
         source("OpenStreetMap", "https://www.openstreetmap.org/copyright"),
         source("Nominatim", "https://nominatim.org"),
         source("ipwho.is", "https://ipwho.is"),
@@ -323,7 +346,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 500sp").unwrap());
     bp.add_setter(map.map_widget(), "height-request", Some(&glib::Value::from(300)));
     bp.add_setter(&header, "show-title", Some(&glib::Value::from(false)));
-    bp.add_setter(&city_label, "max-width-chars", Some(&glib::Value::from(12)));
+    bp.add_setter(&city_label, "max-width-chars", Some(&glib::Value::from(18)));
     bp.add_setter(&current.hero_columns, "orientation", Some(&gtk::Orientation::Vertical.to_value()));
     win.add_breakpoint(bp);
 
@@ -347,7 +370,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     let ctx = Ctx {
         state: Rc::new(RefCell::new(State {
             lat: 0.0, lon: 0.0, place: tr("My location"), have_location: false,
-            automatic: false,
+            automatic: false, t_location: None,
             units, tz, current: None, weather: None, alerts: None,
             air: None, uv: None, sun: None, pressure: None, pollen: None,
             biowetter: None, fire_danger: None, report: None, report_state: None,
@@ -360,7 +383,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             air_error_shown: false, sun_error_shown: false, offline_toast_shown: false,
         })),
         settings: settings.clone(),
-        current, hourly, daily, alerts, map,
+        current, hourly, daily, alerts, civil_banner, civil_banner_label, map,
         win: win.downgrade(),
         city_label: city_label.clone(),
         rain_btn: rain_btn.clone(),
@@ -384,11 +407,15 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     }
     {
         let c = ctx.clone();
-        ctx.current.connect_radar_clicked(move || c.show_radar());
-    }
-    {
-        let c = ctx.clone();
-        ctx.current.connect_report_clicked(move || c.show_report());
+        ctx.current.connect_briefing_clicked(move |target| {
+            use regenschirm_core::viewmodel::BriefingTarget;
+            match target {
+                BriefingTarget::Alerts => c.show_alerts(),
+                BriefingTarget::Radar => c.show_radar(),
+                BriefingTarget::Metric(kind) => c.current.show_metric(kind),
+                BriefingTarget::Report => c.show_report(),
+            }
+        });
     }
 
     {
@@ -456,6 +483,10 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let c = ctx.clone();
         adw::StyleManager::default().connect_dark_notify(move |_| c.render_current())
     };
+    let style_hc_id = {
+        let c = ctx.clone();
+        adw::StyleManager::default().connect_high_contrast_notify(move |_| c.apply_weather_bg())
+    };
 
     {
         let c = ctx.clone();
@@ -476,7 +507,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let c = ctx.clone();
         settings.raw().connect_changed(None, move |_, key| {
             if key.starts_with("unit-") {
-                let units = Units::from_settings(&c.settings);
+                let units = crate::units::from_settings(&c.settings);
                 c.state.borrow_mut().units = units;
                 c.render_all();
                 c.sync_widget_config(None);
@@ -507,6 +538,23 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 }
             } else if key == "language" || key == "location-mode" || key.starts_with("city-") {
                 c.sync_widget_config(None);
+            } else if key == "show-state" {
+                let (place, hint, automatic, have_location, lat, lon) = {
+                    let s = c.state.borrow();
+                    (
+                        s.place.clone(),
+                        s.report_state.clone(),
+                        s.automatic,
+                        s.have_location,
+                        s.lat,
+                        s.lon,
+                    )
+                };
+                c.set_place(&place, hint.as_deref());
+                let display = c.display_place(&place, hint.as_deref());
+                c.sync_widget_config(
+                    (automatic && have_location).then_some((lat, lon, display.as_str())),
+                );
             }
         })
     };
@@ -560,6 +608,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         let settings_changed_id = RefCell::new(Some(settings_changed_id));
         let style_map_id = RefCell::new(Some(style_map_id));
         let style_render_id = RefCell::new(Some(style_render_id));
+        let style_hc_id = RefCell::new(Some(style_hc_id));
         win.connect_destroy(move |win| {
             if let Some(id) = focus_id.borrow_mut().take() {
                 win.disconnect(id);
@@ -571,6 +620,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 style_manager.disconnect(id);
             }
             if let Some(id) = style_render_id.borrow_mut().take() {
+                style_manager.disconnect(id);
+            }
+            if let Some(id) = style_hc_id.borrow_mut().take() {
                 style_manager.disconnect(id);
             }
             if let Some(id) = refresh_timer.borrow_mut().take() {
@@ -612,6 +664,18 @@ fn location_popover(
     results.set_visible(false);
     content.append(&results);
 
+    let auto = gtk::Button::new();
+    auto.add_css_class("flat");
+    auto.set_halign(gtk::Align::Start);
+    let auto_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let auto_check = gtk::Image::from_icon_name("object-select-symbolic");
+    auto_check.set_visible(settings.string("location-mode") == "auto");
+    let auto_label = gtk::Label::new(Some(&tr("My location")));
+    auto_box.append(&auto_check);
+    auto_box.append(&auto_label);
+    auto.set_child(Some(&auto_box));
+    content.append(&auto);
+
     let saved_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
     let saved_title = gtk::Label::new(Some(&tr("Saved places")));
     saved_title.set_xalign(0.0);
@@ -625,11 +689,6 @@ fn location_popover(
     saved_box.append(&saved_list);
     saved_box.set_visible(false);
     content.append(&saved_box);
-
-    let auto = gtk::Button::with_label(&tr("Use my location"));
-    auto.add_css_class("flat");
-    auto.set_halign(gtk::Align::Start);
-    content.append(&auto);
     popover.set_child(Some(&content));
 
     {
@@ -711,7 +770,9 @@ fn location_popover(
         let saved_busy = saved_busy.clone();
         let saved_cooldown = saved_cooldown.clone();
         let state = state.clone();
+        let auto_check = auto_check.clone();
         move |pop| {
+            auto_check.set_visible(settings.string("location-mode") == "auto");
             refresh_saved();
             if saved_busy.get() {
                 return;
@@ -760,7 +821,7 @@ fn location_popover(
                             crate::cache::save("current", lat, lon, &cur);
                             any = true;
                         }
-                        if let Ok(al) = api::alerts(lat, lon, &tz) {
+                        if let Ok(al) = regenschirm_core::alerts::fetch_combined(lat, lon, &tz) {
                             crate::cache::save("alerts", lat, lon, &al);
                             any = true;
                         }
@@ -814,20 +875,34 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
         icon.set_valign(gtk::Align::Center);
         content.append(&icon);
 
-        let label = gtk::Label::new(Some(&place.name));
+        let label = gtk::Label::new(Some(&crate::location::format_place(
+            &place.name,
+            None,
+            settings.boolean("show-state"),
+        )));
         label.set_xalign(0.0);
         label.set_hexpand(true);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         content.append(&label);
 
         if let Some((ref al, _)) = cached_alerts {
-            if !super::alerts::visible_alerts(al, now_utc).is_empty() {
+            if super::alerts::visible_alerts(al, now_utc).iter().any(|a| !a.is_cancel) {
                 let warn_icon = gtk::Image::from_icon_name("warning-symbolic");
                 warn_icon.set_pixel_size(14);
                 warn_icon.add_css_class("warning");
                 warn_icon.set_valign(gtk::Align::Center);
                 content.append(&warn_icon);
             }
+        }
+
+        let selected = settings.string("location-mode") == "city"
+            && (settings.double("city-lat") - place.lat).abs() < 0.01
+            && (settings.double("city-lon") - place.lon).abs() < 0.01;
+        if selected {
+            let check = gtk::Image::from_icon_name("object-select-symbolic");
+            check.set_pixel_size(14);
+            check.set_valign(gtk::Align::Center);
+            content.append(&check);
         }
 
         if let Some(temp) = cached_cur.as_ref().and_then(|(c, _)| c.weather.temperature) {
@@ -869,57 +944,23 @@ fn apply_color_scheme(settings: &Settings) {
     });
 }
 
-fn set_weather_bg(win: &adw::ApplicationWindow, enabled: bool, icon: Option<&str>) {
+fn set_weather_bg(win: &adw::ApplicationWindow, enabled: bool, icon: Option<&str>, civil: bool) {
     win.remove_css_class("weather-bg");
     for cls in super::WEATHER_BG_CLASSES {
         win.remove_css_class(cls);
     }
-    if enabled {
-        if let Some(icon) = icon {
+    // A civil warning always colours the window (safety first), unless the
+    // user runs a high-contrast theme; the red banner in the UI then carries it.
+    if (enabled || civil) && !adw::StyleManager::default().is_high_contrast() {
+        if civil || icon.is_some() {
             win.add_css_class("weather-bg");
-            win.add_css_class(super::weather_bg_class(Some(icon)));
+            win.add_css_class(regenschirm_core::tone::backdrop_for(icon, civil).css_class());
         }
     }
 }
 
 /// Keep a failed fetch just inside its TTL so `check_ttl` retries in about two
 /// minutes instead of waiting the full interval.
-fn retry_after(ttl_secs: u64) -> Option<SystemTime> {
-    SystemTime::now().checked_sub(std::time::Duration::from_secs(ttl_secs.saturating_sub(120)))
-}
-
-fn is_fresh(saved: Option<SystemTime>, ttl_secs: u64) -> bool {
-    saved
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|age| age.as_secs() < ttl_secs)
-}
-
-/// The DWD warning-area name stands in for the place only when the device found
-/// the location. A city the user picked keeps its own name instead of turning
-/// into the warning area ("Berl. - Mitte").
-fn place_from_alerts(automatic: bool, alerts: &api::AlertsResponse) -> Option<String> {
-    if !automatic { return None; }
-    alerts.location.as_ref().and_then(|l| l.name.clone())
-}
-
-/// Midnight at the start of the local day. The forecast starts there so that
-/// "Today" in the 10-day list covers the whole day; the hours already past come
-/// back as measured values, and the 48-hour chart skips them itself.
-fn day_start<Tz: chrono::TimeZone>(now: chrono::DateTime<Tz>) -> chrono::DateTime<Tz> {
-    now.date_naive()
-        .and_hms_opt(0, 0, 0)
-        .and_then(|midnight| midnight.and_local_timezone(now.timezone()).earliest())
-        // A zone whose midnight does not exist (a DST gap): start at the current
-        // hour, truncated via subtraction because local-time setters can be
-        // ambiguous during the repeated hour when DST ends.
-        .unwrap_or_else(|| {
-            now.clone()
-                - chrono::Duration::minutes(now.minute() as i64)
-                - chrono::Duration::seconds(now.second() as i64)
-                - chrono::Duration::nanoseconds(now.nanosecond() as i64)
-        })
-}
-
 /// Today's forecast minimum and maximum from the loaded hourly records.
 fn today_range(weather: Option<&api::WeatherResponse>) -> Option<(f64, f64)> {
     let today = chrono::Local::now().date_naive();
@@ -933,24 +974,6 @@ fn today_range(weather: Option<&api::WeatherResponse>) -> Option<(f64, f64)> {
 }
 
 const RADAR_CACHE_TTL_SECS: i64 = 30 * 60;
-
-/// Radar request centre and radius (metres) for a `radar-coverage` setting.
-/// Measured Bright Sky server times: 100 km ≈ 8 s, 150 km ≈ 5–11 s,
-/// 200 km ≈ 26 s, 300 km ≈ 60–100 s. "germany" centres on the country with
-/// a 500 km radius (1001×1001 cell answer, ~140–180 s on first request,
-/// faster when Bright Sky serves it from cache) — small enough to finish,
-/// large enough that the square answer grid (rows ≈100–1100) covers all of
-/// Germany including Sylt (~47–55°N, 6–15°E); 450 km still clips Sylt.
-fn radar_request_for(coverage: &str, lat: f64, lon: f64) -> (&'static str, f64, f64, u32) {
-    // Round to ~1 km so GPS jitter shares both Bright Sky's and our disk cache.
-    let round2 = |v: f64| (v * 100.0).round() / 100.0;
-    match coverage {
-        "100km" => ("100km", round2(lat), round2(lon), 100_000),
-        "200km" => ("200km", round2(lat), round2(lon), 200_000),
-        "germany" => ("germany", 51.0, 10.0, 500_000),
-        _ => ("150km", round2(lat), round2(lon), 150_000),
-    }
-}
 
 /// One line per failed background request; the UI stays quiet after the first toast.
 fn log_fetch<T, E: std::fmt::Debug>(what: &str, result: &Result<Result<T, String>, E>) {
@@ -1079,10 +1102,12 @@ impl Ctx {
                         c.toast(&msg);
                     } else {
                         // Keep the place that matches the data still on screen.
-                        let have_location = c.state.borrow().have_location;
+                        let (have_location, place, hint) = {
+                            let s = c.state.borrow();
+                            (s.have_location, s.place.clone(), s.report_state.clone())
+                        };
                         if have_location {
-                            let place = c.state.borrow().place.clone();
-                            c.city_label.set_text(&place);
+                            c.set_place(&place, hint.as_deref());
                         }
                         c.toast(&msg);
                         if !have_location {
@@ -1095,15 +1120,21 @@ impl Ctx {
         });
     }
 
-    fn set_place(&self, place: &str) {
-        self.current.set_place(place);
-        self.city_label.set_text(place);
+    fn set_place(&self, place: &str, state_hint: Option<&str>) {
+        self.city_label.set_text(&self.display_place(place, state_hint));
+    }
+
+    /// Stored place name with the user's state/country preference applied.
+    fn display_place(&self, place: &str, state_hint: Option<&str>) -> String {
+        // The automatic placeholder is not a city; appending a state would read
+        // "My location, North Rhine-Westphalia".
+        let hint = if place == tr("My location") { None } else { state_hint };
+        location::format_place(place, hint, self.settings.boolean("show-state"))
     }
 
     /// Open umbrella when rain is due within the radar window (two hours ahead),
     /// closed when dry, hidden when there is no radar data.
     fn set_rain(&self, nc: Option<&Nowcast>, units: &Units) {
-        self.current.set_nowcast(nc, units);
         let Some(nc) = nc else {
             self.rain_btn.set_visible(false);
             return;
@@ -1129,13 +1160,22 @@ impl Ctx {
         if win.visible_dialog().is_some() {
             return;
         }
-        let (have_location, lat, lon, tz, place, units) = {
+        let (have_location, lat, lon, tz, place, hint, units) = {
             let s = self.state.borrow();
-            (s.have_location, s.lat, s.lon, s.tz.clone(), s.place.clone(), s.units)
+            (
+                s.have_location,
+                s.lat,
+                s.lon,
+                s.tz.clone(),
+                s.place.clone(),
+                s.report_state.clone(),
+                s.units,
+            )
         };
         if !have_location {
             return;
         }
+        let place = self.display_place(&place, hint.as_deref());
         super::history::show_dialog(&win, lat, lon, tz, place, units);
     }
 
@@ -1149,6 +1189,17 @@ impl Ctx {
             if let Some(win) = self.win.upgrade() {
                 super::report::show_dialog(&win, &report, units);
             }
+        }
+    }
+
+    /// Scrolls the dashboard to the warnings.
+    fn show_alerts(&self) {
+        let adjustment = self.scrolled.vadjustment();
+        if let Some(point) = self.alerts.section.root.compute_point(
+            &self.scrolled,
+            &gtk::graphene::Point::new(0.0, 0.0),
+        ) {
+            adjustment.set_value(adjustment.value() + point.y() as f64);
         }
     }
 
@@ -1184,6 +1235,7 @@ impl Ctx {
             let mut s = self.state.borrow_mut();
             s.have_location = false;
             s.automatic = false;
+            s.t_location = None;
             s.place = tr("My location");
             s.current = None; s.weather = None; s.alerts = None;
             s.air = None; s.uv = None; s.sun = None; s.pressure = None;
@@ -1198,15 +1250,14 @@ impl Ctx {
             s.air_error_shown = false; s.sun_error_shown = false;
             s.offline_toast_shown = false;
         }
-        self.set_place(&tr("My location"));
+        self.set_place(&tr("My location"), None);
         self.history_btn.set_sensitive(false);
         let units = self.state.borrow().units;
         self.set_rain(None, &units);
-        self.current.set_storm_nowcast(None, &units);
+        self.current.clear_briefing();
         self.current.clear_tiles();
-        self.current.set_report(None);
         if let Some(win) = self.win.upgrade() {
-            set_weather_bg(&win, false, None);
+            set_weather_bg(&win, false, None, false);
         }
         self.map.update(Vec::new());
         self.map.update_storms(storms::StormData::default());
@@ -1221,13 +1272,14 @@ impl Ctx {
             let mut s = self.state.borrow_mut();
             s.lat = lat; s.lon = lon; s.place = place.clone(); s.have_location = true;
             s.automatic = automatic;
+            s.t_location = Some(SystemTime::now());
         }
-        self.set_place(&place);
+        self.set_place(&place, None);
         self.history_btn.set_sensitive(true);
         self.sync_widget_config(automatic.then_some((lat, lon, place.as_str())));
         self.map.set_location(lat, lon);
         self.load_cached(lat, lon);
-        self.refresh_all();
+        self.refresh_all_sources();
     }
 
     /// Shows the last good responses immediately, so a start in a tunnel or a
@@ -1251,6 +1303,10 @@ impl Ctx {
             s.t_weather = Some(t);
         });
         cached!("alerts", api::AlertsResponse, |s, v, t| {
+            // Automatic mode: the cached DWD area name is the place name.
+            if let Some(place) = place_from_alerts(s.automatic, &v) {
+                s.place = place;
+            }
             s.report_state = v.location.as_ref().and_then(|l| l.state.clone());
             s.alerts = Some(v);
             s.t_alerts = Some(t);
@@ -1294,7 +1350,45 @@ impl Ctx {
         crate::widget::write_config(&self.settings, last_auto);
     }
 
+    /// Refresh button / F5: in automatic mode follow the user before loading.
     fn refresh_all(&self) {
+        if self.settings.string("location-mode") == "auto" {
+            self.recheck_location(true);
+        } else {
+            self.refresh_all_sources();
+        }
+    }
+
+    /// Re-resolve the automatic location. With `refresh_if_same`, unchanged
+    /// coordinates still refresh all sources (manual refresh); the periodic
+    /// check only reloads when the fix moved.
+    fn recheck_location(&self, refresh_if_same: bool) {
+        self.state.borrow_mut().t_location = Some(SystemTime::now());
+        let generation = self.loc_gen.get() + 1;
+        self.loc_gen.set(generation);
+        let c = self.clone();
+        location::locate_async(move |res| {
+            if c.loc_gen.get() != generation { return; }
+            let Ok(loc) = res else {
+                if refresh_if_same { c.refresh_all_sources(); }
+                return;
+            };
+            let (have_location, lat, lon) = {
+                let s = c.state.borrow();
+                (s.have_location, s.lat, s.lon)
+            };
+            if !have_location || (loc.lat - lat).abs() > 0.01 || (loc.lon - lon).abs() > 0.01 {
+                let place = loc.city.unwrap_or_else(|| tr("My location"));
+                c.set_location(loc.lat, loc.lon, place, true);
+            } else if refresh_if_same {
+                c.refresh_all_sources();
+            }
+        });
+    }
+
+    fn refresh_all_sources(&self) {
+        // Retry loading the vector basemap if startup happened offline.
+        self.map.set_dark(adw::StyleManager::default().is_dark());
         self.fetch_current();
         self.fetch_weather();
         self.fetch_alerts();
@@ -1318,38 +1412,38 @@ impl Ctx {
         if !win.is_visible() || !self.state.borrow().have_location { return; }
         // SystemTime counts suspend time; Instant (CLOCK_MONOTONIC) does not,
         // so a laptop waking from sleep would keep stale data.
-        let stale = |t: Option<SystemTime>, secs: u64| {
-            t.and_then(|t| SystemTime::now().duration_since(t).ok())
-                .map(|age| age.as_secs() > secs)
-                .unwrap_or(true)
-        };
+        let stale = is_stale;
         let s = self.state.borrow();
         let (c, w, a, r, st, wm) = (
-            stale(s.t_current, 600),
-            stale(s.t_weather, 1800),
-            stale(s.t_alerts, 600),
-            stale(s.t_radar, 300),
-            stale(s.t_storms, 300),
-            stale(s.t_warning_map, 600),
+            stale(s.t_current, CURRENT_TTL_SECS),
+            stale(s.t_weather, WEATHER_TTL_SECS),
+            stale(s.t_alerts, ALERTS_TTL_SECS),
+            stale(s.t_radar, RADAR_TTL_SECS),
+            stale(s.t_storms, STORMS_TTL_SECS),
+            stale(s.t_warning_map, WARNING_MAP_TTL_SECS),
         );
         // Sun times go stale at local midnight, not after a fixed interval.
         // Compare the fetch time, not the API date: that date is in the
         // selected city's time zone and would flip-flop for distant cities.
-        let today = chrono::Local::now().date_naive();
-        let sun_old = s.t_sun
-            .map(|t| chrono::DateTime::<chrono::Local>::from(t).date_naive() != today)
-            .unwrap_or(false);
+        let sun_old = sun_stale(s.t_sun, chrono::Local::now());
         let (air, uv_stale, sun, pressure, pollen_stale, bio_stale, fire_stale, rep_stale) = (
-            stale(s.t_air, 3600),
-            stale(s.t_uv, 3 * 3600),
-            stale(s.t_sun, 21600) || sun_old,
-            stale(s.t_pressure, 3600),
-            stale(s.t_pollen, 3 * 3600),
-            stale(s.t_biowetter, 3 * 3600),
-            stale(s.t_fire_danger, 6 * 3600),
-            stale(s.t_report, 3600),
+            stale(s.t_air, AIR_TTL_SECS),
+            stale(s.t_uv, UV_TTL_SECS),
+            stale(s.t_sun, SUN_TTL_SECS) || sun_old,
+            stale(s.t_pressure, PRESSURE_TTL_SECS),
+            stale(s.t_pollen, POLLEN_TTL_SECS),
+            stale(s.t_biowetter, BIOWETTER_TTL_SECS),
+            stale(s.t_fire_danger, FIRE_DANGER_TTL_SECS),
+            stale(s.t_report, REPORT_TTL_SECS),
         );
         drop(s);
+        // While under way, the portal fix from startup goes stale; re-resolve
+        // quietly and only reload when the user actually moved.
+        if self.settings.string("location-mode") == "auto"
+            && stale(self.state.borrow().t_location, LOCATION_TTL_SECS)
+        {
+            self.recheck_location(false);
+        }
         if c { self.fetch_current(); }
         if w { self.fetch_weather(); }
         if a { self.fetch_alerts(); }
@@ -1367,14 +1461,41 @@ impl Ctx {
     }
 
     fn apply_weather_bg(&self) {
-        let icon = self
-            .state
-            .borrow()
-            .current
-            .as_ref()
-            .and_then(|c| c.weather.icon.clone());
+        let (icon, civil, civil_headline) = {
+            let s = self.state.borrow();
+            let icon = s
+                .current
+                .as_ref()
+                .and_then(|c| c.weather.icon.clone());
+            let civil = s
+                .alerts
+                .as_ref()
+                .is_some_and(|a| regenschirm_core::alerts::has_active_civil_alert(a, chrono::Utc::now()));
+            let civil_headline = s.alerts.as_ref().and_then(|resp| {
+                regenschirm_core::alerts::visible_alerts(resp, chrono::Utc::now())
+                    .into_iter()
+                    .find(|a| regenschirm_core::alerts::is_civil(a) && !a.is_cancel)
+                    .map(|a| {
+                        let headline = a.headline(s.units.comma);
+                        if headline.is_empty() { a.event(s.units.comma) } else { headline }
+                    })
+            });
+            (icon, civil, civil_headline)
+        };
+        let high_contrast = adw::StyleManager::default().is_high_contrast();
+        if civil && high_contrast {
+            if let Some(headline) = &civil_headline {
+                self.civil_banner_label.set_text(headline);
+            }
+        }
+        self.civil_banner.set_visible(civil && high_contrast);
         if let Some(win) = self.win.upgrade() {
-            set_weather_bg(&win, self.settings.boolean("weather-background"), icon.as_deref());
+            set_weather_bg(
+                &win,
+                self.settings.boolean("weather-background"),
+                icon.as_deref(),
+                civil,
+            );
         }
     }
 
@@ -1395,19 +1516,20 @@ impl Ctx {
                 s.fire_danger.as_ref(),
                 today,
                 &pollen_filter,
+                s.alerts.as_ref(),
+                s.rain_nowcast.as_ref(),
+                s.storm_nowcast.as_ref(),
+                s.report.as_ref().map(|r| r.headline.as_str()),
                 &self.settings,
                 &units,
             );
         }
-        self.current.set_nowcast(s.rain_nowcast.as_ref(), &units);
-        self.current.set_storm_nowcast(s.storm_nowcast.as_ref(), &units);
         if let Some(w) = &s.weather {
             self.hourly.update(&w.weather, &units);
             self.daily.update(&w.weather, &units);
         }
         if let Some(a) = &s.alerts { self.alerts.update(a, &units); }
-        self.current.set_report(s.report.as_ref());
-        self.set_place(&s.place);
+        self.set_place(&s.place, s.report_state.as_deref());
         drop(s);
         self.apply_weather_bg();
     }
@@ -1444,6 +1566,10 @@ impl Ctx {
                 s.fire_danger.as_ref(),
                 today,
                 &pollen_filter,
+                s.alerts.as_ref(),
+                s.rain_nowcast.as_ref(),
+                s.storm_nowcast.as_ref(),
+                s.report.as_ref().map(|r| r.headline.as_str()),
                 &self.settings,
                 &s.units,
             );
@@ -1484,7 +1610,7 @@ impl Ctx {
                     log_fetch("current weather", &other);
                     let (had, notify) = {
                         let mut s = c.state.borrow_mut();
-                        s.t_current = retry_after(600);
+                        s.t_current = retry_after(CURRENT_TTL_SECS);
                         let had = s.current.is_some();
                         let notify = had && !s.offline_toast_shown;
                         if notify { s.offline_toast_shown = true; }
@@ -1543,7 +1669,7 @@ impl Ctx {
                     log_fetch("forecast", &other);
                     let (had, notify) = {
                         let mut s = c.state.borrow_mut();
-                        s.t_weather = retry_after(1800);
+                        s.t_weather = retry_after(WEATHER_TTL_SECS);
                         let had = s.weather.is_some();
                         let notify = had && !s.offline_toast_shown;
                         if notify { s.offline_toast_shown = true; }
@@ -1575,12 +1701,13 @@ impl Ctx {
         let Some(generation) = self.begin_fetch(&self.fetch_gen.alerts, &self.fetch_gen.alerts_flying) else { return; };
         self.state.borrow_mut().t_alerts = Some(SystemTime::now());
         if self.state.borrow().alerts.is_none() {
+            self.alerts.section.root.set_visible(true);
             self.alerts.section.loading();
         }
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
-                let resp = api::alerts(lat, lon, &tz)?;
+                let resp = regenschirm_core::alerts::fetch_combined(lat, lon, &tz)?;
                 Ok::<_, String>(resp)
             }).await;
             c.fetch_gen.finish(&c.fetch_gen.alerts_flying, generation);
@@ -1589,7 +1716,7 @@ impl Ctx {
                 Ok(Ok(resp)) => {
                     crate::cache::save("alerts", lat, lon, &resp);
                     let new_state = resp.location.as_ref().and_then(|l| l.state.clone());
-                    let (units, place, refetch_report) = {
+                    let (units, place, hint, refetch_report) = {
                         let mut s = c.state.borrow_mut();
                         if let Some(p) = place_from_alerts(s.automatic, &resp) { s.place = p; }
                         let prev_region = report::region_for(s.report_state.as_deref(), lat, lon);
@@ -1602,10 +1729,18 @@ impl Ctx {
                         s.alerts = Some(resp.clone());
                         s.t_alerts = Some(SystemTime::now());
                         s.offline_toast_shown = false;
-                        (s.units, s.place.clone(), state_changed)
+                        (s.units, s.place.clone(), s.report_state.clone(), state_changed)
                     };
-                    c.set_place(&place);
+                    c.set_place(&place, hint.as_deref());
+                    if c.state.borrow().automatic {
+                        // The DWD area name is the automatic place; keep the
+                        // shell widget in step with it.
+                        let display = c.display_place(&place, hint.as_deref());
+                        c.sync_widget_config(Some((lat, lon, display.as_str())));
+                    }
                     c.alerts.update(&resp, &units);
+                    c.apply_weather_bg();
+                    c.render_current();
                     if refetch_report {
                         // The in-flight report (if any) is for the old region.
                         c.fetch_report(true);
@@ -1615,7 +1750,7 @@ impl Ctx {
                     log_fetch("warnings", &other);
                     let (had, notify, units) = {
                         let mut s = c.state.borrow_mut();
-                        s.t_alerts = retry_after(600);
+                        s.t_alerts = retry_after(CURRENT_TTL_SECS);
                         let had = s.alerts.is_some();
                         let notify = had && !s.offline_toast_shown;
                         if notify { s.offline_toast_shown = true; }
@@ -1626,10 +1761,12 @@ impl Ctx {
                         if let Some(alerts) = alerts {
                             c.alerts.update(&alerts, &units);
                         }
+                        c.apply_weather_bg();
+                        c.render_current();
                         if notify { c.toast(&tr("Offline — showing the last data")); }
                     } else {
                         let cc = c.clone();
-                        c.alerts.section.error(&tr("Could not load warnings"), move || cc.fetch_alerts());
+                        c.alerts.show_error(&tr("Could not load warnings"), move || cc.fetch_alerts());
                     }
                 }
             }
@@ -1664,7 +1801,7 @@ impl Ctx {
                     log_fetch("air quality", &other);
                     let (had, notify) = {
                         let mut s = c.state.borrow_mut();
-                        s.t_air = retry_after(3600);
+                        s.t_air = retry_after(AIR_TTL_SECS);
                         let had = s.air.is_some();
                         let notify = if had { !s.offline_toast_shown } else { !s.air_error_shown };
                         if had && notify { s.offline_toast_shown = true; }
@@ -1712,7 +1849,7 @@ impl Ctx {
                     log_fetch("sun and moon", &other);
                     let (had, notify) = {
                         let mut s = c.state.borrow_mut();
-                        s.t_sun = retry_after(21600);
+                        s.t_sun = retry_after(SUN_TTL_SECS);
                         let had = s.sun.is_some();
                         let notify = if had { !s.offline_toast_shown } else { !s.sun_error_shown };
                         if had && notify { s.offline_toast_shown = true; }
@@ -1789,8 +1926,8 @@ impl Ctx {
             |g| &g.pressure_flying,
             force,
             "pressure",
-            3600,
-            |s| s.pressure.is_some() && is_fresh(s.t_pressure, 3600),
+            PRESSURE_TTL_SECS,
+            |s| s.pressure.is_some() && is_fresh(s.t_pressure, PRESSURE_TTL_SECS),
             |lat, lon| pressure::fetch(lat, lon).map(Some),
             |s, value| s.pressure = value,
             |s, time| s.t_pressure = time,
@@ -1803,8 +1940,8 @@ impl Ctx {
             |g| &g.pollen_flying,
             force,
             "pollen",
-            3 * 3600,
-            |s| s.pollen.is_some() && is_fresh(s.t_pollen, 3 * 3600),
+            POLLEN_TTL_SECS,
+            |s| s.pollen.is_some() && is_fresh(s.t_pollen, POLLEN_TTL_SECS),
             |lat, lon| pollen::fetch(lat, lon),
             |s, value| s.pollen = value,
             |s, time| s.t_pollen = time,
@@ -1865,6 +2002,7 @@ impl Ctx {
                     };
                     c.set_rain(nc.as_ref(), &units);
                     c.map.update(frames);
+                    c.render_current();
                 }
             });
         }
@@ -1905,6 +2043,7 @@ impl Ctx {
                     };
                     c.set_rain(nc.as_ref(), &units);
                     c.map.update(frames);
+                    c.render_current();
                 }
                 // Keep the last good frames and retry on the normal TTL instead
                 // of re-requesting the big radar grid every minute.
@@ -1927,6 +2066,7 @@ impl Ctx {
                             s.units
                         };
                         c.set_rain(None, &units);
+                        c.render_current();
                     }
                     if first {
                         let cc = c.clone();
@@ -1955,19 +2095,18 @@ impl Ctx {
                         chrono::Utc::now(),
                         *chrono::Local::now().offset(),
                     );
-                    let units = {
+                    {
                         let mut s = c.state.borrow_mut();
                         s.storm_nowcast = storm_nc;
                         s.t_storms = Some(SystemTime::now());
                         s.t_storms_ok = s.t_storms;
-                        s.units
-                    };
-                    c.current.set_storm_nowcast(storm_nc.as_ref(), &units);
+                    }
+                    c.render_current();
                     c.map.update_storms(data);
                 }
                 other => {
                     log_fetch("storms", &other);
-                    let (stale, units) = {
+                    let stale = {
                         let mut s = c.state.borrow_mut();
                         let stale = s.t_storms_ok
                             .and_then(|t| SystemTime::now().duration_since(t).ok())
@@ -1977,10 +2116,10 @@ impl Ctx {
                         if stale {
                             s.storm_nowcast = None;
                         }
-                        (stale, s.units)
+                        stale
                     };
                     if stale {
-                        c.current.set_storm_nowcast(None, &units);
+                        c.render_current();
                         c.map.update_storms(storms::StormData::default());
                     }
                 }
@@ -2032,8 +2171,8 @@ impl Ctx {
             |g| &g.uv_flying,
             force,
             "uv",
-            3 * 3600,
-            |s| s.uv.is_some() && is_fresh(s.t_uv, 3 * 3600),
+            UV_TTL_SECS,
+            |s| s.uv.is_some() && is_fresh(s.t_uv, UV_TTL_SECS),
             |lat, lon| uv::fetch(lat, lon),
             |s, value| s.uv = value,
             |s, time| s.t_uv = time,
@@ -2046,8 +2185,8 @@ impl Ctx {
             |g| &g.biowetter_flying,
             force,
             "biowetter",
-            3 * 3600,
-            |s| s.biowetter.is_some() && is_fresh(s.t_biowetter, 3 * 3600),
+            BIOWETTER_TTL_SECS,
+            |s| s.biowetter.is_some() && is_fresh(s.t_biowetter, BIOWETTER_TTL_SECS),
             |lat, lon| biowetter::fetch(lat, lon),
             |s, value| s.biowetter = value,
             |s, time| s.t_biowetter = time,
@@ -2060,9 +2199,9 @@ impl Ctx {
             |g| &g.fire_danger_flying,
             force,
             "fire_danger",
-            6 * 3600,
-            |s| s.fire_danger.is_some() && is_fresh(s.t_fire_danger, 6 * 3600),
-            |lat, lon| fire_danger::fetch(lat, lon),
+            FIRE_DANGER_TTL_SECS,
+            |s| s.fire_danger.is_some() && is_fresh(s.t_fire_danger, FIRE_DANGER_TTL_SECS),
+            |lat, lon| fire_danger::fetch(crate::cache::instance(), lat, lon),
             |s, value| s.fire_danger = value,
             |s, time| s.t_fire_danger = time,
         );
@@ -2093,7 +2232,7 @@ impl Ctx {
                         s.report = Some(rep.clone());
                         s.t_report = Some(SystemTime::now());
                     }
-                    c.current.set_report(Some(&rep));
+                    c.render_current();
                 }
                 Ok(Ok(None)) => {
                     {
@@ -2101,11 +2240,11 @@ impl Ctx {
                         s.report = None;
                         s.t_report = Some(SystemTime::now());
                     }
-                    c.current.set_report(None);
+                    c.render_current();
                 }
                 other => {
                     log_fetch("weather report", &other);
-                    c.state.borrow_mut().t_report = retry_after(3600);
+                    c.state.borrow_mut().t_report = retry_after(REPORT_TTL_SECS);
                 }
             }
         });
@@ -2122,25 +2261,5 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/fixtures/alerts.json")).unwrap();
         assert_eq!(place_from_alerts(true, &alerts).as_deref(), Some("Berl. - Mitte"));
         assert_eq!(place_from_alerts(false, &alerts), None);
-    }
-
-    #[test]
-    fn radar_coverage_maps_to_request_centre_and_radius() {
-        assert_eq!(radar_request_for("100km", 52.0, 8.0), ("100km", 52.0, 8.0, 100_000));
-        assert_eq!(radar_request_for("150km", 52.0, 8.0), ("150km", 52.0, 8.0, 150_000));
-        assert_eq!(radar_request_for("200km", 52.0191005, 8.531007), ("200km", 52.02, 8.53, 200_000));
-        // Whole Germany: centred on the country at the largest practical radius.
-        assert_eq!(radar_request_for("germany", 52.0, 8.0), ("germany", 51.0, 10.0, 500_000));
-        // Unknown/legacy values fall back to the fast default at the user location.
-        assert_eq!(radar_request_for("bogus", 52.0, 8.0), ("150km", 52.0, 8.0, 150_000));
-        assert_eq!(radar_request_for("", 52.0, 8.0), ("150km", 52.0, 8.0, 150_000));
-    }
-
-    #[test]
-    fn today_starts_at_local_midnight() {
-        let evening = api::parse_ts("2026-12-02T21:37:12+01:00").unwrap();
-        assert_eq!(day_start(evening).to_rfc3339(), "2026-12-02T00:00:00+01:00");
-        let midnight = api::parse_ts("2026-12-02T00:00:00+01:00").unwrap();
-        assert_eq!(day_start(midnight), midnight);
     }
 }

@@ -25,6 +25,10 @@
       <default>"[]"</default>
       <summary>Saved places as JSON, newest first</summary>
     </key>
+    <key name="show-state" type="b">
+      <default>false</default>
+      <summary>Append the federal state to the city name</summary>
+    </key>
     <key name="language" type="s">
       <choices>
         <choice value="system"/>
@@ -105,10 +109,6 @@
       </choices>
       <default>"150km"</default>
       <summary>Radar request area (larger = slower download)</summary>
-    </key>
-    <key name="tile-url" type="s">
-      <default>"https://tile.openstreetmap.org/{z}/{x}/{y}.png"</default>
-      <summary>OSM raster tile URL template</summary>
     </key>
     <key name="notify-warnings" type="b">
       <default>false</default>

@@ -1,0 +1,9 @@
+-keep class uniffi.** { *; }
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-dontwarn com.sun.jna.**
+-dontwarn java.awt.**
+-dontwarn javax.swing.**
+-dontwarn java.lang.management.**
+-keep class com.sun.jna.NativeLibrary { *; }
+-keep class com.sun.jna.Native { *; }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="110dp"
+    android:minHeight="50dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="1"
+    android:maxResizeWidth="220dp"
+    android:maxResizeHeight="220dp"
+    android:resizeMode="horizontal|vertical"
+    android:initialLayout="@layout/widget_initial"
+    android:previewLayout="@layout/widget_preview_air_quality"
+    android:description="@string/widget_air_quality_label"
+    android:widgetCategory="home_screen" />

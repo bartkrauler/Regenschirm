@@ -10,9 +10,11 @@ import {
     POLLEN_REGIONS,
     RAIN_THRESHOLD,
     UV_STATIONS,
+    arsFromWarnCell,
     beaufort,
     buildHourlyView,
     buildMetaLine,
+    civilAlertsFromDashboard,
     decodeRadarNowcast,
     decodeStormNowcast,
     formatAlertExpiry,
@@ -292,5 +294,24 @@ for (const c of pollen.content)
 assert(beaufort(0) === 0 && beaufort(1) === 1 && beaufort(12) === 3 && beaufort(118) === 12,
     'Beaufort limits must match src/units.rs');
 assert(beaufort(3.6 * 0.2) === 0 && beaufort(3.6 * 32.6) === 11, 'Beaufort edges must match src/units.rs');
+
+assert(arsFromWarnCell(711000101) === '110000000000', 'Berlin ARS');
+assert(arsFromWarnCell(709162001) === '091620000000', 'München ARS');
+assert(arsFromWarnCell(705711101) === '057110000000', 'Bielefeld ARS');
+assert(arsFromWarnCell(704011001) === '040110000000', 'Bremen ARS');
+assert(arsFromWarnCell(803159016) === '031590000000', 'Göttingen ARS');
+assert(arsFromWarnCell(501000001) === null, 'special cells have no ARS');
+const civil = civilAlertsFromDashboard([
+    {id: 'mow.test-1', payload: {data: {provider: 'MOWAS', severity: 'Severe', headline: 'Test'}}},
+    {id: 'dwd.1', payload: {data: {provider: 'DWD', headline: 'DWD'}}},
+    {id: 'mow.cancel', payload: {data: {provider: 'MOWAS', msgType: 'Cancel', headline: 'Entwarnung'}}},
+    {id: '../x', payload: {data: {provider: 'MOWAS', headline: 'unsafe'}}},
+]);
+assert(civil.length === 1 && civil[0].source === 'MOWAS', 'DWD, cancel and unsafe ids are filtered');
+const topCivil = pickTopAlert({alerts: [
+    {severity: 'extreme', event_en: 'DWD extreme'},
+    {...civil[0], event_en: 'Civil'},
+]}, Date.now(), false);
+assert(topCivil.civil && topCivil.title === 'Civil', 'civil warnings outrank DWD in the shell');
 
 print('weatherLogic: all checks passed');

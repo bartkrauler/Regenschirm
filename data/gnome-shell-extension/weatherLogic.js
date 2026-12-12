@@ -322,7 +322,9 @@ export function pickTopAlert(alertsResp, nowMs, de) {
     if (active.length === 0)
         return null;
 
-    active.sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
+    // Civil warnings outrank DWD, then severity within each group.
+    const weight = a => (a.source && a.source !== 'DWD' ? 10 : 0) + severityRank(a.severity);
+    active.sort((a, b) => weight(b) - weight(a));
     const top = active[0];
     const title = (de ? (top.event_de || top.event_en || top.headline_de || top.headline_en)
         : (top.event_en || top.event_de || top.headline_en || top.headline_de)) || t('warning', de);
@@ -334,8 +336,59 @@ export function pickTopAlert(alertsResp, nowMs, de) {
         title,
         until,
         severity,
+        civil: !!top.source && top.source !== 'DWD',
         extraCount: active.length - 1,
     };
+}
+
+/** 9-digit DWD Warncell -> 12-digit ARS for the NINA dashboard. */
+export function arsFromWarnCell(warnCellId) {
+    const cell = String(warnCellId ?? '');
+    if (!/^[0-9]{9}$/.test(cell))
+        return null;
+    const first = cell[0];
+    if (first === '1' || first === '7' || first === '8')
+        return `${cell.slice(1, 6)}0000000`;
+    return null;
+}
+
+/**
+ * Convert NINA dashboard entries into alert objects shaped like Bright Sky's.
+ * DWD entries (Bright Sky already carries them) and cancellations are dropped.
+ */
+export function civilAlertsFromDashboard(items) {
+    if (!Array.isArray(items))
+        return [];
+    return items.filter(item => {
+        const data = item?.payload?.data ?? {};
+        const id = String(item?.id ?? '');
+        if (String(data.provider ?? '').toUpperCase() === 'DWD')
+            return false;
+        if (id.toLowerCase().startsWith('dwd.'))
+            return false;
+        if (!/^[A-Za-z0-9._-]{1,160}$/.test(id))
+            return false;
+        const title = String(data.headline ?? item?.i18nTitle?.de ?? '');
+        if (String(data.msgType ?? '').toLowerCase() === 'cancel')
+            return false;
+        if (/^entwarnung/i.test(title))
+            return false;
+        return true;
+    }).map(item => {
+        const data = item.payload?.data ?? {};
+        const title = String(data.headline ?? item?.i18nTitle?.de ?? '');
+        return {
+            id: String(item.id),
+            severity: String(data.severity ?? 'minor').toLowerCase(),
+            onset: item.effective ?? item.onset ?? item.sent ?? '',
+            expires: item.expires ?? null,
+            event_de: title,
+            event_en: title,
+            headline_de: title,
+            headline_en: title,
+            source: String(data.provider ?? 'NINA').toUpperCase(),
+        };
+    });
 }
 
 export function inflateZlib(compressedBytes, expectedBytes) {

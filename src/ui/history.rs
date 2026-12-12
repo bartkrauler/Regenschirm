@@ -87,7 +87,7 @@ impl HistoryUi {
         let (lat, lon, tz) = (self.lat, self.lon, self.tz.clone());
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
-            let res = gio::spawn_blocking(move || history::fetch_dates(lat, lon, &tz, &dates)).await;
+            let res = gio::spawn_blocking(move || history::fetch_dates(crate::cache::instance(), lat, lon, &tz, &dates)).await;
             if c.generation.get() != generation {
                 return;
             }

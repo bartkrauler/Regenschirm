@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_preview_bg">@android:color/system_neutral1_800</color>
+    <color name="widget_preview_strip">@android:color/system_neutral1_700</color>
+    <color name="widget_preview_on_surface">@android:color/system_neutral1_50</color>
+    <color name="widget_preview_muted">@android:color/system_neutral2_200</color>
+    <color name="widget_preview_accent_bg">@android:color/system_accent1_700</color>
+    <color name="widget_preview_on_accent">@android:color/system_accent1_100</color>
+    <color name="widget_preview_rain">#38BDF8</color>
+    <color name="widget_preview_aqi_bg">#4A3E1D</color>
+</resources>

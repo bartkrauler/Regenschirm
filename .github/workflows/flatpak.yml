@@ -1,4 +1,4 @@
-name: Flatpak repository
+name: Release
 
 on:
   push:
@@ -49,10 +49,107 @@ jobs:
         with:
           path: public
 
-  publish:
+  android:
     if: startsWith(github.ref, 'refs/tags/v')
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Rust with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Install Android SDK packages
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-35 build-tools;35.0.0 ndk;29.0.14206865
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ hashFiles('android/gradle/libs.versions.toml') }}
+          restore-keys: gradle-
+
+      # Without release secrets the minified release APK is signed with the
+      # runner's debug key, which keeps it installable but changes the signer
+      # between runs. Configure the secrets below for stable app updates.
+      # Configure ANDROID_KEYSTORE_BASE64 (base64 of the .jks), plus
+      # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD
+      # to sign releases with a stable key instead of the debug fallback.
+      # Keep the .jks backed up: losing it prevents updates over installed builds.
+      #   keytool -genkeypair -keystore release.jks -alias regenschirm \
+      #     -keyalg RSA -keysize 4096 -validity 10000
+      #   base64 -w0 release.jks | gh secret set ANDROID_KEYSTORE_BASE64
+      - name: Prepare release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::No Android release keystore configured; signing the APK with the runner's debug key. Configure ANDROID_KEYSTORE_* secrets for stable updates."
+            exit 0
+          fi
+          for value in "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD"; do
+            if [ -z "$value" ]; then
+              echo "::error::Android signing secrets are incomplete."
+              exit 1
+            fi
+          done
+          keystore="$RUNNER_TEMP/regenschirm-release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          {
+            echo "REGENSCHIRM_KEYSTORE_PATH=$keystore"
+            echo "REGENSCHIRM_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "REGENSCHIRM_KEY_ALIAS=$KEY_ALIAS"
+            echo "REGENSCHIRM_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        working-directory: android
+        run: ./gradlew :app:assembleRelease --console=plain
+
+      - name: Verify and stage APK
+        run: |
+          apk=$(find android/app/build/outputs/apk/release -name '*.apk' | head -n 1)
+          test -n "$apk"
+          apk_name="Regenschirm-${GITHUB_REF_NAME}-android.apk"
+          cp "$apk" "$apk_name"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk_name"
+          size=$(du -h "$apk_name" | cut -f1)
+          echo "APK: $PWD/$apk_name ($size)"
+          {
+            echo "### Android APK"
+            echo "- Asset: \`$apk_name\` ($size)"
+            echo "- Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$apk_name"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: Regenschirm-${{ github.ref_name }}-android.apk
+          if-no-files-found: error
+
+  publish:
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     name: Publish Pages and Release
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -67,14 +164,25 @@ jobs:
         with:
           name: bundle
 
-      - name: Attach bundle to GitHub Release
+      - name: Download APK
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: apk
+
+      - name: Attach artifacts to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           bundle="Regenschirm-${GITHUB_REF_NAME}-x86_64.flatpak"
+          apk="Regenschirm-${GITHUB_REF_NAME}-android.apk"
+          assets=("$bundle")
+          if [ -f "$apk" ]; then
+            assets+=("$apk")
+          fi
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Regenschirm ${GITHUB_REF_NAME#v}" "$bundle"
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Regenschirm ${GITHUB_REF_NAME#v}" "${assets[@]}"
           else
-            gh release upload "$GITHUB_REF_NAME" "$bundle" --clobber
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           fi

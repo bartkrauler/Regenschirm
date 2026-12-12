@@ -11,7 +11,7 @@ pub struct Section {
     stack: gtk::Stack,
     pub content: gtk::Box,
     error_label: gtk::Label,
-    retry_cb: Rc<RefCell<Option<Box<dyn Fn()>>>>,
+    retry_cb: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
 }
 
 impl Section {
@@ -54,10 +54,13 @@ impl Section {
 
         root.append(&stack);
 
-        let retry_cb: Rc<RefCell<Option<Box<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+        let retry_cb: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let cb = retry_cb.clone();
         retry.connect_clicked(move |_| {
-            if let Some(f) = &*cb.borrow() { f(); }
+            // Clone the callback out before calling it: the callback may show
+            // an error again (and replace the slot) synchronously.
+            let f = cb.borrow().clone();
+            if let Some(f) = f { f(); }
         });
 
         stack.set_visible_child_name("loading");
@@ -69,7 +72,7 @@ impl Section {
 
     pub fn error(&self, msg: &str, retry: impl Fn() + 'static) {
         self.error_label.set_text(msg);
-        *self.retry_cb.borrow_mut() = Some(Box::new(retry));
+        *self.retry_cb.borrow_mut() = Some(Rc::new(retry));
         self.stack.set_visible_child_name("error");
     }
 }

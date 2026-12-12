@@ -286,6 +286,238 @@ pub fn horizontal_meter(
     area
 }
 
+/// Four receding horizon layers that fade into haze with falling visibility.
+pub fn visibility_horizon(meters: f64, accent: (f64, f64, f64)) -> gtk::DrawingArea {
+    let clarity = regenschirm_core::viewmodel::visibility_clarity(meters);
+    let area = gtk::DrawingArea::new();
+    area.set_content_height(20);
+    area.set_hexpand(true);
+    area.set_draw_func(move |area, cr, w, h| {
+        let fg = area.color();
+        let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
+        let wf = w as f64;
+        let hf = h as f64;
+
+        cr.save().ok();
+        super::rounded_rect(cr, 0.0, 0.0, wf.max(4.0), hf, 6.0);
+        cr.clip();
+
+        cr.set_source_rgba(fr, fg_g, fb, 0.08);
+        cr.paint().ok();
+
+        // (peak x, hill height, base alpha) from the far ridge to the near one.
+        let layers: [(f64, f64, f64); 4] = [
+            (0.28, 0.18, 0.20),
+            (0.68, 0.34, 0.32),
+            (0.42, 0.52, 0.44),
+            (0.78, 0.70, 0.58),
+        ];
+        for (idx, (peak, amp, base)) in layers.iter().enumerate() {
+            let vis = ((clarity - idx as f64 * 0.25) / 0.25).clamp(0.0, 1.0);
+            let alpha = if idx == 0 {
+                0.38 + 0.50 * vis
+            } else {
+                0.06 + (base + (3 - idx) as f64 * 0.12) * vis
+            };
+            cr.set_source_rgba(accent.0, accent.1, accent.2, alpha);
+            cr.move_to(0.0, hf);
+            let steps = 24;
+            for step in 0..=steps {
+                let x = wf * step as f64 / steps as f64;
+                let dx = (x - peak * wf) / (wf * 0.24);
+                let y = hf - hf * amp * (-dx * dx).exp();
+                cr.line_to(x, y);
+            }
+            cr.line_to(wf, hf);
+            cr.close_path();
+            cr.fill().ok();
+        }
+
+        if clarity < 0.75 {
+            cr.set_source_rgba(fr, fg_g, fb, (1.0 - clarity) * 0.20);
+            cr.rectangle(0.0, 0.0, wf, hf * 0.55);
+            cr.fill().ok();
+        }
+        cr.restore().ok();
+    });
+    area
+}
+
+/// Day/night sky pill with the cloud deck sliding in from the right.
+pub fn cloud_sky_bar(percent: f64, is_day: bool) -> gtk::DrawingArea {
+    let frac = (percent / 100.0).clamp(0.0, 1.0);
+    let area = gtk::DrawingArea::new();
+    area.set_content_height(20);
+    area.set_hexpand(true);
+    area.set_draw_func(move |area, cr, w, h| {
+        let fg = area.color();
+        let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
+        let wf = w as f64;
+        let hf = h as f64;
+        let radius = hf / 2.0;
+
+        cr.save().ok();
+        super::rounded_rect(cr, 0.0, 0.0, wf.max(4.0), hf, radius);
+        cr.clip();
+
+        if is_day {
+            cr.set_source_rgba(0.22, 0.74, 0.97, 0.78);
+        } else {
+            cr.set_source_rgba(0.12, 0.23, 0.54, 0.88);
+        }
+        cr.paint().ok();
+
+        if is_day {
+            cr.set_source_rgba(0.98, 0.75, 0.14, 0.30);
+            cr.arc(hf * 0.65, hf * 0.48, hf * 0.42, 0.0, TAU);
+            cr.fill().ok();
+            cr.set_source_rgba(0.98, 0.75, 0.14, 0.95);
+            cr.arc(hf * 0.65, hf * 0.48, hf * 0.26, 0.0, TAU);
+            cr.fill().ok();
+        } else {
+            cr.set_source_rgba(0.89, 0.91, 0.94, 0.90);
+            cr.arc(hf * 0.60, hf * 0.48, hf * 0.20, 0.0, TAU);
+            cr.fill().ok();
+            cr.set_source_rgba(0.89, 0.91, 0.94, 0.75);
+            cr.arc(hf * 1.18, hf * 0.34, 1.2, 0.0, TAU);
+            cr.fill().ok();
+        }
+
+        if frac > 0.02 {
+            let edge = wf * (1.0 - frac);
+            let mix = |a: f64, b: f64| a + (b - a) * frac;
+            cr.set_source_rgb(mix(0.80, 0.48), mix(0.84, 0.55), mix(0.89, 0.65));
+            // Rounded bumps soften the leading edge into a cloud outline.
+            for (y, bump_radius) in [(0.34, 0.36), (0.68, 0.46), (0.98, 0.32)] {
+                cr.arc(edge + hf * 0.05, hf * y, hf * bump_radius, 0.0, TAU);
+                cr.fill().ok();
+            }
+            cr.rectangle(edge, 0.0, wf - edge, hf);
+            cr.fill().ok();
+        }
+        cr.restore().ok();
+
+        cr.set_source_rgba(fr, fg_g, fb, 0.16);
+        cr.set_line_width(1.0);
+        super::rounded_rect(cr, 0.5, 0.5, (wf - 1.0).max(2.0), (hf - 1.0).max(2.0), radius);
+        cr.stroke().ok();
+    });
+    area
+}
+
+/// Logarithmic rain meter with the light/moderate threshold ticks.
+pub fn precipitation_meter(mm: f64) -> gtk::DrawingArea {
+    let frac = ((1.0 + mm.max(0.0)).ln() / 6.0_f64.ln()).clamp(0.0, 1.0);
+    let accent = if mm < 0.5 {
+        (0.55, 0.83, 0.97)
+    } else if mm < 2.0 {
+        (0.22, 0.74, 0.97)
+    } else {
+        (0.01, 0.51, 0.78)
+    };
+    let area = gtk::DrawingArea::new();
+    area.set_content_height(20);
+    area.set_hexpand(true);
+    area.set_draw_func(move |area, cr, w, h| {
+        let fg = area.color();
+        let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
+        let wf = w as f64;
+        let hf = h as f64;
+        let bar_h = 8.0;
+        let y = (hf - bar_h) / 2.0;
+
+        cr.set_source_rgba(fr, fg_g, fb, 0.12);
+        super::rounded_rect(cr, 0.0, y, wf.max(4.0), bar_h, bar_h / 2.0);
+        cr.fill().ok();
+
+        let fill_w = (frac * wf).max(if frac > 0.0 { bar_h } else { 0.0 });
+        if fill_w > 0.0 {
+            cr.set_source_rgb(accent.0, accent.1, accent.2);
+            super::rounded_rect(cr, 0.0, y, fill_w.min(wf), bar_h, bar_h / 2.0);
+            cr.fill().ok();
+        }
+
+        cr.set_source_rgba(fr, fg_g, fb, 0.35);
+        cr.set_line_width(1.2);
+        for limit in [0.5_f64, 2.0] {
+            let x = ((1.0 + limit).ln() / 6.0_f64.ln()).clamp(0.0, 1.0) * wf;
+            cr.move_to(x, y - 1.5);
+            cr.line_to(x, y + bar_h + 1.5);
+            cr.stroke().ok();
+        }
+    });
+    area
+}
+
+/// Gold fill bar for sunshine minutes per hour with quarter-hour ticks.
+pub fn sunshine_bar(minutes: f64) -> gtk::DrawingArea {
+    let frac = (minutes / 60.0).clamp(0.0, 1.0);
+    let area = gtk::DrawingArea::new();
+    area.set_content_height(20);
+    area.set_hexpand(true);
+    area.set_draw_func(move |area, cr, w, h| {
+        let fg = area.color();
+        let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
+        let wf = w as f64;
+        let hf = h as f64;
+        let bar_h = 8.0;
+        let y = (hf - bar_h) / 2.0;
+
+        cr.set_source_rgba(fr, fg_g, fb, 0.12);
+        super::rounded_rect(cr, 0.0, y, wf.max(4.0), bar_h, bar_h / 2.0);
+        cr.fill().ok();
+
+        let fill_w = (frac * wf).max(if frac > 0.0 { bar_h } else { 0.0 });
+        if fill_w > 0.0 {
+            cr.set_source_rgb(0.98, 0.75, 0.14);
+            super::rounded_rect(cr, 0.0, y, fill_w.min(wf), bar_h, bar_h / 2.0);
+            cr.fill().ok();
+            cr.set_source_rgba(1.0, 0.97, 0.85, 0.95);
+            cr.arc(fill_w.min(wf) - bar_h / 2.0, hf / 2.0, bar_h * 0.30, 0.0, TAU);
+            cr.fill().ok();
+        }
+
+        cr.set_source_rgba(fr, fg_g, fb, 0.35);
+        cr.set_line_width(1.2);
+        for q in [0.25_f64, 0.5, 0.75] {
+            let x = q * wf;
+            cr.move_to(x, y - 1.5);
+            cr.line_to(x, y + bar_h + 1.5);
+            cr.stroke().ok();
+        }
+    });
+    area
+}
+
+/// Segmented step scale for hazard levels (pollen, bioweather, forest fire).
+pub fn step_scale(active: usize, colors: &[(f64, f64, f64)]) -> gtk::DrawingArea {
+    let active = active.min(colors.len());
+    let colors: Vec<(f64, f64, f64)> = colors.to_vec();
+    let area = gtk::DrawingArea::new();
+    area.set_content_height(14);
+    area.set_hexpand(true);
+    area.set_draw_func(move |area, cr, w, h| {
+        let fg = area.color();
+        let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
+        let wf = w as f64;
+        let hf = h as f64;
+        let count = colors.len().max(1);
+        let gap = 3.0;
+        let seg = ((wf - gap * (count - 1) as f64) / count as f64).max(2.0);
+        for (idx, (r, g, b)) in colors.iter().enumerate() {
+            let x = idx as f64 * (seg + gap);
+            if idx < active {
+                cr.set_source_rgb(*r, *g, *b);
+            } else {
+                cr.set_source_rgba(fr, fg_g, fb, 0.16);
+            }
+            super::rounded_rect(cr, x, 0.0, seg, hf, hf / 2.0);
+            cr.fill().ok();
+        }
+    });
+    area
+}
+
 /// Horizontal barometer tick scale (970–1045 hPa) with current reading marker.
 pub fn pressure_scale(hpa: f64) -> gtk::DrawingArea {
     let frac = ((hpa - 970.0) / 75.0).clamp(0.0, 1.0);

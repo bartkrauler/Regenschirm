@@ -1,0 +1,33 @@
+{
+  "identifier": "kat.60e96f0b62aefd198d9c0956_public_topics",
+  "sender": "CAP@katwarn.de",
+  "sent": "2026-12-10T17:30:00+01:00",
+  "status": "Actual",
+  "msgType": "Alert",
+  "scope": "Public",
+  "info": [
+    {
+      "language": "DE",
+      "category": ["Fire"],
+      "event": "Rauchgase",
+      "urgency": "Immediate",
+      "severity": "Moderate",
+      "certainty": "Observed",
+      "effective": "2026-12-10T17:30:00+01:00",
+      "headline": "Rauchgase – Eschweiler-Röthgen",
+      "description": "Es kommt zu einer Rauchentwicklung durch einen Brand.<br/>Schließen Sie Fenster und Türen.",
+      "instruction": "Meiden Sie den Bereich.",
+      "parameter": [
+        {
+          "valueName": "sender_langname",
+          "value": "Leitstelle Städteregion Aachen"
+        }
+      ],
+      "area": [
+        {
+          "areaDesc": "Eschweiler-Röthgen"
+        }
+      ]
+    }
+  ]
+}

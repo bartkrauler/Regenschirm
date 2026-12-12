@@ -3,11 +3,19 @@
  * high-contrast themes work without duplicating shell chrome rules.
  */
 
-.regenschirm-box {
-    spacing: 8px;
+/* The shell button's own padding leaves a grey frame around the weather tint
+ * and clips the content to the outer radius; keep all spacing inside. */
+.weather-button.regenschirm-widget {
+    padding: 0;
 }
 
-.regenschirm-stamp {
+.weather-button.regenschirm-widget .regenschirm-box {
+    spacing: 8px;
+    padding: 0.818em;
+    border-radius: 11px;
+}
+
+.weather-button .weather-box .weather-header-box .weather-header.regenschirm-stamp {
     font-size: 0.818em;
     opacity: 0.7;
     font-feature-settings: "tnum";
@@ -106,7 +114,7 @@
     font-weight: 600;
 }
 
-.regenschirm-grid {
+.weather-button .weather-box .weather-grid.regenschirm-grid {
     spacing-rows: 3px;
     spacing-columns: 6px;
     padding: 6px 4px;
@@ -114,13 +122,13 @@
     background-color: rgba(127, 127, 127, 0.07);
 }
 
-.regenschirm-grid .weather-forecast-time {
+.weather-button .weather-box .weather-grid.regenschirm-grid .weather-forecast-time {
     padding-top: 2px;
     padding-bottom: 2px;
     opacity: 0.78;
 }
 
-.regenschirm-grid .weather-forecast-icon {
+.weather-button .weather-box .weather-grid.regenschirm-grid .weather-forecast-icon {
     margin-bottom: 1px;
 }
 
@@ -195,35 +203,38 @@
 /* Flat, weather-matched window tint; disabled from the app settings. */
 .regenschirm-bg-clear-day {
     background-color: rgba(56, 189, 248, 0.10);
-    border-radius: 10px;
 }
 
 .regenschirm-bg-clear-night {
     background-color: rgba(29, 78, 216, 0.16);
-    border-radius: 10px;
 }
 
 .regenschirm-bg-cloudy {
     background-color: rgba(100, 116, 139, 0.10);
-    border-radius: 10px;
 }
 
 .regenschirm-bg-fog {
     background-color: rgba(148, 163, 184, 0.12);
-    border-radius: 10px;
 }
 
 .regenschirm-bg-rain {
     background-color: rgba(2, 132, 199, 0.14);
-    border-radius: 10px;
 }
 
 .regenschirm-bg-snow {
     background-color: rgba(125, 211, 252, 0.14);
-    border-radius: 10px;
 }
 
 .regenschirm-bg-storm {
     background-color: rgba(99, 102, 241, 0.16);
-    border-radius: 10px;
+}
+
+/* Active NINA/KATWARN warning: the inner box carries the red state so it
+ * replaces the weather tint edge-to-edge; the alert pill stays readable. */
+.weather-button.regenschirm-widget.rs-civil-alert .regenschirm-box {
+    background-color: rgba(224, 27, 36, 0.24);
+}
+
+.rs-civil-alert .regenschirm-alert {
+    background-color: rgba(224, 27, 36, 0.38);
 }

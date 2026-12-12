@@ -214,6 +214,7 @@ class RegenschirmSection extends St.Button {
         this._stampLabel = new St.Label({
             style_class: 'weather-header location regenschirm-stamp',
             x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.CENTER,
         });
         headerBox.add_child(this._placeLabel);
         headerBox.add_child(this._stampLabel);
@@ -463,7 +464,8 @@ class RegenschirmSection extends St.Button {
         const locChanged = prev.location_mode !== next.location_mode ||
             prev.lat !== next.lat ||
             prev.lon !== next.lon ||
-            prev.place !== next.place;
+            prev.place !== next.place ||
+            prev.show_state !== next.show_state;
 
         if (locChanged)
             this._resolveLocation(true);
@@ -643,8 +645,9 @@ class RegenschirmSection extends St.Button {
         const loc = this._gclue?.location;
         if (!loc || !validCoords(loc.latitude, loc.longitude))
             return;
-        const place = this._location?.place || this._config.place || '';
-        this._setLocation(loc.latitude, loc.longitude, place, 'geoclue');
+        // A moved fix must not keep the previous city's name; the next alerts
+        // refresh fills the new DWD area name.
+        this._setLocation(loc.latitude, loc.longitude, '', 'geoclue');
     }
 
     async _tryIpLocation() {
@@ -709,7 +712,9 @@ class RegenschirmSection extends St.Button {
             Math.abs(prev.lat - lat) > 0.01 ||
             Math.abs(prev.lon - lon) > 0.01;
 
-        this._location = {lat, lon, place: place || prev?.place || '', source};
+        // A moved fix drops the old city name instead of mislabelling the new
+        // weather; jitter within the threshold keeps the current name.
+        this._location = {lat, lon, place: moved ? (place || '') : (place || prev?.place || ''), source};
         if (moved) {
             this._fetchGen++;
             this._resetData();
@@ -897,11 +902,42 @@ class RegenschirmSection extends St.Button {
                             this._data.tAlerts = Date.now();
                             return;
                         }
-                        this._data.alerts = r;
-                        this._data.tAlerts = Date.now();
-                        const apiPlace = r.location?.name;
-                        if (apiPlace && this._location && this._location.source !== 'city')
-                            this._location.place = apiPlace;
+                        const done = () => {
+                            this._data.tAlerts = Date.now();
+                            const apiPlace = r.location?.name;
+                            if (apiPlace && this._location && this._location.source !== 'city') {
+                                const state = r.location?.state;
+                                this._location.place = this._config.show_state && state &&
+                                    state.toLowerCase() !== apiPlace.toLowerCase()
+                                    ? `${apiPlace}, ${state}`
+                                    : apiPlace;
+                            }
+                        };
+                        const ars = Logic.arsFromWarnCell(r.location?.warn_cell_id);
+                        if (!ars) {
+                            this._data.alerts = r;
+                            done();
+                            return;
+                        }
+                        // NINA/KATWARN for the same Warncell; a failing civil
+                        // endpoint must never hide the DWD warnings.
+                        return this._getJson(
+                            `https://warnung.bund.de/api31/dashboard/${ars}.json`, {}, gen
+                        ).then(items => {
+                            if (gen !== this._fetchGen)
+                                return;
+                            const civil = Logic.civilAlertsFromDashboard(items);
+                            this._data.alerts = {
+                                ...r,
+                                alerts: [...(r.alerts ?? []), ...civil],
+                            };
+                            done();
+                        }).catch(() => {
+                            if (gen !== this._fetchGen)
+                                return;
+                            this._data.alerts = r;
+                            done();
+                        });
                     })
                     .catch(() => {
                         if (gen !== this._fetchGen)
@@ -1134,9 +1170,13 @@ class RegenschirmSection extends St.Button {
             : null;
         this._setWeatherBackground(bg);
 
-        // DWD alert pill (only when active)
+        // DWD + civil alert pill (only when active)
         const alert = Logic.pickTopAlert(this._data.alerts, nowMs, de);
         if (alert) {
+            if (alert.civil)
+                this.add_style_class_name('rs-civil-alert');
+            else
+                this.remove_style_class_name('rs-civil-alert');
             for (const sev of ['minor', 'moderate', 'severe', 'extreme'])
                 this._alertBox.remove_style_class_name(`severity-${sev}`);
             this._alertBox.add_style_class_name(`severity-${alert.severity}`);
@@ -1151,6 +1191,7 @@ class RegenschirmSection extends St.Button {
             }
             this._alertBox.show();
         } else {
+            this.remove_style_class_name('rs-civil-alert');
             this._alertBox.hide();
         }
 
@@ -1278,6 +1319,7 @@ class RegenschirmSection extends St.Button {
     }
 
     _showStatus(text) {
+        this.remove_style_class_name('rs-civil-alert');
         this._setWeatherBackground(null);
         this._heroBox.hide();
         this._alertBox.hide();

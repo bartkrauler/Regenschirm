@@ -1,11 +1,12 @@
-//! "Warnings" section: DWD alerts from /alerts, most severe first.
+//! "Warnings" section: DWD + civil-protection alerts, most urgent first.
 
 use super::section::Section;
-use super::weekday_short;
-use crate::api::{self, Alert, AlertsResponse};
-use crate::i18n::{tr, tr_fmt};
+use crate::api::{Alert, AlertsResponse};
+use crate::i18n::tr;
 use crate::units::Units;
-use chrono::{Datelike, Utc};
+
+pub use regenschirm_core::alerts::{severity_color, visible_alerts};
+use chrono::Utc;
 use gtk::prelude::*;
 
 #[derive(Clone)]
@@ -15,7 +16,15 @@ pub struct AlertsSection {
 
 impl AlertsSection {
     pub fn new() -> Self {
-        Self { section: Section::new(&tr("Warnings")) }
+        let section = Section::new(&tr("Warnings"));
+        section.root.set_visible(false);
+        Self { section }
+    }
+
+    /// Error state that also makes the (otherwise hidden) section visible.
+    pub fn show_error(&self, msg: &str, retry: impl Fn() + 'static) {
+        self.section.root.set_visible(true);
+        self.section.error(msg, retry);
     }
 
     pub fn update(&self, resp: &AlertsResponse, units: &Units) {
@@ -24,106 +33,21 @@ impl AlertsSection {
 
         let mut alerts = visible_alerts(resp, Utc::now());
         if alerts.is_empty() {
-            let card = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            card.add_css_class("card");
-            card.set_margin_top(2);
-            card.set_margin_bottom(2);
-            let icon = gtk::Image::from_icon_name("object-select-symbolic");
-            icon.add_css_class("dim-label");
-            icon.set_valign(gtk::Align::Center);
-            icon.set_margin_start(12);
-            icon.set_margin_top(10);
-            icon.set_margin_bottom(10);
-            let empty = gtk::Label::new(Some(&tr("No warnings in your region")));
-            empty.add_css_class("dim-label");
-            empty.set_halign(gtk::Align::Start);
-            empty.set_margin_end(12);
-            empty.set_margin_top(10);
-            empty.set_margin_bottom(10);
-            card.append(&icon);
-            card.append(&empty);
-            content.append(&card);
-            self.section.show();
+            self.section.root.set_visible(false);
             return;
         }
-
-        alerts.sort_by_key(|a| std::cmp::Reverse(severity_rank(a.severity.as_deref())));
+        regenschirm_core::alerts::sort_alerts(&mut alerts);
 
         for a in alerts {
             content.append(&card(a, units));
         }
         self.section.show();
-    }
-}
-
-/// Alerts whose expiry is still in the future. Missing or malformed expiry
-/// timestamps stay visible, matching the shell widget's behaviour.
-pub(crate) fn visible_alerts(resp: &AlertsResponse, now: chrono::DateTime<Utc>) -> Vec<&Alert> {
-    resp.alerts.iter()
-        .filter(|alert| alert.expires.as_deref()
-            .and_then(api::parse_ts)
-            .map(|expires| expires.with_timezone(&Utc) > now)
-            .unwrap_or(true))
-        .collect()
-}
-
-pub(crate) fn severity_rank(s: Option<&str>) -> i32 {
-    match s.unwrap_or("") {
-        "extreme" => 3,
-        "severe" => 2,
-        "moderate" => 1,
-        "minor" => 0,
-        _ => -1,
-    }
-}
-
-fn severity_color(s: Option<&str>) -> (f64, f64, f64) {
-    match s.unwrap_or("") {
-        "extreme" => (0.878, 0.106, 0.141),   // #e01b24
-        "severe" => (1.0, 0.47, 0.0),         // #ff7800
-        "moderate" => (0.965, 0.827, 0.176),  // #f6d32d
-        "minor" => (0.208, 0.518, 0.894),     // #3584e4
-        _ => (0.5, 0.5, 0.5),
+        self.section.root.set_visible(true);
     }
 }
 
 fn validity(a: &Alert, units: &Units) -> String {
-    let fmt = |s: &str| -> Option<String> {
-        api::parse_ts(s).map(|ts| format!("{} {}", weekday_short(ts.weekday()), units.clock(&ts)))
-    };
-    if let Some(exp) = a.expires.as_deref().and_then(fmt) {
-        tr_fmt("until {time}", &[("time", &exp)])
-    } else if let Some(on) = fmt(&a.onset) {
-        tr_fmt("from {time}", &[("time", &on)])
-    } else {
-        String::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn expired_alerts_are_hidden() {
-        let mut resp: AlertsResponse =
-            serde_json::from_str(include_str!("../../tests/fixtures/alerts.json")).unwrap();
-        let now = chrono::DateTime::parse_from_rfc3339("2026-11-23T12:00:00+01:00")
-            .unwrap()
-            .with_timezone(&Utc);
-
-        assert!(visible_alerts(&resp, now).is_empty());
-
-        let mut active = resp.alerts[0].clone();
-        active.id = 2;
-        active.expires = Some("2026-11-23T18:00:00+01:00".into());
-        let expired = resp.alerts.remove(0);
-        resp.alerts = vec![active, expired];
-
-        let visible = visible_alerts(&resp, now);
-        assert_eq!(visible.len(), 1);
-        assert_eq!(visible[0].id, 2);
-    }
+    regenschirm_core::alerts::alert_validity_text(a, units)
 }
 
 fn card(a: &Alert, units: &Units) -> gtk::Box {
@@ -131,6 +55,10 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
     wrapper.add_css_class("card");
     wrapper.set_margin_top(2);
     wrapper.set_margin_bottom(2);
+    let civil = regenschirm_core::alerts::is_civil(a);
+    if civil && !a.is_cancel {
+        wrapper.add_css_class("alert-card-civil");
+    }
 
     let expander = gtk::Expander::new(None);
     expander.set_expanded(false);
@@ -140,7 +68,13 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
     header.set_margin_top(10);
     header.set_margin_bottom(10);
     header.set_margin_end(12);
-    let (r, g, b) = severity_color(a.severity.as_deref());
+    let (r, g, b) = if a.is_cancel {
+        (0.48, 0.48, 0.48)
+    } else if civil {
+        (0.878, 0.106, 0.141)
+    } else {
+        severity_color(a.severity.as_deref())
+    };
     let stripe = gtk::DrawingArea::new();
     stripe.set_content_width(4);
     stripe.set_vexpand(true);
@@ -149,16 +83,40 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
         super::rounded_rect(cr, 0.0, 0.0, w as f64, h as f64, 2.0);
         cr.fill().ok();
     });
-    let textcol = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let textcol = gtk::Box::new(gtk::Orientation::Vertical, 3);
+
+    let badge_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let badge_text = if a.is_cancel {
+        tr("All-clear")
+    } else {
+        regenschirm_core::alerts::source_label(a.source)
+    };
+    let badge = gtk::Label::new(Some(&badge_text));
+    badge.add_css_class("alert-badge");
+    if civil && !a.is_cancel {
+        badge.add_css_class("alert-badge-civil");
+    }
+    badge.set_halign(gtk::Align::Start);
+    badge_row.append(&badge);
+    textcol.append(&badge_row);
+
     let headline = gtk::Label::new(Some(&a.headline(units.comma)));
     headline.set_xalign(0.0);
     headline.set_wrap(true);
     headline.add_css_class("heading");
+    textcol.append(&headline);
+    if let Some(area) = a.area_desc.as_deref().filter(|s| !s.is_empty()) {
+        let area_label = gtk::Label::new(Some(area));
+        area_label.set_xalign(0.0);
+        area_label.set_wrap(true);
+        area_label.add_css_class("caption");
+        area_label.add_css_class("dim-label");
+        textcol.append(&area_label);
+    }
     let valid = gtk::Label::new(Some(&validity(a, units)));
     valid.set_xalign(0.0);
     valid.add_css_class("caption");
     valid.add_css_class("dim-label");
-    textcol.append(&headline);
     textcol.append(&valid);
     header.append(&stripe);
     header.append(&textcol);
@@ -179,6 +137,14 @@ fn card(a: &Alert, units: &Units) -> gtk::Box {
         il.set_wrap(true);
         il.add_css_class("dim-label");
         body.append(&il);
+    }
+    if let Some(sender) = a.sender_name.as_deref().filter(|s| !s.is_empty()) {
+        let sl = gtk::Label::new(Some(sender));
+        sl.set_xalign(0.0);
+        sl.set_wrap(true);
+        sl.add_css_class("caption");
+        sl.add_css_class("dim-label");
+        body.append(&sl);
     }
     expander.set_child(Some(&body));
 

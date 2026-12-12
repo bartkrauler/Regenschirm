@@ -24,6 +24,7 @@ pub fn build() -> adw::AboutDialog {
     about.add_link("Open-Meteo (CAMS)", "https://open-meteo.com");
     about.add_link("DWD Pollenflug", "https://www.dwd.de/DE/leistungen/pollenflug/pollenflug.html");
     about.add_link("sunrise-sunset.org", "https://sunrise-sunset.org");
+    about.add_link("OpenFreeMap", "https://openfreemap.org");
     about.add_link("OpenStreetMap", "https://www.openstreetmap.org/copyright");
     about.add_link("ipwho.is", "https://ipwho.is");
 
@@ -45,7 +46,7 @@ pub fn build() -> adw::AboutDialog {
     );
     about.add_acknowledgement_section(
         Some(&tr("Maps")),
-        &[&tr("OpenStreetMap contributors"), "libshumate"],
+        &["OpenFreeMap", "© OpenMapTiles", &tr("OpenStreetMap contributors"), "libshumate"],
     );
     about.add_acknowledgement_section(
         Some(&tr("Location")),

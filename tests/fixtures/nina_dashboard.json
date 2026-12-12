@@ -1,0 +1,72 @@
+[
+  {
+    "id": "mow.DE-ST-ILS-20261210-001",
+    "version": 1,
+    "sent": "2026-12-10T18:00:00+01:00",
+    "effective": "2026-12-10T18:00:00+01:00",
+    "expires": "2026-12-10T23:00:00+01:00",
+    "payload": {
+      "version": 2,
+      "type": "ALERT",
+      "id": "mow.DE-ST-ILS-20261210-001",
+      "data": {
+        "headline": "Gefahrstoffausbreitung in der Saalekreis",
+        "provider": "MOWAS",
+        "severity": "Severe",
+        "msgType": "Alert",
+        "area": {
+          "type": "ZGEM",
+          "data": "1+15088000000"
+        }
+      }
+    },
+    "i18nTitle": {
+      "de": "Gefahrstoffausbreitung in der Saalekreis"
+    }
+  },
+  {
+    "id": "kat.60e96f0b62aefd198d9c0956_public_topics",
+    "version": 9,
+    "sent": "2026-12-10T17:30:00+01:00",
+    "payload": {
+      "version": 9,
+      "type": "ALERT",
+      "id": "kat.60e96f0b62aefd198d9c0956_public_topics",
+      "data": {
+        "headline": "Rauchgase - Eschweiler-Röthgen",
+        "provider": "KATWARN",
+        "severity": "Moderate",
+        "msgType": "Alert"
+      }
+    },
+    "i18nTitle": {
+      "de": "Rauchgase - Eschweiler-Röthgen"
+    }
+  },
+  {
+    "id": "dwd.2.49.0.0.276.0.DWD.PVW.1765400000",
+    "version": 1,
+    "sent": "2026-12-10T16:00:00+01:00",
+    "payload": {
+      "data": {
+        "headline": "Amtliche WARNUNG vor FROST",
+        "provider": "DWD",
+        "severity": "Minor",
+        "msgType": "Alert"
+      }
+    }
+  },
+  {
+    "id": "../x",
+    "version": 1,
+    "sent": "2026-12-10T16:00:00+01:00",
+    "payload": {
+      "data": {
+        "headline": "Unsafe id must be dropped",
+        "provider": "BIOWAPP",
+        "severity": "Minor",
+        "msgType": "Alert"
+      }
+    }
+  }
+]

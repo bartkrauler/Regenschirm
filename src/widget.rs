@@ -67,6 +67,8 @@ pub struct WidgetConfig {
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     pub place: Option<String>,
+    #[serde(default)]
+    pub show_state: bool,
     pub unit_temperature: String,
     pub unit_wind: String,
     pub language: String,
@@ -110,6 +112,7 @@ pub fn write_config(settings: &Settings, last_auto: Option<(f64, f64, &str)>) {
         city_name: settings.string("city-name"),
         city_lat: settings.double("city-lat"),
         city_lon: settings.double("city-lon"),
+        show_state: settings.boolean("show-state"),
         unit_temperature: settings.string("unit-temperature"),
         unit_wind: settings.string("unit-wind"),
         language: if crate::units::is_german(settings) { "de" } else { "en" }.to_string(),
@@ -127,6 +130,7 @@ struct ConfigInputs {
     city_name: String,
     city_lat: f64,
     city_lon: f64,
+    show_state: bool,
     unit_temperature: String,
     unit_wind: String,
     language: String,
@@ -139,20 +143,27 @@ fn build_config(
     last_auto: Option<(f64, f64, &str)>,
     existing: Option<&WidgetConfig>,
 ) -> WidgetConfig {
+    let format = |place: &str| {
+        regenschirm_core::location::format_place(place, None, input.show_state)
+    };
     let (lat, lon, place) = if input.location_mode == "city" {
         if !input.city_name.is_empty() || input.city_lat != 0.0 || input.city_lon != 0.0 {
             (
                 Some(input.city_lat),
                 Some(input.city_lon),
-                (!input.city_name.is_empty()).then(|| input.city_name.clone()),
+                (!input.city_name.is_empty()).then(|| format(&input.city_name)),
             )
         } else {
             (None, None, None)
         }
     } else if let Some((lat, lon, place)) = last_auto {
-        (Some(lat), Some(lon), (!place.is_empty()).then(|| place.to_string()))
+        (Some(lat), Some(lon), (!place.is_empty()).then(|| format(place)))
     } else if let Some(prev) = existing.filter(|c| c.location_mode == "auto") {
-        (prev.lat, prev.lon, prev.place.clone())
+        (
+            prev.lat,
+            prev.lon,
+            prev.place.as_deref().map(format),
+        )
     } else {
         (None, None, None)
     };
@@ -162,6 +173,7 @@ fn build_config(
         lat,
         lon,
         place,
+        show_state: input.show_state,
         unit_temperature: input.unit_temperature.clone(),
         unit_wind: input.unit_wind.clone(),
         language: input.language.clone(),
@@ -483,12 +495,25 @@ mod tests {
             city_name: name.to_string(),
             city_lat: lat,
             city_lon: lon,
+            show_state: false,
             unit_temperature: "c".into(),
             unit_wind: "kmh".into(),
             language: "de".into(),
             pollen_filter: Vec::new(),
             weather_background: true,
         }
+    }
+
+    #[test]
+    fn widget_config_formats_place_and_carries_show_state() {
+        let mut i = inputs("city", "Bielefeld, Nordrhein-Westfalen, Deutschland", 52.02, 8.53);
+        let plain = build_config(&i, None, None);
+        assert_eq!(plain.place.as_deref(), Some("Bielefeld"));
+        assert!(!plain.show_state);
+        i.show_state = true;
+        let with_state = build_config(&i, None, None);
+        assert_eq!(with_state.place.as_deref(), Some("Bielefeld, Nordrhein-Westfalen"));
+        assert!(with_state.show_state);
     }
 
     #[test]
@@ -515,6 +540,7 @@ mod tests {
             lat: Some(53.5),
             lon: Some(9.9),
             place: Some("Hamburg".into()),
+            show_state: false,
             unit_temperature: "c".into(),
             unit_wind: "kmh".into(),
             language: "de".into(),

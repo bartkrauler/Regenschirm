@@ -52,15 +52,44 @@ pub fn build(
 
     let city = adw::EntryRow::new();
     city.set_title(&tr("City"));
-    city.set_text(&settings.string("city-name"));
+    city.set_text(&crate::location::format_place(
+        &settings.string("city-name"),
+        None,
+        settings.boolean("show-state"),
+    ));
     city.set_show_apply_button(true);
     loc.add(&city);
 
+    let show_state = adw::SwitchRow::new();
+    show_state.set_title(&tr("Show state"));
+    show_state.set_subtitle(&tr("Append the state to the city name"));
+    show_state.set_active(settings.boolean("show-state"));
+    {
+        let s = settings.clone();
+        let city_row = city.clone();
+        show_state.connect_active_notify(move |r| {
+            let on = r.is_active();
+            let raw = s.string("city-name");
+            // Only rewrite the entry when it still shows the stored city, so a
+            // half-typed search is never replaced.
+            let shown = city_row.text().to_string();
+            let matches = !raw.is_empty()
+                && (shown == raw
+                    || shown == crate::location::format_place(&raw, None, true)
+                    || shown == crate::location::format_place(&raw, None, false));
+            s.set_boolean("show-state", on);
+            if matches {
+                city_row.set_text(&crate::location::format_place(&raw, None, on));
+            }
+        });
+    }
     let results = gtk::ListBox::new();
     results.set_selection_mode(gtk::SelectionMode::None);
     results.add_css_class("boxed-list");
     results.set_visible(false);
     loc.add(&results);
+
+    loc.add(&show_state);
 
     {
         let s = settings.clone();
@@ -85,7 +114,11 @@ pub fn build(
                 s.set_double("city-lon", p.lon);
                 s.set_string("location-mode", "city");
                 auto.set_active(false);
-                city.set_text(&p.name);
+                city.set_text(&crate::location::format_place(
+                    &p.name,
+                    None,
+                    s.boolean("show-state"),
+                ));
                 on_location();
             });
         });
@@ -315,7 +348,7 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
 
             let row = adw::ActionRow::builder().use_markup(false).build();
             row.set_title(&kind.title());
-            if let Some(note) = tile_note(*kind) {
+            if let Some(note) = kind.note() {
                 row.set_subtitle(&note);
             }
             row.add_prefix(&gtk::Image::from_icon_name(kind.icon()));
@@ -343,6 +376,9 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
             show.set_active(visible);
             pin.set_active(is_pinned);
             pin.set_sensitive(visible);
+            if is_pinned {
+                pin.add_css_class("suggested-action");
+            }
 
             show.connect_active_notify({
                 let s = settings.clone();
@@ -356,16 +392,15 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
                     }
                     let on = sw.is_active();
                     pin.set_sensitive(on);
-                    let mut hidden = s.strv("hidden-tiles");
-                    hidden.retain(|k| k != &key);
-                    if !on {
-                        hidden.push(key.clone());
-                    }
-                    s.set_strv("hidden-tiles", &hidden);
-                    if !on && pin.is_active() {
-                        pin.set_active(false);
-                    }
-                    sync_pins(&controls, &s.strv("pinned-tiles"));
+                    let mut app = s.app_settings();
+                    app.toggle_tile_visibility(&key);
+                    s.set_strv("hidden-tiles", &app.hidden_tiles);
+                    // Hiding also unpins; persist that and reflect it without
+                    // re-entering the pin handler (which would pin it back).
+                    s.set_strv("pinned-tiles", &app.pinned_tiles);
+                    syncing.set(true);
+                    sync_pins(&controls, &app.pinned_tiles);
+                    syncing.set(false);
                 }
             });
             pin.connect_toggled({
@@ -377,19 +412,19 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
                     if syncing.get() {
                         return;
                     }
-                    let mut pinned = s.strv("pinned-tiles");
                     if p.is_active() {
-                        pinned.retain(|k| k != &key);
-                        pinned.push(key.clone());
-                        // Four fit; a fifth replaces the oldest pin.
-                        if pinned.len() > 4 {
-                            pinned.remove(0);
-                        }
+                        p.add_css_class("suggested-action");
                     } else {
-                        pinned.retain(|k| k != &key);
+                        p.remove_css_class("suggested-action");
                     }
-                    s.set_strv("pinned-tiles", &pinned);
-                    sync_pins(&controls, &pinned);
+                    let mut app = s.app_settings();
+                    app.toggle_tile_pin(&key);
+                    s.set_strv("pinned-tiles", &app.pinned_tiles);
+                    // A fifth pin evicts the oldest; syncing those buttons must
+                    // not trigger their handlers again (endless recursion).
+                    syncing.set(true);
+                    sync_pins(&controls, &app.pinned_tiles);
+                    syncing.set(false);
                 }
             });
 
@@ -412,14 +447,21 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
         let syncing = syncing.clone();
         move |_| {
             syncing.set(true);
-            // Schema defaults are the single source of truth for reset.
-            s.reset("hidden-tiles");
-            s.reset("pinned-tiles");
+            let mut app = s.app_settings();
+            app.reset_tiles();
+            s.set_strv("hidden-tiles", &app.hidden_tiles);
+            s.set_strv("pinned-tiles", &app.pinned_tiles);
             let pinned = s.strv("pinned-tiles");
             for (kind, show, pin) in controls.borrow().iter() {
                 show.set_active(true);
-                pin.set_active(pinned.iter().any(|k| k == kind.as_key()));
+                let on = pinned.iter().any(|k| k == kind.as_key());
+                pin.set_active(on);
                 pin.set_sensitive(true);
+                if on {
+                    pin.add_css_class("suggested-action");
+                } else {
+                    pin.remove_css_class("suggested-action");
+                }
             }
             syncing.set(false);
         }
@@ -436,15 +478,11 @@ fn sync_pins(controls: &TileControls, pinned: &[String]) {
         if pin.is_active() != on {
             pin.set_active(on);
         }
-    }
-}
-
-fn tile_note(kind: MetricKind) -> Option<String> {
-    match kind {
-        MetricKind::FireDanger => Some(tr("Only appears at danger level 3 and above.")),
-        MetricKind::Biowetter => Some(tr("Only appears when a hazard is forecast.")),
-        MetricKind::Pollen => Some(tr("Uses your personal pollen filter.")),
-        _ => None,
+        if on {
+            pin.add_css_class("suggested-action");
+        } else {
+            pin.remove_css_class("suggested-action");
+        }
     }
 }
 

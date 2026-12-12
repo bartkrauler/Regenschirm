@@ -4,10 +4,11 @@ use super::gauges;
 use super::section::Section;
 use super::{weekday_short, PrecipKind};
 use crate::api::{self, WeatherRecord};
-use crate::i18n::{tr, tr_fmt};
+use crate::i18n::tr;
 use crate::units::Units;
 use gtk::prelude::*;
-use chrono::{DateTime, Datelike, FixedOffset, Timelike};
+use regenschirm_core::viewmodel::{hour_summary, monotone_tangents, next_48};
+use chrono::{Datelike, Timelike};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -339,21 +340,6 @@ fn build_kind_legend() -> gtk::Box {
     row
 }
 
-/// The chart's next 48 hours, counted from the current hour. The forecast also
-/// holds today's hours already past (the daily list needs them), so they are
-/// skipped here. A record with an unreadable timestamp is kept.
-fn next_48(records: &[WeatherRecord], now: DateTime<FixedOffset>) -> Vec<WeatherRecord> {
-    let hour = now
-        - chrono::Duration::minutes(now.minute() as i64)
-        - chrono::Duration::seconds(now.second() as i64)
-        - chrono::Duration::nanoseconds(now.nanosecond() as i64);
-    records.iter()
-        .filter(|r| api::parse_ts(&r.timestamp).is_none_or(|ts| ts >= hour))
-        .take(48)
-        .cloned()
-        .collect()
-}
-
 /// The overview line, or the pinned hour details when one is selected.
 fn summary_line(
     records: &[WeatherRecord],
@@ -364,87 +350,8 @@ fn summary_line(
     if let Some(record) = selected.and_then(|index| records.get(index)) {
         return hour_summary(record, units);
     }
-    if mode == HourlyMode::Wind {
-        let max_w = records.iter().filter_map(|r| r.wind_speed).fold(0.0_f64, f64::max);
-        let max_g = records.iter().filter_map(|r| r.wind_gust_speed).fold(0.0_f64, f64::max);
-        let mut text = tr_fmt("Wind up to {wind}", &[("wind", &units.wind(max_w))]);
-        if max_g > 0.0 {
-            text.push_str(" · ");
-            text.push_str(&tr_fmt("Gusts up to {gusts}", &[("gusts", &units.wind(max_g))]));
-        }
-        return text;
-    }
-    let max_p = records.iter().filter_map(|r| r.precipitation).fold(0.0_f64, f64::max);
-    let temps: Vec<f64> = records.iter().filter_map(|r| r.temperature).collect();
-    let mut text = tr_fmt(
-        "Peak precipitation {peak}",
-        &[("peak", &units.precip(max_p))],
-    );
-    // Use the real range here; `extremes` pads its result for the chart axis.
-    if let (Some(tmin), Some(tmax)) = (
-        temps.iter().copied().reduce(f64::min),
-        temps.iter().copied().reduce(f64::max),
-    ) {
-        text.push_str(" · ");
-        text.push_str(&tr_fmt(
-            "temperature {min} to {max}",
-            &[
-                ("min", &units.temperature(tmin)),
-                ("max", &units.temperature(tmax)),
-            ],
-        ));
-    }
-    text
+    regenschirm_core::viewmodel::hourly_overview(records, mode == HourlyMode::Wind, units)
 }
-
-fn hour_summary(record: &WeatherRecord, units: &Units) -> String {
-    let mut parts = Vec::new();
-    if let Some(ts) = api::parse_ts(&record.timestamp) {
-        parts.push(format!("{} {}", weekday_short(ts.weekday()), units.clock(&ts)));
-    }
-    if let Some(temperature) = record.temperature {
-        let feels = crate::units::apparent_temperature(
-            temperature,
-            record.relative_humidity,
-            record.wind_speed,
-        );
-        parts.push(format!(
-            "{} ({})",
-            units.temperature(temperature),
-            tr_fmt("feels like {temp}", &[("temp", &units.temperature(feels))]),
-        ));
-    }
-    let kind = PrecipKind::from_record(record.condition.as_deref(), record.icon.as_deref());
-    let precip_str = |amount: f64| {
-        if amount > 0.0 && kind != PrecipKind::Rain {
-            format!("{} {}", units.precip(amount), kind.label())
-        } else {
-            units.precip(amount)
-        }
-    };
-    match (record.precipitation, record.precipitation_probability) {
-        (Some(precipitation), Some(probability)) => parts.push(format!(
-            "{} ({})",
-            precip_str(precipitation),
-            units.percent(probability)
-        )),
-        (Some(precipitation), None) => parts.push(precip_str(precipitation)),
-        (None, Some(probability)) => parts.push(units.percent(probability)),
-        (None, None) => {}
-    }
-    if let Some(speed) = record.wind_speed {
-        let mut wind = match record.wind_direction {
-            Some(direction) => format!("{} {}", crate::units::direction(direction), units.wind(speed)),
-            None => units.wind(speed),
-        };
-        if let Some(gust) = record.wind_gust_speed {
-            wind.push_str(&format!(" ({})", units.wind(gust)));
-        }
-        parts.push(wind);
-    }
-    parts.join(" · ")
-}
-
 fn extremes(vals: &[f64]) -> (f64, f64) {
     if vals.is_empty() { return (0.0, 0.0); }
     let mut mn = f64::MAX;
@@ -556,44 +463,6 @@ fn trace_monotone(cr: &gtk::cairo::Context, points: &[(f64, f64)]) {
     }
 }
 
-/// Fritsch–Carlson tangents for a run of points, limited so the cubic never
-/// overshoots the neighbouring values.
-fn monotone_tangents(xs: &[f64], ys: &[f64]) -> Vec<f64> {
-    let n = xs.len().min(ys.len());
-    if n < 2 {
-        return vec![0.0; n];
-    }
-    let mut slopes = Vec::with_capacity(n - 1);
-    for i in 0..n - 1 {
-        slopes.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
-    }
-    let mut m = vec![0.0; n];
-    m[0] = slopes[0];
-    m[n - 1] = slopes[n - 2];
-    for i in 1..n - 1 {
-        m[i] = if slopes[i - 1] * slopes[i] <= 0.0 {
-            0.0
-        } else {
-            (slopes[i - 1] + slopes[i]) / 2.0
-        };
-    }
-    for i in 0..n - 1 {
-        if slopes[i] == 0.0 {
-            m[i] = 0.0;
-            m[i + 1] = 0.0;
-            continue;
-        }
-        let a = m[i] / slopes[i];
-        let b = m[i + 1] / slopes[i];
-        let s = a * a + b * b;
-        if s > 9.0 {
-            let t = 3.0 / s.sqrt();
-            m[i] = t * a * slopes[i];
-            m[i + 1] = t * b * slopes[i];
-        }
-    }
-    m
-}
 
 fn draw(
     area: &gtk::DrawingArea,
@@ -904,84 +773,6 @@ mod tests {
             comma: false,
             clock_12h: false,
         }
-    }
-
-    #[test]
-    fn hour_summary_shows_all_available_data() {
-        let text = hour_summary(&record(), &test_units());
-        assert!(text.contains("14:00"), "{text}");
-        assert!(text.contains("7.0 °C"), "{text}");
-        assert!(text.contains("0.4 mm"), "{text}");
-        assert!(text.contains("65 %"), "{text}");
-        assert!(text.contains("W 18.0 km/h"), "{text}");
-        assert!(text.contains("32.0 km/h"), "{text}");
-    }
-
-    fn record_at(timestamp: &str) -> WeatherRecord {
-        WeatherRecord { timestamp: timestamp.to_string(), ..record() }
-    }
-
-    #[test]
-    fn the_chart_starts_at_the_current_hour() {
-        let day: Vec<_> = (0..24)
-            .map(|h| record_at(&format!("2026-12-02T{h:02}:00:00+01:00")))
-            .collect();
-        let now = api::parse_ts("2026-12-02T14:35:00+01:00").unwrap();
-        let shown = next_48(&day, now);
-        assert_eq!(shown.len(), 10);
-        assert_eq!(shown[0].timestamp, "2026-12-02T14:00:00+01:00");
-        assert_eq!(shown[9].timestamp, "2026-12-02T23:00:00+01:00");
-
-        // Exactly on the hour the current hour is still shown.
-        let on_the_hour = api::parse_ts("2026-12-02T14:00:00+01:00").unwrap();
-        assert_eq!(next_48(&day, on_the_hour)[0].timestamp, "2026-12-02T14:00:00+01:00");
-    }
-
-    #[test]
-    fn the_chart_shows_at_most_48_hours_and_keeps_unreadable_records() {
-        let start = api::parse_ts("2026-12-02T00:00:00+01:00").unwrap();
-        let mut records: Vec<_> = (0..72)
-            .map(|h| record_at(&(start + chrono::Duration::hours(h)).to_rfc3339()))
-            .collect();
-        records.insert(30, record_at("not a date"));
-        let shown = next_48(&records, start);
-        assert_eq!(shown.len(), 48);
-        assert!(shown.iter().any(|r| r.timestamp == "not a date"));
-    }
-
-    #[test]
-    fn hour_summary_keeps_the_probability_without_an_amount() {
-        let mut record = record();
-        record.precipitation = None;
-        let text = hour_summary(&record, &test_units());
-        assert!(text.contains("65 %"), "{text}");
-    }
-
-    #[test]
-    fn hour_summary_labels_snow_and_hail() {
-        let mut record = record();
-        record.condition = Some("snow".into());
-        let text = hour_summary(&record, &test_units());
-        assert!(text.contains("0.4 mm Snow"), "{text}");
-    }
-
-    #[test]
-    fn monotone_tangents_do_not_overshoot() {
-        let xs = [0.0, 1.0, 2.0];
-        let rising = [0.0, 1.0, 2.0];
-        assert_eq!(monotone_tangents(&xs, &rising), vec![1.0, 1.0, 1.0]);
-
-        let peak = [0.0, 4.0, 0.0];
-        let m = monotone_tangents(&xs, &peak);
-        assert_eq!(m[1], 0.0, "a peak must stay flat, not swing past it");
-
-        let plateau = [2.0, 2.0, 2.0];
-        assert_eq!(monotone_tangents(&xs, &plateau), vec![0.0, 0.0, 0.0]);
-
-        let curb = [0.0, 1.0, 1.0];
-        let m = monotone_tangents(&xs, &curb);
-        assert!(m.iter().all(|v| v.is_finite()));
-        assert!(m.iter().all(|v| *v >= 0.0));
     }
 
     #[test]
