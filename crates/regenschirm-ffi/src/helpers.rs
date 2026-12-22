@@ -12,7 +12,8 @@ use regenschirm_core::air::AirResponse;
 use regenschirm_core::api::{self, AlertsResponse, CurrentResponse, WeatherResponse};
 use regenschirm_core::cache::{Cache, MAX_AGE_SECS};
 use regenschirm_core::i18n::{Lang, set_lang};
-use regenschirm_core::location;
+use regenschirm_core::location::{self, SavedLocation};
+use regenschirm_core::notifications::{self, NotificationEvent};
 use regenschirm_core::pollen::PollenReport;
 use regenschirm_core::pressure::Analysis;
 use regenschirm_core::settings::AppSettings;
@@ -161,4 +162,44 @@ pub(crate) fn select_widget_radar_indices(
 
 pub(crate) fn tone_hex(class: Option<&str>) -> Option<String> {
     class.and_then(Tone::from_class).map(|t| t.hex_color().to_string())
+}
+
+/// Checks the warnings of the saved places. `seen` is the current list of
+/// seen keys; the result holds the new events, the updated list to persist and
+/// whether a feed failed. Fetches nothing unless both switches are on.
+pub(crate) fn check_saved_places(
+    cache: &Cache,
+    saved: &[SavedLocation],
+    settings: &AppSettings,
+    units: &Units,
+    tz: &str,
+    mut seen: Vec<String>,
+) -> (Vec<NotificationEvent>, Vec<String>, bool) {
+    let mut events = Vec::new();
+    let mut failed = false;
+    if !(settings.notify_warnings && settings.notify_saved_places) {
+        return (events, seen, failed);
+    }
+    let fetched = regenschirm_core::provider::map_ordered(saved, 4, |place| {
+        if !regenschirm_core::provider::capabilities_for(place.lat, place.lon).warnings {
+            return (place.clone(), Ok(None));
+        }
+        let resp = regenschirm_core::provider::alerts_cached(cache, place.lat, place.lon, tz);
+        (place.clone(), resp.map(Some))
+    });
+    for (place, resp) in fetched {
+        let Ok(resp) = resp else {
+            failed = true;
+            continue;
+        };
+        let Some(resp) = resp else { continue };
+        failed |= resp.civil_failed;
+        let key = notifications::place_id(place.lat, place.lon);
+        let (new, updated) = notifications::check_saved_place_alerts(
+            &resp, settings, units, Utc::now(), &key, &place.name, &seen,
+        );
+        events.extend(new);
+        seen = updated;
+    }
+    (events, seen, failed)
 }

@@ -9,8 +9,8 @@
 //! `apply_lang`.
 
 use crate::helpers::{
-    CachedBundle, apply_lang, effective_units, epoch_of, err, floor5, load_bundle,
-    next48_records, now_epoch, select_widget_radar_indices, tone_hex,
+    CachedBundle, apply_lang, check_saved_places, effective_units, epoch_of, err, floor5,
+    load_bundle, next48_records, now_epoch, select_widget_radar_indices, tone_hex,
 };
 use crate::settings::FfiAppSettings;
 use crate::types::*;
@@ -1902,45 +1902,46 @@ impl RegenschirmClient {
             &settings, &units, now_utc, &today, now.hour(), &place,
         );
         let regenschirm_core::notifications::NotificationCheckResult {
-            mut events, mut notified_alerts, last_rain_notify, last_storm_notify,
+            mut events, notified_alerts, last_rain_notify, last_storm_notify,
             last_pollen_notify_date, last_aurora_notify,
         } = r;
-        if settings.notify_warnings && settings.notify_saved_places {
-            let saved = location::parse_saved(&settings.saved_locations);
-            let saved = notifications::saved_places_to_watch(&saved, lat, lon);
-            let fetched = regenschirm_core::provider::map_ordered(&saved, 4, |place| {
-                if !regenschirm_core::provider::capabilities_for(place.lat, place.lon).warnings {
-                    return (place.clone(), Ok(None));
-                }
-                let resp = regenschirm_core::provider::alerts_cached(&cache, place.lat, place.lon, &tz);
-                (place.clone(), resp.map(Some))
-            });
-            for (saved_place, resp) in fetched {
-                let Ok(resp) = resp else {
-                    should_retry = true;
-                    continue;
-                };
-                let Some(resp) = resp else { continue; };
-                if resp.civil_failed { should_retry = true; }
-                let saved_key = notifications::place_id(saved_place.lat, saved_place.lon);
-                let (saved_events, seen) = notifications::check_saved_place_alerts(
-                    &resp, &settings, &units, Utc::now(), &saved_key,
-                    &saved_place.name, &notified_alerts,
-                );
-                events.extend(saved_events);
-                notified_alerts = seen;
-            }
-        }
+        let saved = location::parse_saved(&settings.saved_locations);
+        let saved = notifications::saved_places_to_watch(&saved, lat, lon);
+        let (saved_events, notified_alerts, saved_failed) =
+            check_saved_places(&cache, &saved, &settings, &units, &tz, notified_alerts);
+        events.extend(saved_events);
+        should_retry |= saved_failed;
         FfiNotificationCheckResult {
-            events: events.into_iter().map(|e| FfiNotificationEvent {
-                channel: e.channel.into(), id: e.id, title: e.title, body: e.body,
-                high_priority: e.high_priority,
-            }).collect(),
+            events: events.into_iter().map(Into::into).collect(),
             notified_alerts,
             last_rain_notify,
             last_storm_notify,
             last_pollen_notify_date,
             last_aurora_notify,
+            should_retry,
+        }
+    }
+
+    /// Warning check for the saved places only (blocking). The worker calls it
+    /// when it has no usable position of its own: Android hides the location
+    /// from a background app, but the saved places do not depend on it. All
+    /// other channels keep their bookkeeping unchanged.
+    pub fn check_saved_place_notifications(&self, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool) -> FfiNotificationCheckResult {
+        let settings: AppSettings = settings.into();
+        apply_lang(&settings, &system_language);
+        let units = effective_units(&settings, &system_language, clock_12h);
+        let cache = self.with_state(|s| s.cache.clone());
+        let saved = location::parse_saved(&settings.saved_locations);
+        let (events, notified_alerts, should_retry) = check_saved_places(
+            &cache, &saved, &settings, &units, &tz, settings.notified_alerts.clone(),
+        );
+        FfiNotificationCheckResult {
+            events: events.into_iter().map(Into::into).collect(),
+            notified_alerts,
+            last_rain_notify: settings.last_rain_notify,
+            last_storm_notify: settings.last_storm_notify,
+            last_pollen_notify_date: settings.last_pollen_notify_date,
+            last_aurora_notify: settings.last_aurora_notify,
             should_retry,
         }
     }

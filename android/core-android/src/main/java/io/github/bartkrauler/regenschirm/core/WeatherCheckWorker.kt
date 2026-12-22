@@ -78,20 +78,24 @@ suspend fun resolveSnapshotCoords(
 private fun FfiAppSettings.notificationsEnabled(): Boolean =
     notifyWarnings || notifyRain || notifyStorms || notifyPollen || notifyAurora
 
+/** The saved places have their own coordinates, so they need no device fix. */
+internal fun FfiAppSettings.watchesSavedPlaces(): Boolean = notifyWarnings && notifySavedPlaces
+
 /**
  * True when the place and notification-settings snapshot a check ran for
  * still matches the fresh read: otherwise its events belong to the old place
- * or the old switches and must be dropped.
+ * or the old switches and must be dropped. Null coordinates mean that only the
+ * saved places were checked.
  */
 internal fun sameCheckPlace(
     settings: FfiAppSettings,
-    coords: Pair<Double, Double>,
+    coords: Pair<Double, Double>?,
     fresh: FfiAppSettings,
-    freshCoords: Pair<Double, Double>,
+    freshCoords: Pair<Double, Double>?,
 ): Boolean {
     // Manual cities stay exact; automatic fixes jitter a few metres between
     // checks and must not discard a valid warning as a "place change".
-    val sameCoords = if (fresh.locationMode == "city") {
+    val sameCoords = if (coords == null || freshCoords == null || fresh.locationMode == "city") {
         freshCoords == coords
     } else {
         !hasLocationMoved(
@@ -179,7 +183,8 @@ object NotificationScheduler {
 
 /**
  * Periodic background check: asks the Rust core for new notifications at the
- * last known/manual location, persists its state back to DataStore and posts
+ * last known/manual location (or only for the saved places while no location is
+ * known), persists its state back to DataStore and posts
  * events on the four notification channels. No network on the main thread,
  * no Google services involved.
  */
@@ -218,7 +223,8 @@ class WeatherCheckWorker(
         repo: SettingsRepository,
         settings: FfiAppSettings,
     ): Boolean {
-        val coords = resolveSnapshotCoords(appContext, settings) ?: return false
+        val coords = resolveSnapshotCoords(appContext, settings)
+        if (coords == null && !settings.watchesSavedPlaces()) return false
 
         val systemLanguage = SystemLocale.systemLanguage(appContext)
         val clock12h = SystemLocale.isClock12h(appContext)
@@ -227,15 +233,20 @@ class WeatherCheckWorker(
             appContext.cacheDir.resolve("regenschirm").absolutePath,
         ).use { client ->
             val result = withContext(Dispatchers.IO) {
-                client.checkNotifications(
-                    coords.first, coords.second, SystemLocale.localTimezoneId(),
-                    settings, systemLanguage, clock12h,
-                )
+                val timezone = SystemLocale.localTimezoneId()
+                if (coords == null) {
+                    client.checkSavedPlaceNotifications(timezone, settings, systemLanguage, clock12h)
+                } else {
+                    client.checkNotifications(
+                        coords.first, coords.second, timezone,
+                        settings, systemLanguage, clock12h,
+                    )
+                }
             }
             // The user may have switched place while the check ran; those
             // alerts belong to the old place.
             val fresh = repo.settings.first()
-            val freshCoords = resolveSnapshotCoords(appContext, fresh) ?: return false
+            val freshCoords = resolveSnapshotCoords(appContext, fresh)
             if (!sameCheckPlace(settings, coords, fresh, freshCoords)) return false
 
             createChannels(manager, client)

@@ -7,7 +7,7 @@
 //! to compile here until this binding is updated.
 
 use regenschirm_core::api::AlertSource;
-use regenschirm_core::notifications::NotificationChannel as CoreChannel;
+use regenschirm_core::notifications::{NotificationChannel as CoreChannel, NotificationEvent as CoreEvent};
 use regenschirm_core::viewmodel::{self, MetricKind};
 
 #[derive(uniffi::Error, Debug)]
@@ -411,6 +411,15 @@ impl From<CoreChannel> for FfiNotificationChannel {
 pub struct FfiNotificationEvent {
     pub channel: FfiNotificationChannel, pub id: String,
     pub title: String, pub body: String, pub high_priority: bool,
+}
+
+impl From<CoreEvent> for FfiNotificationEvent {
+    fn from(e: CoreEvent) -> Self {
+        Self {
+            channel: e.channel.into(), id: e.id, title: e.title, body: e.body,
+            high_priority: e.high_priority,
+        }
+    }
 }
 
 #[derive(uniffi::Record, Debug, Clone)]

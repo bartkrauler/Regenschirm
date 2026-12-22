@@ -735,6 +735,42 @@ mod tests {
     }
 
     #[test]
+    fn saved_place_check_without_places_keeps_the_bookkeeping() {
+        let _guard = lock();
+        let client = test_client();
+        let mut settings = FfiAppSettings::from(&AppSettings::default());
+        settings.notify_warnings = true;
+        settings.notify_saved_places = true;
+        settings.notified_alerts = vec!["52.52,13.41|old:minor".into()];
+        settings.last_rain_notify = 11;
+        settings.last_storm_notify = 22;
+        settings.last_pollen_notify_date = "2026-06-01".into();
+        settings.last_aurora_notify = 33;
+        let result = client.check_saved_place_notifications(
+            "Europe/Berlin".into(), settings.clone(), "en".into(), false,
+        );
+        assert!(result.events.is_empty());
+        assert!(!result.should_retry);
+        assert_eq!(result.notified_alerts, settings.notified_alerts);
+        assert_eq!(result.last_rain_notify, 11);
+        assert_eq!(result.last_storm_notify, 22);
+        assert_eq!(result.last_pollen_notify_date, "2026-06-01");
+        assert_eq!(result.last_aurora_notify, 33);
+
+        // Switched off, a saved place must not cause a request or a retry.
+        settings.notify_saved_places = false;
+        settings.saved_locations = location::serialize_saved(&[SavedLocation {
+            name: "Berlin".into(), lat: 52.52, lon: 13.405,
+        }]);
+        let result = client.check_saved_place_notifications(
+            "Europe/Berlin".into(), settings.clone(), "en".into(), false,
+        );
+        assert!(result.events.is_empty());
+        assert!(!result.should_retry);
+        assert_eq!(result.notified_alerts, settings.notified_alerts);
+    }
+
+    #[test]
     fn generation_guard_rejects_superseded_location_and_setting_fetches() {
         let _guard = lock();
         let client = test_client();

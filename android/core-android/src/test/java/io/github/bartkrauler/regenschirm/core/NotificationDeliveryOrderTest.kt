@@ -57,6 +57,25 @@ class NotificationDeliveryOrderTest {
     }
 
     @Test
+    fun placeRecheckAcceptsChecksWithoutADeviceFix() {
+        val auto = defaultFfiSettings().copy(locationMode = "auto")
+        // Only the saved places were checked, and there is still no fix.
+        assertTrue(sameCheckPlace(auto, null, auto, null))
+        // A fix arrived or expired while the check ran.
+        assertFalse(sameCheckPlace(auto, null, auto, 52.52 to 13.405))
+        assertFalse(sameCheckPlace(auto, 52.52 to 13.405, auto, null))
+    }
+
+    @Test
+    fun savedPlacesAreWatchedOnlyWithBothSwitchesOn() {
+        val off = defaultFfiSettings().copy(notifyWarnings = false, notifySavedPlaces = false)
+        assertFalse(off.watchesSavedPlaces())
+        assertFalse(off.copy(notifyWarnings = true).watchesSavedPlaces())
+        assertFalse(off.copy(notifySavedPlaces = true).watchesSavedPlaces())
+        assertTrue(off.copy(notifyWarnings = true, notifySavedPlaces = true).watchesSavedPlaces())
+    }
+
+    @Test
     fun blockedSavedPlaceAlertIsNotMarkedAsSeen() {
         val savedEvent = FfiNotificationEvent(
             channel = FfiNotificationChannel.WARNINGS,
