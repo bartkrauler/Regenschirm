@@ -4,6 +4,7 @@
  * placed on a launcher; [BaseRegenschirmWidgetReceiver] reschedules it on
  * widget enable/update and cancels it only when the last widget is removed.
  * App refreshes also call [updatePlacedWidgets] after fetching fresh data.
+ * A second job, "widget-redraw", covers the time without a connection.
  */
 package io.github.bartkrauler.regenschirm.ui
 
@@ -20,6 +21,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import io.github.bartkrauler.regenschirm.AirQualityWidget
 import io.github.bartkrauler.regenschirm.Forecast24hWidget
 import io.github.bartkrauler.regenschirm.ForecastFullWidget
@@ -28,12 +30,19 @@ import io.github.bartkrauler.regenschirm.RadarWidget
 import io.github.bartkrauler.regenschirm.RegenschirmWidget
 import java.util.concurrent.TimeUnit
 
+private const val REFRESH_WORK = "widget-refresh"
+private const val REDRAW_WORK = "widget-redraw"
+private const val KEY_OFFLINE_ONLY = "offline-only"
+
 /** Refreshes only the widget types actually placed on a homescreen. */
 class WidgetRefreshWorker(
     context: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        if (inputData.getBoolean(KEY_OFFLINE_ONLY, false) && isOnline(applicationContext)) {
+            return Result.success()
+        }
         return try {
             updatePlacedWidgets(applicationContext)
             Result.success()
@@ -81,8 +90,8 @@ val ALL_WIDGET_RECEIVERS: List<Class<out GlanceAppWidgetReceiver>> = listOf(
 
 /**
  * Shared receiver lifecycle: (re)schedule the periodic refresh on enable and
- * update, and cancel the shared "widget-refresh" job only once the last of
- * the six widgets is removed from the homescreen.
+ * update, and cancel the shared jobs only once the last of the six widgets is
+ * removed from the homescreen.
  */
 abstract class BaseRegenschirmWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onEnabled(context: Context) {
@@ -106,20 +115,31 @@ abstract class BaseRegenschirmWidgetReceiver : GlanceAppWidgetReceiver() {
             manager.getAppWidgetIds(ComponentName(context, receiver)).isNotEmpty()
         }
         if (!anyLeft) {
-            WorkManager.getInstance(context).cancelUniqueWork("widget-refresh")
+            WorkManager.getInstance(context).cancelUniqueWork(REFRESH_WORK)
+            WorkManager.getInstance(context).cancelUniqueWork(REDRAW_WORK)
         }
     }
 }
 
 fun scheduleWidgetRefresh(context: Context) {
-    val request = PeriodicWorkRequestBuilder<WidgetRefreshWorker>(30, TimeUnit.MINUTES)
+    val refresh = PeriodicWorkRequestBuilder<WidgetRefreshWorker>(30, TimeUnit.MINUTES)
         .setConstraints(
             Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
         )
         .build()
-    WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-        "widget-refresh",
-        ExistingPeriodicWorkPolicy.UPDATE,
-        request,
-    )
+    // The refresh waits for a connection. Without one, this job redraws from
+    // the cache, so that ended warnings disappear and old data gets its date.
+    val redraw = PeriodicWorkRequestBuilder<WidgetRefreshWorker>(30, TimeUnit.MINUTES)
+        .setInputData(workDataOf(KEY_OFFLINE_ONLY to true))
+        .build()
+    WorkManager.getInstance(context).run {
+        enqueueUniquePeriodicWork(REFRESH_WORK, ExistingPeriodicWorkPolicy.UPDATE, refresh)
+        enqueueUniquePeriodicWork(REDRAW_WORK, ExistingPeriodicWorkPolicy.UPDATE, redraw)
+    }
+}
+
+private fun isOnline(context: Context): Boolean {
+    val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+    return manager?.getNetworkCapabilities(manager.activeNetwork)
+        ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
 }
