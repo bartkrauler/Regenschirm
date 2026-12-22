@@ -588,7 +588,10 @@ private fun SourcesFooter(
                     text = source.name,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { uriHandler.openUri(source.url) },
+                    modifier = Modifier.clickable {
+                        // Throws when no app can open the link.
+                        runCatching { uriHandler.openUri(source.url) }
+                    },
                 )
             }
         }

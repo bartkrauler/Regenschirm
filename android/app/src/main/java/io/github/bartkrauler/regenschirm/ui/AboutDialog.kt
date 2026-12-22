@@ -29,6 +29,7 @@ fun AboutDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("About Regenschirm")) },
         text = {
+            // openUri() throws when no app can open the link, e.g. without a browser.
             val uriHandler = LocalUriHandler.current
             Column(
                 modifier = Modifier
@@ -52,7 +53,7 @@ fun AboutDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.clickable {
-                        uriHandler.openUri("https://github.com/bartkrauler/Regenschirm")
+                        runCatching { uriHandler.openUri("https://github.com/bartkrauler/Regenschirm") }
                     },
                 )
                 Text(
@@ -60,7 +61,7 @@ fun AboutDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.clickable {
-                        uriHandler.openUri("https://github.com/bartkrauler/Regenschirm/issues")
+                        runCatching { uriHandler.openUri("https://github.com/bartkrauler/Regenschirm/issues") }
                     },
                 )
                 if (sources.isNotEmpty()) {
