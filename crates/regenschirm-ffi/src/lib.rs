@@ -689,6 +689,31 @@ mod tests {
     }
 
     #[test]
+    fn daily_probability_is_a_dash_when_the_provider_sends_none() {
+        let _guard = lock();
+        let client = test_client();
+        client.set_location(52.52, 13.405, "Berlin".into(), false, "Europe/Berlin".into());
+        let stamp = chrono::Local::now().format("%Y-%m-%dT%H:00:00%:z").to_string();
+        let prob_text = |probability: Option<f64>| {
+            client.state.lock().unwrap().weather = Some(api::WeatherResponse {
+                weather: vec![api::WeatherRecord {
+                    timestamp: stamp.clone(),
+                    temperature: Some(3.0), precipitation: None,
+                    precipitation_probability: probability, relative_humidity: None,
+                    condition: None, icon: None, solar: None, sunshine: None,
+                    wind_speed: None, wind_direction: None, wind_gust_speed: None,
+                }],
+                fallback: false, days4_10_open_meteo: false, daily: Vec::new(),
+                hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false,
+            });
+            client.snapshot().daily[0].prob_text.clone()
+        };
+        assert_eq!(prob_text(None), "–");
+        assert_eq!(prob_text(Some(0.0)), "0 %");
+        assert_eq!(prob_text(Some(40.0)), "40 %");
+    }
+
+    #[test]
     fn compare_places_reads_preview_cache_through_ffi() {
         let _guard = lock();
         let client = test_client();

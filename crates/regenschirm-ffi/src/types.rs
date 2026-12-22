@@ -174,6 +174,8 @@ pub struct FfiDayPeriod {
 pub struct FfiDailyRow {
     pub date: String, pub weekday: String,
     pub tmin: Option<f64>, pub tmax: Option<f64>, pub precip_sum: f64, pub prob_max: f64,
+    /// "–" when the provider publishes no probability; `prob_max` is 0 then.
+    pub prob_text: String,
     pub tmin_text: Option<String>, pub tmax_text: Option<String>,
     pub precip_text: String, pub wind_text: Option<String>, pub gust_text: Option<String>,
     pub sunshine_text: Option<String>,

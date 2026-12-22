@@ -105,7 +105,8 @@ private fun DailyRow(
     tr: (String) -> String,
 ) {
     var expanded by remember(day.date) { mutableStateOf(false) }
-    val hasDetails = day.periods.any { it.tempText != null || it.precipSum > 0.0 } || day.windText != null
+    val hasDetails = day.periods.any { it.tempText != null || it.precipSum > 0.0 } ||
+        day.windText != null || day.precipRangeText != null
 
     Column {
         Row(
@@ -144,7 +145,7 @@ private fun DailyRow(
                 horizontalAlignment = Alignment.End,
             ) {
                 Text(
-                    text = "${day.probMax.toInt()} %",
+                    text = day.probText,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (day.probMax > 0.0) {
                         MaterialTheme.colorScheme.onSurface

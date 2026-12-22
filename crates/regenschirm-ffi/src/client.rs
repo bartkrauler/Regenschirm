@@ -543,6 +543,7 @@ impl ClientState {
             daily::days_for(resp).iter().map(|d| FfiDailyRow {
                 date: d.date.to_string(), weekday: viewmodel::weekday_short(d.date.weekday()),
                 tmin: d.tmin, tmax: d.tmax, precip_sum: d.precip_sum, prob_max: d.prob_max,
+                prob_text: if d.prob_known { u.percent(d.prob_max) } else { "–".into() },
                 tmin_text: d.tmin.map(|v| u.temperature(v)),
                 tmax_text: d.tmax.map(|v| u.temperature(v)),
                 precip_text: if d.precip_known { u.precip(d.precip_sum) } else { "–".into() },
@@ -1780,7 +1781,7 @@ impl RegenschirmClient {
         Ok(FfiHistoryModel {
             rows: model.rows.iter().map(|d| FfiDailyRow {
                 date: d.date.to_string(), weekday: d.weekday.clone(), tmin: d.tmin, tmax: d.tmax,
-                precip_sum: d.precip_sum, prob_max: d.prob_max,
+                precip_sum: d.precip_sum, prob_max: d.prob_max, prob_text: "–".into(),
                 tmin_text: d.tmin.map(|v| units.temperature(v)),
                 tmax_text: d.tmax.map(|v| units.temperature(v)),
                 precip_text: if d.precip_known { units.precip(d.precip_sum) } else { "–".into() },
