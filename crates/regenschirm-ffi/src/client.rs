@@ -2167,10 +2167,12 @@ impl RegenschirmClient {
         });
         let sunrise_text = snap.sunrise.as_deref().and_then(api::parse_ts).map(|ts| units.clock(&ts));
         let sunset_text = snap.sunset.as_deref().and_then(api::parse_ts).map(|ts| units.clock(&ts));
-        let (rain_nowcast_short, storm_nowcast_short) = self.with_state(|s| {
+        let (rain_nowcast_short, storm_nowcast_short, has_rain_nowcast) = self.with_state(|s| {
+            let rain = s.rain_nowcast();
             (
-                viewmodel::nowcast_short(s.rain_nowcast().as_ref()),
+                viewmodel::nowcast_short(rain.as_ref()),
                 viewmodel::storm_nowcast_short(s.storm_nowcast().as_ref()),
+                rain.is_some(),
             )
         });
         let hourly_summary = self.hourly_overview(false);
@@ -2197,7 +2199,7 @@ impl RegenschirmClient {
             warning,
             rain_nowcast: snap.rain_nowcast.clone(), storm_nowcast: snap.storm_nowcast.clone(),
             rain_nowcast_short, storm_nowcast_short,
-            has_rain_nowcast: snap.capabilities.rain_nowcast,
+            has_rain_nowcast,
             next_hours: snap.hourly.iter().take(5).cloned().collect(),
             sunrise: snap.sunrise.clone(), sunset: snap.sunset.clone(),
             sunrise_text, sunset_text,

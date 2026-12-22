@@ -457,6 +457,8 @@ pub struct FfiWidgetSnapshot {
     pub gust_text: Option<String>,
     pub warning: Option<String>,
     pub rain_nowcast: Option<String>,
+    /// A nowcast was loaded, so a missing `rain_nowcast` text means dry. False
+    /// when the request failed or the outlook is too short to call it dry.
     pub has_rain_nowcast: bool,
     pub storm_nowcast: Option<String>,
     pub rain_nowcast_short: Option<String>,
