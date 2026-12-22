@@ -294,7 +294,9 @@ fun RadarCard(
         if (!hasSatellite) showSatellite = false
     }
 
-    LaunchedEffect(playing, frameCount) {
+    // Keyed by the frames: new frames also create a new `frameIndex` state,
+    // which a loop started for the old ones would never advance.
+    LaunchedEffect(playing, radarFrames) {
         while (playing && frameCount > 1) {
             delay(400)
             frameIndex = (frameIndex + 1) % frameCount

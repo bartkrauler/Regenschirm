@@ -200,14 +200,16 @@ fun HourlyCard(
                                 .semantics { contentDescription = summary }
                                 .width(chartWidth)
                                 .height(216.dp)
-                                .pointerInput(records.size) {
+                                // Keyed by the records: new data also creates a new
+                                // `selected` state, which old handlers would miss.
+                                .pointerInput(records) {
                                     detectTapGestures { offset ->
                                         val idx = hourIndexAt(offset.x, hourPx, records.lastIndex)
                                         selected = toggleHourSelection(selected, idx)
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                 }
-                                .pointerInput(records.size) {
+                                .pointerInput(records) {
                                     // Long-press drag scrubs; plain horizontal drags still scroll.
                                     detectDragGesturesAfterLongPress { change, _ ->
                                         val idx = hourIndexAt(change.position.x, hourPx, records.lastIndex)

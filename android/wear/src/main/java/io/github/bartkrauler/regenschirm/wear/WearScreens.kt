@@ -1041,7 +1041,8 @@ private fun RadarPage(viewModel: WearViewModel) {
         playing = state.settings?.autoplay ?: false
     }
 
-    LaunchedEffect(playing, frames.size) {
+    // Keyed by the frames: new frames also create a new `index` state.
+    LaunchedEffect(playing, frames) {
         while (playing && frames.size > 1) {
             delay(500)
             index = (index + 1) % frames.size
