@@ -36,6 +36,19 @@ import java.util.concurrent.TimeUnit
 
 private const val UNIQUE_WORK_NAME = "weather-check"
 
+/**
+ * Quick retries after a failed check. WorkManager doubles the delay from 30 s
+ * each time, so four retries take 7.5 minutes and fit into one period.
+ */
+private const val MAX_QUICK_RETRIES = 4
+
+/**
+ * A failed check retries soon, but only a few times. WorkManager's backoff
+ * replaces the 15-minute period and grows up to five hours, so retrying for as
+ * long as one feed is down would delay the warnings of every other feed.
+ */
+internal fun shouldRetrySoon(runAttemptCount: Int): Boolean = runAttemptCount < MAX_QUICK_RETRIES
+
 /** Manual city from settings, else the newest system fix, else the stored fix. */
 suspend fun resolveSnapshotCoords(
     context: Context,
@@ -187,13 +200,17 @@ class WeatherCheckWorker(
             // Do not fetch anything when the user cannot receive notifications;
             // otherwise the warning would be silently marked as seen.
             if (!canPostNotifications(appContext)) return Result.success()
-            if (runCheck(appContext, repo, settings)) Result.retry() else Result.success()
+            if (runCheck(appContext, repo, settings)) failedCheckResult() else Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.retry()
+            failedCheckResult()
         }
     }
+
+    /** Reporting success only ends the retries; the next period checks again. */
+    private fun failedCheckResult(): Result =
+        if (shouldRetrySoon(runAttemptCount)) Result.retry() else Result.success()
 
     /** Returns true when a feed failed and WorkManager should retry later. */
     private suspend fun runCheck(

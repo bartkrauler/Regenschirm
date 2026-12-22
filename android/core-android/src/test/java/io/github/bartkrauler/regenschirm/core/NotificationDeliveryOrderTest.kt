@@ -140,4 +140,12 @@ class NotificationDeliveryOrderTest {
         assertFalse(persisted)
         assertEquals("permission revoked", failure.exceptionOrNull()?.message)
     }
+
+    @Test
+    fun failedChecksReturnToThePeriodAfterAFewRetries() {
+        assertEquals(
+            listOf(true, true, true, true, false, false),
+            (0..5).map(::shouldRetrySoon),
+        )
+    }
 }
