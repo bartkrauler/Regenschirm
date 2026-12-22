@@ -44,12 +44,21 @@ import uniffi.regenschirm_ffi.removeSavedPlace
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-private data class SnapshotBundle(
+/** A snapshot and the values the core derives from the same data. */
+internal data class SnapshotBundle(
     val snapshot: FfiDashboardSnapshot,
     val overviewWeather: String,
     val overviewWind: String,
     val tangents: List<Double>,
     val radarFrames: List<String>,
+)
+
+internal fun RegenschirmClient.snapshotBundle(): SnapshotBundle = SnapshotBundle(
+    snapshot = snapshot(),
+    overviewWeather = hourlyOverview(false),
+    overviewWind = hourlyOverview(true),
+    tangents = hourlyTangents(),
+    radarFrames = radarFrames(),
 )
 
 data class DashboardUiState(
@@ -68,7 +77,19 @@ data class DashboardUiState(
     val lat: Double? = null,
     val lon: Double? = null,
     val dataVersion: Int = 0,
-)
+) {
+    /** Replaces the snapshot together with everything derived from it. */
+    internal fun withBundle(bundle: SnapshotBundle): DashboardUiState = copy(
+        snapshot = bundle.snapshot,
+        loading = false,
+        overviewWeather = bundle.overviewWeather,
+        overviewWind = bundle.overviewWind,
+        tangents = bundle.tangents,
+        hourSummaries = bundle.snapshot.hourly.map { it.summary },
+        radarFrames = bundle.radarFrames,
+        dataVersion = dataVersion + 1,
+    )
+}
 
 /**
  * Holds the Rust [RegenschirmClient]; every fetch runs on [Dispatchers.IO] in
@@ -502,24 +523,21 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         val gen = generation.incrementAndGet()
         lastDisplayedIp = automatic && isIp
         viewModelScope.launch {
-            val snapshot = withContext(Dispatchers.IO) {
+            val bundle = withContext(Dispatchers.IO) {
                 placeMutex.withLock {
                     // A newer place change superseded this one while it waited.
                     if (gen != generation.get()) return@withLock null
-                    var snap = client.setLocation(lat, lon, place, automatic, SystemLocale.localTimezoneId())
+                    val snap = client.setLocation(lat, lon, place, automatic, SystemLocale.localTimezoneId())
                     if (automatic && !snap.placeResolved) {
                         // Resolve the main place name independently of weather providers.
                         runCatching { client.resolvePlace() }
-                        snap = client.snapshot()
                     }
-                    snap
+                    client.snapshotBundle()
                 }
             }
-            if (snapshot != null && gen == generation.get()) {
+            if (bundle != null && gen == generation.get()) {
                 _state.update {
-                    it.copy(
-                        snapshot = snapshot,
-                        loading = false,
+                    it.withBundle(bundle).copy(
                         lat = lat,
                         lon = lon,
                         radarLoading = true,
@@ -626,15 +644,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun publishSnapshot(coreFailed: Boolean = false, gen: Long = generation.get()) {
         val bundle = withContext(Dispatchers.IO) {
-            runCatching {
-                SnapshotBundle(
-                    snapshot = client.snapshot(),
-                    overviewWeather = client.hourlyOverview(false),
-                    overviewWind = client.hourlyOverview(true),
-                    tangents = client.hourlyTangents(),
-                    radarFrames = runCatching { client.radarFrames() }.getOrDefault(emptyList()),
-                )
-            }.getOrNull()
+            runCatching { client.snapshotBundle() }.getOrNull()
         }
         // A location change during the IO reads supersedes this publish.
         if (gen != generation.get()) return
@@ -648,22 +658,12 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
             }
             return
         }
-        val snapshot = bundle.snapshot
-        val hourSummaries = snapshot.hourly.map { it.summary }
         _state.update {
-            it.copy(
-                snapshot = snapshot,
-                loading = false,
+            it.withBundle(bundle).copy(
                 refreshing = false,
-                overviewWeather = bundle.overviewWeather,
-                overviewWind = bundle.overviewWind,
-                tangents = bundle.tangents,
-                hourSummaries = hourSummaries,
-                radarFrames = bundle.radarFrames,
-                dataVersion = it.dataVersion + 1,
                 error = when {
                     coreFailed -> tr("Could not load current weather")
-                    snapshot.tempC != null -> null
+                    bundle.snapshot.tempC != null -> null
                     else -> it.error
                 },
             )
