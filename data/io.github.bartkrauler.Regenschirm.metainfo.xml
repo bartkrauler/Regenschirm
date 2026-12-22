@@ -91,6 +91,11 @@
   </supports>
 
   <releases>
+    <release version="1.9.2" date="2026-12-22">
+      <description>
+        <p>Fix two Android forecast crashes (a single remaining forecast hour and non-finite numeric values from several national providers), prevent links from crashing when no browser is available, keep 48-hour chart taps and radar playback working after data refreshes, show a dash instead of 0 % when no rain probability is known, and update widgets reliably after setting changes and offline. Check saved places without a recent device location, limit background check retries, redraw widgets while offline, and back up only the settings file so map tile history stays on the device.</p>
+      </description>
+    </release>
     <release version="1.9.1" date="2026-12-21">
       <description>
         <p>Add a self-hosted F-Droid repository on GitHub Pages for automatic Android phone updates and fix Linux air-quality fetches to use the shared regenschirm-core provider.</p>
