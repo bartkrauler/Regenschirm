@@ -61,6 +61,9 @@ internal fun RegenschirmClient.snapshotBundle(): SnapshotBundle = SnapshotBundle
     radarFrames = radarFrames(),
 )
 
+/** True when a source should be fetched; unreadable flags fall back to fetching. */
+internal fun needsFetch(force: Boolean, stale: Boolean?): Boolean = force || stale != false
+
 data class DashboardUiState(
     val loading: Boolean = true,
     val refreshing: Boolean = false,
@@ -502,12 +505,12 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 withContext(Dispatchers.IO) { runCatching { client.resetProviderBackoff() } }
                 // Pull-to-refresh after a trip must follow the user, not just
                 // reload the weather at the old coordinates.
-                if (!resolveDevice() && gen == generation.get()) fetchAll(gen)
+                if (!resolveDevice() && gen == generation.get()) fetchAll(gen, force = true)
             }
         } else {
             viewModelScope.launch {
                 withContext(Dispatchers.IO) { runCatching { client.resetProviderBackoff() } }
-                if (gen == generation.get()) fetchAll(gen)
+                if (gen == generation.get()) fetchAll(gen, force = true)
             }
         }
     }
@@ -552,23 +555,35 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     private fun <T> logged(what: String, block: () -> T): Result<T> =
         runCatching(block).onFailure { Log.w("Regenschirm", "$what failed: ${it.message}", it) }
 
-    private fun fetchAll(gen: Long) {
+    private fun fetchAll(gen: Long, force: Boolean = false) {
         viewModelScope.launch {
             val snapshot = _state.value.snapshot
             val needPlace = snapshot != null && snapshot.automatic && !snapshot.placeResolved
+            // Reuse cached sources still inside their TTLs; null fetches everything.
+            val stale = if (force) null else withContext(Dispatchers.IO) {
+                runCatching { client.staleSources() }.getOrNull()
+            }
+            fun due(source: (uniffi.regenschirm_ffi.FfiStaleFlags) -> Boolean): Boolean =
+                needsFetch(force, stale?.let(source))
             var recovered = false
             // Alerts never blocks the first snapshot: launch it outside the Phase 1
             // coroutineScope so a stalled Bright Sky alert request cannot delay
             // weather data that already arrived via the fallback.
-            val alertsJob = async(Dispatchers.IO) { logged("fetchAlerts") { client.fetchAlerts() } }
+            val alertsJob = if (due { it.alerts }) {
+                async(Dispatchers.IO) { logged("fetchAlerts") { client.fetchAlerts() } }
+            } else null
             // Phase 1: core dashboard data first so the UI is usable quickly.
             val firstFailures = coroutineScope {
-                val currentJob = async(Dispatchers.IO) { logged("fetchCurrent") { client.fetchCurrent() } }
-                val weatherJob = async(Dispatchers.IO) { logged("fetchWeather") { client.fetchWeather() } }
-                val current = currentJob.await()
-                val weather = weatherJob.await()
-                recovered = current.getOrNull() == true
-                var weatherFailed = weather.isFailure
+                val currentJob = if (due { it.current }) {
+                    async(Dispatchers.IO) { logged("fetchCurrent") { client.fetchCurrent() } }
+                } else null
+                val weatherJob = if (due { it.weather }) {
+                    async(Dispatchers.IO) { logged("fetchWeather") { client.fetchWeather() } }
+                } else null
+                val current = currentJob?.await()
+                val weather = weatherJob?.await()
+                recovered = current?.getOrNull() == true
+                var weatherFailed = weather?.isFailure == true
                 if (recovered) {
                     withContext(Dispatchers.IO) {
                         val nowStale = runCatching { client.staleSources() }.getOrNull()
@@ -582,10 +597,10 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 }
                 // Alerts return Ok(false) where no provider has warnings, so
                 // only current weather and the forecast decide "offline".
-                listOf(current.isFailure, weatherFailed).count { it }
+                listOf(current?.isFailure == true, weatherFailed).count { it }
             }
             if (gen == generation.get()) publishSnapshot(firstFailures >= 2, gen)
-            var reportChanged = alertsJob.await().getOrNull() == true
+            var reportChanged = alertsJob?.await()?.getOrNull() == true
             if (recovered && gen == generation.get()) {
                 reportChanged = withContext(Dispatchers.IO) {
                     runCatching { client.fetchAlerts() }.getOrNull() == true || reportChanged
@@ -595,34 +610,34 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
             // Phase 2: the slower/optional sources. Radar runs on its own so a
             // slow 500 km answer does not hide air, sun, pollen or report.
             coroutineScope {
-                val radar = async(Dispatchers.IO) { runCatching { client.fetchRadar() } }
-                val jobs = listOf(
-                    async(Dispatchers.IO) { runCatching { client.fetchStorms() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchWarningMap() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchAir() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchUv() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchSun() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchPressure() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchPollen() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchBiowetter() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchFireDanger() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchFlood() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchAurora() } },
-                    async(Dispatchers.IO) { runCatching { client.fetchClimate() } },
-                    async(Dispatchers.IO) {
-                        runCatching {
-                            if (reportChanged || client.report() == null) client.fetchReport()
-                        }
-                    },
-                )
+                val radar = if (due { it.radar }) {
+                    async(Dispatchers.IO) { runCatching { client.fetchRadar() } }
+                } else null
+                val jobs = buildList {
+                    if (due { it.storms }) add(async(Dispatchers.IO) { runCatching { client.fetchStorms() } })
+                    if (due { it.warningMap }) add(async(Dispatchers.IO) { runCatching { client.fetchWarningMap() } })
+                    if (due { it.air }) add(async(Dispatchers.IO) { runCatching { client.fetchAir() } })
+                    if (due { it.uv }) add(async(Dispatchers.IO) { runCatching { client.fetchUv() } })
+                    if (due { it.sun }) add(async(Dispatchers.IO) { runCatching { client.fetchSun() } })
+                    if (due { it.pressure }) add(async(Dispatchers.IO) { runCatching { client.fetchPressure() } })
+                    if (due { it.pollen }) add(async(Dispatchers.IO) { runCatching { client.fetchPollen() } })
+                    if (due { it.biowetter }) add(async(Dispatchers.IO) { runCatching { client.fetchBiowetter() } })
+                    if (due { it.fireDanger }) add(async(Dispatchers.IO) { runCatching { client.fetchFireDanger() } })
+                    if (due { it.flood }) add(async(Dispatchers.IO) { runCatching { client.fetchFlood() } })
+                    if (due { it.aurora }) add(async(Dispatchers.IO) { runCatching { client.fetchAurora() } })
+                    if (due { it.climate }) add(async(Dispatchers.IO) { runCatching { client.fetchClimate() } })
+                    if (due { it.report } || reportChanged) {
+                        add(async(Dispatchers.IO) { runCatching { client.fetchReport() } })
+                    }
+                }
                 jobs.awaitAll()
                 if (gen == generation.get()) publishSnapshot(firstFailures >= 2, gen)
-                val radarResult = radar.await()
+                val radarResult = radar?.await()
                 if (gen == generation.get()) {
                     _state.update {
                         it.copy(
                             radarLoading = false,
-                            radarVersion = if (radarResult.isSuccess) {
+                            radarVersion = if (radarResult?.isSuccess == true) {
                                 it.radarVersion + 1
                             } else {
                                 it.radarVersion
