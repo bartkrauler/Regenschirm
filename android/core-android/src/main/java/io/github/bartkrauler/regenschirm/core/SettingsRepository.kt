@@ -67,6 +67,19 @@ fun FfiAppSettings.changedForDisplay(other: FfiAppSettings): Boolean {
     return stripped(this) != stripped(other)
 }
 
+/**
+ * Whether moving to [other] changes the text of the home-screen widgets. A new
+ * place is not covered: it updates the widgets once its data has arrived.
+ */
+fun FfiAppSettings.changedForWidgets(other: FfiAppSettings): Boolean =
+    language != other.language ||
+        unitTemperature != other.unitTemperature ||
+        unitWind != other.unitWind ||
+        unitPrecipitation != other.unitPrecipitation ||
+        showState != other.showState ||
+        showCountry != other.showCountry ||
+        pollenFilter != other.pollenFilter
+
 internal object Keys {
     val locationMode = stringPreferencesKey("location_mode")
     val cityName = stringPreferencesKey("city_name")

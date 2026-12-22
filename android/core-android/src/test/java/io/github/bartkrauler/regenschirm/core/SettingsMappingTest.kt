@@ -1,6 +1,8 @@
 package io.github.bartkrauler.regenschirm.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsMappingTest {
@@ -78,5 +80,16 @@ class SettingsMappingTest {
         assertEquals(original.toPreferences().asMap().size - 5, settingsPrefs.asMap().size)
         val restored = ffiSettingsFrom(settingsPrefs).withBookkeeping(statePrefs)
         assertEquals(original, restored)
+    }
+
+    @Test
+    fun widgetsRefreshOnlyForSettingsTheyShow() {
+        val settings = defaultFfiSettings().copy(language = "en", unitTemperature = "c")
+        assertTrue(settings.changedForWidgets(settings.copy(language = "de")))
+        assertTrue(settings.changedForWidgets(settings.copy(unitTemperature = "f")))
+        assertTrue(settings.changedForWidgets(settings.copy(pollenFilter = listOf("Birke"))))
+        assertFalse(settings.changedForWidgets(settings.copy(hiddenTiles = listOf("wind"))))
+        // A new place updates the widgets after its data has been fetched.
+        assertFalse(settings.changedForWidgets(settings.copy(cityLat = 48.14, cityLon = 11.58)))
     }
 }

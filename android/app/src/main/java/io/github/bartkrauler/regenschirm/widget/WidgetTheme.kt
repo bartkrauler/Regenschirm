@@ -13,6 +13,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.Dp
@@ -50,6 +51,8 @@ import io.github.bartkrauler.regenschirm.ui.theme.FallbackDarkScheme
 import io.github.bartkrauler.regenschirm.ui.theme.FallbackLightScheme
 import io.github.bartkrauler.regenschirm.ui.theme.backdropForIcon
 import io.github.bartkrauler.regenschirm.ui.theme.isHighContrast
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uniffi.regenschirm_ffi.FfiWidgetSnapshot
@@ -323,6 +326,30 @@ object WidgetDataCache {
     private var cachedAt = 0L
     private var cachedHasRadar = false
 
+    private val _latest = MutableStateFlow<FfiWidgetSnapshot?>(null)
+    private val _latestWithRadar = MutableStateFlow<FfiWidgetSnapshot?>(null)
+
+    /** The last answer of [get]. */
+    internal val latest: StateFlow<FfiWidgetSnapshot?> = _latest
+
+    /** The last answer of [get] that was fetched with the radar frames. */
+    internal val latestWithRadar: StateFlow<FfiWidgetSnapshot?> = _latestWithRadar
+
+    /**
+     * The newest snapshot as composition state. Glance keeps the session of a
+     * widget open for a while; `update()` then only recomposes and does not run
+     * `provideGlance` again, so a value read there would stay on screen.
+     */
+    @Composable
+    fun observe(withRadar: Boolean = false): FfiWidgetSnapshot? =
+        (if (withRadar) latestWithRadar else latest).collectAsState().value
+
+    private fun publish(snapshot: FfiWidgetSnapshot?, withRadar: Boolean): FfiWidgetSnapshot? {
+        _latest.value = snapshot
+        if (withRadar) _latestWithRadar.value = snapshot
+        return snapshot
+    }
+
     /** Drop the cached snapshot (location/settings changed); next get() refetches. */
     fun invalidate() {
         synchronized(lock) {
@@ -372,8 +399,8 @@ object WidgetDataCache {
                         cachedAt = nowMs()
                         cachedHasRadar = includeRadarImage
                     }
-                    return@withLock usableFresh
-                        ?: cached?.takeUnless { snapshotExpired(it) }
+                    val usable = usableFresh ?: cached?.takeUnless { snapshotExpired(it) }
+                    return@withLock publish(usable, includeRadarImage)
                 }
             }
         }

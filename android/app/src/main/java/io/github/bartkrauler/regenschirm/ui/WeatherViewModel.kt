@@ -18,6 +18,7 @@ import io.github.bartkrauler.regenschirm.core.NotificationScheduler
 import io.github.bartkrauler.regenschirm.core.SettingsRepository
 import io.github.bartkrauler.regenschirm.core.SystemLocale
 import io.github.bartkrauler.regenschirm.core.changedForDisplay
+import io.github.bartkrauler.regenschirm.core.changedForWidgets
 import io.github.bartkrauler.regenschirm.core.hasLocationMoved
 import io.github.bartkrauler.regenschirm.widget.WidgetDataCache
 import kotlinx.coroutines.Dispatchers
@@ -223,6 +224,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                             }
                             WidgetDataCache.invalidate()
                             publishSnapshot()
+                            if (previous?.changedForWidgets(settings) == true) updateWidgets()
                         }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -457,11 +459,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             if (gen == generation.get()) publishSnapshot(coreFailed, gen)
-            if (gen == generation.get()) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    runCatching { updatePlacedWidgets(getApplication()) }
-                }
-            }
+            if (gen == generation.get()) updateWidgets()
         }
     }
 
@@ -616,11 +614,13 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             if (gen == generation.get()) publishSnapshot(firstFailures >= 2, gen)
-            if (gen == generation.get()) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    runCatching { updatePlacedWidgets(getApplication()) }
-                }
-            }
+            if (gen == generation.get()) updateWidgets()
+        }
+    }
+
+    private fun updateWidgets() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { updatePlacedWidgets(getApplication()) }
         }
     }
 

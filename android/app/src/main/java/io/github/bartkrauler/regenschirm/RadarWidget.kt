@@ -61,8 +61,9 @@ class RadarWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val snapshot = WidgetDataCache.get(context, includeRadarImage = true)
+        WidgetDataCache.get(context, includeRadarImage = true)
         provideContent {
+            val snapshot = WidgetDataCache.observe(withRadar = true)
             RegenschirmWidgetTheme {
                 RadarWidgetContent(snapshot)
             }

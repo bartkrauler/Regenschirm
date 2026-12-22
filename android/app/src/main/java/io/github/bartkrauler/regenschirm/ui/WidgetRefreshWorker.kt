@@ -11,7 +11,6 @@ package io.github.bartkrauler.regenschirm.ui
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
-import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.work.Constraints
@@ -28,6 +27,7 @@ import io.github.bartkrauler.regenschirm.ForecastFullWidget
 import io.github.bartkrauler.regenschirm.ForecastWeekWidget
 import io.github.bartkrauler.regenschirm.RadarWidget
 import io.github.bartkrauler.regenschirm.RegenschirmWidget
+import io.github.bartkrauler.regenschirm.widget.WidgetDataCache
 import java.util.concurrent.TimeUnit
 
 private const val REFRESH_WORK = "widget-refresh"
@@ -56,25 +56,23 @@ class WidgetRefreshWorker(
 
 suspend fun updatePlacedWidgets(context: Context) {
     val manager = GlanceAppWidgetManager(context)
-    // Radar first: its snapshot includes the radar image, so every other placed
-    // widget reuses that cache entry instead of fetching a second time.
-    updateIfPlaced(context, manager, RadarWidget::class.java, RadarWidget())
-    updateIfPlaced(context, manager, RegenschirmWidget::class.java, RegenschirmWidget())
-    updateIfPlaced(context, manager, Forecast24hWidget::class.java, Forecast24hWidget())
-    updateIfPlaced(context, manager, ForecastWeekWidget::class.java, ForecastWeekWidget())
-    updateIfPlaced(context, manager, ForecastFullWidget::class.java, ForecastFullWidget())
-    updateIfPlaced(context, manager, AirQualityWidget::class.java, AirQualityWidget())
-}
-
-private suspend fun <T : GlanceAppWidget> updateIfPlaced(
-    context: Context,
-    manager: GlanceAppWidgetManager,
-    clazz: Class<T>,
-    widget: T,
-) {
-    val ids = runCatching { manager.getGlanceIds(clazz) }.getOrDefault(emptyList())
-    ids.forEach { id ->
-        runCatching { widget.update(context, id) }
+    val placed = listOf(
+        RadarWidget(),
+        RegenschirmWidget(),
+        Forecast24hWidget(),
+        ForecastWeekWidget(),
+        ForecastFullWidget(),
+        AirQualityWidget(),
+    ).associateWith { widget ->
+        runCatching { manager.getGlanceIds(widget.javaClass) }.getOrDefault(emptyList())
+    }.filterValues { it.isNotEmpty() }
+    if (placed.isEmpty()) return
+    // Load before the updates: a widget whose Glance session is still open only
+    // recomposes and would not fetch anything itself. One snapshot serves all
+    // widgets; it carries the radar image when the radar widget needs it.
+    WidgetDataCache.get(context, includeRadarImage = placed.keys.any { it is RadarWidget })
+    placed.forEach { (widget, ids) ->
+        ids.forEach { id -> runCatching { widget.update(context, id) } }
     }
 }
 

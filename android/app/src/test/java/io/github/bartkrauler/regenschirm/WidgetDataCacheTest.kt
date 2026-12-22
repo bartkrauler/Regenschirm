@@ -110,6 +110,26 @@ class WidgetDataCacheTest {
     }
 
     @Test
+    fun openWidgetSessionsSeeEveryNewSnapshot() = runBlocking {
+        var clock = 1_000L
+        WidgetDataCache.get(context, 30_000L, true, { clock }) { fakeSnapshot("Radar") }
+        assertEquals("Radar", WidgetDataCache.latest.value?.place)
+        assertEquals("Radar", WidgetDataCache.latestWithRadar.value?.place)
+
+        // A widget without radar must not take the frames from the radar widget.
+        clock += 31_000L
+        WidgetDataCache.get(context, 30_000L, false, { clock }) { fakeSnapshot("Plain") }
+        assertEquals("Plain", WidgetDataCache.latest.value?.place)
+        assertEquals("Radar", WidgetDataCache.latestWithRadar.value?.place)
+
+        // Invalidating alone keeps the old content until new data is there.
+        WidgetDataCache.invalidate()
+        assertEquals("Plain", WidgetDataCache.latest.value?.place)
+        WidgetDataCache.get(context, 30_000L, false, { clock }) { fakeSnapshot("NewUnits") }
+        assertEquals("NewUnits", WidgetDataCache.latest.value?.place)
+    }
+
+    @Test
     fun retriesOnceWhenInvalidatedMidFetch() = runBlocking {
         var clock = 1_000L
         var calls = 0

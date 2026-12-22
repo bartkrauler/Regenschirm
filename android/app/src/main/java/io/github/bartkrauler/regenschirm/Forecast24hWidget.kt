@@ -51,8 +51,9 @@ class Forecast24hWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val snapshot = WidgetDataCache.get(context)
+        WidgetDataCache.get(context)
         provideContent {
+            val snapshot = WidgetDataCache.observe()
             RegenschirmWidgetTheme {
                 Forecast24hContent(snapshot)
             }
