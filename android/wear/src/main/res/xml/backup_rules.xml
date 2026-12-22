@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- DataStore files that must never leave the device: notification bookkeeping
-     and the last location fix. Everything else (settings, saved places) may be
-     backed up. -->
+<!-- Only the settings (with saved places) may leave the device. An include
+     list also keeps files of libraries here, such as MapLibre's tile database,
+     which shows where the map was used. -->
 <full-backup-content>
-    <exclude domain="file" path="datastore/regenschirm_state.preferences_pb" />
-    <exclude domain="file" path="datastore/regenschirm_location.preferences_pb" />
+    <include domain="file" path="datastore/regenschirm_settings.preferences_pb" />
 </full-backup-content>

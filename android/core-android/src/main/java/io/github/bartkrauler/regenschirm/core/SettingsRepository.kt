@@ -36,7 +36,7 @@ val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
 
 /**
  * Device-local notification bookkeeping (seen alerts, cooldown stamps). Kept
- * in its own file so the backup rules can exclude it: this state must never
+ * in its own file, which the backup rules leave out: this state must never
  * leave the device.
  */
 val Context.stateDataStore: DataStore<Preferences> by preferencesDataStore(
