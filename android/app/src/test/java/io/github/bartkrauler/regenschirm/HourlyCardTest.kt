@@ -2,6 +2,7 @@ package io.github.bartkrauler.regenschirm
 
 import io.github.bartkrauler.regenschirm.ui.hourIndexAt
 import io.github.bartkrauler.regenschirm.ui.nowMarkerX
+import io.github.bartkrauler.regenschirm.ui.nowPillX
 import io.github.bartkrauler.regenschirm.ui.toggleHourSelection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -38,5 +39,16 @@ class HourlyCardTest {
         // Clamped at the right edge instead of leaving the chart.
         val late = java.time.OffsetDateTime.parse("2026-12-02T23:00:00+01:00")
         assertEquals(100f, nowMarkerX(first, 56f, 100f, late), 0.01f)
+    }
+
+    @Test
+    fun nowPillStaysInsideTheChart() {
+        val margin = 2.75f
+        assertEquals(460f, nowPillX(500f, 80f, 1000f, margin), 0.01f)
+        // Kept inside at both edges.
+        assertEquals(margin, nowPillX(10f, 80f, 1000f, margin), 0.01f)
+        assertEquals(1000f - 80f - margin, nowPillX(1000f, 80f, 1000f, margin), 0.01f)
+        // One hour left: the label is wider than the chart (the old crash).
+        assertEquals(margin, nowPillX(77f, 160f, 154f, margin), 0.01f)
     }
 }

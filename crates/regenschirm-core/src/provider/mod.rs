@@ -123,6 +123,13 @@ pub fn map_ordered<T: Sync, R: Send>(
     results.into_iter().filter_map(|slot| slot.into_inner().ok().flatten()).collect()
 }
 
+/// Parse a number that a provider sends as text. `str::parse` also accepts
+/// "NaN" and "inf"; those must not reach the forecast, where charts cannot
+/// place them.
+pub(crate) fn finite_f64(text: &str) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 /// Validate a provider-supplied URL against a fixed base prefix. Rejects
 /// other hosts, path traversal and backslashes so remote JSON cannot steer
 /// requests to internal addresses or different paths.

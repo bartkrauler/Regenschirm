@@ -16,7 +16,7 @@ use crate::api::{
 };
 use crate::fire_danger::{FireDangerDay, FireDangerReport};
 use crate::pollen::distance_km;
-use crate::provider::{ProviderId, trusted_provider_url};
+use crate::provider::{ProviderId, finite_f64, trusted_provider_url};
 use crate::radar::{RadarFrameData, RadarFrames, decode_png_rgba, smhi_tm_to_mercator};
 use crate::warning_map::{WarningArea, WarningMap};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
@@ -270,7 +270,7 @@ fn metobs_latest(param: u32, station_key: &str) -> Option<(i64, f64, String)> {
     let item = resp.value.first()?;
     let v = match &item.value {
         serde_json::Value::Number(n) => n.as_f64()?,
-        serde_json::Value::String(s) => s.parse().ok()?,
+        serde_json::Value::String(s) => finite_f64(s)?,
         _ => return None,
     };
     Some((item.date.unwrap_or(0), v, String::new()))

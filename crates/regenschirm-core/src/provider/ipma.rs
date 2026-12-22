@@ -11,7 +11,7 @@
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
 };
-use crate::provider::{ProviderId, cached_get_bytes, to_local_rfc3339};
+use crate::provider::{ProviderId, cached_get_bytes, finite_f64, to_local_rfc3339};
 use chrono::Utc;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -220,8 +220,8 @@ fn parse_daily(resp: DailyResp) -> Vec<DailyForecast> {
             let (cond, icon) = weather_type_icon(d.id_weather_type.unwrap_or(2));
             DailyForecast {
                 date: d.forecast_date,
-                tmin: d.t_min.and_then(|s| s.parse().ok()),
-                tmax: d.t_max.and_then(|s| s.parse().ok()),
+                tmin: d.t_min.as_deref().and_then(finite_f64),
+                tmax: d.t_max.as_deref().and_then(finite_f64),
                 precipitation: None,
                 precipitation_q10: None,
                 precipitation_q90: None,
@@ -277,6 +277,12 @@ mod tests {
         assert_eq!(daily[0].tmin, Some(10.9));
         assert_eq!(daily[0].tmax, Some(14.6));
         assert_eq!(daily[0].icon.as_deref(), Some("rain"));
+        let broken: DailyResp = serde_json::from_str(
+            r#"{"data":[{"forecastDate":"2026-12-21","tMin":"NaN","tMax":"14.6","idWeatherType":7}]}"#,
+        ).unwrap();
+        let daily = parse_daily(broken);
+        assert_eq!(daily[0].tmin, None, "NaN is a missing value");
+        assert_eq!(daily[0].tmax, Some(14.6));
         assert_eq!(clean_opt(Some(-99.0)), None);
         assert_eq!(clean_opt(Some(14.3)), Some(14.3));
     }

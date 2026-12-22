@@ -12,7 +12,7 @@ use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, DailyForecast,
     WeatherResponse, WeatherSource,
 };
-use crate::provider::{cached_get_bytes, map_ordered, ProviderId};
+use crate::provider::{cached_get_bytes, finite_f64, map_ordered, ProviderId};
 use crate::radar::{
     Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for, decode_png_rgba,
 };
@@ -241,7 +241,7 @@ fn parse_jma_daily(blocks: &[JmaForecastBlock]) -> Vec<DailyForecast> {
             for (i, td) in ts.time_defines.iter().enumerate() {
                 let Some(date) = td.get(..10) else { continue };
                 let Some(hour) = td.get(11..13) else { continue };
-                let Some(val) = area.temps.get(i).and_then(|s| s.parse::<f64>().ok()) else {
+                let Some(val) = area.temps.get(i).and_then(|s| finite_f64(s)) else {
                     continue;
                 };
                 let slot = short_temps.entry(date.to_string()).or_insert((None, None));
@@ -264,11 +264,11 @@ fn parse_jma_daily(blocks: &[JmaForecastBlock]) -> Vec<DailyForecast> {
         let short = short_temps.get(date).copied();
         let t_min = area_t
             .and_then(|a| a.temps_min.get(i))
-            .and_then(|s| s.parse::<f64>().ok())
+            .and_then(|s| finite_f64(s))
             .or(short.and_then(|(lo, _)| lo));
         let t_max = area_t
             .and_then(|a| a.temps_max.get(i))
-            .and_then(|s| s.parse::<f64>().ok())
+            .and_then(|s| finite_f64(s))
             .or(short.and_then(|(_, hi)| hi));
         out.push(DailyForecast {
             date: date.to_string(),

@@ -6,7 +6,7 @@
 //! warnings and polygons come from the shared MeteoAlarm Israel feed.
 
 use crate::api::{ApiResult, DailyForecast, WeatherResponse};
-use crate::provider::{cached_get_bytes, xml};
+use crate::provider::{cached_get_bytes, finite_f64, xml};
 use chrono::Utc;
 use std::time::Duration as StdDuration;
 
@@ -68,8 +68,8 @@ fn parse_daily_for(xml_text: &str, lat: f64, lon: f64) -> Option<(String, Vec<Da
                 let ename = xml::text(eb, "ElementName").unwrap_or_default();
                 let eval = xml::text(eb, "ElementValue");
                 match ename.as_str() {
-                    "Minimum temperature" => t_min = eval.and_then(|s| s.parse::<f64>().ok()),
-                    "Maximum temperature" => t_max = eval.and_then(|s| s.parse::<f64>().ok()),
+                    "Minimum temperature" => t_min = eval.as_deref().and_then(finite_f64),
+                    "Maximum temperature" => t_max = eval.as_deref().and_then(finite_f64),
                     "Weather code" => weather_code = eval,
                     _ => {}
                 }

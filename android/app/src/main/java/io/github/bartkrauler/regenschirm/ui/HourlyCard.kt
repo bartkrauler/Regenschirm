@@ -80,6 +80,13 @@ internal fun hourIndexAt(x: Float, hourPx: Float, lastIndex: Int): Int =
 internal fun toggleHourSelection(current: Int?, tapped: Int): Int? =
     if (current == tapped) null else tapped
 
+/**
+ * Left edge of the "now" pill, kept [margin] inside the chart. A pill wider
+ * than the chart (only one forecast hour left) starts at the margin.
+ */
+internal fun nowPillX(nowX: Float, pillWidth: Float, width: Float, margin: Float): Float =
+    (nowX - pillWidth / 2f).coerceIn(margin, (width - pillWidth - margin).coerceAtLeast(margin))
+
 /** X position of the "now" line; columns are centred at (i + 0.5) * hourPx. */
 internal fun nowMarkerX(
     firstTimestamp: String?,
@@ -667,7 +674,7 @@ private fun DrawScope.drawHourlyChart(
     val nowStyle = TextStyle(color = accent, fontSize = 10.sp, fontWeight = FontWeight.Medium)
     val nowLayout = textMeasurer.measure(nowLabel, nowStyle)
     val pillW = nowLayout.size.width + 12.dp.toPx()
-    val pillX = (nowX - pillW / 2f).coerceIn(1.dp.toPx(), (size.width - pillW - 1.dp.toPx()).coerceAtLeast(1f))
+    val pillX = nowPillX(nowX, pillW, size.width, margin = 1.dp.toPx())
     drawRoundRect(
         color = accent.copy(alpha = 0.18f),
         topLeft = Offset(pillX, 0f),

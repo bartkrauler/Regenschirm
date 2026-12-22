@@ -10,7 +10,7 @@ use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather,
     DailyForecast, WeatherRecord, WeatherResponse, WeatherSource, get_json_url_limited,
 };
-use crate::provider::{ensure_today_daily, ProviderId};
+use crate::provider::{ensure_today_daily, finite_f64, ProviderId};
 use crate::report::{DwdReport, ReportForecast};
 use crate::uv::OfficialUvReport;
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
@@ -152,11 +152,9 @@ fn range_mid_text(s: &str) -> Option<f64> {
         return None;
     }
     if let Some((a, b)) = s.split_once('-') {
-        let low: f64 = a.trim().parse().ok()?;
-        let high: f64 = b.trim().parse().ok()?;
-        return Some((low + high) / 2.0);
+        return Some((finite_f64(a)? + finite_f64(b)?) / 2.0);
     }
-    s.parse::<f64>().ok().filter(|x| x.is_finite())
+    finite_f64(s)
 }
 
 fn range_mid(v: &Value) -> Option<f64> {

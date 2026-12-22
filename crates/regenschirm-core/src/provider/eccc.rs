@@ -14,7 +14,7 @@ use crate::api::{
     WeatherSource, get_json_url_limited,
 };
 use crate::pollen::distance_km;
-use crate::provider::ProviderId;
+use crate::provider::{finite_f64, ProviderId};
 use crate::provider::nws::compass_deg_pub;
 use crate::radar::{Nowcast, RadarFrameData, RadarFrames};
 use crate::report::{ReportForecast, TextReport};
@@ -56,7 +56,7 @@ fn txt_lang(v: &Value, fr: bool) -> Option<String> {
 fn num_lang(v: &Value, fr: bool) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.parse().ok(),
+        Value::String(s) => finite_f64(s),
         Value::Object(_) => {
             let key = if fr { "fr" } else { "en" };
             v.get(key)
@@ -883,6 +883,14 @@ mod tests {
         assert_eq!(icon_from_text("Nuageux avec éclaircies", true).1, "partly-cloudy-day");
         assert_eq!(icon_from_text("Ensoleillé avec quelques éclaircies", true).1, "partly-cloudy-day");
         assert_eq!(icon_from_text("Ciel dégagé", false).1, "clear-night");
+    }
+
+    #[test]
+    fn numeric_text_must_be_finite() {
+        assert_eq!(num_lang(&serde_json::json!("-4.5"), false), Some(-4.5));
+        assert_eq!(num_lang(&serde_json::json!({"en": "30"}), true), Some(30.0));
+        assert_eq!(num_lang(&serde_json::json!("NaN"), false), None);
+        assert_eq!(num_lang(&serde_json::json!({"en": "NaN"}), false), None);
     }
 
     #[test]

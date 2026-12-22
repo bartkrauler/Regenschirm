@@ -298,12 +298,12 @@ fn parse_obs(xml: &str, lat: f64, lon: f64) -> Option<CurrentResponse> {
         if symbol.contains("no_data") {
             continue;
         }
-        let temperature = xmlscan::text(block, "temp").and_then(|v| v.parse::<f64>().ok());
-        let humidity = xmlscan::text(block, "humidity").and_then(|v| v.trim().parse::<f64>().ok());
-        let wind_kts = xmlscan::text(block, "wind_speed").and_then(|v| v.trim().parse::<f64>().ok());
+        let temperature = xmlscan::f64(block, "temp");
+        let humidity = xmlscan::f64(block, "humidity");
+        let wind_kts = xmlscan::f64(block, "wind_speed");
         let wind_dir = xmlscan::text(block, "wind_direction").and_then(|v| compass_degrees(&v));
-        let rainfall = xmlscan::text(block, "rainfall").and_then(|v| v.trim().parse::<f64>().ok());
-        let pressure = xmlscan::text(block, "pressure").and_then(|v| v.trim().parse::<f64>().ok());
+        let rainfall = xmlscan::f64(block, "rainfall");
+        let pressure = xmlscan::f64(block, "pressure");
         let weather_text = xmlscan::text(block, "weather_text").unwrap_or_default();
         let dew_point = super::dew_point_c(temperature, humidity);
         let observed_ts = crate::api::parse_ts(&observed)

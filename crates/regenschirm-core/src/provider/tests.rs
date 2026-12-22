@@ -960,3 +960,15 @@ fn daily_tail_fills_missing_days_from_hourly_records() {
     assert!(!added);
     assert_eq!(capped.len(), 3);
 }
+
+#[test]
+fn numbers_sent_as_text_must_be_finite() {
+    assert_eq!(finite_f64(" 12.5 "), Some(12.5));
+    assert_eq!(finite_f64("-3"), Some(-3.0));
+    // `str::parse` accepts all of these.
+    for text in ["NaN", "nan", "inf", "-Infinity", "1e999"] {
+        assert_eq!(finite_f64(text), None, "{text}");
+    }
+    assert_eq!(finite_f64(""), None);
+    assert_eq!(finite_f64("n/a"), None);
+}
