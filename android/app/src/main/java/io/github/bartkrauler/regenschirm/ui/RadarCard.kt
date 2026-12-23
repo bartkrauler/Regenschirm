@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -81,9 +82,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path as ComposePath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -206,6 +210,10 @@ private fun stormIconBitmap(): Bitmap {
     return bitmap
 }
 
+/** True while any part of the card overlaps the visible window vertically. */
+internal fun radarCardVisible(top: Float, bottom: Float, viewportHeight: Int): Boolean =
+    viewportHeight > 0 && bottom > 0f && top < viewportHeight
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RadarCard(
@@ -229,8 +237,11 @@ fun RadarCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val autoplayState = rememberUpdatedState(autoplay)
+    // Start unbuilt until the first layout proves the map overlaps the window.
+    var mapVisible by remember { mutableStateOf(false) }
     var frameIndex by remember(radarFrames) {
         mutableIntStateOf(nowFrameIndex(radarFrames))
     }
@@ -242,8 +253,9 @@ fun RadarCard(
     }
     var showSatellite by remember(hasSatellite) { mutableStateOf(false) }
     var satelliteImage by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
-    LaunchedEffect(showSatellite, lat, lon) {
+    LaunchedEffect(showSatellite, lat, lon, mapVisible) {
         if (!showSatellite) { satelliteImage = null; return@LaunchedEffect }
+        if (!mapVisible) return@LaunchedEffect
         val image = withContext(Dispatchers.IO) {
             val loaded = viewModel.loadMapLayer("satellite") ?: return@withContext null
             val bitmap = android.graphics.BitmapFactory.decodeByteArray(
@@ -295,9 +307,10 @@ fun RadarCard(
     }
 
     // Keyed by the frames: new frames also create a new `frameIndex` state,
-    // which a loop started for the old ones would never advance.
-    LaunchedEffect(playing, radarFrames) {
-        while (playing && frameCount > 1) {
+    // which a loop started for the old ones would never advance. Offscreen
+    // cards pause playback until they scroll back into view.
+    LaunchedEffect(playing, radarFrames, mapVisible) {
+        while (playing && mapVisible && frameCount > 1) {
             delay(400)
             frameIndex = (frameIndex + 1) % frameCount
         }
@@ -343,65 +356,76 @@ fun RadarCard(
     }
 
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                val bounds = coords.boundsInWindow()
+                mapVisible = radarCardVisible(bounds.top, bounds.bottom, view.height)
+            },
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            RadarMap(
-                centerLat = lat, centerLon = lon,
-                dark = dark,
-                frameIndex = frameIndex,
-                showRain = showRain,
-                showStorms = showStorms,
-                showWarnings = showWarnings,
-                hasRadar = hasRadar,
-                hasStorms = hasStorms,
-                hasWarnings = hasWarnings,
-                hasSatellite = hasSatellite,
-                showSatellite = showSatellite,
-                satellite = satelliteImage,
-                onToggleRain = { showRain = !showRain },
-                onToggleStorms = { showStorms = !showStorms },
-                onToggleWarnings = {
-                    showWarnings = !showWarnings
-                    viewModel.setMapShowWarnings(showWarnings)
-                },
-                onToggleSatellite = { showSatellite = !showSatellite },
-                warningsGeoJson = warningsGeoJson,
-                stormsPolygons = stormsPolygons,
-                stormsPoints = stormsPoints,
-                dataVersion = dataVersion,
-                tr = tr,
-                bitmapForFrame = { index ->
-                    withContext(Dispatchers.IO) {
-                        val overlay = viewModel.renderRadarFrame(index, 512)
-                            ?: return@withContext null
-                        val bitmap = rgbaToBitmap(
-                            overlay.rgba,
-                            overlay.width.toInt(),
-                            overlay.height.toInt(),
-                        ) ?: return@withContext null
-                        RadarFrameImage(
-                            bitmap = bitmap,
-                            north = overlay.north, east = overlay.east,
-                            south = overlay.south, west = overlay.west,
-                        )
-                    }
-                },
-                onMapTap = { tapLat, tapLon ->
-                    if (showWarnings) {
-                        viewModel.hitTestWarning(tapLat, tapLon) { result -> popup = result }
-                    }
-                },
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(360.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .semantics { contentDescription = tr(if (hasRadar) "Rain radar" else "Weather map") },
-            )
+            ) {
+                if (mapVisible) {
+                    RadarMap(
+                        centerLat = lat, centerLon = lon,
+                        dark = dark,
+                        frameIndex = frameIndex,
+                        showRain = showRain,
+                        showStorms = showStorms,
+                        showWarnings = showWarnings,
+                        hasRadar = hasRadar,
+                        hasStorms = hasStorms,
+                        hasWarnings = hasWarnings,
+                        hasSatellite = hasSatellite,
+                        showSatellite = showSatellite,
+                        satellite = satelliteImage,
+                        onToggleRain = { showRain = !showRain },
+                        onToggleStorms = { showStorms = !showStorms },
+                        onToggleWarnings = {
+                            showWarnings = !showWarnings
+                            viewModel.setMapShowWarnings(showWarnings)
+                        },
+                        onToggleSatellite = { showSatellite = !showSatellite },
+                        warningsGeoJson = warningsGeoJson,
+                        stormsPolygons = stormsPolygons,
+                        stormsPoints = stormsPoints,
+                        dataVersion = dataVersion,
+                        tr = tr,
+                        bitmapForFrame = { index ->
+                            withContext(Dispatchers.IO) {
+                                val overlay = viewModel.renderRadarFrame(index, 512)
+                                    ?: return@withContext null
+                                val bitmap = rgbaToBitmap(
+                                    overlay.rgba,
+                                    overlay.width.toInt(),
+                                    overlay.height.toInt(),
+                                ) ?: return@withContext null
+                                RadarFrameImage(
+                                    bitmap = bitmap,
+                                    north = overlay.north, east = overlay.east,
+                                    south = overlay.south, west = overlay.west,
+                                )
+                            }
+                        },
+                        onMapTap = { tapLat, tapLon ->
+                            if (showWarnings) {
+                                viewModel.hitTestWarning(tapLat, tapLon) { result -> popup = result }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
 
             if (hasRadar) {
                 Spacer(modifier = Modifier.height(6.dp))
