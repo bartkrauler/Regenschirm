@@ -876,7 +876,7 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
                 if (notificationsOn && waitingForLocation) {
                     item {
                         Text(
-                            text = viewModel.tr("Background checks are paused until the app has a current location."),
+                            text = viewModel.tr("Background checks for your current location are paused until the app has a current location."),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,

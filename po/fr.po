@@ -41,8 +41,8 @@ msgstr "Automatique"
 msgid "Autoplay"
 msgstr "Lecture automatique"
 
-msgid "Background checks are paused until the app has a current location."
-msgstr "Les vérifications en arrière-plan sont suspendues jusqu'à ce que l'application ait une position actuelle."
+msgid "Background checks for your current location are paused until the app has a current location."
+msgstr "Les vérifications en arrière-plan pour votre position actuelle sont suspendues jusqu'à ce que l'application ait une position actuelle."
 
 msgid "Built with"
 msgstr "Développé avec"

@@ -40,8 +40,8 @@ msgstr "Automatycznie"
 msgid "Autoplay"
 msgstr "Automatyczne odtwarzanie"
 
-msgid "Background checks are paused until the app has a current location."
-msgstr "Sprawdzanie w tle jest wstrzymane, dopóki aplikacja nie ma aktualnej lokalizacji."
+msgid "Background checks for your current location are paused until the app has a current location."
+msgstr "Sprawdzanie w tle Twojej bieżącej lokalizacji jest wstrzymane, dopóki aplikacja nie ma aktualnej lokalizacji."
 
 msgid "Built with"
 msgstr "Zbudowano przy użyciu"

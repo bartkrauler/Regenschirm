@@ -590,7 +590,7 @@ private fun NotificationsTab(
     }
     if (enabled && waitingForLocation) {
         Text(
-            text = tr("Background checks are paused until the app has a current location."),
+            text = tr("Background checks for your current location are paused until the app has a current location."),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 8.dp),
