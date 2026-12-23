@@ -627,7 +627,9 @@ fn parse_radar_manifest(
     }
     let bb = &manifest.data.boundary_box;
     let bounds = (bb.upper_left.latitude, bb.lower_right.latitude, bb.upper_left.longitude, bb.lower_right.longitude);
-    if !bounds.0.is_finite() || !bounds.1.is_finite() || !bounds.2.is_finite() || !bounds.3.is_finite()
+    let valid_lat = |value: f64| value.is_finite() && (-90.0..=90.0).contains(&value);
+    let valid_lon = |value: f64| value.is_finite() && (-180.0..=180.0).contains(&value);
+    if !valid_lat(bounds.0) || !valid_lat(bounds.1) || !valid_lon(bounds.2) || !valid_lon(bounds.3)
         || !(bounds.1 < bounds.0) || !(bounds.2 < bounds.3) {
         return Err("NEA radar manifest boundary box invalid".to_string());
     }
@@ -862,7 +864,7 @@ mod tests {
 
     #[test]
     fn radar_manifest_parses_bounds_records_and_rejects_untrusted_images() {
-        let manifest: RadarManifest =
+        let mut manifest: RadarManifest =
             serde_json::from_str(include_str!("../../../../tests/fixtures/nea_radar_70km.json")).unwrap();
         let ((north, south, west, east), records) = parse_radar_manifest(&manifest).unwrap();
         assert_eq!((north, south, west, east), (1.97854, 0.719515, 103.342685, 104.602315));
@@ -876,6 +878,19 @@ mod tests {
         assert!(!valid_radar_image_url("https://dgs-backend-app-assets-production.s3.ap-southeast-1.amazonaws.com/nea-rain-radar-images/png/../x.png"));
         // Presigned URLs expire after 1200 s; the manifest cache stays ≤ 5 min.
         assert!(MANIFEST_TTL.as_secs() <= 300 && MANIFEST_TTL.as_secs() < 1200);
+        manifest.data.boundary_box.upper_left.latitude = 90.5;
+        assert!(parse_radar_manifest(&manifest).is_err());
+        manifest.data.boundary_box.upper_left.latitude = 1.97854;
+        // Keep west < east so only the longitude range check can reject these.
+        manifest.data.boundary_box.upper_left.longitude = -180.5;
+        assert!(parse_radar_manifest(&manifest).is_err());
+        manifest.data.boundary_box.upper_left.longitude = 103.342685;
+        manifest.data.boundary_box.lower_right.longitude = 180.5;
+        assert!(parse_radar_manifest(&manifest).is_err());
+        manifest.data.boundary_box.lower_right.longitude = 104.602315;
+        manifest.data.boundary_box.upper_left.latitude = f64::NAN;
+        assert!(parse_radar_manifest(&manifest).is_err());
+        manifest.data.boundary_box.upper_left.latitude = 1.97854;
         let mut bad = manifest;
         bad.code = 429;
         assert!(parse_radar_manifest(&bad).is_err());

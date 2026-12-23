@@ -289,6 +289,8 @@ pub struct FfiDashboardSnapshot {
     pub report_issued: Option<String>,
     pub alerts: Vec<FfiAlert>,
     pub has_active_civil_alert: bool,
+    /// Hint when the warnings could not be refreshed; also shown with no alerts.
+    pub alerts_note: Option<String>,
     pub capabilities: FfiCapabilities,
     /// The outlook tail after the national horizon came from Open-Meteo.
     pub outlook_extended: bool,

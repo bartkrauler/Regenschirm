@@ -485,6 +485,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
         alerts: parse_jma_warnings(resp, name, area),
         location: None,
         civil_failed: false,
+        civil_fetched_at: None,
     })
 }
 

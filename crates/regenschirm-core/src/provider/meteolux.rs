@@ -836,7 +836,12 @@ fn combine_alerts(
         // MeteoLux's own vigilances must survive a MeteoAlarm outage, but the
         // partial answer must stay marked incomplete for notification cleanup.
         Err(error) if native_failed => return Err(error),
-        Err(_) => AlertsResponse { alerts: Vec::new(), location: None, civil_failed: true },
+        Err(_) => AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: true,
+            civil_fetched_at: None,
+        },
     };
     if let Ok(raw) = native {
         let meteoalarm_count = resp.alerts.len();
@@ -859,7 +864,12 @@ mod tests {
 
     #[test]
     fn partial_feed_failure_marks_the_answer_incomplete() {
-        let empty = || Ok(AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false });
+        let empty = || Ok(AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: None,
+        });
         let native = || Ok(weather_fixture());
         let meteo_err = || Err("meteoalarm offline".to_string());
         let native_err = || Err("meteolux offline".to_string());

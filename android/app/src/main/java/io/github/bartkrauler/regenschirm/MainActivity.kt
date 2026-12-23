@@ -424,7 +424,11 @@ private fun RegenschirmApp(
                         }
                         val alertsItem: @Composable () -> Unit = {
                             Box(modifier = Modifier.bringIntoViewRequester(alertsRequester)) {
-                                AlertsSection(alerts = snapshot.alerts, tr = viewModel::tr)
+                                AlertsSection(
+                                    alerts = snapshot.alerts,
+                                    tr = viewModel::tr,
+                                    note = snapshot.alertsNote,
+                                )
                             }
                         }
                         val detailsItem: @Composable () -> Unit = {
@@ -473,7 +477,7 @@ private fun RegenschirmApp(
                                 ) {
                                     civilBanner()
                                     heroItem()
-                                    if (snapshot.alerts.isNotEmpty()) alertsItem()
+                                    if (snapshot.alerts.isNotEmpty() || snapshot.alertsNote != null) alertsItem()
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         Column(
                                             modifier = Modifier.weight(1f),
@@ -504,7 +508,7 @@ private fun RegenschirmApp(
                                 ) {
                                     civilBanner()
                                     heroItem()
-                                    if (snapshot.alerts.isNotEmpty()) alertsItem()
+                                    if (snapshot.alerts.isNotEmpty() || snapshot.alertsNote != null) alertsItem()
                                     hourlySection()
                                     if (snapshot.capabilities.hasMap) {
                                         radarSection()

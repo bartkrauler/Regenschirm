@@ -41,6 +41,9 @@ msgstr "Automatisk"
 msgid "Autoplay"
 msgstr "Automatisk afspilning"
 
+msgid "Background checks for your current location are paused until the app has a current location."
+msgstr "Baggrundskontrollerne for din nuværende placering er sat på pause, indtil appen har en aktuel placering."
+
 msgid "Built with"
 msgstr "Bygget med"
 
@@ -1729,3 +1732,9 @@ msgstr "Pollenrapporten (Naturhistoriska riksmuseet) offentliggør daglige polle
 
 msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
 msgstr "Open-Meteo / CAMS pollenprognose viser daglige koncentrationer af seks pollentyper i Europa. Flisen mapper koncentrationen til en belastningsklasse; det er en orientering, ikke en medicinsk diagnose."
+
+msgid "Warnings could not be updated"
+msgstr "Advarslerne kunne ikke opdateres"
+
+msgid "Warnings could not be updated — showing the status from {time}"
+msgstr "Advarslerne kunne ikke opdateres — viser status fra {time}"

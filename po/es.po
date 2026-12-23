@@ -42,6 +42,9 @@ msgstr "Automático"
 msgid "Autoplay"
 msgstr "Reproducción automática"
 
+msgid "Background checks for your current location are paused until the app has a current location."
+msgstr "Las comprobaciones en segundo plano de tu ubicación actual están en pausa hasta que la aplicación tenga una ubicación actual."
+
 msgid "Built with"
 msgstr "Creado con"
 
@@ -1730,3 +1733,9 @@ msgstr "Pollenrapporten (Naturhistoriska riksmuseet) publica niveles diarios de 
 
 msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
 msgstr "El pronóstico de polen de Open-Meteo / CAMS muestra concentraciones diarias de seis tipos de polen en Europa. El mosaico asigna la concentración a una clase de carga; es una orientación, no un diagnóstico médico."
+
+msgid "Warnings could not be updated"
+msgstr "No se pudieron actualizar las advertencias"
+
+msgid "Warnings could not be updated — showing the status from {time}"
+msgstr "No se pudieron actualizar las advertencias — mostrando el estado de {time}"

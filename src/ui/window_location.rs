@@ -374,7 +374,7 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
                     .into_iter()
                     .map(|(lat, lon)| {
                         regenschirm_core::provider::cached_alerts(
-                            crate::cache::instance(), lat, lon, 30 * 60,
+                            crate::cache::instance(), lat, lon, crate::cache::MAX_AGE_SECS,
                         )
                         .is_some_and(|(alerts, _)| {
                             super::alerts::visible_alerts(&alerts, now)
@@ -551,6 +551,7 @@ impl Ctx {
             s.report = None; s.report_state = None;
             s.rain_nowcast = None; s.storm_nowcast = None;
             s.t_current = None; s.t_weather = None; s.t_alerts = None; s.t_radar = None;
+            s.t_alerts_ok = None; s.alerts_failed = false;
             s.t_radar_ok = None; s.t_storms = None; s.t_storms_ok = None;
             s.t_warning_map = None; s.t_warning_map_ok = None;
             s.t_air = None; s.t_uv = None; s.t_sun = None; s.t_pressure = None;

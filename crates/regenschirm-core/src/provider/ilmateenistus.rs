@@ -737,7 +737,12 @@ fn combine_alerts(
         Ok(resp) => resp,
         Err(error) => {
             meteo_err = Some(error);
-            AlertsResponse { alerts: Vec::new(), location: None, civil_failed: true }
+            AlertsResponse {
+                alerts: Vec::new(),
+                location: None,
+                civil_failed: true,
+                civil_fetched_at: None,
+            }
         }
     };
     let meteoalarm_count = resp.alerts.len();
@@ -1107,7 +1112,12 @@ mod tests {
             <content_est>Udu. 2099-01-01 04:00 - 2099-01-01 16:00</content_est>
             <content_eng>Fog 2099-01-01 04:00 - 2099-01-01 16:00</content_eng>
         </warning></warnings>"#.to_vec();
-        let empty = || Ok(AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false });
+        let empty = || Ok(AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: None,
+        });
         let meteo_err = || Err("meteoalarm offline".to_string());
         let hoiatus_err = || Err("hoiatus offline".to_string());
         // MeteoAlarm down, national feed answers: partial but usable.

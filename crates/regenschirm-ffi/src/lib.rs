@@ -248,6 +248,7 @@ mod tests {
                 warn_cell_id: None,
             }),
             civil_failed: false,
+            civil_fetched_at: None,
         });
         cache.save("report", lat, lon, &Some(regenschirm_core::report::DwdReport {
             region: "Berlin".into(),
@@ -383,6 +384,7 @@ mod tests {
                 warn_cell_id: None,
             }),
             civil_failed: false,
+            civil_fetched_at: None,
         });
         let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
         let snap = client.set_location(52.52, 13.405, String::new(), true, "Europe/Berlin".into());
@@ -423,6 +425,42 @@ mod tests {
         assert_eq!(moved.place, "");
         assert!(moved.alerts.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_marks_incomplete_and_failed_alerts() {
+        let _guard = lock();
+        let client = test_client();
+        client.update_settings(FfiAppSettings::from(&AppSettings::default()), "en".to_string(), false);
+        client.set_location(52.52, 13.405, "Berlin".into(), false, "Europe/Berlin".into());
+        assert_eq!(client.snapshot().alerts_note, None);
+        client.with_state(|s| {
+            s.alerts = Some(AlertsResponse {
+                alerts: Vec::new(),
+                location: None,
+                civil_failed: true,
+                civil_fetched_at: Some(1),
+            });
+            s.alerts_saved = Some(1);
+            s.alerts_failed = false;
+        });
+        assert_eq!(client.snapshot().alerts_note.as_deref(), Some("Warnings could not be updated"));
+        client.with_state(|s| {
+            s.alerts = Some(AlertsResponse {
+                alerts: Vec::new(),
+                location: None,
+                civil_failed: false,
+                civil_fetched_at: Some(1),
+            });
+            s.alerts_failed = true;
+        });
+        let note = client.snapshot().alerts_note.unwrap();
+        assert!(note.contains("showing the status from"), "{note}");
+        client.with_state(|s| {
+            s.alerts = None;
+            s.alerts_saved = None;
+        });
+        assert_eq!(client.snapshot().alerts_note.as_deref(), Some("Warnings could not be updated"));
     }
 
     #[test]
@@ -541,6 +579,7 @@ mod tests {
                 warn_cell_id: None,
             }),
             civil_failed: false,
+            civil_fetched_at: None,
         });
         let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
         let snap = client.set_location(52.52, 13.405, String::new(), true, "Europe/Berlin".into());
@@ -597,11 +636,13 @@ mod tests {
             alerts: vec![make_alert(1, "nina.active")],
             location: None,
             civil_failed: false,
+            civil_fetched_at: None,
         });
         cache.save("alerts", saved_lat, saved_lon, &AlertsResponse {
             alerts: vec![make_alert(2, "nina.saved")],
             location: None,
             civil_failed: false,
+            civil_fetched_at: None,
         });
         let age = regenschirm_core::cache::MAX_AGE_SECS;
         let active_resp: AlertsResponse = cache.load("alerts", active_lat, active_lon, age).unwrap().0;
@@ -711,7 +752,7 @@ mod tests {
         // Both points round to 49.75,6.13; the point-filtered generic cache
         // answer saved for one must not be reused for the other.
         cache.save("alerts", 49.7499, 6.13, &AlertsResponse {
-            alerts: Vec::new(), location: None, civil_failed: false,
+            alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None,
         });
         assert!(cached_notification_alerts(&cache, 49.7499, 6.13).is_none());
         assert!(cached_notification_alerts(&cache, 49.7501, 6.13).is_none());
@@ -729,8 +770,12 @@ mod tests {
     fn partial_cached_alerts_are_refetched_with_cached_fallback() {
         let _guard = lock();
         let at = std::time::SystemTime::UNIX_EPOCH;
-        let complete = AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false };
-        let partial = AlertsResponse { alerts: Vec::new(), location: None, civil_failed: true };
+        let complete = AlertsResponse {
+            alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None,
+        };
+        let partial = AlertsResponse {
+            alerts: Vec::new(), location: None, civil_failed: true, civil_fetched_at: None,
+        };
         // A fresh complete answer skips the live call.
         let used = choose_notification_alerts(Some((complete.clone(), at)), || {
             panic!("live call must not run for a complete cache hit")

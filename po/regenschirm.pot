@@ -38,6 +38,9 @@ msgstr ""
 msgid "Autoplay"
 msgstr ""
 
+msgid "Background checks for your current location are paused until the app has a current location."
+msgstr ""
+
 msgid "Built with"
 msgstr ""
 
@@ -1725,4 +1728,10 @@ msgid "Pollenrapporten (Naturhistoriska riksmuseet) publishes daily pollen level
 msgstr ""
 
 msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
+msgstr ""
+
+msgid "Warnings could not be updated"
+msgstr ""
+
+msgid "Warnings could not be updated — showing the status from {time}"
 msgstr ""

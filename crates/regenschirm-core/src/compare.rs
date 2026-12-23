@@ -77,7 +77,13 @@ fn load_or_fetch(
     if fetch_stale && alerts.is_none()
         && crate::provider::capabilities_for(place.lat, place.lon).warnings
     {
-        alerts = crate::provider::alerts_cached(cache, place.lat, place.lon, tz).ok();
+        // Failed refresh: keep showing the stored answer while it is at most a day old.
+        alerts = crate::provider::alerts_cached(cache, place.lat, place.lon, tz)
+            .ok()
+            .or_else(|| {
+                crate::provider::cached_alerts(cache, place.lat, place.lon, crate::cache::MAX_AGE_SECS)
+                    .map(|(value, _)| value)
+            });
     }
     (current, weather, alerts)
 }

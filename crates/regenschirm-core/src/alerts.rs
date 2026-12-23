@@ -10,6 +10,109 @@ use crate::api::{self, Alert, AlertSource, AlertsResponse, ApiResult};
 use crate::i18n::{tr, tr_fmt};
 use crate::nina;
 use chrono::{DateTime, Datelike, Utc};
+use std::time::SystemTime;
+
+/// How long still-active civil-protection alerts may be carried over when only
+/// that endpoint fails.
+pub const CIVIL_FALLBACK_MAX_AGE_SECS: i64 = 24 * 60 * 60;
+
+/// Record when a complete answer was fetched; when a newer answer could not
+/// reach the civil-protection endpoint, carry its still-active civil alerts
+/// over from the last complete response for at most 24 hours.
+pub fn carry_civil_alerts(
+    fresh: &mut AlertsResponse,
+    previous: Option<(&AlertsResponse, i64)>,
+    now: i64,
+) {
+    if !fresh.civil_failed {
+        fresh.civil_fetched_at = Some(now);
+        return;
+    }
+    let Some((prev, saved_at)) = previous else {
+        fresh.civil_fetched_at = None;
+        return;
+    };
+    // Older cached files have no stamp; a complete response was fetched when saved.
+    let previous_at = prev
+        .civil_fetched_at
+        .or_else(|| (!prev.civil_failed).then_some(saved_at));
+    let Some(civil_at) = previous_at
+        .filter(|at| now >= *at && now - *at <= CIVIL_FALLBACK_MAX_AGE_SECS)
+    else {
+        fresh.civil_fetched_at = None;
+        return;
+    };
+    let now_utc = DateTime::<Utc>::from_timestamp(now, 0).unwrap_or_else(Utc::now);
+    for alert in visible_alerts(prev, now_utc) {
+        if !is_civil(alert) || alert.is_cancel {
+            continue;
+        }
+        if fresh
+            .alerts
+            .iter()
+            .any(|a| a.id == alert.id && a.external_id == alert.external_id)
+        {
+            continue;
+        }
+        fresh.alerts.push(alert.clone());
+    }
+    fresh.civil_fetched_at = Some(civil_at);
+}
+
+/// Drop carried-over civil alerts from a cached partial answer once the last
+/// complete civil fetch is missing or older than the fallback limit.
+pub fn expire_carried_civil(resp: &mut AlertsResponse, now: i64) {
+    if !resp.civil_failed {
+        return;
+    }
+    let fresh = resp
+        .civil_fetched_at
+        .is_some_and(|at| now >= at && now - at <= CIVIL_FALLBACK_MAX_AGE_SECS);
+    if !fresh {
+        resp.alerts.retain(|alert| !is_civil(alert));
+        resp.civil_fetched_at = None;
+    }
+}
+
+/// Note shown with the warning section when the list could not be refreshed.
+/// An incomplete civil-protection answer or a failed request yields a hint;
+/// with a previous response the hint names the time that status is from.
+pub fn status_note(
+    resp: Option<&AlertsResponse>,
+    saved_at: Option<SystemTime>,
+    failed: bool,
+    units: &crate::units::Units,
+) -> Option<String> {
+    if failed {
+        // A partial answer combines the last fetch time with an older complete
+        // civil-protection fetch; report the older time.
+        let civil_at = resp
+            .filter(|r| r.civil_failed)
+            .and_then(|r| r.civil_fetched_at)
+            .filter(|at| *at >= 0)
+            .and_then(|at| {
+                std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(at as u64))
+            });
+        let status_at = match (saved_at, civil_at) {
+            (Some(saved), Some(civil)) => Some(saved.min(civil)),
+            (saved, civil) => saved.or(civil),
+        };
+        return match (resp.is_some(), status_at) {
+            (true, Some(saved)) => {
+                let local: chrono::DateTime<chrono::Local> = saved.into();
+                Some(tr_fmt(
+                    "Warnings could not be updated — showing the status from {time}",
+                    &[("time", &units.clock(&local.fixed_offset()))],
+                ))
+            }
+            _ => Some(tr("Warnings could not be updated")),
+        };
+    }
+    if resp.is_some_and(|r| r.civil_failed) {
+        return Some(tr("Warnings could not be updated"));
+    }
+    None
+}
 
 /// Bright Sky DWD alerts plus NINA/KATWARN/BIWAPP warnings for the location's
 /// Warncell. A failing civil endpoint never hides the DWD warnings.
@@ -402,7 +505,7 @@ mod tests {
         b.id = 2;
         b.onset = "2026-12-16T14:00:00+01:00".into();
         b.expires = Some("2026-12-17T04:00:00+01:00".into());
-        let resp = AlertsResponse { alerts: vec![a.clone(), b.clone()], location: None, civil_failed: false };
+        let resp = AlertsResponse { alerts: vec![a.clone(), b.clone()], location: None, civil_failed: false, civil_fetched_at: None };
         let now = api::parse_ts("2026-12-16T08:00:00+01:00").unwrap().with_timezone(&Utc);
         let grouped = grouped_visible_alerts(&resp, now, &units);
         assert_eq!(grouped.len(), 1);
@@ -419,7 +522,7 @@ mod tests {
         c.expires = Some("2026-12-16T10:00:00+01:00".into());
         let mut d = b.clone();
         d.id = 4;
-        let gapped = AlertsResponse { alerts: vec![c, d], location: None, civil_failed: false };
+        let gapped = AlertsResponse { alerts: vec![c, d], location: None, civil_failed: false, civil_fetched_at: None };
         assert_eq!(grouped_visible_alerts(&gapped, now, &units).len(), 2);
 
         // Different phenomenon (headline) keeps both rows.
@@ -427,7 +530,7 @@ mod tests {
         e.id = 5;
         e.headline_de = Some("ANDERE".into());
         e.headline_en = Some("OTHER".into());
-        let different = AlertsResponse { alerts: vec![a.clone(), e], location: None, civil_failed: false };
+        let different = AlertsResponse { alerts: vec![a.clone(), e], location: None, civil_failed: false, civil_fetched_at: None };
         assert_eq!(grouped_visible_alerts(&different, now, &units).len(), 2);
 
         // Wernigerode pattern: touching windows, same headline but upgraded
@@ -440,6 +543,7 @@ mod tests {
         let sturm = AlertsResponse {
             alerts: vec![a.clone(), severe],
             location: None, civil_failed: false,
+            civil_fetched_at: None,
         };
         let merged = grouped_visible_alerts(&sturm, now, &units);
         assert_eq!(merged.len(), 1);
@@ -465,7 +569,7 @@ mod tests {
         bode.description_de = Some("Bode steigt".into());
         bode.description_en = Some("Bode rising".into());
         bode.area_desc = Some("Flussgebiet Bode".into());
-        let flood = AlertsResponse { alerts: vec![ilse, bode], location: None, civil_failed: false };
+        let flood = AlertsResponse { alerts: vec![ilse, bode], location: None, civil_failed: false, civil_fetched_at: None };
         let merged = grouped_visible_alerts(&flood, now, &units);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].expires, None);
@@ -537,13 +641,13 @@ mod tests {
         b.expires = Some("2026-12-19T18:59:00+01:00".into());
         b.external_id = Some("2.49.0.0.380.3.IT.261217114632.070".into());
         let now = api::parse_ts("2026-12-17T19:00:00+01:00").unwrap().with_timezone(&Utc);
-        let resp = AlertsResponse { alerts: vec![a.clone(), b], location: None, civil_failed: false };
+        let resp = AlertsResponse { alerts: vec![a.clone(), b], location: None, civil_failed: false, civil_fetched_at: None };
         assert_eq!(grouped_visible_alerts(&resp, now, &units).len(), 2);
         // Same CAP id merges its overlapping windows.
         let mut same_id = a.clone();
         same_id.id = 3;
         same_id.expires = Some("2026-12-18T18:00:00+01:00".into());
-        let resp = AlertsResponse { alerts: vec![a, same_id], location: None, civil_failed: false };
+        let resp = AlertsResponse { alerts: vec![a, same_id], location: None, civil_failed: false, civil_fetched_at: None };
         assert_eq!(grouped_visible_alerts(&resp, now, &units).len(), 1);
     }
 
@@ -572,6 +676,157 @@ mod tests {
     }
 
     #[test]
+    fn civil_alerts_survive_a_failed_civil_fetch_until_they_end_or_24h() {
+        let now = 2_000_000_000i64;
+        let stamp = |offset_secs: i64| {
+            DateTime::<Utc>::from_timestamp(now + offset_secs, 0).unwrap().to_rfc3339()
+        };
+        let mut civil = alert(1, AlertSource::Nina, "severe", false);
+        civil.expires = Some(stamp(3600));
+        let mut expired = alert(2, AlertSource::Katwarn, "severe", false);
+        expired.expires = Some(stamp(-60));
+        let mut dwd_old = alert(3, AlertSource::Dwd, "moderate", false);
+        dwd_old.expires = Some(stamp(3600));
+        let previous = AlertsResponse {
+            alerts: vec![civil.clone(), expired, dwd_old],
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: Some(now - 3600),
+        };
+        let mut fresh = AlertsResponse {
+            alerts: vec![alert(4, AlertSource::Dwd, "minor", false)],
+            location: None,
+            civil_failed: true,
+            civil_fetched_at: None,
+        };
+        carry_civil_alerts(&mut fresh, Some((&previous, now - 3600)), now);
+        assert_eq!(fresh.alerts.iter().map(|a| a.id).collect::<Vec<_>>(), vec![4, 1]);
+        assert_eq!(fresh.civil_fetched_at, Some(now - 3600));
+        assert!(fresh.civil_failed);
+
+        // Older than 24 hours: no carry-over and no stale complete stamp.
+        let mut late = AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: true,
+            civil_fetched_at: None,
+        };
+        let old = AlertsResponse {
+            alerts: vec![civil],
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: Some(now - CIVIL_FALLBACK_MAX_AGE_SECS),
+        };
+        carry_civil_alerts(&mut late, Some((&old, now - CIVIL_FALLBACK_MAX_AGE_SECS)), now + 1);
+        assert!(late.alerts.is_empty());
+        assert_eq!(late.civil_fetched_at, None);
+
+        // A complete answer records its time.
+        let mut complete = AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: None,
+        };
+        carry_civil_alerts(&mut complete, None, now);
+        assert_eq!(complete.civil_fetched_at, Some(now));
+    }
+
+    #[test]
+    fn status_note_distinguishes_incomplete_and_failed_updates() {
+        let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let complete = AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: Some(1),
+        };
+        let incomplete = AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: true,
+            civil_fetched_at: Some(1),
+        };
+        let saved = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
+        assert_eq!(status_note(Some(&complete), Some(saved), false, &units), None);
+        assert_eq!(
+            status_note(Some(&incomplete), Some(saved), false, &units).as_deref(),
+            Some("Warnings could not be updated"),
+        );
+        assert_eq!(
+            status_note(None, None, true, &units).as_deref(),
+            Some("Warnings could not be updated"),
+        );
+        let with_time = status_note(Some(&complete), Some(saved), true, &units).unwrap();
+        assert!(with_time.contains("showing the status from"), "{with_time}");
+        // A failed refresh after an earlier partial answer still names the time.
+        let partial_failed = status_note(Some(&incomplete), Some(saved), true, &units).unwrap();
+        assert!(partial_failed.contains("showing the status from"), "{partial_failed}");
+        // The older civil fetch time wins over the newer partial fetch time.
+        let civil = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let local: chrono::DateTime<chrono::Local> = civil.into();
+        assert!(
+            partial_failed.contains(&units.clock(&local.fixed_offset())),
+            "{partial_failed}",
+        );
+    }
+
+    #[test]
+    fn cached_partial_civil_alerts_expire_after_24h() {
+        let now = 2_000_000_000i64;
+        let stamp = |offset_secs: i64| {
+            DateTime::<Utc>::from_timestamp(now + offset_secs, 0).unwrap().to_rfc3339()
+        };
+        let mut civil = alert(1, AlertSource::Nina, "severe", false);
+        civil.expires = Some(stamp(3600));
+        let dwd = alert(2, AlertSource::Dwd, "moderate", false);
+        let base = AlertsResponse {
+            alerts: vec![dwd.clone(), civil.clone()],
+            location: None,
+            civil_failed: true,
+            civil_fetched_at: Some(now - CIVIL_FALLBACK_MAX_AGE_SECS),
+        };
+        // Exactly 24 hours old still counts as fresh.
+        let mut at_limit = base.clone();
+        expire_carried_civil(&mut at_limit, now);
+        assert_eq!(at_limit.alerts.len(), 2);
+
+        let mut expired = base.clone();
+        expire_carried_civil(&mut expired, now + 1);
+        assert_eq!(expired.alerts.len(), 1);
+        assert!(!is_civil(&expired.alerts[0]));
+        assert_eq!(expired.civil_fetched_at, None);
+        assert!(expired.civil_failed);
+
+        // A cached partial entry without a complete timestamp keeps only DWD.
+        let mut unstamped = base;
+        unstamped.civil_fetched_at = None;
+        expire_carried_civil(&mut unstamped, now);
+        assert_eq!(unstamped.alerts.len(), 1);
+
+        // The shared cache read path applies the same expiry.
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-civil-expire-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = crate::cache::Cache::new(dir.clone());
+        let old = AlertsResponse {
+            alerts: vec![dwd, civil],
+            location: None,
+            civil_failed: true,
+            civil_fetched_at: Some(now - CIVIL_FALLBACK_MAX_AGE_SECS - 10),
+        };
+        cache.save("alerts", 52.52, 13.405, &old);
+        let (loaded, _) = crate::provider::cached_alerts(
+            &cache, 52.52, 13.405, crate::cache::MAX_AGE_SECS,
+        ).expect("cached alerts");
+        assert_eq!(loaded.alerts.len(), 1);
+        assert!(!is_civil(&loaded.alerts[0]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn only_active_civil_alerts_trigger_the_red_backdrop() {
         let now = Utc::now();
         let active = alert(1, AlertSource::Katwarn, "moderate", false);
@@ -583,10 +838,11 @@ mod tests {
             alerts: vec![cancel.clone()],
             location: None,
             civil_failed: false,
+            civil_fetched_at: None,
         };
         assert!(!has_active_civil_alert(&resp, now));
         assert!(has_active_civil_alert(
-            &AlertsResponse { alerts: vec![active], location: None, civil_failed: false },
+            &AlertsResponse { alerts: vec![active], location: None, civil_failed: false, civil_fetched_at: None },
             now
         ));
         assert_eq!(source_label(AlertSource::Katwarn), "KATWARN");

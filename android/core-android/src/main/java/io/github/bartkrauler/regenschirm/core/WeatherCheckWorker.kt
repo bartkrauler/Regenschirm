@@ -76,8 +76,21 @@ suspend fun resolveSnapshotCoords(
     }
 }
 
-private fun FfiAppSettings.notificationsEnabled(): Boolean =
+fun FfiAppSettings.notificationsEnabled(): Boolean =
     notifyWarnings || notifyRain || notifyStorms || notifyPollen || notifyAurora
+
+/**
+ * True while the background check has notifications enabled but no usable
+ * position for the active place: the same rule the worker applies, so the
+ * settings can show why the check is paused.
+ */
+suspend fun backgroundCheckWaitingForLocation(
+    context: Context,
+    settings: FfiAppSettings,
+): Boolean =
+    settings.locationMode != "city" &&
+        settings.notificationsEnabled() &&
+        resolveSnapshotCoords(context, settings) == null
 
 /** The saved places have their own coordinates, so they need no device fix. */
 internal fun FfiAppSettings.watchesSavedPlaces(): Boolean = notifyWarnings && notifySavedPlaces

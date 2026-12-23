@@ -505,7 +505,7 @@ fn merged_groups(groups: Vec<Group>) -> Vec<(String, Merged)> {
 }
 
 fn empty_alerts() -> AlertsResponse {
-    AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false }
+    AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None }
 }
 
 /// Alerts for one place. Feeds carry polygons only for some members; the rest
@@ -575,7 +575,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     };
     let body = fetch(slug)?;
     let alerts = alerts_from_feed(&body, iso, lat, lon);
-    Ok(AlertsResponse { alerts, location: None, civil_failed: false })
+    Ok(AlertsResponse { alerts, location: None, civil_failed: false, civil_fetched_at: None })
 }
 
 fn feed_cache_key(iso: &str) -> String {
@@ -611,7 +611,7 @@ pub(crate) fn alerts_cached(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Aler
     let fetched = fetch_origin(slug)?;
     save_feed_if_newer(cache, iso, fetched.fetched_at, &fetched.body);
     let alerts = alerts_from_feed(&fetched.body, iso, lat, lon);
-    Ok(AlertsResponse { alerts, location: None, civil_failed: false })
+    Ok(AlertsResponse { alerts, location: None, civil_failed: false, civil_fetched_at: None })
 }
 
 /// Load the persisted raw country feed within `max_age_secs` and filter it
@@ -622,7 +622,7 @@ pub(crate) fn cached_alerts(
     let (iso, _) = feed_for(lat, lon)?;
     let (body, saved) = cache.load_named::<String>(&feed_cache_key(iso), max_age_secs)?;
     let alerts = alerts_from_feed(&body, iso, lat, lon);
-    Some((AlertsResponse { alerts, location: None, civil_failed: false }, saved))
+    Some((AlertsResponse { alerts, location: None, civil_failed: false, civil_fetched_at: None }, saved))
 }
 
 /// Map polygons for the whole feed: inline polygons when present, otherwise

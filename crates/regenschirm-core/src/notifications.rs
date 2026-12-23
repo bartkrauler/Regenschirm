@@ -785,7 +785,7 @@ mod tests {
     }
     #[test]
     fn alert_keys_of_other_places_are_capped() {
-        let alerts = AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false };
+        let alerts = AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None };
         let mut settings = AppSettings::default();
         settings.notify_warnings = true;
         settings.notified_alerts = (0..400)
