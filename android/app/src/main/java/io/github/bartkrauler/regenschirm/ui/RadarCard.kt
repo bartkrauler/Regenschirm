@@ -10,6 +10,7 @@ package io.github.bartkrauler.regenschirm.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -125,8 +126,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import uniffi.regenschirm_ffi.FfiWarningPopup
 import java.io.File
+import java.io.IOException
 import java.time.OffsetDateTime
 import java.time.Instant
 import kotlin.math.abs
@@ -147,6 +150,8 @@ private const val STORMS_SYMBOL = "regenschirm-storms-symbol"
 private const val USER_SOURCE = "regenschirm-user"
 private const val USER_LAYER = "regenschirm-user-layer"
 private const val STORM_ICON = "regenschirm-storm-icon"
+internal const val MAP_RESPONSE_LIMIT = 4L * 1024 * 1024
+internal const val MAX_SATELLITE_IMAGE_SIDE = 2048
 
 private data class RadarFrameImage(
     val bitmap: Bitmap,
@@ -174,17 +179,46 @@ private fun initMapLibre(context: Context) {
         val userAgent = "Regenschirm/$version (+https://github.com/bartkrauler/Regenschirm)"
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
-                chain.proceed(
+                val response = chain.proceed(
                     chain.request().newBuilder()
                         .header("User-Agent", userAgent)
                         .build(),
                 )
+                enforceMapResponseLimit(response)
             }
             .cache(Cache(File(context.cacheDir, "maplibre-cache"), 20L * 1024 * 1024))
             .build()
         org.maplibre.android.module.http.HttpRequestUtil.setOkHttpClient(client)
         mapLibreInitialized = true
     }
+}
+
+/** Reject map responses larger than the same 4 MiB limit the GNOME app uses. */
+internal fun enforceMapResponseLimit(response: Response): Response {
+    val body = response.body ?: return response
+    val declared = body.contentLength()
+    if (declared > MAP_RESPONSE_LIMIT) {
+        response.close()
+        throw IOException("map response too large: $declared bytes")
+    }
+    // Unknown or chunked length: buffer at most one byte past the limit.
+    val source = body.source()
+    source.request(MAP_RESPONSE_LIMIT + 1)
+    if (source.buffer.size > MAP_RESPONSE_LIMIT) {
+        response.close()
+        throw IOException("map response exceeds $MAP_RESPONSE_LIMIT bytes")
+    }
+    return response
+}
+
+internal fun satelliteDimensionsAllowed(width: Int, height: Int): Boolean =
+    width in 1..MAX_SATELLITE_IMAGE_SIDE && height in 1..MAX_SATELLITE_IMAGE_SIDE
+
+private fun decodeSatelliteBitmap(png: ByteArray): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+    if (!satelliteDimensionsAllowed(bounds.outWidth, bounds.outHeight)) return null
+    return BitmapFactory.decodeByteArray(png, 0, png.size)
 }
 
 private fun stormIconBitmap(): Bitmap {
@@ -296,9 +330,7 @@ fun RadarCard(
         snapshotFlow { mapVisibility.visible }.first { it }
         val image = withContext(Dispatchers.IO) {
             val loaded = viewModel.loadMapLayer("satellite") ?: return@withContext null
-            val bitmap = android.graphics.BitmapFactory.decodeByteArray(
-                loaded.png, 0, loaded.png.size,
-            ) ?: return@withContext null
+            val bitmap = decodeSatelliteBitmap(loaded.png) ?: return@withContext null
             RadarFrameImage(bitmap, loaded.north, loaded.east, loaded.south, loaded.west)
         }
         satelliteImage = image
