@@ -31,14 +31,27 @@ impl AlertsSection {
     }
 
     /// Rebuild the warning cards from the latest response; hides the section
-    /// when no alert is currently visible.
-    pub fn update(&self, resp: &AlertsResponse, units: &Units, toast: &adw::ToastOverlay) {
+    /// when no alert is currently visible and no status note is shown.
+    pub fn update(&self, resp: &AlertsResponse, note: Option<&str>, units: &Units, toast: &adw::ToastOverlay) {
         let content = &self.section.content;
         while let Some(child) = content.first_child() { content.remove(&child); }
 
+        if let Some(note) = note {
+            let label = gtk::Label::new(Some(note));
+            label.set_xalign(0.0);
+            label.set_wrap(true);
+            label.add_css_class("caption");
+            label.add_css_class("dim-label");
+            content.append(&label);
+        }
         let alerts = regenschirm_core::alerts::grouped_visible_alerts(resp, Utc::now(), units);
         if alerts.is_empty() {
-            self.section.root.set_visible(false);
+            if note.is_none() {
+                self.section.root.set_visible(false);
+                return;
+            }
+            self.section.show();
+            self.section.root.set_visible(true);
             return;
         }
         for a in &alerts {

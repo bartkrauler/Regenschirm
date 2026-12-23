@@ -1449,7 +1449,7 @@ mod tests {
         civil.expires = None;
         civil.is_cancel = false;
         civil.external_id = Some("nina-test".into());
-        let resp = AlertsResponse { alerts: vec![civil], location: None, civil_failed: false };
+        let resp = AlertsResponse { alerts: vec![civil], location: None, civil_failed: false, civil_fetched_at: None };
         let storm = StormNowcast::Approaching { starts_in_min: 10, ends_at: None };
         let units = test_units();
         let now = Utc::now();

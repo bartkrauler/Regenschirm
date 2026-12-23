@@ -1729,3 +1729,9 @@ msgstr "Pollenrapporten (Naturhistoriska riksmuseet) julkaisee päivittäiset si
 
 msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
 msgstr "Open-Meteo / CAMS -siitepölyennuste näyttää kuuden siitepölytyypin päivittäiset pitoisuudet Euroopassa. Laatta yhdistää pitoisuuden kuormitusluokkaan; se on suuntaa antava, ei lääketieteellinen diagnoosi."
+
+msgid "Warnings could not be updated"
+msgstr "Varoituksia ei voitu päivittää"
+
+msgid "Warnings could not be updated — showing the status from {time}"
+msgstr "Varoituksia ei voitu päivittää — näytetään tila ajalta {time}"

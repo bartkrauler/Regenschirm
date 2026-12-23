@@ -642,6 +642,7 @@ pub fn alerts(_lat: f64, _lon: f64) -> ApiResult<AlertsResponse> {
         alerts: parse_warnings(info),
         location: None,
         civil_failed: false,
+        civil_fetched_at: None,
     })
 }
 

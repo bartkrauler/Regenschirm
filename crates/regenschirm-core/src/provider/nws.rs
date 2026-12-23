@@ -662,6 +662,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
         alerts: out,
         location: None,
         civil_failed: false,
+        civil_fetched_at: None,
     })
 }
 

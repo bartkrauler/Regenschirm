@@ -905,8 +905,21 @@ private fun WarningsOverlay(
                 }
                 if (!reportOnly) {
                     val alerts = snapshot?.alerts.orEmpty()
+                    val note = snapshot?.alertsNote
+                    if (note != null) {
+                        item {
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
                     if (alerts.isEmpty()) {
-                        item { Text(viewModel.tr("No warnings in your region")) }
+                        if (note == null) {
+                            item { Text(viewModel.tr("No warnings in your region")) }
+                        }
                     } else {
                         items(alerts) { alert ->
                             Card(onClick = {}, modifier = Modifier.fillMaxWidth()) {

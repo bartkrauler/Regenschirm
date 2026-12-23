@@ -82,11 +82,11 @@ internal fun alertCardTint(
 fun AlertsSection(
     alerts: List<FfiAlert>,
     tr: (String) -> String,
+    note: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    // Nothing is rendered when the region is quiet: no dead "no warnings" card
-    // in the top flow, matching Linux.
-    if (alerts.isEmpty()) return
+    // Nothing is rendered when the region is quiet and there is no update note.
+    if (alerts.isEmpty() && note == null) return
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = tr("Warnings"),
@@ -95,6 +95,14 @@ fun AlertsSection(
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
         )
+        if (note != null) {
+            Text(
+                text = note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+            )
+        }
         alerts.forEach { alert ->
             AlertCard(alert, tr)
             Spacer(modifier = Modifier.height(8.dp))

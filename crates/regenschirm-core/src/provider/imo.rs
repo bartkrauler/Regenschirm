@@ -637,6 +637,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
         alerts: alerts_from_warnings(&warnings, lat, lon, Utc::now()),
         location: None,
         civil_failed: false,
+        civil_fetched_at: None,
     })
 }
 

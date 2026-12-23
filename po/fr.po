@@ -1729,3 +1729,9 @@ msgstr "Pollenrapporten (Naturhistoriska riksmuseet) publie des niveaux quotidie
 
 msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
 msgstr "La prévision de pollen Open-Meteo / CAMS indique les concentrations quotidiennes de six types de pollen en Europe. La vignette associe la concentration à une classe de charge ; c'est une indication, pas un diagnostic médical."
+
+msgid "Warnings could not be updated"
+msgstr "Les avertissements n'ont pas pu être actualisés"
+
+msgid "Warnings could not be updated — showing the status from {time}"
+msgstr "Les avertissements n'ont pas pu être actualisés — état au {time}"

@@ -120,6 +120,8 @@ impl Ctx {
             s.report_state = value.location.as_ref().and_then(|l| l.state.clone());
             s.alerts = Some(value);
             s.t_alerts = Some(saved);
+            s.t_alerts_ok = Some(saved);
+            s.alerts_failed = false;
         }
         cached!("air", air::AirResponse, |s, v, t| {
             s.air = Some(v);
@@ -492,6 +494,8 @@ impl Ctx {
                         if new_state.is_some() { s.report_state = new_state; }
                         s.alerts = Some(resp.clone());
                         s.t_alerts = Some(SystemTime::now());
+                        s.t_alerts_ok = s.t_alerts;
+                        s.alerts_failed = false;
                         s.offline_toast_shown = false;
                         (
                             s.units,
@@ -506,7 +510,10 @@ impl Ctx {
                         let widget_raw = { widget_place(&c.state.borrow()) };
                         c.sync_widget_config(Some((lat, lon, widget_raw.as_str())));
                     }
-                    c.alerts.update(&resp, &units, &c.toast);
+                    let note = regenschirm_core::alerts::status_note(
+                        Some(&resp), Some(SystemTime::now()), false, &units,
+                    );
+                    c.alerts.update(&resp, note.as_deref(), &units, &c.toast);
                     c.apply_weather_bg();
                     c.render_current();
                     if refetch_report {
@@ -516,18 +523,29 @@ impl Ctx {
                 }
                 other => {
                     log_fetch("warnings", &other);
-                    let (had, notify, units) = {
+                    let (had, notify, units, note) = {
                         let mut s = c.state.borrow_mut();
                         s.t_alerts = retry_after(CURRENT_TTL_SECS);
+                        s.alerts_failed = true;
+                        if let Some(alerts) = s.alerts.as_mut() {
+                            regenschirm_core::alerts::expire_carried_civil(
+                                alerts,
+                                chrono::Utc::now().timestamp(),
+                            );
+                        }
                         let had = s.alerts.is_some();
                         let notify = had && !s.offline_toast_shown;
                         if notify { s.offline_toast_shown = true; }
-                        (had, notify, s.units)
+                        let units = s.units;
+                        let note = regenschirm_core::alerts::status_note(
+                            s.alerts.as_ref(), s.t_alerts_ok, true, &units,
+                        );
+                        (had, notify, units, note)
                     };
                     if had {
                         let alerts = c.state.borrow().alerts.clone();
                         if let Some(alerts) = alerts {
-                            c.alerts.update(&alerts, &units, &c.toast);
+                            c.alerts.update(&alerts, note.as_deref(), &units, &c.toast);
                         }
                         c.apply_weather_bg();
                         c.render_current();
