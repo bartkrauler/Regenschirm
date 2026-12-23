@@ -374,7 +374,7 @@ fn fill_saved(list: &gtk::ListBox, container: &gtk::Box, settings: &Settings, un
                     .into_iter()
                     .map(|(lat, lon)| {
                         regenschirm_core::provider::cached_alerts(
-                            crate::cache::instance(), lat, lon, 30 * 60,
+                            crate::cache::instance(), lat, lon, crate::cache::MAX_AGE_SECS,
                         )
                         .is_some_and(|(alerts, _)| {
                             super::alerts::visible_alerts(&alerts, now)

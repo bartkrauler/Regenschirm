@@ -1187,6 +1187,9 @@ impl RegenschirmClient {
             Err(e) => {
                 self.with_state(|s| {
                     if s.still_at_gen(lat, lon, generation) {
+                        if let Some(alerts) = s.alerts.as_mut() {
+                            alerts::expire_carried_civil(alerts, now_epoch());
+                        }
                         s.alerts_failed = true;
                         s.mark_retry("alerts", ttl::ALERTS_TTL_SECS);
                     }

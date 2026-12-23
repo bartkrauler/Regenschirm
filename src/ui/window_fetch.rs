@@ -527,6 +527,12 @@ impl Ctx {
                         let mut s = c.state.borrow_mut();
                         s.t_alerts = retry_after(CURRENT_TTL_SECS);
                         s.alerts_failed = true;
+                        if let Some(alerts) = s.alerts.as_mut() {
+                            regenschirm_core::alerts::expire_carried_civil(
+                                alerts,
+                                chrono::Utc::now().timestamp(),
+                            );
+                        }
                         let had = s.alerts.is_some();
                         let notify = had && !s.offline_toast_shown;
                         if notify { s.offline_toast_shown = true; }

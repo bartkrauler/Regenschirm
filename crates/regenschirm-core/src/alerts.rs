@@ -84,7 +84,20 @@ pub fn status_note(
     units: &crate::units::Units,
 ) -> Option<String> {
     if failed {
-        return match (resp.is_some(), saved_at) {
+        // A partial answer combines the last fetch time with an older complete
+        // civil-protection fetch; report the older time.
+        let civil_at = resp
+            .filter(|r| r.civil_failed)
+            .and_then(|r| r.civil_fetched_at)
+            .filter(|at| *at >= 0)
+            .and_then(|at| {
+                std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(at as u64))
+            });
+        let status_at = match (saved_at, civil_at) {
+            (Some(saved), Some(civil)) => Some(saved.min(civil)),
+            (saved, civil) => saved.or(civil),
+        };
+        return match (resp.is_some(), status_at) {
             (true, Some(saved)) => {
                 let local: chrono::DateTime<chrono::Local> = saved.into();
                 Some(tr_fmt(
