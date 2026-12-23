@@ -10,9 +10,12 @@ use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
     get_json_url_limited,
 };
-use crate::provider::{ProviderId, cached_get_bytes, map_ordered, trusted_provider_url};
+use crate::provider::{
+    ProviderId, cached_get_bytes, limit_radar_frames, map_ordered, trusted_provider_url,
+};
 use crate::radar::{
-    Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for, decode_png_rgba,
+    Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_FALLBACK_5MIN,
+    WIDGET_RADAR_FRAMES, color_rgba_for, decode_png_rgba,
 };
 use crate::uv::OfficialUvReport;
 use chrono::{DateTime, Duration, Utc};
@@ -670,8 +673,27 @@ fn join_frame_records(
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, Utc::now(), None)
+}
+
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
     let area = radar_area(coverage);
-    let date = sgt_date(Utc::now());
+    let date = sgt_date(now);
     let ((north, south, west, east), mut records) = fetch_radar_manifest(area, &date)?;
     // Shortly after SGT midnight the new day has only a few frames (or none
     // yet); prepend the previous evening's last frames so the animation
@@ -686,6 +708,10 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
     }
     if records.is_empty() {
         return Err("NEA radar manifest had no usable images".to_string());
+    }
+    if max_frames.is_some() {
+        let timestamps: Vec<String> = records.iter().map(|(ts, _)| ts.clone()).collect();
+        records = limit_radar_frames(records, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
     }
     let frames: Vec<(String, RadarFrameData)> = map_ordered(&records, 6, |(ts, image_url)| {
         let bytes = cached_get_bytes(image_url, &[], 4 * 1024 * 1024, MANIFEST_TTL).ok()?;

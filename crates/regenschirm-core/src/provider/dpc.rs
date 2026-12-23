@@ -9,8 +9,13 @@
 //! Open-Meteo and warnings from the shared MeteoAlarm Italy feed.
 
 use crate::api::{ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource};
-use crate::provider::{ProviderId, cached_get_bytes, map_ordered, to_local_rfc3339};
-use crate::radar::{RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for, decode_png_rgba};
+use crate::provider::{
+    ProviderId, cached_get_bytes, limit_radar_frames, map_ordered, to_local_rfc3339,
+};
+use crate::radar::{
+    RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_FALLBACK_5MIN, WIDGET_RADAR_FRAMES,
+    color_rgba_for, decode_png_rgba,
+};
 use chrono::{DateTime, Duration, Timelike, Utc};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -480,15 +485,37 @@ fn stitch_overlay(bytes: [&[u8]; 4], bbox: (f64, f64, f64, f64)) -> Option<(Rada
 }
 
 pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
-    let now = Utc::now();
+    radar_frames_limited(lat, lon, Utc::now(), None)
+}
+
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, now, Some(WIDGET_RADAR_FRAMES))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
     let ((x0, y0), probe) = tile_window(lat, lon);
     let latest = find_latest_frame(now, probe)?
         .ok_or_else(|| "DPC radar frames unavailable".to_string())?;
     // 12 frames at 5-minute steps = one hour of animation ending at `latest`.
-    let times: Vec<DateTime<Utc>> = (0..FRAME_COUNT)
+    let mut times: Vec<DateTime<Utc>> = (0..FRAME_COUNT)
         .rev()
         .map(|i| latest - Duration::minutes(i as i64 * 5))
         .collect();
+    if max_frames.is_some() {
+        let timestamps: Vec<String> = times.iter()
+            .map(|t| to_local_rfc3339(&t.to_rfc3339(), ProviderId::Dpc, lat, lon))
+            .collect();
+        times = limit_radar_frames(times, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
+    }
     let tiles = [(x0, y0), (x0 + 1, y0), (x0, y0 + 1), (x0 + 1, y0 + 1)];
     let mut tasks = Vec::with_capacity(times.len() * tiles.len());
     for (frame, time) in times.iter().enumerate() {

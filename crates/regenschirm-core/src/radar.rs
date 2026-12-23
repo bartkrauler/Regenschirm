@@ -424,6 +424,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn widget_fetch_indices_include_bounded_past_fallback() {
+        let start = DateTime::parse_from_rfc3339("2026-11-22T23:00:00+01:00").unwrap();
+        let timestamps: Vec<String> = (0..12)
+            .map(|i| (start + Duration::minutes(5 * i)).to_rfc3339())
+            .collect();
+        let now = DateTime::parse_from_rfc3339("2026-11-22T23:12:00+01:00")
+            .unwrap().with_timezone(&Utc);
+        // Current index is 2: three fallback past frames + current + future picks.
+        assert_eq!(
+            widget_fetch_indices(&timestamps, now, 6, WIDGET_FALLBACK_5MIN),
+            vec![0, 1, 2, 5, 8, 11],
+        );
+        assert_eq!(widget_fetch_indices(&timestamps, now, 6, 1), vec![1, 2, 5, 8, 11]);
+        // All future: nothing to fall back to, do not fetch forecast-only data.
+        let future = timestamps[3..].to_vec();
+        assert!(widget_fetch_indices(&future, now, 6, 3).is_empty());
+    }
+
+    #[test]
+    fn widget_radar_indices_pick_now_and_fifteen_minute_steps() {
+        let start = DateTime::parse_from_rfc3339("2026-11-22T23:00:00+01:00").unwrap();
+        let timestamps: Vec<String> = (0..27)
+            .map(|i| (start + Duration::minutes(5 * i)).to_rfc3339())
+            .collect();
+        let now = DateTime::parse_from_rfc3339("2026-11-22T23:12:00+01:00")
+            .unwrap().with_timezone(&Utc);
+        let picks = select_widget_radar_indices(&timestamps, now, 6);
+        assert_eq!(picks, vec![2, 5, 8, 11, 14, 17]);
+        // Fewer frames than requested: no duplicates, just stop at the end.
+        let short = select_widget_radar_indices(&timestamps[..5], now, 6);
+        assert_eq!(short, vec![2]);
+        assert!(select_widget_radar_indices(&[], now, 6).is_empty());
+        assert!(select_widget_radar_indices(&timestamps, now, 0).is_empty());
+    }
+
+    #[test]
     fn decode_fixture_frame() {
         let r: crate::api::RadarResponse =
             serde_json::from_str(include_str!("../../../tests/fixtures/radar_small.json")).unwrap();
@@ -852,6 +888,75 @@ impl RadarFrames {
     pub fn is_empty(&self) -> bool {
         self.frames.is_empty()
     }
+}
+
+/// Number of frames the animated home-screen radar widget shows.
+pub const WIDGET_RADAR_FRAMES: usize = 6;
+
+/// Extra past candidates fetched for the widget so a lagging or failed newest
+/// slot falls back to an older past frame. Five-minute grids need about 15
+/// minutes of margin (CHMI publishes past PNGs with lag); 6/10-minute grids
+/// need two older slots.
+pub const WIDGET_FALLBACK_5MIN: usize = 3;
+pub const WIDGET_FALLBACK_6_10MIN: usize = 2;
+
+/// Pick the "now" frame and up to `max_frames - 1` future frames roughly 15
+/// minutes apart (DWD delivers a 5-minute grid) for the animated radar widget.
+pub fn select_widget_radar_indices(
+    timestamps: &[String],
+    now_utc: DateTime<Utc>,
+    max_frames: usize,
+) -> Vec<usize> {
+    if timestamps.is_empty() || max_frames == 0 {
+        return Vec::new();
+    }
+    let now_index = timestamps
+        .iter()
+        .rposition(|ts| crate::api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now_utc))
+        .unwrap_or(0);
+    let mut indices = vec![now_index];
+    let mut next_pick = now_utc + Duration::minutes(12);
+    for (index, ts) in timestamps.iter().enumerate().skip(now_index + 1) {
+        if indices.len() >= max_frames {
+            break;
+        }
+        let Some(parsed) = crate::api::parse_ts(ts) else { continue };
+        let parsed = parsed.with_timezone(&Utc);
+        if parsed >= next_pick {
+            indices.push(index);
+            next_pick = parsed + Duration::minutes(12);
+        }
+    }
+    indices
+}
+
+/// Candidate frames to fetch for the widget: up to `fallback_past` earlier
+/// past frames, the current frame and up to `max_frames - 1` future frames
+/// roughly 15 minutes apart. Empty when no past/current frame exists.
+pub fn widget_fetch_indices(
+    timestamps: &[String],
+    now_utc: DateTime<Utc>,
+    max_frames: usize,
+    fallback_past: usize,
+) -> Vec<usize> {
+    let mut indices = select_widget_radar_indices(timestamps, now_utc, max_frames);
+    let Some(&first) = indices.first() else { return indices };
+    let first_in_past = crate::api::parse_ts(&timestamps[first])
+        .is_some_and(|t| t.with_timezone(&Utc) <= now_utc);
+    // Never fetch forecast-only frames: without a current/past frame the
+    // widget has nothing honest to show.
+    if !first_in_past {
+        return Vec::new();
+    }
+    let fallback_start = first.saturating_sub(fallback_past);
+    let mut with_fallback: Vec<usize> = (fallback_start..first)
+        .filter(|&index| {
+            crate::api::parse_ts(&timestamps[index])
+                .is_some_and(|t| t.with_timezone(&Utc) <= now_utc)
+        })
+        .collect();
+    with_fallback.append(&mut indices);
+    with_fallback
 }
 
 /// Decode an 8-bit (or 1/2/4-bit palette/grey) non-interlaced PNG to RGBA8.

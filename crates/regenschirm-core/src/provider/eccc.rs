@@ -14,9 +14,11 @@ use crate::api::{
     WeatherSource, get_json_url_limited,
 };
 use crate::pollen::distance_km;
-use crate::provider::{finite_f64, ProviderId};
+use crate::provider::{finite_f64, limit_radar_frames, ProviderId};
 use crate::provider::nws::compass_deg_pub;
-use crate::radar::{Nowcast, RadarFrameData, RadarFrames};
+use crate::radar::{
+    Nowcast, RadarFrameData, RadarFrames, WIDGET_FALLBACK_6_10MIN, WIDGET_RADAR_FRAMES,
+};
 use crate::report::{ReportForecast, TextReport};
 use crate::uv::OfficialUvReport;
 use crate::warning_map::{WarningArea, WarningMap};
@@ -646,9 +648,27 @@ fn wms_url(layer: &str, bbox: (f64, f64, f64, f64), time: DateTime<Utc>) -> Stri
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, Utc::now(), None)
+}
+
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
     // ECCC composites update every 6 minutes; fetch 20 past frames (2 h) and
     // 10 extrapolated frames (1 h) in local timestamps.
-    let now = Utc::now();
     let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
     let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
     for i in (0..20).rev() {
@@ -657,11 +677,20 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
     for i in 1..=10 {
         jobs.push((floor6 + Duration::minutes(6 * i), "Radar_1km_RainPrecipRate-Extrapolation"));
     }
+    if max_frames.is_some() {
+        let timestamps: Vec<String> = jobs.iter()
+            .map(|(t, _)| crate::provider::to_local_rfc3339(&t.to_rfc3339(), ProviderId::Eccc, lat, lon))
+            .collect();
+        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames, WIDGET_FALLBACK_6_10MIN);
+    }
     let frames = fetch_frames(lat, lon, coverage, &jobs);
     if frames.is_empty() {
         return Err("ECCC radar unavailable".into());
     }
-    Ok(RadarFrames { frames, has_forecast: true, quota: None })
+    let has_forecast = frames.iter().any(|(ts, _)| {
+        crate::api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) > floor6)
+    });
+    Ok(RadarFrames { frames, has_forecast, quota: None })
 }
 
 /// Rain within the next hour from the radar's extrapolated frames.

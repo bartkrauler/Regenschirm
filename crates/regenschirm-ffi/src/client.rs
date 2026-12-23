@@ -10,7 +10,7 @@
 
 use crate::helpers::{
     CachedBundle, apply_lang, check_saved_places, effective_units, epoch_of, err, floor5,
-    load_bundle, next48_records, now_epoch, select_widget_radar_indices, tone_hex,
+    load_bundle, next48_records, now_epoch, tone_hex,
 };
 use crate::settings::FfiAppSettings;
 use crate::types::*;
@@ -2014,26 +2014,10 @@ impl RegenschirmClient {
                     // render the scope image; do not download 24-30 PNGs.
                     // A small crop keeps the 200 px widget scope detailed; the
                     // map setting would send a much coarser national image.
-                    // KNMI shares one anonymous quota: widgets skip its radar
-                    // entirely once fewer than 20 requests remain.
-                    let knmi_quota = (regenschirm_core::provider::resolve(lat, lon)
-                        == regenschirm_core::provider::ProviderId::Knmi)
-                        .then(regenschirm_core::provider::knmi::known_quota)
-                        .flatten();
-                    let knmi_skip = knmi_quota.is_some_and(|q| {
-                        q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
-                    });
-                    let frames = if caps.radar && include_radar_image && !knmi_skip {
-                        let frames = regenschirm_core::provider::radar_frames(lat, lon, "100km").unwrap_or_default();
-                        if frames.quota.is_some_and(|q| {
-                            q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
-                        }) {
-                            RadarFrames { quota: frames.quota, ..RadarFrames::default() }
-                        } else {
-                            frames
-                        }
-                    } else if knmi_skip {
-                        RadarFrames { quota: knmi_quota, ..RadarFrames::default() }
+                    // Providers with a shared quota (KNMI) check the selected
+                    // widget frames in their own pre-flight.
+                    let frames = if caps.radar && include_radar_image {
+                        regenschirm_core::provider::widget_radar_frames(lat, lon, "100km").unwrap_or_default()
                     } else {
                         RadarFrames::default()
                     };
@@ -2047,10 +2031,7 @@ impl RegenschirmClient {
                         None
                     };
                     let widget_frames = if include_radar_image {
-                        let timestamps = frames.timestamps();
-                        let indices = select_widget_radar_indices(&timestamps, Utc::now(), 6);
-                        indices.iter().filter_map(|&index| {
-                            let (ts, data) = frames.frames.get(index)?;
+                        frames.frames.iter().filter_map(|(ts, data)| {
                             // National composites are not centred on the user;
                             // crop 50 km around the place before downscaling.
                             let crop_or_scale = |img: &regenschirm_core::radar::RadarOverlayImage| {
@@ -2090,8 +2071,13 @@ impl RegenschirmClient {
                         Vec::new()
                     };
                     *radar_frames_slot.lock().unwrap() = widget_frames;
+                    let quota = frames.quota;
                     self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
-                        s.radar_frames_state = (!frames.is_empty() || frames.quota.is_some()).then_some(frames);
+                        // Keep widget-trimmed frames out of the shared radar
+                        // timeline; only quota metadata belongs in client state.
+                        s.radar_frames_state = quota.map(|quota| RadarFrames {
+                            quota: Some(quota), ..RadarFrames::default()
+                        });
                         s.rain_nowcast_value = rain;
                         s.mark("radar");
                     });
@@ -2129,27 +2115,52 @@ impl RegenschirmClient {
                 // Mercator decode/render entirely. Six PNG-sized 200 px frames
                 // keep the Glance RemoteViews binder payload small.
                 let frames = if include_radar_image {
+                    let now = Utc::now();
                     let timestamps: Vec<String> = resp.radar.iter()
                         .map(|frame| frame.timestamp.clone()).collect();
-                    let indices = select_widget_radar_indices(&timestamps, Utc::now(), 6);
-                    resp.bbox.as_ref().map(|bbox| {
-                        indices.iter().filter_map(|&index| {
+                    let candidates = radar::widget_fetch_indices(
+                        &timestamps, now, radar::WIDGET_RADAR_FRAMES, radar::WIDGET_FALLBACK_5MIN,
+                    );
+                    let decoded: Vec<(String, FfiRadarWidgetFrame)> = resp.bbox.as_ref().map(|bbox| {
+                        candidates.iter().filter_map(|&index| {
                             let frame = resp.radar.get(index)?;
                             let grid = radar::decode(&frame.precipitation_5, bbox).ok()?;
                             let img = radar::render_mercator_rgba(&grid, 200)?;
                             let label = api::parse_ts(&frame.timestamp)
                                 .map(|ts| units.clock(&ts))
                                 .unwrap_or_else(|| frame.timestamp.clone());
-                            Some(FfiRadarWidgetFrame {
+                            Some((frame.timestamp.clone(), FfiRadarWidgetFrame {
                                 label,
                                 image: FfiRadarOverlayImage {
                                     width: img.width, height: img.height,
                                     north: img.north, south: img.south,
                                     west: img.west, east: img.east, rgba: img.rgba,
                                 },
-                            })
+                            }))
                         }).collect()
-                    }).unwrap_or_default()
+                    }).unwrap_or_default();
+                    let has_current = decoded.iter().any(|(ts, _)| {
+                        api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now)
+                    });
+                    if has_current {
+                        let decoded_ts: Vec<String> =
+                            decoded.iter().map(|(ts, _)| ts.clone()).collect();
+                        let keep_indices = radar::select_widget_radar_indices(
+                            &decoded_ts, now, radar::WIDGET_RADAR_FRAMES,
+                        );
+                        let mut keep = vec![false; decoded.len()];
+                        for index in keep_indices {
+                            if let Some(slot) = keep.get_mut(index) {
+                                *slot = true;
+                            }
+                        }
+                        decoded.into_iter()
+                            .zip(keep)
+                            .filter_map(|((_, frame), keep)| keep.then_some(frame))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    }
                 } else {
                     Vec::new()
                 };
