@@ -685,7 +685,10 @@ fn radar_frames_limited(
     if frames.is_empty() {
         return Err("ECCC radar unavailable".into());
     }
-    Ok(RadarFrames { frames, has_forecast: true, quota: None })
+    let has_forecast = frames.iter().any(|(ts, _)| {
+        crate::api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) > floor6)
+    });
+    Ok(RadarFrames { frames, has_forecast, quota: None })
 }
 
 /// Rain within the next hour from the radar's extrapolated frames.
