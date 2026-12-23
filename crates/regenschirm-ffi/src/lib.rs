@@ -888,6 +888,55 @@ mod tests {
     }
 
     #[test]
+    fn failed_active_check_still_checks_nearby_saved_place() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-failed-active-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        let italy = include_str!("../../../tests/fixtures/meteoalarm_italy.xml")
+            .replace("2026-", "2099-");
+        cache.save_named("meteoalarm_feed_IT", &italy);
+        let (active_lat, active_lon) = (41.9028, 12.4964);
+        let near = SavedLocation { name: "Nearby".into(), lat: 41.906, lon: 12.4964 };
+        let near_key = regenschirm_core::notifications::place_id(near.lat, near.lon);
+        let mut settings = FfiAppSettings::from(&AppSettings::default());
+        settings.notify_warnings = true;
+        settings.notify_saved_places = true;
+        settings.notify_rain = false;
+        settings.notify_storms = false;
+        settings.notify_pollen = false;
+        settings.notify_aurora = false;
+        settings.notify_warning_min_severity = "minor".into();
+        settings.saved_locations = location::serialize_saved(std::slice::from_ref(&near));
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        let failing_fetch = move |cache: &Cache, lat: f64, lon: f64, tz: &str| {
+            if (lat - active_lat).abs() < 1e-9 && (lon - active_lon).abs() < 1e-9 {
+                Err("active place offline".into())
+            } else {
+                alerts_for_notification_check(cache, lat, lon, tz)
+            }
+        };
+        let result = crate::client::check_notifications_inner(
+            &client, active_lat, active_lon, "Europe/Rome".into(),
+            settings, "en".into(), false, failing_fetch,
+        );
+        assert!(result.should_retry);
+        assert_eq!(result.active_alert_ids, None);
+        assert!(
+            result.events.iter().any(|event| event.id.starts_with(&format!("alert-{near_key}-"))),
+            "nearby saved warning must not be skipped: {:?}",
+            result.events,
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn format_place_name_matches_the_snapshot_rule() {
         let _guard = lock();
         assert_eq!(

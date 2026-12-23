@@ -170,10 +170,17 @@ fn filter_alerts<'a>(resp: &'a AlertsResponse, min_severity: &str, now: DateTime
         .collect()
 }
 
-fn alert_diff<'a>(active: Vec<&'a Alert>, seen: &[String], place: &str) -> (Vec<String>, Vec<&'a Alert>) {
-    let current: Vec<String> = active.iter().map(|a| scoped_alert_key(a, place)).collect();
-    let new = active.into_iter().filter(|a| !seen.contains(&scoped_alert_key(a, place))).collect();
-    (current, new)
+fn alert_diff<'a>(active: Vec<&'a Alert>, seen: &[String], place: &str) -> Vec<&'a Alert> {
+    let legacy_place = place.split_once('~').map(|(base, _)| base);
+    active
+        .into_iter()
+        .filter(|a| {
+            let seen_new = seen.contains(&scoped_alert_key(a, place));
+            let seen_legacy = legacy_place
+                .is_some_and(|base| seen.contains(&scoped_alert_key(a, base)));
+            !seen_new && !seen_legacy
+        })
+        .collect()
 }
 
 /// Keys of every visible alert, before the severity filter. Stored as "seen" so
@@ -194,22 +201,34 @@ fn updated_seen_keys(
     place: &str,
 ) -> Vec<String> {
     let mut seen = all_alert_keys(resp, now, place);
+    let legacy_prefix = place
+        .split_once('~')
+        .map(|(base, _)| format!("{base}|"));
     if resp.civil_failed {
         // The civil endpoint failed for this check: keep the civil keys
         // we already saw, otherwise its recovery re-notifies them all.
         let civil_prefix = format!("{place}|nina:");
+        let legacy_civil_prefix = legacy_prefix.as_ref().map(|base| format!("{base}nina:"));
         for key in prior {
-            if key.starts_with(&civil_prefix) && !seen.contains(key) {
+            let is_civil = key.starts_with(&civil_prefix)
+                || legacy_civil_prefix
+                    .as_ref()
+                    .is_some_and(|legacy| key.starts_with(legacy));
+            if is_civil && !seen.contains(key) {
                 seen.push(key.clone());
             }
         }
     }
     // Seen keys of other places survive this place's check, so switching back
     // does not notify the same warnings again. Legacy unscoped keys (no '|')
-    // are dropped once.
+    // are dropped once; old base-place keys are replaced by the region-scoped
+    // key on the first complete check.
     let own_prefix = format!("{place}|");
     for key in prior {
-        if !key.starts_with(&own_prefix) && key.contains('|') {
+        let is_legacy_base = legacy_prefix
+            .as_ref()
+            .is_some_and(|base| key.starts_with(base));
+        if !key.starts_with(&own_prefix) && !is_legacy_base && key.contains('|') {
             seen.push(key.clone());
         }
     }
@@ -308,7 +327,7 @@ pub fn check_saved_place_alerts_scoped(
         return (Vec::new(), prior_seen.to_vec());
     }
     let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
-    let (_, new) = alert_diff(active, prior_seen, seen_scope);
+    let new = alert_diff(active, prior_seen, seen_scope);
     let seen = updated_seen_keys(resp, prior_seen, now, seen_scope);
     let de = crate::i18n::lang().is_german();
     let events = alert_events(new, units, now, de, Some(place_name), Some(place_key));
@@ -398,7 +417,7 @@ pub fn check_notifications_scoped(
         if let Some(resp) = alerts {
             // A missing alert answer leaves persisted seen keys untouched.
             let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
-            let (_, new) = alert_diff(active, &settings.notified_alerts, seen_scope);
+            let new = alert_diff(active, &settings.notified_alerts, seen_scope);
             result.notified_alerts = updated_seen_keys(resp, &settings.notified_alerts, now, seen_scope);
             result.events.extend(alert_events(new, units, now, de, None, Some(place)));
         }
@@ -661,14 +680,12 @@ mod tests {
         let minor = alert(1, "minor");
         let severe = alert(1, "severe");
         let place = "52.52,13.41";
-        let (current, new) = alert_diff(vec![&minor, &severe], &[scoped_alert_key(&minor, place)], place);
-        assert_eq!(current.len(), 2);
+        let new = alert_diff(vec![&minor, &severe], &[scoped_alert_key(&minor, place)], place);
         assert_eq!(new.len(), 1);
         assert_eq!(new[0].severity.as_deref(), Some("severe"));
 
         let seen = vec![scoped_alert_key(&minor, place), scoped_alert_key(&severe, place)];
-        let (current, new) = alert_diff(vec![&minor, &severe], &seen, place);
-        assert_eq!(current.len(), 2);
+        let new = alert_diff(vec![&minor, &severe], &seen, place);
         assert!(new.is_empty());
     }
 
@@ -996,6 +1013,32 @@ mod tests {
             seen_b.iter().any(|key| key.starts_with(&format!("{scope_b}|"))),
             "{seen_b:?}",
         );
+    }
+
+    #[test]
+    fn legacy_key_still_suppresses_warning_after_region_scope() {
+        let (lat, lon) = (42.86909, 12.98042);
+        let base = place_id(lat, lon);
+        let scope = seen_scope(lat, lon);
+        assert_ne!(scope, base);
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts.truncate(1);
+        resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        resp.alerts[0].severity = Some("moderate".into());
+        let old_key = scoped_alert_key(&resp.alerts[0], &base);
+        let new_key = scoped_alert_key(&resp.alerts[0], &scope);
+        let mut settings = AppSettings::default();
+        settings.notify_warnings = true;
+        settings.notify_warning_min_severity = "minor".into();
+        settings.notified_alerts = vec![old_key.clone()];
+        let result = check_notifications_scoped(
+            Some(&resp), None, None, None, None, &settings, &units(), Utc::now(),
+            "2026-12-01", 12, &base, &scope,
+        );
+        assert!(result.events.is_empty(), "{:?}", result.events);
+        assert!(result.notified_alerts.contains(&new_key));
+        assert!(!result.notified_alerts.contains(&old_key), "{:?}", result.notified_alerts);
     }
 
     #[test]

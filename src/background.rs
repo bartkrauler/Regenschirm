@@ -222,10 +222,13 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
                 }
             } else { None };
             // Decide after the active fetch so a freshly cached country feed
-            // is available for the nearby-place comparison.
+            // is available for the nearby-place comparison. A failed active
+            // check cannot cover nearby saved places.
+            let active_complete = alerts.as_ref().is_some_and(|a| !a.civil_failed);
             let saved_places = if want_saved {
                 regenschirm_core::notifications::saved_places_to_watch(
-                    &saved, lat, lon, Some(crate::cache::instance()),
+                    &saved, lat, lon,
+                    if active_complete { Some(crate::cache::instance()) } else { None },
                 )
             } else {
                 Vec::new()
