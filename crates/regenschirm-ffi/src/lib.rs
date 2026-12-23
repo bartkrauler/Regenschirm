@@ -244,6 +244,51 @@ mod tests {
     }
 
     #[test]
+    fn mismatched_cached_report_is_not_loaded() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-report-cache-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = Cache::new(dir.clone());
+        let (lat, lon) = (52.40, 13.40);
+        cache.save("alerts", lat, lon, &AlertsResponse {
+            alerts: Vec::new(),
+            location: Some(api::PlaceLocation {
+                name: Some("Brandenburg".into()),
+                state: Some("Brandenburg".into()),
+                warn_cell_id: None,
+            }),
+            civil_failed: false,
+        });
+        cache.save("report", lat, lon, &Some(regenschirm_core::report::DwdReport {
+            region: "Berlin".into(),
+            area_name: "Berlin".into(),
+            office: "DWD".into(),
+            issued: "2026-12-23T08:00:00+01:00".into(),
+            headline: "Berlin report".into(),
+            synoptic: String::new(),
+            warn_short: String::new(),
+            warn_medium: String::new(),
+            forecasts: Vec::new(),
+        }));
+
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        client.with_state(|s| {
+            assert_eq!(s.report_state.as_deref(), Some("Brandenburg"));
+            assert!(s.report.is_none(), "mismatched cached report must stay unloaded");
+        });
+        assert!(client.stale_sources().report, "mismatched report must refetch");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn cached_snapshot_round_trips_location() {
         let _guard = lock();
         let client = test_client();

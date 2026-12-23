@@ -99,6 +99,12 @@ pub(crate) struct ClientState {
     pub(crate) settings_generation: u64,
 }
 
+/// True when a cached report region still matches the active warning state
+/// (non-DWD reports outside the German state table are accepted as-is).
+fn report_region_matches(state: Option<&str>, lat: f64, lon: f64, region: &str) -> bool {
+    report::region_for(state, lat, lon).is_none_or(|expected| expected == region)
+}
+
 impl ClientState {
     fn loc(&self) -> Result<(f64, f64, String), FfiError> {
         let (Some(lat), Some(lon)) = (self.lat, self.lon) else {
@@ -196,7 +202,15 @@ impl ClientState {
             apply!("flood", flood, value, saved);
         }
         if let Some((value, saved)) = bundle.report {
-            apply!("report", report, value, saved);
+            let loadable = match (value.as_ref(), self.lat.zip(self.lon)) {
+                (Some(cached), Some((lat, lon))) => {
+                    report_region_matches(self.report_state.as_deref(), lat, lon, &cached.region)
+                }
+                _ => true,
+            };
+            if loadable {
+                apply!("report", report, value, saved);
+            }
         }
         if let Some((value, saved)) = bundle.aurora {
             apply!("aurora", aurora, value, saved);
@@ -1406,10 +1420,13 @@ impl RegenschirmClient {
     pub fn fetch_report(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
         let state_name = self.with_state(|s| s.report_state.clone());
+        let requested_region = report::region_for(state_name.as_deref(), lat, lon).map(str::to_string);
         let result = regenschirm_core::provider::report(lat, lon, state_name.as_deref());
         let cache = self.with_state(|s| s.cache.clone());
         self.finish_cached(
-            lat, lon, generation, |_| true, "report", ttl::REPORT_TTL_SECS, result,
+            lat, lon, generation,
+            |s| report::region_for(s.report_state.as_deref(), lat, lon) == requested_region.as_deref(),
+            "report", ttl::REPORT_TTL_SECS, result,
             |s, resp| s.report = Some(resp.clone()),
             |resp| cache.save("report", lat, lon, resp),
         )
@@ -2236,5 +2253,83 @@ impl RegenschirmClient {
         api::parse_ts(&timestamp)
             .map(|ts| units::format_hhmm(&ts.format("%H:%M").to_string(), clock_12h))
             .unwrap_or(timestamp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use regenschirm_core::cache::MAX_AGE_SECS;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-client-{name}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed),
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn finish_cached_saves_and_reloads_negative_result() {
+        let dir = scratch("negative");
+        let (lat, lon) = (52.52, 13.405);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let generation = client.with_state(|s| s.generation);
+        let cache = client.with_state(|s| s.cache.clone());
+        client.finish_cached(
+            lat, lon, generation, |_| true, "flood", ttl::FLOOD_TTL_SECS,
+            Ok(None::<FloodReport>),
+            |s, resp| s.flood = Some(resp.clone()),
+            |resp| cache.save("flood", lat, lon, resp),
+        ).unwrap();
+        assert!(client.with_state(|s| matches!(s.flood, Some(None))));
+        assert!(!client.stale_sources().flood);
+
+        let reloaded = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        reloaded.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        assert!(reloaded.with_state(|s| matches!(s.flood, Some(None))));
+        assert!(!reloaded.stale_sources().flood);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn out_of_order_report_completion_is_rejected() {
+        let dir = scratch("report-race");
+        let (lat, lon) = (52.40, 13.40);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let generation = client.with_state(|s| s.generation);
+        let cache = client.with_state(|s| s.cache.clone());
+        let requested_region = report::region_for(None, lat, lon).map(str::to_string);
+        // While the Berlin report request is in flight, alerts resolve Brandenburg.
+        client.with_state(|s| s.report_state = Some("Brandenburg".into()));
+        let report = DwdReport {
+            region: "Berlin".into(),
+            area_name: "Berlin".into(),
+            office: "DWD".into(),
+            issued: "2026-12-23T08:00:00+01:00".into(),
+            headline: "Berlin report".into(),
+            synoptic: String::new(),
+            warn_short: String::new(),
+            warn_medium: String::new(),
+            forecasts: Vec::new(),
+        };
+        client.finish_cached(
+            lat, lon, generation,
+            |s| report::region_for(s.report_state.as_deref(), lat, lon) == requested_region.as_deref(),
+            "report", ttl::REPORT_TTL_SECS,
+            Ok(Some(report)),
+            |s, resp| s.report = Some(resp.clone()),
+            |resp| cache.save("report", lat, lon, resp),
+        ).unwrap();
+        assert!(client.with_state(|s| s.report.is_none()));
+        assert!(cache.load::<Option<DwdReport>>("report", lat, lon, MAX_AGE_SECS).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
