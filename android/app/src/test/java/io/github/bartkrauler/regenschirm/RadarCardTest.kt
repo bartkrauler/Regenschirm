@@ -1,15 +1,45 @@
 package io.github.bartkrauler.regenschirm
 
+import io.github.bartkrauler.regenschirm.ui.RadarMapVisibility
 import io.github.bartkrauler.regenschirm.ui.earliestWarningExpiryMillis
 import io.github.bartkrauler.regenschirm.ui.frameLabel
 import io.github.bartkrauler.regenschirm.ui.frameLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.nowFrameIndex
+import io.github.bartkrauler.regenschirm.ui.radarCardVisible
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
 class RadarCardTest {
+    @Test
+    fun radarCardVisibilityOnlyCountsOverlapWithTheWindow() {
+        assertFalse(radarCardVisible(top = 900f, bottom = 1260f, viewportHeight = 800))
+        assertFalse(radarCardVisible(top = -360f, bottom = 0f, viewportHeight = 800))
+        assertTrue(radarCardVisible(top = 500f, bottom = 860f, viewportHeight = 800))
+        assertTrue(radarCardVisible(top = -100f, bottom = 260f, viewportHeight = 800))
+        assertFalse(radarCardVisible(top = 0f, bottom = 360f, viewportHeight = 0))
+    }
+
+    @Test
+    fun mapVisibilityLatchesBuiltStateAcrossOffscreenMoves() {
+        val visibility = RadarMapVisibility()
+        visibility.onBounds(top = 900f, bottom = 1260f, viewportHeight = 800)
+        assertFalse(visibility.visible)
+        assertFalse(visibility.built)
+        visibility.onBounds(top = 100f, bottom = 460f, viewportHeight = 800)
+        assertTrue(visibility.visible)
+        assertTrue(visibility.built)
+        // Map scrolled above the window while the card controls remain on screen.
+        visibility.onBounds(top = -400f, bottom = -40f, viewportHeight = 800)
+        assertFalse(visibility.visible)
+        assertTrue(visibility.built)
+        visibility.onBounds(top = 100f, bottom = 460f, viewportHeight = 800)
+        assertTrue(visibility.visible)
+        assertTrue(visibility.built)
+    }
+
     @Test
     fun nowFrameIndexPicksClosestFrame() {
         assertEquals(0, nowFrameIndex(emptyList()))
