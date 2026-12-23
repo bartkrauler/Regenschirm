@@ -78,6 +78,7 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
 import io.github.bartkrauler.regenschirm.core.backgroundCheckWaitingForLocation
 import io.github.bartkrauler.regenschirm.core.metricIconRes
+import io.github.bartkrauler.regenschirm.core.notificationsEnabled
 import io.github.bartkrauler.regenschirm.core.weatherIconRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -855,8 +856,7 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
                         onChecked = { on -> setNotify(on) { it.copy(notifyAurora = on) } },
                     )
                 }
-                val notificationsOn = settings.notifyWarnings || settings.notifyRain ||
-                    settings.notifyStorms || settings.notifyPollen || settings.notifyAurora
+                val notificationsOn = settings.notificationsEnabled()
                 val permissionMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     ContextCompat.checkSelfPermission(
                         context,

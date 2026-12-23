@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import io.github.bartkrauler.regenschirm.BuildConfig
 import io.github.bartkrauler.regenschirm.core.backgroundCheckWaitingForLocation
+import io.github.bartkrauler.regenschirm.core.notificationsEnabled
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.regenschirm_ffi.FfiMetricKind
@@ -567,8 +568,7 @@ private fun NotificationsTab(
         }
     }
 
-    val enabled = settings.notifyWarnings || settings.notifyRain ||
-        settings.notifyStorms || settings.notifyPollen || settings.notifyAurora
+    val enabled = settings.notificationsEnabled()
     val permissionMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(
             context,

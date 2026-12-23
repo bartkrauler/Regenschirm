@@ -75,7 +75,7 @@ suspend fun resolveSnapshotCoords(
     }
 }
 
-internal fun FfiAppSettings.notificationsEnabled(): Boolean =
+fun FfiAppSettings.notificationsEnabled(): Boolean =
     notifyWarnings || notifyRain || notifyStorms || notifyPollen || notifyAurora
 
 /**
