@@ -622,17 +622,34 @@ mod tests {
         assert!(combined.contains(&saved_ids[0]));
         assert!(saved_ids[0].starts_with(&format!("alert-{saved_key}-")));
 
-        // A saved place sharing the active rounded place id is skipped by the
-        // watch list; both active and prefixed saved tags must stay active.
+        // A saved place within 2 km is skipped by the watch list even when GPS
+        // rounding gives it a different place id; both prefixed tags stay active.
         let active_key = regenschirm_core::notifications::place_id(active_lat, active_lon);
+        let near_saved = SavedLocation {
+            name: "Nearby".into(), lat: 53.554, lon: 9.994,
+        };
+        let near_active = (53.556, 9.994);
+        let near_key = regenschirm_core::notifications::place_id(near_saved.lat, near_saved.lon);
+        assert_ne!(near_key, regenschirm_core::notifications::place_id(near_active.0, near_active.1));
+        assert_eq!(
+            regenschirm_core::notifications::skipped_saved_place_ids(
+                std::slice::from_ref(&near_saved), near_active.0, near_active.1,
+            ),
+            vec![near_key.clone()],
+        );
         let same_place_ids = regenschirm_core::notifications::active_alert_ids(
             &active_resp, &settings, now_utc, Some(&active_key),
         );
+        let near_ids = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &settings, now_utc, Some(&near_key),
+        );
         let mirrored = combine_active_alert_ids(
-            Some(active_ids.clone()), false, same_place_ids.clone(), false,
-        ).expect("same-place saved tag is kept active");
+            Some(active_ids.clone()), false,
+            same_place_ids.iter().chain(near_ids.iter()).cloned().collect(), false,
+        ).expect("skipped saved tags are kept active");
         assert!(mirrored.contains(&active_ids[0]));
         assert!(mirrored.contains(&same_place_ids[0]));
+        assert!(mirrored.contains(&near_ids[0]));
 
         // A failed or partial civil-protection answer makes the list unknown.
         let mut civil_failed = active_resp;

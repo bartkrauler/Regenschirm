@@ -1885,11 +1885,9 @@ impl RegenschirmClient {
         let cache = self.with_state(|s| s.cache.clone());
         let all_saved = location::parse_saved(&settings.saved_locations);
         let place = notifications::place_id(lat, lon);
-        // A saved place sharing the active place id is skipped by the saved-place
-        // check; keep its prefixed notification tag from being cleaned up.
-        let same_place_saved = all_saved
-            .iter()
-            .any(|p| notifications::place_id(p.lat, p.lon) == place);
+        // Saved places covered by the active check still have their own
+        // notification tags; mirror the active tags so cleanup keeps them.
+        let skipped_saved = notifications::skipped_saved_place_ids(&all_saved, lat, lon);
         let alerts = if settings.notify_warnings && caps.warnings {
             match regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz) {
                 Ok(resp) => {
@@ -1898,9 +1896,9 @@ impl RegenschirmClient {
                         active_alerts_failed = true;
                     } else if let Some(ids) = active_alert_ids.as_mut() {
                         ids.extend(notifications::active_alert_ids(&resp, &settings, now_utc, None));
-                        if same_place_saved {
+                        for key in &skipped_saved {
                             ids.extend(notifications::active_alert_ids(
-                                &resp, &settings, now_utc, Some(&place),
+                                &resp, &settings, now_utc, Some(key),
                             ));
                         }
                     }

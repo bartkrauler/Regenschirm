@@ -59,6 +59,28 @@ pub const SAVED_PLACE_MIN_DISTANCE_KM: f64 = 2.0;
 
 const MAX_SEEN_ALERTS: usize = 300;
 
+/// Saved places that are close enough to the active location to be covered by
+/// its check, as unique rounded place ids. Their existing saved-place
+/// notification tags must stay active alongside the active-place tags.
+pub fn skipped_saved_place_ids(
+    saved: &[crate::location::SavedLocation],
+    active_lat: f64,
+    active_lon: f64,
+) -> Vec<String> {
+    let mut ids = Vec::new();
+    for place in saved {
+        if crate::pollen::distance_km(active_lat, active_lon, place.lat, place.lon)
+            < SAVED_PLACE_MIN_DISTANCE_KM
+        {
+            let id = place_id(place.lat, place.lon);
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
 /// Saved places that are far enough from the active location to need their
 /// own warning check.
 pub fn saved_places_to_watch(
