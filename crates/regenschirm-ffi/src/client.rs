@@ -2014,26 +2014,10 @@ impl RegenschirmClient {
                     // render the scope image; do not download 24-30 PNGs.
                     // A small crop keeps the 200 px widget scope detailed; the
                     // map setting would send a much coarser national image.
-                    // KNMI shares one anonymous quota: widgets skip its radar
-                    // entirely once fewer than 20 requests remain.
-                    let knmi_quota = (regenschirm_core::provider::resolve(lat, lon)
-                        == regenschirm_core::provider::ProviderId::Knmi)
-                        .then(regenschirm_core::provider::knmi::known_quota)
-                        .flatten();
-                    let knmi_skip = knmi_quota.is_some_and(|q| {
-                        q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
-                    });
-                    let frames = if caps.radar && include_radar_image && !knmi_skip {
-                        let frames = regenschirm_core::provider::widget_radar_frames(lat, lon, "100km").unwrap_or_default();
-                        if frames.quota.is_some_and(|q| {
-                            q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
-                        }) {
-                            RadarFrames { quota: frames.quota, ..RadarFrames::default() }
-                        } else {
-                            frames
-                        }
-                    } else if knmi_skip {
-                        RadarFrames { quota: knmi_quota, ..RadarFrames::default() }
+                    // Providers with a shared quota (KNMI) check the selected
+                    // widget frames in their own pre-flight.
+                    let frames = if caps.radar && include_radar_image {
+                        regenschirm_core::provider::widget_radar_frames(lat, lon, "100km").unwrap_or_default()
                     } else {
                         RadarFrames::default()
                     };
@@ -2087,8 +2071,13 @@ impl RegenschirmClient {
                         Vec::new()
                     };
                     *radar_frames_slot.lock().unwrap() = widget_frames;
+                    let quota = frames.quota;
                     self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
-                        s.radar_frames_state = (!frames.is_empty() || frames.quota.is_some()).then_some(frames);
+                        // Keep widget-trimmed frames out of the shared radar
+                        // timeline; only quota metadata belongs in client state.
+                        s.radar_frames_state = quota.map(|quota| RadarFrames {
+                            quota: Some(quota), ..RadarFrames::default()
+                        });
                         s.rain_nowcast_value = rain;
                         s.mark("radar");
                     });

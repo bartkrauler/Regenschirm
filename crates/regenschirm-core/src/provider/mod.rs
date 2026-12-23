@@ -123,9 +123,35 @@ pub fn map_ordered<T: Sync, R: Send>(
     results.into_iter().filter_map(|slot| slot.into_inner().ok().flatten()).collect()
 }
 
-/// Keep only the frames an animated radar widget shows when `max_frames` is
-/// set: the current frame plus future frames roughly 15 minutes apart.
-/// `items` and `timestamps` share the same oldest-first order.
+/// Candidate frames to fetch for the widget: the current frame, one earlier
+/// past frame as fallback if the current one is unavailable, and up to
+/// `max_frames - 1` future frames roughly 15 minutes apart.
+pub(crate) fn widget_fetch_indices(
+    timestamps: &[String],
+    now: DateTime<Utc>,
+    max_frames: usize,
+) -> Vec<usize> {
+    let mut indices = crate::radar::select_widget_radar_indices(timestamps, now, max_frames);
+    let Some(&first) = indices.first() else { return indices };
+    let first_in_past = crate::api::parse_ts(&timestamps[first])
+        .is_some_and(|t| t.with_timezone(&Utc) <= now);
+    // Never fetch forecast-only frames: without a current/past frame the
+    // widget has nothing honest to show.
+    if !first_in_past {
+        return Vec::new();
+    }
+    if let Some(fallback) = (0..first).rev().find(|&index| {
+        crate::api::parse_ts(&timestamps[index])
+            .is_some_and(|t| t.with_timezone(&Utc) <= now)
+    }) {
+        indices.insert(0, fallback);
+    }
+    indices
+}
+
+/// Keep only the frames an animated radar widget fetches when `max_frames` is
+/// set: the current frame, one fallback past frame and future frames roughly
+/// 15 minutes apart. `items` and `timestamps` share the same oldest-first order.
 pub(crate) fn limit_radar_frames<T>(
     items: Vec<T>,
     timestamps: &[String],
@@ -134,7 +160,7 @@ pub(crate) fn limit_radar_frames<T>(
 ) -> Vec<T> {
     let Some(max_frames) = max_frames else { return items };
     let mut keep = vec![false; items.len()];
-    for index in crate::radar::select_widget_radar_indices(timestamps, now, max_frames) {
+    for index in widget_fetch_indices(timestamps, now, max_frames) {
         if let Some(slot) = keep.get_mut(index) {
             *slot = true;
         }
@@ -144,6 +170,47 @@ pub(crate) fn limit_radar_frames<T>(
         .zip(keep)
         .filter_map(|(item, keep)| keep.then_some(item))
         .collect()
+}
+
+/// Trim fetched widget frames to what the widget shows: the latest delivered
+/// frame at/before `now` plus future frames roughly 15 minutes apart. If no
+/// past/current frame survived, no forecast frame is shown as "now".
+pub(crate) fn finalize_widget_frames(
+    frames: crate::radar::RadarFrames,
+    now: DateTime<Utc>,
+    max_frames: usize,
+) -> crate::radar::RadarFrames {
+    let timestamps = frames.timestamps();
+    let has_current = timestamps.iter().any(|ts| {
+        crate::api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now)
+    });
+    if !has_current {
+        return crate::radar::RadarFrames {
+            frames: Vec::new(),
+            has_forecast: false,
+            quota: frames.quota,
+        };
+    }
+    let mut keep = vec![false; frames.frames.len()];
+    for index in crate::radar::select_widget_radar_indices(&timestamps, now, max_frames) {
+        if let Some(slot) = keep.get_mut(index) {
+            *slot = true;
+        }
+    }
+    let frames_kept: Vec<_> = frames
+        .frames
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(frame, keep)| keep.then_some(frame))
+        .collect();
+    let has_forecast = frames_kept.iter().any(|(ts, _)| {
+        crate::api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) > now)
+    });
+    crate::radar::RadarFrames {
+        frames: frames_kept,
+        has_forecast,
+        quota: frames.quota,
+    }
 }
 
 /// Parse a number that a provider sends as text. `str::parse` also accepts

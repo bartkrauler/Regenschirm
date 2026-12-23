@@ -646,22 +646,27 @@ fn wms_url(layer: &str, bbox: (f64, f64, f64, f64), time: DateTime<Utc>) -> Stri
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, None)
+    radar_frames_limited(lat, lon, coverage, Utc::now(), None)
 }
 
-pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, Some(WIDGET_RADAR_FRAMES))
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
 }
 
 fn radar_frames_limited(
     lat: f64,
     lon: f64,
     coverage: &str,
+    now: DateTime<Utc>,
     max_frames: Option<usize>,
 ) -> ApiResult<RadarFrames> {
     // ECCC composites update every 6 minutes; fetch 20 past frames (2 h) and
     // 10 extrapolated frames (1 h) in local timestamps.
-    let now = Utc::now();
     let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
     let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
     for i in (0..20).rev() {

@@ -391,17 +391,23 @@ fn parse_listing(html: &str) -> Vec<String> {
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, None)
+    radar_frames_limited(lat, lon, coverage, Utc::now(), None)
 }
 
-pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, Some(WIDGET_RADAR_FRAMES))
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
 }
 
 fn radar_frames_limited(
     lat: f64,
     lon: f64,
     _coverage: &str,
+    now: DateTime<Utc>,
     max_frames: Option<usize>,
 ) -> ApiResult<RadarFrames> {
     let bytes = cached_get_bytes(DIR_URL, &[], BODY_LIMIT, TTL)?;
@@ -423,7 +429,7 @@ fn radar_frames_limited(
                     .unwrap_or_default()
             })
             .collect();
-        names = limit_radar_frames(names, &timestamps, Utc::now(), max_frames);
+        names = limit_radar_frames(names, &timestamps, now, max_frames);
     }
     let jobs: Vec<String> = names;
     let fetched_options: Vec<Option<(DateTime<Utc>, RadarOverlayImage)>> =

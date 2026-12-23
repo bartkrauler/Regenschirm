@@ -246,22 +246,48 @@ fn getmap_url(time: DateTime<Utc>, bbox: (f64, f64, f64, f64)) -> String {
     )
 }
 
+fn candidate_times(latest: DateTime<Utc>) -> Vec<DateTime<Utc>> {
+    (0..FRAMES)
+        .rev()
+        .map(|step| latest - Duration::minutes(step * 10))
+        .collect()
+}
+
+fn select_times(
+    latest: DateTime<Utc>,
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    max_frames: Option<usize>,
+) -> Vec<DateTime<Utc>> {
+    let times = candidate_times(latest);
+    if max_frames.is_none() {
+        return times;
+    }
+    let timestamps: Vec<String> = times
+        .iter()
+        .map(|time| crate::provider::to_local_rfc3339(
+            &time.to_rfc3339(), ProviderId::Knmi, lat, lon,
+        ))
+        .collect();
+    limit_radar_frames(times, &timestamps, now, max_frames)
+}
+
 /// True when the remaining quota covers the frame requests that are not
 /// already served from the in-process cache. `needed` is 0 when every frame
 /// is fresh, so cached frames stay visible even with an empty quota.
 fn quota_covers_frames(
     quota: RadarQuota,
-    latest: DateTime<Utc>,
+    times: &[DateTime<Utc>],
     bbox: (f64, f64, f64, f64),
     now_epoch: i64,
 ) -> bool {
     if quota.reset_epoch <= now_epoch {
         return true;
     }
-    let needed = (0..FRAMES)
-        .filter(|step| {
-            cache_get(&getmap_url(latest - Duration::minutes(step * 10), bbox)).is_none()
-        })
+    let needed = times
+        .iter()
+        .filter(|time| cache_get(&getmap_url(**time, bbox)).is_none())
         .count() as i64;
     quota_allows(quota.remaining, needed)
 }
@@ -272,12 +298,20 @@ fn quota_frames(quota: Option<RadarQuota>) -> RadarFrames {
     RadarFrames { frames: Vec::new(), has_forecast: false, quota }
 }
 
-pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    let now = Utc::now();
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
     let radius = crate::settings::radar_radius_m(coverage) as f64;
     let (min_x, min_y, max_x, max_y, north, south, west, east) =
         wms_mercator_box(lat, lon, radius);
     let bbox = (min_x, min_y, max_x, max_y);
+    // Widget mode selects the current slot plus one fallback past slot before
+    // fetching; without capabilities we know all slots are in the past.
+    let requested_frames = if max_frames.is_some() { FRAMES.min(2) } else { FRAMES };
     // Pre-flight: cached capabilities can reveal that every frame is still
     // cached (0 network requests), so only skip when the missing frames
     // actually exceed the remaining shared quota.
@@ -287,11 +321,12 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
             Some(xml) => {
                 let xml = String::from_utf8_lossy(xml);
                 let latest = latest_slot(&xml, now);
-                if !quota_covers_frames(q, latest, bbox, now.timestamp()) {
+                let times = select_times(latest, lat, lon, now, max_frames);
+                if !quota_covers_frames(q, &times, bbox, now.timestamp()) {
                     return Ok(quota_frames(Some(q)));
                 }
             }
-            None if !quota_allows(q.remaining, 1 + FRAMES) => {
+            None if !quota_allows(q.remaining, 1 + requested_frames) => {
                 return Ok(quota_frames(Some(q)));
             }
             None => {}
@@ -303,15 +338,16 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
         FetchOutcome::Failed => return Err("KNMI radar capabilities unavailable".to_string()),
     };
     let latest = latest_slot(&xml, now);
+    let times = select_times(latest, lat, lon, now, max_frames);
     // Post-capabilities check with the freshest reported numbers.
-    if let Some(q) = known_quota().filter(|q| q.reset_epoch > Utc::now().timestamp())
-        && !quota_covers_frames(q, latest, bbox, Utc::now().timestamp())
+    let checked_at = Utc::now();
+    if let Some(q) = known_quota().filter(|q| q.reset_epoch > checked_at.timestamp())
+        && !quota_covers_frames(q, &times, bbox, checked_at.timestamp())
     {
         return Ok(quota_frames(Some(q)));
     }
     let mut frames: Vec<(String, RadarFrameData)> = Vec::new();
-    for step in (0..FRAMES).rev() {
-        let time = latest - Duration::minutes(step * 10);
+    for time in times {
         match fetch(&getmap_url(time, bbox)) {
             FetchOutcome::Ok(bytes) => {
                 if let Some(img) = recolor(&bytes, north, south, west, east) {
@@ -334,13 +370,17 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
     Ok(RadarFrames { frames, has_forecast: false, quota: known_quota() })
 }
 
-pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    let mut frames = radar_frames(lat, lon, coverage)?;
-    let timestamps = frames.timestamps();
-    frames.frames = limit_radar_frames(
-        frames.frames, &timestamps, Utc::now(), Some(WIDGET_RADAR_FRAMES),
-    );
-    Ok(frames)
+pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, Utc::now(), None)
+}
+
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
 }
 
 #[cfg(test)]
@@ -412,8 +452,10 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let bbox = (-10.0, -20.0, 10.0, 20.0);
-        let urls: Vec<String> = (0..FRAMES)
-            .map(|step| getmap_url(latest - Duration::minutes(step * 10), bbox))
+        let times = candidate_times(latest);
+        let urls: Vec<String> = times
+            .iter()
+            .map(|time| getmap_url(*time, bbox))
             .collect();
         let clear = || {
             let mut slot = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -429,23 +471,50 @@ mod tests {
             limit: 5000,
             reset_epoch: latest.timestamp() + 300,
         };
-        assert!(!quota_covers_frames(quota, latest, bbox, latest.timestamp()));
+        assert!(!quota_covers_frames(quota, &times, bbox, latest.timestamp()));
         for url in &urls {
             cache_put(url, b"cached");
         }
-        assert!(quota_covers_frames(quota, latest, bbox, latest.timestamp()));
+        assert!(quota_covers_frames(quota, &times, bbox, latest.timestamp()));
         {
             let mut slot = CACHE.lock().unwrap_or_else(|e| e.into_inner());
             slot.as_mut().unwrap().remove(&urls[0]);
         }
-        assert!(!quota_covers_frames(quota, latest, bbox, latest.timestamp()));
+        assert!(!quota_covers_frames(quota, &times, bbox, latest.timestamp()));
         assert!(quota_covers_frames(
             RadarQuota { reset_epoch: latest.timestamp(), ..quota },
-            latest,
+            &times,
             bbox,
             latest.timestamp(),
         ));
         clear();
+    }
+
+    #[test]
+    fn widget_selection_keeps_current_and_fallback_slot() {
+        let latest = crate::api::parse_ts("2031-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let now = latest + Duration::minutes(5);
+        let all = select_times(latest, 52.37, 4.9, now, None);
+        assert_eq!(all.len(), FRAMES as usize);
+        assert_eq!(all.last(), Some(&latest));
+        let widget = select_times(latest, 52.37, 4.9, now, Some(WIDGET_RADAR_FRAMES));
+        assert_eq!(
+            widget,
+            vec![latest - Duration::minutes(10), latest],
+            "widget fetches only the current slot and one fallback past slot",
+        );
+        // Quota is checked for the selected slots, not for all six.
+        let bbox = (-10.0, -20.0, 10.0, 20.0);
+        let quota = RadarQuota {
+            remaining: 2,
+            limit: 5000,
+            reset_epoch: latest.timestamp() + 300,
+        };
+        assert!(quota_covers_frames(quota, &widget, bbox, latest.timestamp()));
+        let tight = RadarQuota { remaining: 1, ..quota };
+        assert!(!quota_covers_frames(tight, &widget, bbox, latest.timestamp()));
     }
 
     #[test]

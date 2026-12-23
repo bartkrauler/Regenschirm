@@ -877,20 +877,25 @@ fn frame_jobs(latest: DateTime<Utc>) -> Vec<(DateTime<Utc>, &'static str)> {
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, None)
+    radar_frames_limited(lat, lon, coverage, Utc::now(), None)
 }
 
-pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, Some(WIDGET_RADAR_FRAMES))
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
 }
 
 fn radar_frames_limited(
     lat: f64,
     lon: f64,
     coverage: &str,
+    now: DateTime<Utc>,
     max_frames: Option<usize>,
 ) -> ApiResult<RadarFrames> {
-    let now = Utc::now();
     let latest = latest_past_slot(now);
     let mut jobs = frame_jobs(latest);
     if max_frames.is_some() {

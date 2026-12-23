@@ -690,20 +690,25 @@ fn load_timeline() -> ApiResult<Vec<(String, String)>> {
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, None)
+    radar_frames_limited(lat, lon, coverage, Utc::now(), None)
 }
 
-pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, Some(WIDGET_RADAR_FRAMES))
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
 }
 
 fn radar_frames_limited(
     lat: f64,
     lon: f64,
     coverage: &str,
+    now: DateTime<Utc>,
     max_frames: Option<usize>,
 ) -> ApiResult<RadarFrames> {
-    let now = Utc::now();
     let mut slots = load_timeline()?;
     if max_frames.is_some() {
         let timestamps: Vec<String> = slots.iter()

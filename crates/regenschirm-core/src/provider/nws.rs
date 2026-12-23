@@ -785,17 +785,23 @@ fn wms_layer(lat: f64, lon: f64) -> &'static str {
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, None)
+    radar_frames_limited(lat, lon, coverage, Utc::now(), None)
 }
 
-pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, Some(WIDGET_RADAR_FRAMES))
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
 }
 
 fn radar_frames_limited(
     lat: f64,
     lon: f64,
     coverage: &str,
+    now: DateTime<Utc>,
     max_frames: Option<usize>,
 ) -> ApiResult<RadarFrames> {
     let radius = crate::settings::radar_radius_m(coverage) as f64;
@@ -806,7 +812,6 @@ fn radar_frames_limited(
     let layer_full = wms_layer(lat, lon);
     let (workspace, layer) = layer_full.split_once(':').unwrap_or(("", layer_full));
     // RIDGE2 composites update every 10 minutes; 12 frames cover the last 2 h.
-    let now = Utc::now();
     let floor10 = now - Duration::minutes(now.minute() as i64 % 10) - Duration::seconds(now.second() as i64);
     let times: Vec<DateTime<Utc>> = (0..12).map(|i| floor10 - Duration::minutes(10 * i)).collect::<Vec<_>>().into_iter().rev().collect();
     let times = if max_frames.is_some() {

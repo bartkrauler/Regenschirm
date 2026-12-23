@@ -879,19 +879,23 @@ fn png_links_from_days(days: &[RadarDay], limit: usize) -> Vec<(String, String)>
 }
 
 pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, None)
+    radar_frames_limited(lat, lon, Utc::now(), None)
 }
 
-pub(crate) fn widget_radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, Some(WIDGET_RADAR_FRAMES))
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, now, Some(WIDGET_RADAR_FRAMES))
 }
 
 fn radar_frames_limited(
     lat: f64,
     lon: f64,
+    now: DateTime<Utc>,
     max_frames: Option<usize>,
 ) -> ApiResult<RadarFrames> {
-    let now = Utc::now();
     let mut days: Vec<RadarDay> = Vec::new();
     if let Some(today) = fetch_radar_day(now, 0) {
         days.push(today);

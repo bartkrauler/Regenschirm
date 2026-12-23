@@ -485,19 +485,23 @@ fn stitch_overlay(bytes: [&[u8]; 4], bbox: (f64, f64, f64, f64)) -> Option<(Rada
 }
 
 pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, None)
+    radar_frames_limited(lat, lon, Utc::now(), None)
 }
 
-pub(crate) fn widget_radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, Some(WIDGET_RADAR_FRAMES))
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, now, Some(WIDGET_RADAR_FRAMES))
 }
 
 fn radar_frames_limited(
     lat: f64,
     lon: f64,
+    now: DateTime<Utc>,
     max_frames: Option<usize>,
 ) -> ApiResult<RadarFrames> {
-    let now = Utc::now();
     let ((x0, y0), probe) = tile_window(lat, lon);
     let latest = find_latest_frame(now, probe)?
         .ok_or_else(|| "DPC radar frames unavailable".to_string())?;

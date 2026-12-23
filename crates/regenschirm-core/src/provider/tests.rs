@@ -31,9 +31,72 @@ fn widget_radar_limit_keeps_only_selected_frames() {
         .unwrap()
         .with_timezone(&chrono::Utc);
     let items: Vec<usize> = (0..12).collect();
-    assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, Some(6)), vec![2, 5, 8, 11]);
-    assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, Some(1)), vec![2]);
+    // Live frame + one earlier fallback past frame + the future picks.
+    assert_eq!(
+        limit_radar_frames(items.clone(), &timestamps, now, Some(6)),
+        vec![1, 2, 5, 8, 11],
+    );
+    assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, Some(1)), vec![1, 2]);
     assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, None), items);
+
+    // All candidates in the future: never fetch or show forecast-only data.
+    let future: Vec<String> = timestamps[3..].to_vec();
+    assert!(limit_radar_frames(items[3..].to_vec(), &future, now, Some(6)).is_empty());
+}
+
+#[test]
+fn widget_radar_finalize_uses_fallback_and_requires_current_frame() {
+    use crate::radar::{RadarFrameData, RadarFrames, RadarOverlayImage};
+    let now = chrono::DateTime::parse_from_rfc3339("2026-11-22T22:12:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let frame = |ts: &str| (
+        ts.to_string(),
+        RadarFrameData::Overlay(RadarOverlayImage {
+            width: 1, height: 1, north: 1.0, south: 0.0, west: 0.0, east: 1.0,
+            rgba: Vec::new(),
+        }),
+    );
+    let radar = |timestamps: &[&str], has_forecast: bool| RadarFrames {
+        frames: timestamps.iter().map(|ts| frame(ts)).collect(),
+        has_forecast,
+        quota: None,
+    };
+
+    // Current frame missing: the fallback past frame becomes the current frame.
+    let fallback = finalize_widget_frames(
+        radar(&["2026-11-22T23:05:00+01:00", "2026-11-22T23:25:00+01:00"], true),
+        now,
+        6,
+    );
+    assert_eq!(
+        fallback.timestamps(),
+        vec!["2026-11-22T23:05:00+01:00", "2026-11-22T23:25:00+01:00"],
+    );
+    assert!(fallback.has_forecast);
+
+    // Only forecast frames delivered: nothing is shown as "now".
+    let forecast_only = finalize_widget_frames(
+        radar(&["2026-11-22T23:25:00+01:00"], true), now, 6,
+    );
+    assert!(forecast_only.frames.is_empty());
+    assert!(!forecast_only.has_forecast);
+
+    // Past-only delivery clears a stale forecast flag.
+    let past_only = finalize_widget_frames(
+        radar(&["2026-11-22T23:10:00+01:00"], true), now, 6,
+    );
+    assert_eq!(past_only.frames.len(), 1);
+    assert!(!past_only.has_forecast);
+}
+
+#[test]
+fn widget_radar_frames_rejects_dwd() {
+    let err = match widget_radar_frames(52.52, 13.405, "100km") {
+        Err(err) => err,
+        Ok(_) => panic!("DWD widget radar must error instead of returning empty"),
+    };
+    assert!(err.contains("DWD"), "{err}");
 }
 
 #[test]

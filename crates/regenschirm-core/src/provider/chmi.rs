@@ -745,19 +745,23 @@ fn small_radar_overlay(bytes: &[u8]) -> Option<RadarOverlayImage> {
 }
 
 pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, None)
+    radar_frames_limited(lat, lon, Utc::now(), None)
 }
 
-pub(crate) fn widget_radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, Some(WIDGET_RADAR_FRAMES))
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, now, Some(WIDGET_RADAR_FRAMES))
 }
 
 fn radar_frames_limited(
     lat: f64,
     lon: f64,
+    now: DateTime<Utc>,
     max_frames: Option<usize>,
 ) -> ApiResult<RadarFrames> {
-    let now = Utc::now();
     // 25 past frames at 5-minute steps cover the last two hours.
     let end = floor_five(now);
     let past_times: Vec<DateTime<Utc>> = (0..25)
@@ -1011,6 +1015,21 @@ mod tests {
         let same_minute = r#"<a href="web_pCR0tx_171600.json">x</a> 17-Dec-2026 16:04 1
             <a href="web_pCR1tx_171600.json">x</a> 17-Dec-2026 16:04 1"#;
         assert_eq!(latest_report_href(same_minute).as_deref(), Some("web_pCR0tx_171600.json"));
+    }
+
+    #[test]
+    fn radar_jobs_sort_by_utc_across_dst_fallback() {
+        let early = DateTime::parse_from_rfc3339("2026-10-25T00:30:00Z")
+            .unwrap().with_timezone(&Utc);
+        let late = DateTime::parse_from_rfc3339("2026-10-25T01:30:00Z")
+            .unwrap().with_timezone(&Utc);
+        let mut jobs = vec![RadarJob::Past(late), RadarJob::Past(early)];
+        jobs.sort_by_key(RadarJob::time);
+        assert_eq!(jobs[0].time(), early);
+        assert_eq!(jobs[1].time(), late);
+        // Both render as 02:30 local time; the UTC sort keeps them in order.
+        assert_eq!(local_frame_ts(early, 50.0, 14.0), "2026-10-25T02:30:00+02:00");
+        assert_eq!(local_frame_ts(late, 50.0, 14.0), "2026-10-25T02:30:00+01:00");
     }
 
     #[test]
