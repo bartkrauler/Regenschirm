@@ -161,6 +161,28 @@ fn updated_seen_keys(
     seen
 }
 
+fn alert_event_id(a: &Alert, id_place: Option<&str>) -> String {
+    match id_place {
+        Some(place) => format!("alert-{place}-{}", alert_key(a)),
+        None => format!("alert-{}", alert_key(a)),
+    }
+}
+
+/// Notification tags for every currently visible warning that passes the same
+/// severity filter as new alert events. Used to remove notifications of ended
+/// or cancelled warnings.
+pub fn active_alert_ids(
+    resp: &AlertsResponse,
+    settings: &AppSettings,
+    now: DateTime<Utc>,
+    id_place: Option<&str>,
+) -> Vec<String> {
+    filter_alerts(resp, &settings.notify_warning_min_severity, now)
+        .into_iter()
+        .map(|a| alert_event_id(a, id_place))
+        .collect()
+}
+
 fn alert_events(
     new_alerts: Vec<&Alert>,
     units: &Units,
@@ -187,10 +209,7 @@ fn alert_events(
             }
             NotificationEvent {
                 channel: if civil { NotificationChannel::CivilAlerts } else { NotificationChannel::Warnings },
-                id: match id_place {
-                    Some(place) => format!("alert-{place}-{}", alert_key(a)),
-                    None => format!("alert-{}", alert_key(a)),
-                },
+                id: alert_event_id(a, id_place),
                 title,
                 body,
                 high_priority: civil
@@ -686,6 +705,32 @@ mod tests {
             Utc::now(), "2026-12-01", 12, "52.52,13.41",
         );
         assert_eq!(r.notified_alerts.len(), 300);
+    }
+
+    #[test]
+    fn active_alert_ids_match_notification_tags() {
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts.truncate(1);
+        resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        resp.alerts[0].severity = Some("moderate".into());
+        let now = Utc::now();
+        let mut settings = AppSettings::default();
+        settings.notify_warnings = true;
+        settings.notify_warning_min_severity = "minor".into();
+        let ids = active_alert_ids(&resp, &settings, now, None);
+        assert_eq!(ids, vec![format!("alert-{}", alert_key(&resp.alerts[0]))]);
+        let saved = active_alert_ids(&resp, &settings, now, Some("53.55,9.99"));
+        assert_eq!(saved, vec![format!("alert-53.55,9.99-{}", alert_key(&resp.alerts[0]))]);
+
+        // Below the minimum severity or cancelled: no active tag, so an old
+        // notification would be removed.
+        settings.notify_warning_min_severity = "severe".into();
+        assert!(active_alert_ids(&resp, &settings, now, None).is_empty());
+        resp.alerts[0].is_civil = Some(true);
+        assert_eq!(active_alert_ids(&resp, &settings, now, None).len(), 1);
+        resp.alerts[0].is_cancel = true;
+        assert!(active_alert_ids(&resp, &settings, now, None).is_empty());
     }
 
     #[test]

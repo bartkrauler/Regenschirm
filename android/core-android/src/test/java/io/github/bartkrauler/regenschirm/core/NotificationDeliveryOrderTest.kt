@@ -93,6 +93,7 @@ class NotificationDeliveryOrderTest {
             lastPollenNotifyDate = "",
             lastAuroraNotify = 0L,
             shouldRetry = false,
+            activeAlertIds = null,
         )
         val settings = defaultFfiSettings().copy(notifiedAlerts = listOf(prev))
         val notified = notifyStateAfterBlocked(
@@ -129,6 +130,7 @@ class NotificationDeliveryOrderTest {
             lastPollenNotifyDate = "",
             lastAuroraNotify = 0L,
             shouldRetry = false,
+            activeAlertIds = null,
         )
         val settings = defaultFfiSettings().copy(
             notifiedAlerts = listOf("52.52,13.41|old:minor"),
@@ -143,6 +145,34 @@ class NotificationDeliveryOrderTest {
                 "52.52,13.41|nina:x:extreme:false",
             ),
             notified,
+        )
+    }
+
+    @Test
+    fun staleAlertTagsIncludeOnlyUnbackedWarningNotifications() {
+        val active = setOf("alert-warn:severe", "alert-53.55,9.99-warn:minor")
+        val existing = listOf(
+            "alert-warn:severe",
+            "alert-53.55,9.99-warn:minor",
+            "alert-old:moderate",
+            "alert-53.55,9.99-old:minor",
+            "rain",
+            "storm",
+            null,
+        )
+        assertEquals(
+            listOf("alert-old:moderate", "alert-53.55,9.99-old:minor"),
+            staleAlertTags(active, existing),
+        )
+        // No active warning IDs (e.g. all warnings ended): every alert tag goes.
+        assertEquals(
+            listOf(
+                "alert-warn:severe",
+                "alert-53.55,9.99-warn:minor",
+                "alert-old:moderate",
+                "alert-53.55,9.99-old:minor",
+            ),
+            staleAlertTags(emptySet(), existing),
         )
     }
 

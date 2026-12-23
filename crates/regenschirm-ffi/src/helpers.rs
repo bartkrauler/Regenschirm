@@ -160,11 +160,12 @@ pub(crate) fn check_saved_places(
     units: &Units,
     tz: &str,
     mut seen: Vec<String>,
-) -> (Vec<NotificationEvent>, Vec<String>, bool) {
+) -> (Vec<NotificationEvent>, Vec<String>, bool, Vec<String>) {
     let mut events = Vec::new();
+    let mut active_ids = Vec::new();
     let mut failed = false;
     if !(settings.notify_warnings && settings.notify_saved_places) {
-        return (events, seen, failed);
+        return (events, seen, failed, active_ids);
     }
     let fetched = regenschirm_core::provider::map_ordered(saved, 4, |place| {
         if !regenschirm_core::provider::capabilities_for(place.lat, place.lon).warnings {
@@ -173,19 +174,23 @@ pub(crate) fn check_saved_places(
         let resp = regenschirm_core::provider::alerts_cached(cache, place.lat, place.lon, tz);
         (place.clone(), resp.map(Some))
     });
+    let now = Utc::now();
     for (place, resp) in fetched {
+        let key = notifications::place_id(place.lat, place.lon);
         let Ok(resp) = resp else {
             failed = true;
             continue;
         };
         let Some(resp) = resp else { continue };
         failed |= resp.civil_failed;
-        let key = notifications::place_id(place.lat, place.lon);
         let (new, updated) = notifications::check_saved_place_alerts(
-            &resp, settings, units, Utc::now(), &key, &place.name, &seen,
+            &resp, settings, units, now, &key, &place.name, &seen,
         );
         events.extend(new);
         seen = updated;
+        if !resp.civil_failed {
+            active_ids.extend(notifications::active_alert_ids(&resp, settings, now, Some(&key)));
+        }
     }
-    (events, seen, failed)
+    (events, seen, failed, active_ids)
 }

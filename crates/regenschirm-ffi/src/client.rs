@@ -1879,15 +1879,23 @@ impl RegenschirmClient {
         let today = now.date_naive().to_string();
         let caps = regenschirm_core::provider::capabilities_for(lat, lon);
         let mut should_retry = false;
+        let now_utc = Utc::now();
+        let mut active_alert_ids = if settings.notify_warnings { Some(Vec::new()) } else { None };
         let cache = self.with_state(|s| s.cache.clone());
         let alerts = if settings.notify_warnings && caps.warnings {
             match regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz) {
                 Ok(resp) => {
-                    if resp.civil_failed { should_retry = true; }
+                    if resp.civil_failed {
+                        should_retry = true;
+                        active_alert_ids = None;
+                    } else if let Some(ids) = active_alert_ids.as_mut() {
+                        ids.extend(notifications::active_alert_ids(&resp, &settings, now_utc, None));
+                    }
                     Some(resp)
                 }
                 Err(_) => {
                     should_retry = true;
+                    active_alert_ids = None;
                     None
                 }
             }
@@ -1952,7 +1960,6 @@ impl RegenschirmClient {
             }
         } else { None };
         let place = notifications::place_id(lat, lon);
-        let now_utc = Utc::now();
         let r = notifications::check_notifications(
             alerts.as_ref(), rain, storm, pollen_rep.as_ref(), aurora_report.as_ref(),
             &settings, &units, now_utc, &today, now.hour(), &place,
@@ -1963,10 +1970,15 @@ impl RegenschirmClient {
         } = r;
         let saved = location::parse_saved(&settings.saved_locations);
         let saved = notifications::saved_places_to_watch(&saved, lat, lon);
-        let (saved_events, notified_alerts, saved_failed) =
+        let (saved_events, notified_alerts, saved_failed, saved_active_ids) =
             check_saved_places(&cache, &saved, &settings, &units, &tz, notified_alerts);
         events.extend(saved_events);
         should_retry |= saved_failed;
+        if saved_failed {
+            active_alert_ids = None;
+        } else if let Some(ids) = active_alert_ids.as_mut() {
+            ids.extend(saved_active_ids);
+        }
         FfiNotificationCheckResult {
             events: events.into_iter().map(Into::into).collect(),
             notified_alerts,
@@ -1975,6 +1987,7 @@ impl RegenschirmClient {
             last_pollen_notify_date,
             last_aurora_notify,
             should_retry,
+            active_alert_ids,
         }
     }
 
@@ -1988,7 +2001,7 @@ impl RegenschirmClient {
         let units = effective_units(&settings, &system_language, clock_12h);
         let cache = self.with_state(|s| s.cache.clone());
         let saved = location::parse_saved(&settings.saved_locations);
-        let (events, notified_alerts, should_retry) = check_saved_places(
+        let (events, notified_alerts, should_retry, _) = check_saved_places(
             &cache, &saved, &settings, &units, &tz, settings.notified_alerts.clone(),
         );
         FfiNotificationCheckResult {
@@ -1999,6 +2012,8 @@ impl RegenschirmClient {
             last_pollen_notify_date: settings.last_pollen_notify_date,
             last_aurora_notify: settings.last_aurora_notify,
             should_retry,
+            // Only saved places were checked; the active place's warnings are unknown.
+            active_alert_ids: None,
         }
     }
 

@@ -144,6 +144,13 @@ internal fun notifyStateAfterBlocked(
 }
 
 /**
+ * Tags of existing warning notifications that no active warning backs anymore.
+ * Only tags with the alert prefix are considered; other channels keep theirs.
+ */
+internal fun staleAlertTags(activeIds: Set<String>, existingTags: List<String?>): List<String> =
+    existingTags.filterNotNull().filter { it.startsWith("alert-") && it !in activeIds }
+
+/**
  * Posts all events first and persists the "seen" bookkeeping only afterwards:
  * a dropped or failed post must leave the state untouched so the WorkManager
  * retry still delivers the warning.
@@ -250,6 +257,20 @@ class WeatherCheckWorker(
             if (!sameCheckPlace(settings, coords, fresh, freshCoords)) return false
 
             createChannels(manager, client)
+            // Remove notifications of warnings that ended or were cancelled,
+            // but only from a complete, successful warning check.
+            result.activeAlertIds?.let { activeIds ->
+                val stale = staleAlertTags(
+                    activeIds.toSet(),
+                    manager.activeNotifications.map { it.tag },
+                ).toSet()
+                if (stale.isNotEmpty()) {
+                    for (notification in manager.activeNotifications) {
+                        val tag = notification.tag ?: continue
+                        if (tag in stale) manager.cancel(tag, notification.id)
+                    }
+                }
+            }
             val launch = appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)
             val openApp = launch?.let {
                 PendingIntent.getActivity(
@@ -296,6 +317,11 @@ class WeatherCheckWorker(
                     // The event id was designed as a notification tag; hashing it
                     // could collide between two alerts.
                     manager.notify(event.id, 0, notification)
+                    // Android silently drops notifications above the per-app limit;
+                    // treat a missing post like a blocked channel so it stays unseen.
+                    if (manager.activeNotifications.none { it.tag == event.id && it.id == 0 }) {
+                        blockedChannels += event.channel
+                    }
                 },
                 persist = {
                     // Keep already-seen keys; only persist new keys/cooldowns for
