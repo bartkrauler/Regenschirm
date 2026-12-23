@@ -41,6 +41,9 @@ msgstr "Automaattinen"
 msgid "Autoplay"
 msgstr "Automaattinen toisto"
 
+msgid "Background checks are paused until the app has a current location."
+msgstr "Taustatarkistukset on keskeytetty, kunnes sovelluksella on ajantasainen sijainti."
+
 msgid "Built with"
 msgstr "Tehty seuraavilla:"
 

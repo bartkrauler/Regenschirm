@@ -7,6 +7,7 @@ import android.Manifest
 import androidx.test.core.app.ApplicationProvider
 import io.github.bartkrauler.regenschirm.core.AndroidLocationProvider
 import io.github.bartkrauler.regenschirm.core.DeviceLocation
+import io.github.bartkrauler.regenschirm.core.backgroundCheckWaitingForLocation
 import io.github.bartkrauler.regenschirm.core.defaultFfiSettings
 import io.github.bartkrauler.regenschirm.core.hasLocationMoved
 import io.github.bartkrauler.regenschirm.core.resolveSnapshotCoords
@@ -63,6 +64,47 @@ class LocationResolutionTest {
             cityLon = 0.0,
         )
         assertNull(resolveSnapshotCoords(context, settings))
+    }
+
+    @Test
+    fun backgroundCheckReportsWaitingForAutomaticLocation() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        // Make sure no recent stored fix from another test can hide the wait.
+        AndroidLocationProvider(app).saveLast(
+            DeviceLocation(1.0, 1.0),
+            System.currentTimeMillis() - 25 * 60 * 60 * 1000L,
+        )
+        val auto = defaultFfiSettings().copy(
+            locationMode = "auto",
+            notifyWarnings = true,
+            notifySavedPlaces = false,
+            notifyRain = false,
+            notifyStorms = false,
+            notifyPollen = false,
+            notifyAurora = false,
+            cityName = "",
+            cityLat = 0.0,
+            cityLon = 0.0,
+        )
+        assertTrue(backgroundCheckWaitingForLocation(app, auto))
+        assertFalse(backgroundCheckWaitingForLocation(app, auto.copy(notifyWarnings = false)))
+        val city = auto.copy(
+            locationMode = "city", cityName = "Berlin", cityLat = 52.52, cityLon = 13.405,
+        )
+        assertFalse(backgroundCheckWaitingForLocation(app, city))
+
+        // A fresh fix in the foreground ends the wait.
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val manager = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        Shadows.shadowOf(manager).setLastKnownLocation(
+            LocationManager.GPS_PROVIDER,
+            Location("gps").apply {
+                latitude = 52.0
+                longitude = 8.0
+                time = System.currentTimeMillis()
+            },
+        )
+        assertFalse(backgroundCheckWaitingForLocation(app, auto))
     }
 
     @Test

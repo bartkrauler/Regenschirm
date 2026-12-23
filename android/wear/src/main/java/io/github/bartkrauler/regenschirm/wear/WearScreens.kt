@@ -76,6 +76,7 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SwipeToDismissBox
 import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
+import io.github.bartkrauler.regenschirm.core.backgroundCheckWaitingForLocation
 import io.github.bartkrauler.regenschirm.core.metricIconRes
 import io.github.bartkrauler.regenschirm.core.weatherIconRes
 import kotlinx.coroutines.Dispatchers
@@ -602,6 +603,12 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
     val results by viewModel.searchResults.collectAsState()
     val searchFailed by viewModel.searchFailed.collectAsState()
     val context = LocalContext.current
+    var waitingForLocation by remember { mutableStateOf(false) }
+    LaunchedEffect(settings, state.lat, state.lon, state.dataVersion) {
+        waitingForLocation = settings != null && withContext(Dispatchers.IO) {
+            backgroundCheckWaitingForLocation(context, settings)
+        }
+    }
     val voiceLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -861,6 +868,17 @@ private fun SettingsPage(viewModel: WearViewModel, onBackToStart: () -> Unit) {
                             text = viewModel.tr("Notifications are blocked in system settings"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        )
+                    }
+                }
+                if (notificationsOn && waitingForLocation) {
+                    item {
+                        Text(
+                            text = viewModel.tr("Background checks are paused until the app has a current location."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                         )
