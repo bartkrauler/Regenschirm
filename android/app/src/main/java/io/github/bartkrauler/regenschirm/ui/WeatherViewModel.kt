@@ -452,13 +452,11 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 placeMutex.withLock {
                     // A newer place change superseded this one while it waited.
                     if (gen != generation.get()) return@withLock null
-                    val snap = client.setLocation(lat, lon, place, automatic, SystemLocale.localTimezoneId())
-                    if (automatic && !snap.placeResolved) {
-                        // Resolve the main place name independently of weather providers.
-                        runCatching { client.resolvePlace() }
-                    }
+                    client.setLocation(lat, lon, place, automatic, SystemLocale.localTimezoneId())
                     // Read under the same lock as setLocation so a quick second
                     // place change cannot pair these flags with the new place.
+                    // The place name resolves in fetchAll() without blocking the
+                    // cached weather snapshot from painting first.
                     val stale = if (force) null else runCatching { client.staleSources() }.getOrNull()
                     client.snapshotBundle() to stale
                 }
