@@ -1,7 +1,7 @@
 /**
  * Compact MapLibre radar view for the watch (OpenFreeMap fiord style, no
  * Google Maps). Radar frames come from the Rust core via [WearViewModel] and
- * are cached per frame; the map is zoom-only and ignores touch because the
+ * are rendered on demand; the map is zoom-only and ignores touch because the
  * rotary crown controls zoom while the parent owns horizontal swipes.
  */
 package io.github.bartkrauler.regenschirm.wear
@@ -126,7 +126,6 @@ internal fun WearRadarMap(
     viewModel: WearViewModel,
     lat: Double?,
     lon: Double?,
-    frames: List<String>,
     frameIndex: Int,
     dataVersion: Int,
     zoom: Double,
@@ -148,11 +147,6 @@ internal fun WearRadarMap(
             view.onDestroy()
         }
     }
-    // Playback at 2 fps would otherwise re-decode and reproject every frame.
-    val bitmapCache = remember(lat, lon, frames, dataVersion) { object : LinkedHashMap<Int, WearRadarFrame>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, WearRadarFrame>) = size > 8
-    } }
-
     DisposableEffect(mapView, lifecycleOwner) {
         val view = mapView
         if (view == null || view in destroyedViews) {
@@ -182,8 +176,7 @@ internal fun WearRadarMap(
     }
 
     LaunchedEffect(style, frameIndex, dataVersion) {
-        val cached = synchronized(bitmapCache) { bitmapCache[frameIndex] }
-        val frame = cached ?: withContext(Dispatchers.IO) {
+        val frame = withContext(Dispatchers.IO) {
             viewModel.renderRadarFrame(frameIndex)?.let { o ->
                 rgbaToBitmap(o.rgba, o.width.toInt(), o.height.toInt())?.let { bitmap ->
                     WearRadarFrame(
@@ -192,7 +185,7 @@ internal fun WearRadarMap(
                     )
                 }
             }
-        }?.also { decoded -> synchronized(bitmapCache) { bitmapCache[frameIndex] = decoded } }
+        }
         val current = style ?: return@LaunchedEffect
         val layer = current.getLayer("wear-radar-layer")
         if (frame == null) {

@@ -3,7 +3,8 @@
  * Play Services). Frames, warning/storms GeoJSON and the satellite image come
  * from the Rust core; this file turns them into MapLibre image/GeoJSON layers
  * and playback controls. Theme flips recreate the map with the bright/fiord
- * style; frame bitmaps are cached and FFI/decoding stays off the main thread.
+ * style; frame bitmaps are rendered on demand and FFI/decoding stays off the
+ * main thread.
  */
 package io.github.bartkrauler.regenschirm.ui
 
@@ -221,7 +222,6 @@ fun RadarCard(
     hasStorms: Boolean,
     hasWarnings: Boolean,
     hasSatellite: Boolean,
-    radarVersion: Int,
     quotaNote: String? = null,
     focusToken: Int,
     dataVersion: Int,
@@ -342,10 +342,6 @@ fun RadarCard(
         hasStormAreas = geo.hasAreas
     }
 
-    val bitmapCache = remember(lat, lon, radarVersion) { object : LinkedHashMap<Int, RadarFrameImage>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, RadarFrameImage>) = size > 16
-    } }
-
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -380,7 +376,7 @@ fun RadarCard(
                 dataVersion = dataVersion,
                 tr = tr,
                 bitmapForFrame = { index ->
-                    synchronized(bitmapCache) { bitmapCache[index] } ?: withContext(Dispatchers.IO) {
+                    withContext(Dispatchers.IO) {
                         val overlay = viewModel.renderRadarFrame(index, 512)
                             ?: return@withContext null
                         val bitmap = rgbaToBitmap(
@@ -388,13 +384,11 @@ fun RadarCard(
                             overlay.width.toInt(),
                             overlay.height.toInt(),
                         ) ?: return@withContext null
-                        val image = RadarFrameImage(
+                        RadarFrameImage(
                             bitmap = bitmap,
                             north = overlay.north, east = overlay.east,
                             south = overlay.south, west = overlay.west,
                         )
-                        synchronized(bitmapCache) { bitmapCache[index] = image }
-                        image
                     }
                 },
                 onMapTap = { tapLat, tapLon ->

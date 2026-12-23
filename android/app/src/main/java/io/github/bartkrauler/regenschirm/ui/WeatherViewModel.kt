@@ -80,7 +80,6 @@ data class DashboardUiState(
     val hourSummaries: List<String> = emptyList(),
     val radarFrames: List<String> = emptyList(),
     val radarLoading: Boolean = true,
-    val radarVersion: Int = 0,
     val lat: Double? = null,
     val lon: Double? = null,
     val dataVersion: Int = 0,
@@ -210,7 +209,6 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                                 if (gen == generation.get() &&
                                     _state.value.settings?.radarCoverage == coverage
                                 ) {
-                                    _state.update { it.copy(radarVersion = it.radarVersion + 1) }
                                     publishSnapshot()
                                 }
                             }
@@ -472,7 +470,6 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                         lat = lat,
                         lon = lon,
                         radarLoading = true,
-                        radarVersion = it.radarVersion + 1,
                     )
                 }
                 fetchAll(gen, stale, forceAlerts)
@@ -566,18 +563,9 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 }
                 jobs.awaitAll()
                 if (gen == generation.get()) publishSnapshot(coreFailed, gen)
-                val radarResult = radar?.await()
+                radar?.await()
                 if (gen == generation.get()) {
-                    _state.update {
-                        it.copy(
-                            radarLoading = false,
-                            radarVersion = if (radarResult?.isSuccess == true) {
-                                it.radarVersion + 1
-                            } else {
-                                it.radarVersion
-                            },
-                        )
-                    }
+                    _state.update { it.copy(radarLoading = false) }
                 }
             }
             if (gen == generation.get()) publishSnapshot(coreFailed, gen)
