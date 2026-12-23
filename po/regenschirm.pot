@@ -248,6 +248,9 @@ msgstr ""
 msgid "Rain"
 msgstr ""
 
+msgid "Rain forecast"
+msgstr ""
+
 msgid "Refresh"
 msgstr ""
 

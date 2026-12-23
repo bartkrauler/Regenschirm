@@ -250,6 +250,9 @@ msgstr "Radar obejmuje tylko Niemcy i okoliczne obszary"
 msgid "Rain"
 msgstr "Deszcz"
 
+msgid "Rain forecast"
+msgstr "Prognoza deszczu"
+
 msgid "Refresh"
 msgstr "Odśwież"
 

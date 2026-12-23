@@ -163,6 +163,16 @@ pub struct FfiHourlyRecord {
     pub wind_dir_text: Option<String>,
 }
 
+/// One radar time step of the rain forecast graph.
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiRainPoint {
+    pub epoch_secs: i64,
+    pub time_text: String,
+    pub mm_per_hour: f64,
+    /// Preformatted rate ("0,9 mm/h").
+    pub rate_text: String,
+}
+
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiDayPeriod {
     pub temp_max: Option<f64>, pub precip_sum: f64,
@@ -285,6 +295,11 @@ pub struct FfiDashboardSnapshot {
     pub storm_nowcast: Option<String>,
     /// "dry" | "raining" | "starting" when radar covers the location.
     pub rain_kind: Option<String>,
+    /// Radar rain rates from now to about two hours ahead. Empty where the
+    /// provider publishes no point samples (currently everywhere but DWD).
+    pub rain_series: Vec<FfiRainPoint>,
+    /// Upper limits of light and moderate rain in mm per hour.
+    pub rain_band_limits: Vec<f64>,
     pub report_headline: Option<String>,
     pub report_issued: Option<String>,
     pub alerts: Vec<FfiAlert>,

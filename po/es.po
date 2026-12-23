@@ -252,6 +252,9 @@ msgstr "El radar solo cubre Alemania y las zonas cercanas"
 msgid "Rain"
 msgstr "Lluvia"
 
+msgid "Rain forecast"
+msgstr "Previsión de lluvia"
+
 msgid "Refresh"
 msgstr "Actualizar"
 

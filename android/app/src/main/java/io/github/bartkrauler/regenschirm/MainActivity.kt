@@ -91,6 +91,7 @@ import io.github.bartkrauler.regenschirm.ui.HeroCard
 import io.github.bartkrauler.regenschirm.ui.HourlyCard
 import io.github.bartkrauler.regenschirm.ui.LocationSheet
 import io.github.bartkrauler.regenschirm.ui.RadarCard
+import io.github.bartkrauler.regenschirm.ui.RainForecastCard
 import io.github.bartkrauler.regenschirm.ui.WeatherViewModel
 import io.github.bartkrauler.regenschirm.ui.theme.RegenschirmTheme
 import io.github.bartkrauler.regenschirm.ui.theme.isHighContrast
@@ -362,6 +363,15 @@ private fun RegenschirmApp(
                                 }
                             }
                         }
+                        val rainSection: @Composable () -> Unit = {
+                            if (snapshot.rainSeries.isNotEmpty()) {
+                                Column {
+                                    SectionTitle(viewModel.tr("Rain forecast"))
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    RainForecastCard(snapshot = snapshot, tr = viewModel::tr)
+                                }
+                            }
+                        }
                         val hourlySection: @Composable () -> Unit = {
                             Column {
                                 SectionTitle(viewModel.tr("Next 48 hours"))
@@ -483,6 +493,7 @@ private fun RegenschirmApp(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
+                                            rainSection()
                                             hourlySection()
                                             dailyItem()
                                         }
@@ -509,6 +520,7 @@ private fun RegenschirmApp(
                                     civilBanner()
                                     heroItem()
                                     if (snapshot.alerts.isNotEmpty() || snapshot.alertsNote != null) alertsItem()
+                                    rainSection()
                                     hourlySection()
                                     if (snapshot.capabilities.hasMap) {
                                         radarSection()

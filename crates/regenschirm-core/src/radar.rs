@@ -133,6 +133,37 @@ pub fn nowcast(
     nowcast_from_samples(samples, now)
 }
 
+/// Rain rate at one radar time step, for the rain forecast graph.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RainRate {
+    pub at: DateTime<FixedOffset>,
+    pub mm_per_hour: f64,
+}
+
+/// Rain rates from the frame covering `now` onwards. Empty when the newest
+/// frame at or before `now` is older than 15 minutes, the same limit the
+/// nowcast line uses, so graph and text disappear together. Values below
+/// [`RAIN_THRESHOLD`] count as dry here too.
+pub fn rain_rates_from_samples(
+    samples: &[(DateTime<FixedOffset>, i16)],
+    now: DateTime<Utc>,
+) -> Vec<RainRate> {
+    let Some(current) = samples.iter().rposition(|(ts, _)| ts.with_timezone(&Utc) <= now) else {
+        return Vec::new();
+    };
+    if now.signed_duration_since(samples[current].0.with_timezone(&Utc)) > Duration::minutes(15) {
+        return Vec::new();
+    }
+    samples[current..]
+        .iter()
+        .map(|(at, value)| {
+            let value = if *value < RAIN_THRESHOLD { 0 } else { *value };
+            // 0.01 mm per 5 minutes -> mm/h.
+            RainRate { at: *at, mm_per_hour: f64::from(value) * 0.12 }
+        })
+        .collect()
+}
+
 /// Default nowcast wrapper for DWD/GeoSphere: requires a complete dry horizon
 /// 105 minutes ahead with 5- or 15-minute frame steps.
 pub fn nowcast_from_samples(samples: Vec<(DateTime<FixedOffset>, i16)>, now: DateTime<Utc>) -> Option<Nowcast> {
@@ -767,6 +798,25 @@ mod tests {
             bbox: Some(bbox.to_vec()),
         };
         assert!(matches!(decode_all(&too_large), Err(error) if error.contains("too large")));
+    }
+
+    #[test]
+    fn rain_rates_start_at_the_current_frame_and_convert_to_mm_per_hour() {
+        let base = DateTime::parse_from_rfc3339("2026-12-23T14:50:00+01:00").unwrap();
+        let at = |m: i64| base + Duration::minutes(m);
+        let samples = vec![(at(0), 50), (at(5), 10), (at(10), 1), (at(15), -1)];
+
+        let rates = rain_rates_from_samples(&samples, at(7).with_timezone(&Utc));
+        assert_eq!(rates.iter().map(|r| r.at).collect::<Vec<_>>(), vec![at(5), at(10), at(15)]);
+        assert!((rates[0].mm_per_hour - 1.2).abs() < 1e-9);
+        // Radar noise is dry, and missing-value markers must not draw below the axis.
+        assert_eq!(rates[1].mm_per_hour, 0.0);
+        assert_eq!(rates[2].mm_per_hour, 0.0);
+
+        // Stale data, data that has not started yet, and no data at all.
+        assert!(rain_rates_from_samples(&samples, at(31).with_timezone(&Utc)).is_empty());
+        assert!(rain_rates_from_samples(&samples, at(-1).with_timezone(&Utc)).is_empty());
+        assert!(rain_rates_from_samples(&[], at(0).with_timezone(&Utc)).is_empty());
     }
 
     #[test]

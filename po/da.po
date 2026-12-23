@@ -251,6 +251,9 @@ msgstr "Radaren dækker kun Tyskland og nærliggende områder"
 msgid "Rain"
 msgstr "Regn"
 
+msgid "Rain forecast"
+msgstr "Regnprognose"
+
 msgid "Refresh"
 msgstr "Opdater"
 

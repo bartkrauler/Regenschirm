@@ -251,6 +251,9 @@ msgstr "Le radar ne couvre que l'Allemagne et les régions avoisinantes"
 msgid "Rain"
 msgstr "Pluie"
 
+msgid "Rain forecast"
+msgstr "Prévision de pluie"
+
 msgid "Refresh"
 msgstr "Actualiser"
 

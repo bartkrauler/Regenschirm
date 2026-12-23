@@ -251,6 +251,9 @@ msgstr "Tutka kattaa vain Saksan ja lähialueet"
 msgid "Rain"
 msgstr "Sade"
 
+msgid "Rain forecast"
+msgstr "Sade-ennuste"
+
 msgid "Refresh"
 msgstr "Päivitä"
 

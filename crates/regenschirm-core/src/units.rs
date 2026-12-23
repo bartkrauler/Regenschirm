@@ -134,6 +134,11 @@ impl Units {
         }
     }
 
+    /// Rain rate, given in mm/h.
+    pub fn precip_rate(&self, mm_per_hour: f64) -> String {
+        format!("{}/h", self.precip(mm_per_hour))
+    }
+
     pub fn visibility(&self, m: f64) -> String {
         match self.vis {
             VisUnit::M => format!("{} m", self.number(m, 0)),

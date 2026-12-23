@@ -294,6 +294,21 @@ impl ClientState {
             .and_then(|samples| radar::nowcast_from_samples(samples.clone(), Utc::now()))
     }
 
+    fn rain_series(&self) -> Vec<FfiRainPoint> {
+        self.rain_samples
+            .as_deref()
+            .map(|samples| radar::rain_rates_from_samples(samples, Utc::now()))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|rate| FfiRainPoint {
+                epoch_secs: rate.at.timestamp(),
+                time_text: self.units.clock(&rate.at),
+                mm_per_hour: rate.mm_per_hour,
+                rate_text: self.units.precip_rate(rate.mm_per_hour),
+            })
+            .collect()
+    }
+
     fn storm_nowcast(&self) -> Option<regenschirm_core::storms::StormNowcast> {
         let (lat, lon) = (self.lat?, self.lon?);
         let offset = *chrono::Local::now().offset();
@@ -756,6 +771,8 @@ impl ClientState {
                 Nowcast::Dry => "dry".into(), Nowcast::Raining { .. } => "raining".into(),
                 Nowcast::Starting { .. } => "starting".into(),
             }),
+            rain_series: self.rain_series(),
+            rain_band_limits: regenschirm_core::tone::PRECIPITATION_LIMITS.to_vec(),
             report_headline: report_ref.map(|r| r.headline.clone()),
             report_issued: report_ref.map(|r| r.issued.clone()),
             alerts, hourly, daily: daily_rows, tiles, pinned,
@@ -2447,6 +2464,25 @@ mod tests {
         reloaded.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
         assert!(reloaded.with_state(|s| matches!(s.flood, Some(None))));
         assert!(!reloaded.stale_sources().flood);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_carries_the_radar_rain_series() {
+        let dir = scratch("rain-series");
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(52.02, 7.20, "Rosendahl".into(), false, "Europe/Berlin".into());
+        assert!(client.snapshot().rain_series.is_empty());
+
+        let start = Utc::now().fixed_offset() - chrono::Duration::minutes(2);
+        client.with_state(|s| {
+            s.rain_samples = Some(vec![(start, 10), (start + chrono::Duration::minutes(5), 0)]);
+        });
+        let series = client.snapshot().rain_series;
+        assert_eq!(series.len(), 2);
+        assert_eq!(series[0].epoch_secs, start.timestamp());
+        assert!((series[0].mm_per_hour - 1.2).abs() < 1e-9);
+        assert!(series[0].rate_text.ends_with("/h"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

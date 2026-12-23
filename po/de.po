@@ -248,6 +248,9 @@ msgstr "Radar deckt nur Deutschland und Umgebung ab"
 msgid "Rain"
 msgstr "Regen"
 
+msgid "Rain forecast"
+msgstr "Regenvorhersage"
+
 msgid "Refresh"
 msgstr "Aktualisieren"
 
