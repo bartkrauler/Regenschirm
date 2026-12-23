@@ -430,7 +430,48 @@ mod tests {
             0, 128, 255, 191, 10, 20, 30, 191,
         ];
         let png = encode_png_rgba(2, 2, &rgba).expect("encode");
-        assert_eq!(&png[png.len() - 8..], &[b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82], "IEND chunk");
+        // Validate every chunk checksum independently (covers IHDR, IDAT and IEND).
+        let crc_of = |bytes: &[u8]| -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for &byte in bytes {
+                crc ^= byte as u32;
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+                }
+            }
+            !crc
+        };
+        let mut pos = 8;
+        let mut saw_idat = false;
+        let mut ihdr_crc = 0;
+        while pos + 12 <= png.len() {
+            let len = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
+            let kind = &png[pos + 4..pos + 8];
+            let data = &png[pos + 8..pos + 8 + len];
+            let stored = u32::from_be_bytes(
+                png[pos + 8 + len..pos + 12 + len].try_into().unwrap(),
+            );
+            let mut type_and_data = Vec::with_capacity(4 + len);
+            type_and_data.extend_from_slice(kind);
+            type_and_data.extend_from_slice(data);
+            assert_eq!(
+                stored, crc_of(&type_and_data),
+                "CRC for chunk {}", String::from_utf8_lossy(kind),
+            );
+            match kind {
+                b"IHDR" => {
+                    assert_eq!(data, [0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0]);
+                    ihdr_crc = stored;
+                }
+                b"IDAT" => saw_idat |= !data.is_empty(),
+                _ => {}
+            }
+            pos += 12 + len;
+        }
+        assert_eq!(pos, png.len(), "complete chunk stream");
+        assert_eq!(ihdr_crc, 0x72b6_0d24, "known-good IHDR CRC");
+        assert!(saw_idat, "non-empty IDAT chunk");
+        assert!(png.ends_with(&[b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82]));
         let (w, h, decoded) = decode_png_rgba(&png).expect("decode");
         assert_eq!((w, h), (2, 2));
         assert_eq!(decoded, rgba);
@@ -937,7 +978,7 @@ fn crc32(bytes: &[u8]) -> u32 {
 
 /// Encode straight RGBA8 pixels as a non-interlaced PNG using the existing
 /// flate2 dependency (filter 0 rows).
-pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 {
         return Err("empty PNG".into());
     }
@@ -946,13 +987,11 @@ pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, 
     if rgba.len() != expected {
         return Err("RGBA length does not match dimensions".into());
     }
-    let mut raw = Vec::with_capacity((stride + 1) * height as usize);
-    for row in rgba.chunks_exact(stride) {
-        raw.push(0);
-        raw.extend_from_slice(row);
-    }
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-    encoder.write_all(&raw).map_err(|e| format!("PNG compression: {e}"))?;
+    for row in rgba.chunks_exact(stride) {
+        encoder.write_all(&[0]).map_err(|e| format!("PNG compression: {e}"))?;
+        encoder.write_all(row).map_err(|e| format!("PNG compression: {e}"))?;
+    }
     let idat = encoder.finish().map_err(|e| format!("PNG compression: {e}"))?;
 
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
