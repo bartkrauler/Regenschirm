@@ -76,6 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -119,6 +120,7 @@ import org.maplibre.android.style.sources.ImageSource
 import io.github.bartkrauler.regenschirm.core.rgbaToBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
@@ -293,9 +295,15 @@ fun RadarCard(
     }
     var showSatellite by remember(hasSatellite) { mutableStateOf(false) }
     var satelliteImage by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
-    LaunchedEffect(showSatellite, lat, lon, mapVisible) {
+    // Not keyed on visibility: wait here instead, so scrolling away does not
+    // cancel a blocking FFI download and start a duplicate on return.
+    LaunchedEffect(showSatellite, lat, lon) {
         if (!showSatellite) { satelliteImage = null; return@LaunchedEffect }
-        if (!shouldLoadSatellite(showSatellite, mapVisible, satelliteImage != null)) {
+        if (satelliteImage != null) return@LaunchedEffect
+        if (!mapVisibility.visible) {
+            snapshotFlow { mapVisibility.visible }.first { it }
+        }
+        if (!shouldLoadSatellite(showSatellite, mapVisibility.visible, satelliteImage != null)) {
             return@LaunchedEffect
         }
         val image = withContext(Dispatchers.IO) {
