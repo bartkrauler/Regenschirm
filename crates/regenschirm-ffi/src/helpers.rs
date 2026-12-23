@@ -10,12 +10,16 @@ use crate::types::FfiError;
 use chrono::{DateTime, FixedOffset, Timelike, Utc};
 use regenschirm_core::air::AirResponse;
 use regenschirm_core::api::{self, AlertsResponse, CurrentResponse, WeatherResponse};
+use regenschirm_core::biowetter::BiowetterReport;
 use regenschirm_core::cache::{Cache, MAX_AGE_SECS};
+use regenschirm_core::fire_danger::FireDangerReport;
+use regenschirm_core::flood::FloodReport;
 use regenschirm_core::i18n::{Lang, set_lang};
 use regenschirm_core::location::{self, SavedLocation};
 use regenschirm_core::notifications::{self, NotificationEvent};
 use regenschirm_core::pollen::PollenReport;
 use regenschirm_core::pressure::Analysis;
+use regenschirm_core::report::DwdReport;
 use regenschirm_core::settings::AppSettings;
 use regenschirm_core::sun::SunResponse;
 use regenschirm_core::tone::Tone;
@@ -47,6 +51,10 @@ pub(crate) struct CachedBundle {
     pub(crate) pressure: Option<(Analysis, i64)>,
     pub(crate) uv: Option<(Option<DwdUvReport>, i64)>,
     pub(crate) pollen: Option<(Option<PollenReport>, i64)>,
+    pub(crate) biowetter: Option<(Option<BiowetterReport>, i64)>,
+    pub(crate) fire_danger: Option<(Option<FireDangerReport>, i64)>,
+    pub(crate) flood: Option<(Option<FloodReport>, i64)>,
+    pub(crate) report: Option<(Option<DwdReport>, i64)>,
     pub(crate) aurora: Option<(regenschirm_core::aurora::AuroraReport, i64)>,
     pub(crate) place: Option<location::ResolvedPlace>,
 }
@@ -81,6 +89,14 @@ pub(crate) fn load_bundle(
         uv: cache.load::<Option<DwdUvReport>>("uv", lat, lon, max_age)
             .map(|(v, t)| (v, stamp(t))),
         pollen: cache.load::<Option<PollenReport>>("pollen", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        biowetter: cache.load::<Option<BiowetterReport>>("biowetter", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        fire_danger: cache.load::<Option<FireDangerReport>>("fire_danger", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        flood: cache.load::<Option<FloodReport>>("flood", lat, lon, max_age)
+            .map(|(v, t)| (v, stamp(t))),
+        report: cache.load::<Option<DwdReport>>("report", lat, lon, max_age)
             .map(|(v, t)| (v, stamp(t))),
         aurora: cache.load::<regenschirm_core::aurora::AuroraReport>("aurora", lat, lon, max_age)
             .map(|(v, t)| (v, stamp(t))),

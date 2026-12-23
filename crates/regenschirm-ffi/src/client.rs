@@ -186,6 +186,18 @@ impl ClientState {
         if let Some((value, saved)) = bundle.pollen {
             apply!("pollen", pollen, value, saved);
         }
+        if let Some((value, saved)) = bundle.biowetter {
+            apply!("biowetter", biowetter, value, saved);
+        }
+        if let Some((value, saved)) = bundle.fire_danger {
+            apply!("fire_danger", fire_danger, value, saved);
+        }
+        if let Some((value, saved)) = bundle.flood {
+            apply!("flood", flood, value, saved);
+        }
+        if let Some((value, saved)) = bundle.report {
+            apply!("report", report, value, saved);
+        }
         if let Some((value, saved)) = bundle.aurora {
             apply!("aurora", aurora, value, saved);
         }
@@ -1315,42 +1327,35 @@ impl RegenschirmClient {
 
     pub fn fetch_biowetter(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
-        let value = match regenschirm_core::provider::biowetter(lat, lon) {
-            Ok(v) => v,
-            Err(e) => {
-                self.mark_failed(lat, lon, generation, "biowetter", ttl::BIOWETTER_TTL_SECS);
-                return Err(err(e));
-            }
-        };
-        self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.biowetter = Some(value); s.mark("biowetter"); });
-        Ok(())
+        let result = regenschirm_core::provider::biowetter(lat, lon);
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, generation, |_| true, "biowetter", ttl::BIOWETTER_TTL_SECS, result,
+            |s, resp| s.biowetter = Some(resp.clone()),
+            |resp| cache.save("biowetter", lat, lon, resp),
+        )
     }
 
     pub fn fetch_fire_danger(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
         let cache = self.with_state(|s| s.cache.clone());
-        let value = match regenschirm_core::provider::fire_danger(&cache, lat, lon) {
-            Ok(v) => v,
-            Err(e) => {
-                self.mark_failed(lat, lon, generation, "fire_danger", ttl::FIRE_DANGER_TTL_SECS);
-                return Err(err(e));
-            }
-        };
-        self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.fire_danger = Some(value); s.mark("fire_danger"); });
-        Ok(())
+        let result = regenschirm_core::provider::fire_danger(&cache, lat, lon);
+        self.finish_cached(
+            lat, lon, generation, |_| true, "fire_danger", ttl::FIRE_DANGER_TTL_SECS, result,
+            |s, resp| s.fire_danger = Some(resp.clone()),
+            |resp| cache.save("fire_danger", lat, lon, resp),
+        )
     }
 
     pub fn fetch_flood(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
-        let value = match regenschirm_core::provider::flood(lat, lon) {
-            Ok(v) => v,
-            Err(e) => {
-                self.mark_failed(lat, lon, generation, "flood", ttl::FLOOD_TTL_SECS);
-                return Err(err(e));
-            }
-        };
-        self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.flood = Some(value); s.mark("flood"); });
-        Ok(())
+        let result = regenschirm_core::provider::flood(lat, lon);
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, generation, |_| true, "flood", ttl::FLOOD_TTL_SECS, result,
+            |s, resp| s.flood = Some(resp.clone()),
+            |resp| cache.save("flood", lat, lon, resp),
+        )
     }
 
     pub fn fetch_aurora(&self) -> Result<(), FfiError> {
@@ -1401,15 +1406,13 @@ impl RegenschirmClient {
     pub fn fetch_report(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
         let state_name = self.with_state(|s| s.report_state.clone());
-        let value = match regenschirm_core::provider::report(lat, lon, state_name.as_deref()) {
-            Ok(v) => v,
-            Err(e) => {
-                self.mark_failed(lat, lon, generation, "report", ttl::REPORT_TTL_SECS);
-                return Err(err(e));
-            }
-        };
-        self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.report = Some(value); s.mark("report"); });
-        Ok(())
+        let result = regenschirm_core::provider::report(lat, lon, state_name.as_deref());
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, generation, |_| true, "report", ttl::REPORT_TTL_SECS, result,
+            |s, resp| s.report = Some(resp.clone()),
+            |resp| cache.save("report", lat, lon, resp),
+        )
     }
 
     /// Which sources need refetching, judged from fetch/backoff stamps and
