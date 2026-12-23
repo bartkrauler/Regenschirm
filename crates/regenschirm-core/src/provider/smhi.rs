@@ -17,7 +17,10 @@ use crate::api::{
 use crate::fire_danger::{FireDangerDay, FireDangerReport};
 use crate::pollen::distance_km;
 use crate::provider::{ProviderId, finite_f64, limit_radar_frames, trusted_provider_url};
-use crate::radar::{RadarFrameData, RadarFrames, WIDGET_RADAR_FRAMES, decode_png_rgba, smhi_tm_to_mercator};
+use crate::radar::{
+    RadarFrameData, RadarFrames, WIDGET_FALLBACK_5MIN, WIDGET_RADAR_FRAMES, decode_png_rgba,
+    smhi_tm_to_mercator,
+};
 use crate::warning_map::{WarningArea, WarningMap};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::Deserialize;
@@ -923,7 +926,7 @@ fn radar_frames_limited(
     };
     if max_frames.is_some() {
         let timestamps: Vec<String> = links.iter().map(|(valid, _)| link_ts(valid)).collect();
-        links = limit_radar_frames(links, &timestamps, now, max_frames);
+        links = limit_radar_frames(links, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
     }
     let frames: Vec<(String, RadarFrameData)> = crate::provider::map_ordered(&links, 6, |(valid, link)| {
         let ts = link_ts(valid);

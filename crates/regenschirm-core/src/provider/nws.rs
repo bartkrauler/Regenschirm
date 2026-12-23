@@ -14,7 +14,9 @@ use crate::api::{
     WeatherSource, get_bytes_url, get_json_url_limited,
 };
 use crate::provider::{ProviderId, limit_radar_frames, trusted_provider_url, valid_path_id};
-use crate::radar::{RadarFrameData, RadarFrames, WIDGET_RADAR_FRAMES};
+use crate::radar::{
+    RadarFrameData, RadarFrames, WIDGET_FALLBACK_6_10MIN, WIDGET_RADAR_FRAMES,
+};
 use crate::report::TextReport;
 use crate::warning_map::{WarningArea, WarningMap};
 use chrono::{DateTime, Duration, Timelike, Utc};
@@ -818,7 +820,7 @@ fn radar_frames_limited(
         let timestamps: Vec<String> = times.iter()
             .map(|t| crate::provider::to_local_rfc3339(&t.to_rfc3339(), ProviderId::Nws, lat, lon))
             .collect();
-        limit_radar_frames(times, &timestamps, now, max_frames)
+        limit_radar_frames(times, &timestamps, now, max_frames, WIDGET_FALLBACK_6_10MIN)
     } else {
         times
     };

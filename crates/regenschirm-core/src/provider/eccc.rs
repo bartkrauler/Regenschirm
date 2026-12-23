@@ -16,7 +16,9 @@ use crate::api::{
 use crate::pollen::distance_km;
 use crate::provider::{finite_f64, limit_radar_frames, ProviderId};
 use crate::provider::nws::compass_deg_pub;
-use crate::radar::{Nowcast, RadarFrameData, RadarFrames, WIDGET_RADAR_FRAMES};
+use crate::radar::{
+    Nowcast, RadarFrameData, RadarFrames, WIDGET_FALLBACK_6_10MIN, WIDGET_RADAR_FRAMES,
+};
 use crate::report::{ReportForecast, TextReport};
 use crate::uv::OfficialUvReport;
 use crate::warning_map::{WarningArea, WarningMap};
@@ -679,7 +681,7 @@ fn radar_frames_limited(
         let timestamps: Vec<String> = jobs.iter()
             .map(|(t, _)| crate::provider::to_local_rfc3339(&t.to_rfc3339(), ProviderId::Eccc, lat, lon))
             .collect();
-        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames);
+        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames, WIDGET_FALLBACK_6_10MIN);
     }
     let frames = fetch_frames(lat, lon, coverage, &jobs);
     if frames.is_empty() {

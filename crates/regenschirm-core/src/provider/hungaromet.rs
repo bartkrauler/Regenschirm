@@ -10,7 +10,8 @@ use crate::provider::{
     ProviderId, cached_get_bytes, limit_radar_frames, map_ordered,
 };
 use crate::radar::{
-    RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_RADAR_FRAMES, color_rgba_for,
+    RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_FALLBACK_5MIN, WIDGET_RADAR_FRAMES,
+    color_rgba_for,
 };
 use chrono::{DateTime, NaiveDateTime, Utc};
 use std::io::Read as _;
@@ -429,7 +430,7 @@ fn radar_frames_limited(
                     .unwrap_or_default()
             })
             .collect();
-        names = limit_radar_frames(names, &timestamps, now, max_frames);
+        names = limit_radar_frames(names, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
     }
     let jobs: Vec<String> = names;
     let fetched_options: Vec<Option<(DateTime<Utc>, RadarOverlayImage)>> =

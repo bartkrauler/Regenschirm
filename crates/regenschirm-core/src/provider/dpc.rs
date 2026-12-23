@@ -13,8 +13,8 @@ use crate::provider::{
     ProviderId, cached_get_bytes, limit_radar_frames, map_ordered, to_local_rfc3339,
 };
 use crate::radar::{
-    RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_RADAR_FRAMES, color_rgba_for,
-    decode_png_rgba,
+    RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_FALLBACK_5MIN, WIDGET_RADAR_FRAMES,
+    color_rgba_for, decode_png_rgba,
 };
 use chrono::{DateTime, Duration, Timelike, Utc};
 use serde::Deserialize;
@@ -514,7 +514,7 @@ fn radar_frames_limited(
         let timestamps: Vec<String> = times.iter()
             .map(|t| to_local_rfc3339(&t.to_rfc3339(), ProviderId::Dpc, lat, lon))
             .collect();
-        times = limit_radar_frames(times, &timestamps, now, max_frames);
+        times = limit_radar_frames(times, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
     }
     let tiles = [(x0, y0), (x0 + 1, y0), (x0, y0 + 1), (x0 + 1, y0 + 1)];
     let mut tasks = Vec::with_capacity(times.len() * tiles.len());

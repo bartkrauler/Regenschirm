@@ -14,8 +14,8 @@ use crate::provider::{
     ProviderId, cached_get_bytes, limit_radar_frames, map_ordered, trusted_provider_url,
 };
 use crate::radar::{
-    Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_RADAR_FRAMES,
-    color_rgba_for, decode_png_rgba,
+    Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_FALLBACK_5MIN,
+    WIDGET_RADAR_FRAMES, color_rgba_for, decode_png_rgba,
 };
 use crate::uv::OfficialUvReport;
 use chrono::{DateTime, Duration, Utc};
@@ -711,7 +711,7 @@ fn radar_frames_limited(
     }
     if max_frames.is_some() {
         let timestamps: Vec<String> = records.iter().map(|(ts, _)| ts.clone()).collect();
-        records = limit_radar_frames(records, &timestamps, now, max_frames);
+        records = limit_radar_frames(records, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
     }
     let frames: Vec<(String, RadarFrameData)> = map_ordered(&records, 6, |(ts, image_url)| {
         let bytes = cached_get_bytes(image_url, &[], 4 * 1024 * 1024, MANIFEST_TTL).ok()?;

@@ -13,8 +13,8 @@
 use crate::api::{ApiResult, WeatherResponse};
 use crate::provider::{ProviderId, limit_radar_frames, wms_mercator_box};
 use crate::radar::{
-    RadarFrameData, RadarFrames, RadarOverlayImage, RadarQuota, WIDGET_RADAR_FRAMES,
-    color_rgba_for, decode_png_rgba,
+    RadarFrameData, RadarFrames, RadarOverlayImage, RadarQuota, WIDGET_FALLBACK_6_10MIN,
+    WIDGET_RADAR_FRAMES, color_rgba_for, decode_png_rgba,
 };
 use chrono::{DateTime, Duration, Timelike, Utc};
 use std::collections::HashMap;
@@ -270,7 +270,7 @@ fn select_times(
             &time.to_rfc3339(), ProviderId::Knmi, lat, lon,
         ))
         .collect();
-    limit_radar_frames(times, &timestamps, now, max_frames)
+    limit_radar_frames(times, &timestamps, now, max_frames, WIDGET_FALLBACK_6_10MIN)
 }
 
 /// True when the remaining quota covers the frame requests that are not
@@ -309,9 +309,13 @@ fn radar_frames_limited(
     let (min_x, min_y, max_x, max_y, north, south, west, east) =
         wms_mercator_box(lat, lon, radius);
     let bbox = (min_x, min_y, max_x, max_y);
-    // Widget mode selects the current slot plus one fallback past slot before
+    // Widget mode selects the current slot plus fallback past slots before
     // fetching; without capabilities we know all slots are in the past.
-    let requested_frames = if max_frames.is_some() { FRAMES.min(2) } else { FRAMES };
+    let requested_frames = if max_frames.is_some() {
+        FRAMES.min(1 + WIDGET_FALLBACK_6_10MIN as i64)
+    } else {
+        FRAMES
+    };
     // Pre-flight: cached capabilities can reveal that every frame is still
     // cached (0 network requests), so only skip when the missing frames
     // actually exceed the remaining shared quota.
@@ -502,18 +506,22 @@ mod tests {
         let widget = select_times(latest, 52.37, 4.9, now, Some(WIDGET_RADAR_FRAMES));
         assert_eq!(
             widget,
-            vec![latest - Duration::minutes(10), latest],
-            "widget fetches only the current slot and one fallback past slot",
+            vec![
+                latest - Duration::minutes(20),
+                latest - Duration::minutes(10),
+                latest,
+            ],
+            "widget fetches only the current slot and bounded fallback past slots",
         );
         // Quota is checked for the selected slots, not for all six.
         let bbox = (-10.0, -20.0, 10.0, 20.0);
         let quota = RadarQuota {
-            remaining: 2,
+            remaining: 3,
             limit: 5000,
             reset_epoch: latest.timestamp() + 300,
         };
         assert!(quota_covers_frames(quota, &widget, bbox, latest.timestamp()));
-        let tight = RadarQuota { remaining: 1, ..quota };
+        let tight = RadarQuota { remaining: 2, ..quota };
         assert!(!quota_covers_frames(tight, &widget, bbox, latest.timestamp()));
     }
 

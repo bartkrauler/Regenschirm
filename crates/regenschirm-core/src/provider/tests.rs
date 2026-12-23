@@ -31,17 +31,21 @@ fn widget_radar_limit_keeps_only_selected_frames() {
         .unwrap()
         .with_timezone(&chrono::Utc);
     let items: Vec<usize> = (0..12).collect();
-    // Live frame + one earlier fallback past frame + the future picks.
+    // Live frame + earlier fallback past frames + the future picks.
     assert_eq!(
-        limit_radar_frames(items.clone(), &timestamps, now, Some(6)),
+        limit_radar_frames(items.clone(), &timestamps, now, Some(6), 1),
         vec![1, 2, 5, 8, 11],
     );
-    assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, Some(1)), vec![1, 2]);
-    assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, None), items);
+    assert_eq!(
+        limit_radar_frames(items.clone(), &timestamps, now, Some(6), 3),
+        vec![0, 1, 2, 5, 8, 11],
+    );
+    assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, Some(1), 1), vec![1, 2]);
+    assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, None, 1), items);
 
     // All candidates in the future: never fetch or show forecast-only data.
     let future: Vec<String> = timestamps[3..].to_vec();
-    assert!(limit_radar_frames(items[3..].to_vec(), &future, now, Some(6)).is_empty());
+    assert!(limit_radar_frames(items[3..].to_vec(), &future, now, Some(6), 3).is_empty());
 }
 
 #[test]
@@ -74,6 +78,15 @@ fn widget_radar_finalize_uses_fallback_and_requires_current_frame() {
         vec!["2026-11-22T23:05:00+01:00", "2026-11-22T23:25:00+01:00"],
     );
     assert!(fallback.has_forecast);
+
+    // Multi-slot publication lag: only the oldest fallback past frame survived.
+    let lagged = finalize_widget_frames(
+        radar(&["2026-11-22T23:00:00+01:00", "2026-11-22T23:25:00+01:00"], true),
+        now,
+        6,
+    );
+    assert_eq!(lagged.timestamps()[0], "2026-11-22T23:00:00+01:00");
+    assert!(lagged.has_forecast);
 
     // Only forecast frames delivered: nothing is shown as "now".
     let forecast_only = finalize_widget_frames(

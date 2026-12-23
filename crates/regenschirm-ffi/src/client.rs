@@ -2115,29 +2115,52 @@ impl RegenschirmClient {
                 // Mercator decode/render entirely. Six PNG-sized 200 px frames
                 // keep the Glance RemoteViews binder payload small.
                 let frames = if include_radar_image {
+                    let now = Utc::now();
                     let timestamps: Vec<String> = resp.radar.iter()
                         .map(|frame| frame.timestamp.clone()).collect();
-                    let indices = radar::select_widget_radar_indices(
-                        &timestamps, Utc::now(), radar::WIDGET_RADAR_FRAMES,
+                    let candidates = radar::widget_fetch_indices(
+                        &timestamps, now, radar::WIDGET_RADAR_FRAMES, radar::WIDGET_FALLBACK_5MIN,
                     );
-                    resp.bbox.as_ref().map(|bbox| {
-                        indices.iter().filter_map(|&index| {
+                    let decoded: Vec<(String, FfiRadarWidgetFrame)> = resp.bbox.as_ref().map(|bbox| {
+                        candidates.iter().filter_map(|&index| {
                             let frame = resp.radar.get(index)?;
                             let grid = radar::decode(&frame.precipitation_5, bbox).ok()?;
                             let img = radar::render_mercator_rgba(&grid, 200)?;
                             let label = api::parse_ts(&frame.timestamp)
                                 .map(|ts| units.clock(&ts))
                                 .unwrap_or_else(|| frame.timestamp.clone());
-                            Some(FfiRadarWidgetFrame {
+                            Some((frame.timestamp.clone(), FfiRadarWidgetFrame {
                                 label,
                                 image: FfiRadarOverlayImage {
                                     width: img.width, height: img.height,
                                     north: img.north, south: img.south,
                                     west: img.west, east: img.east, rgba: img.rgba,
                                 },
-                            })
+                            }))
                         }).collect()
-                    }).unwrap_or_default()
+                    }).unwrap_or_default();
+                    let has_current = decoded.iter().any(|(ts, _)| {
+                        api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now)
+                    });
+                    if has_current {
+                        let decoded_ts: Vec<String> =
+                            decoded.iter().map(|(ts, _)| ts.clone()).collect();
+                        let keep_indices = radar::select_widget_radar_indices(
+                            &decoded_ts, now, radar::WIDGET_RADAR_FRAMES,
+                        );
+                        let mut keep = vec![false; decoded.len()];
+                        for index in keep_indices {
+                            if let Some(slot) = keep.get_mut(index) {
+                                *slot = true;
+                            }
+                        }
+                        decoded.into_iter()
+                            .zip(keep)
+                            .filter_map(|((_, frame), keep)| keep.then_some(frame))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    }
                 } else {
                     Vec::new()
                 };

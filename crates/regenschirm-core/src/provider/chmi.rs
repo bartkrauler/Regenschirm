@@ -16,8 +16,8 @@ use crate::provider::{
     to_local_rfc3339,
 };
 use crate::radar::{
-    Nowcast, RadarFrames, RadarOverlayImage, RadarFrameData, WIDGET_RADAR_FRAMES,
-    color_rgba_for, decode_png_rgba, nowcast_from_samples_with_horizon,
+    Nowcast, RadarFrames, RadarOverlayImage, RadarFrameData, WIDGET_FALLBACK_5MIN,
+    WIDGET_RADAR_FRAMES, color_rgba_for, decode_png_rgba, nowcast_from_samples_with_horizon,
 };
 use crate::report::{DwdReport, ReportForecast};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Timelike, Utc};
@@ -781,7 +781,7 @@ fn radar_frames_limited(
         let timestamps: Vec<String> = jobs.iter()
             .map(|job| local_frame_ts(job.time(), lat, lon))
             .collect();
-        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames);
+        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
     }
     let frames: Vec<(String, RadarFrameData)> = map_ordered(&jobs, 6, |job| {
         let (ts, img) = match job {
