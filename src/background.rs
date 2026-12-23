@@ -201,11 +201,8 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
     };
     let tz_offset = *now.offset();
     let radar_coverage = settings.string("radar-coverage");
-    let saved_places = if want_saved {
-        let saved = location::parse_saved(&settings.string("saved-locations"));
-        regenschirm_core::notifications::saved_places_to_watch(
-            &saved, lat, lon, Some(crate::cache::instance()),
-        )
+    let saved = if want_saved {
+        location::parse_saved(&settings.string("saved-locations"))
     } else {
         Vec::new()
     };
@@ -224,6 +221,15 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
                     }
                 }
             } else { None };
+            // Decide after the active fetch so a freshly cached country feed
+            // is available for the nearby-place comparison.
+            let saved_places = if want_saved {
+                regenschirm_core::notifications::saved_places_to_watch(
+                    &saved, lat, lon, Some(crate::cache::instance()),
+                )
+            } else {
+                Vec::new()
+            };
             let saved_alerts: Vec<(regenschirm_core::location::SavedLocation, Option<regenschirm_core::api::AlertsResponse>)> =
                 if want_saved {
                     regenschirm_core::provider::map_ordered(&saved_places, 4, |place| {

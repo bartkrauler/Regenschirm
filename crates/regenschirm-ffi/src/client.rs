@@ -937,7 +937,11 @@ where
             mut events, notified_alerts, last_rain_notify, last_storm_notify,
             last_pollen_notify_date, last_aurora_notify,
         } = r;
-        let saved = notifications::saved_places_to_watch(&all_saved, lat, lon, Some(&cache));
+        let saved = if settings.notify_warnings && settings.notify_saved_places {
+            notifications::saved_places_to_watch(&all_saved, lat, lon, Some(&cache))
+        } else {
+            Vec::new()
+        };
         let (saved_events, notified_alerts, saved_failed, saved_active_ids) =
             check_saved_places_with(&cache, &saved, &settings, &units, &tz, notified_alerts, fetch);
         events.extend(saved_events);

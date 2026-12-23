@@ -67,12 +67,12 @@ fn covered_by_active_check(
     active_lon: f64,
     place_lat: f64,
     place_lon: f64,
-    cache: Option<&crate::cache::Cache>,
+    regions_comparable: bool,
 ) -> bool {
     crate::pollen::distance_km(active_lat, active_lon, place_lat, place_lon)
         < SAVED_PLACE_MIN_DISTANCE_KM
         && crate::provider::capabilities_for(active_lat, active_lon).warnings
-        && crate::provider::warning_regions_comparable(cache, active_lat, active_lon)
+        && regions_comparable
         && !crate::provider::warning_region_changed(active_lat, active_lon, place_lat, place_lon)
 }
 
@@ -85,9 +85,13 @@ pub fn skipped_saved_place_ids(
     active_lon: f64,
     cache: Option<&crate::cache::Cache>,
 ) -> Vec<String> {
+    let comparable =
+        crate::provider::warning_regions_comparable(cache, active_lat, active_lon);
     let mut ids = Vec::new();
     for place in saved {
-        if covered_by_active_check(active_lat, active_lon, place.lat, place.lon, cache) {
+        if covered_by_active_check(
+            active_lat, active_lon, place.lat, place.lon, comparable,
+        ) {
             let id = place_id(place.lat, place.lon);
             if !ids.contains(&id) {
                 ids.push(id);
@@ -105,9 +109,13 @@ pub fn saved_places_to_watch(
     active_lon: f64,
     cache: Option<&crate::cache::Cache>,
 ) -> Vec<crate::location::SavedLocation> {
+    let comparable =
+        crate::provider::warning_regions_comparable(cache, active_lat, active_lon);
     saved
         .iter()
-        .filter(|p| !covered_by_active_check(active_lat, active_lon, p.lat, p.lon, cache))
+        .filter(|p| !covered_by_active_check(
+            active_lat, active_lon, p.lat, p.lon, comparable,
+        ))
         .cloned()
         .collect()
 }
