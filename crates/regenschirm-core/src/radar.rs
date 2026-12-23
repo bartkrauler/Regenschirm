@@ -8,7 +8,7 @@
 
 use base64::Engine;
 use chrono::{DateTime, Duration, FixedOffset, Utc};
-use std::io::Read;
+use std::io::{Read, Write};
 
 const A: f64 = 6378137.0;
 const B: f64 = 6356752.3142451802;
@@ -424,6 +424,84 @@ mod tests {
     use super::*;
 
     #[test]
+    fn png_encoder_round_trips_rgba_and_writes_valid_crc() {
+        let rgba = vec![
+            255, 0, 0, 191, 0, 0, 0, 0,
+            0, 128, 255, 191, 10, 20, 30, 191,
+        ];
+        let png = encode_png_rgba(2, 2, &rgba).expect("encode");
+        // Validate every chunk checksum independently (covers IHDR, IDAT and IEND).
+        let crc_of = |bytes: &[u8]| -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for &byte in bytes {
+                crc ^= byte as u32;
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+                }
+            }
+            !crc
+        };
+        let mut pos = 8;
+        let mut saw_idat = false;
+        let mut ihdr_crc = 0;
+        while pos + 12 <= png.len() {
+            let len = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
+            let kind = &png[pos + 4..pos + 8];
+            let data = &png[pos + 8..pos + 8 + len];
+            let stored = u32::from_be_bytes(
+                png[pos + 8 + len..pos + 12 + len].try_into().unwrap(),
+            );
+            let mut type_and_data = Vec::with_capacity(4 + len);
+            type_and_data.extend_from_slice(kind);
+            type_and_data.extend_from_slice(data);
+            assert_eq!(
+                stored, crc_of(&type_and_data),
+                "CRC for chunk {}", String::from_utf8_lossy(kind),
+            );
+            match kind {
+                b"IHDR" => {
+                    assert_eq!(data, [0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0]);
+                    ihdr_crc = stored;
+                }
+                b"IDAT" => saw_idat |= !data.is_empty(),
+                _ => {}
+            }
+            pos += 12 + len;
+        }
+        assert_eq!(pos, png.len(), "complete chunk stream");
+        assert_eq!(ihdr_crc, 0x72b6_0d24, "known-good IHDR CRC");
+        assert!(saw_idat, "non-empty IDAT chunk");
+        assert!(png.ends_with(&[b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82]));
+        let (w, h, decoded) = decode_png_rgba(&png).expect("decode");
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(decoded, rgba);
+        assert!(encode_png_rgba(2, 2, &[0; 8]).is_err());
+        assert!(encode_png_rgba(0, 1, &[]).is_err());
+    }
+
+    #[test]
+    fn compress_overlays_keeps_final_alpha() {
+        let img = RadarOverlayImage {
+            width: 1, height: 1, north: 1.0, south: 0.0, west: 0.0, east: 1.0,
+            rgba: vec![255, 0, 0, 191],
+        };
+        let mut frames = RadarFrames {
+            frames: vec![("2026-12-23T08:00:00+01:00".into(), RadarFrameData::Overlay(img))],
+            has_forecast: true,
+            quota: None,
+        };
+        frames.compress_overlays();
+        let decoded = match &frames.frames[0].1 {
+            RadarFrameData::Png { bytes, north, south, west, east, dim } => {
+                assert!(!*dim, "stored overlays already carry final alpha");
+                overlay_from_png(bytes, *north, *south, *west, *east, *dim).expect("decode")
+            }
+            _ => panic!("overlay was not compressed"),
+        };
+        assert_eq!(decoded.rgba, vec![255, 0, 0, 191]);
+    }
+
+    #[test]
     fn widget_fetch_indices_include_bounded_past_fallback() {
         let start = DateTime::parse_from_rfc3339("2026-11-22T23:00:00+01:00").unwrap();
         let timestamps: Vec<String> = (0..12)
@@ -833,12 +911,21 @@ pub fn render_mercator_rgba(grid: &RadarGrid, max_dim: u32) -> Option<RadarOverl
 
 /// One radar frame: a decoded DWD precipitation grid, a finished
 /// Web-Mercator RGBA overlay, or the raw Web-Mercator PNG kept compressed
-/// until it is actually rendered.
+/// until it is actually rendered. `dim` applies the 75 % alpha cap when the
+/// PNG came from an opaque provider image; overlays encoded back to PNG
+/// already carry their final alpha and set `dim: false`.
 #[derive(Clone)]
 pub enum RadarFrameData {
     Grid(RadarGrid),
     Overlay(RadarOverlayImage),
-    Png { bytes: Vec<u8>, north: f64, south: f64, west: f64, east: f64 },
+    Png {
+        bytes: Vec<u8>,
+        north: f64,
+        south: f64,
+        west: f64,
+        east: f64,
+        dim: bool,
+    },
 }
 
 /// Shared anonymous-API quota snapshot (KNMI): requests still allowed in
@@ -888,6 +975,67 @@ impl RadarFrames {
     pub fn is_empty(&self) -> bool {
         self.frames.is_empty()
     }
+
+    /// Replace decoded RGBA overlays with compressed PNGs (keeping their final
+    /// alpha) so retained radar animations do not hold tens of MB of pixels.
+    pub fn compress_overlays(&mut self) {
+        for (_, frame) in &mut self.frames {
+            let compressed = match frame {
+                RadarFrameData::Overlay(img) => encode_png_rgba(img.width, img.height, &img.rgba)
+                    .ok()
+                    .map(|bytes| RadarFrameData::Png {
+                        bytes,
+                        north: img.north,
+                        south: img.south,
+                        west: img.west,
+                        east: img.east,
+                        dim: false,
+                    }),
+                _ => None,
+            };
+            if let Some(compressed) = compressed {
+                *frame = compressed;
+            }
+        }
+    }
+}
+
+/// Encode straight RGBA8 pixels as a non-interlaced PNG using the existing
+/// flate2 dependency (filter 0 rows).
+fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 {
+        return Err("empty PNG".into());
+    }
+    let stride = (width as usize).checked_mul(4).ok_or("PNG stride overflow")?;
+    let expected = stride.checked_mul(height as usize).ok_or("PNG size overflow")?;
+    if rgba.len() != expected {
+        return Err("RGBA length does not match dimensions".into());
+    }
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    for row in rgba.chunks_exact(stride) {
+        encoder.write_all(&[0]).map_err(|e| format!("PNG compression: {e}"))?;
+        encoder.write_all(row).map_err(|e| format!("PNG compression: {e}"))?;
+    }
+    let idat = encoder.finish().map_err(|e| format!("PNG compression: {e}"))?;
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+        png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = png.len();
+        png.extend_from_slice(kind);
+        png.extend_from_slice(data);
+        let mut crc = flate2::Crc::new();
+        crc.update(&png[start..]);
+        png.extend_from_slice(&crc.sum().to_be_bytes());
+    };
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(b"IHDR", &ihdr);
+    chunk(b"IDAT", &idat);
+    chunk(b"IEND", &[]);
+    Ok(png)
 }
 
 /// Number of frames the animated home-screen radar widget shows.

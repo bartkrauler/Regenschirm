@@ -748,10 +748,10 @@ impl Ctx {
                         radar::RadarFrames {
                             frames: frames.frames.into_iter().map(|(ts, data)| {
                                 let data = match data {
-                                    radar::RadarFrameData::Png { bytes, north, south, west, east } => {
-                                        match radar::overlay_from_png(&bytes, north, south, west, east, true) {
+                                    radar::RadarFrameData::Png { bytes, north, south, west, east, dim } => {
+                                        match radar::overlay_from_png(&bytes, north, south, west, east, dim) {
                                             Some(img) => radar::RadarFrameData::Overlay(img),
-                                            None => radar::RadarFrameData::Png { bytes, north, south, west, east },
+                                            None => radar::RadarFrameData::Png { bytes, north, south, west, east, dim },
                                         }
                                     }
                                     other => other,

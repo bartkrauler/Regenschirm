@@ -835,7 +835,7 @@ fn radar_frames_limited(
         Some((crate::provider::to_local_rfc3339(
             &t.to_rfc3339(), ProviderId::Nws, lat, lon,
         ), RadarFrameData::Png {
-            bytes, north, south, west, east,
+            bytes, north, south, west, east, dim: true,
         }))
     }).into_iter().flatten().collect();
     if frames.is_empty() {
