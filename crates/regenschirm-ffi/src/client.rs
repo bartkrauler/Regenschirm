@@ -10,7 +10,7 @@
 
 use crate::helpers::{
     CachedBundle, apply_lang, check_saved_places, effective_units, epoch_of, err, floor5,
-    load_bundle, next48_records, now_epoch, select_widget_radar_indices, tone_hex,
+    load_bundle, next48_records, now_epoch, tone_hex,
 };
 use crate::settings::FfiAppSettings;
 use crate::types::*;
@@ -99,7 +99,32 @@ pub(crate) struct ClientState {
     pub(crate) settings_generation: u64,
 }
 
+/// True when a cached report region still matches the active warning state.
+/// Only DWD reports use the German state-region table; other providers have
+/// their own region codes (e.g. LU, CZ) and are accepted as-is.
+fn report_region_matches(state: Option<&str>, lat: f64, lon: f64, region: &str) -> bool {
+    if regenschirm_core::provider::resolve(lat, lon)
+        != regenschirm_core::provider::ProviderId::Dwd
+    {
+        return true;
+    }
+    report::region_for(state, lat, lon).is_none_or(|expected| expected == region)
+}
+
 impl ClientState {
+    fn report_region_refetch(&self, lat: f64, lon: f64, next_state: Option<&str>) -> bool {
+        if regenschirm_core::provider::resolve(lat, lon)
+            != regenschirm_core::provider::ProviderId::Dwd
+        {
+            return false;
+        }
+        let prev_region = report::region_for(self.report_state.as_deref(), lat, lon);
+        let next_region = report::region_for(next_state, lat, lon);
+        let loaded_region = self.report.as_ref().and_then(|o| o.as_ref()).map(|r| r.region.as_str());
+        next_region.is_some()
+            && (next_region != prev_region || loaded_region.is_some_and(|r| Some(r) != next_region))
+    }
+
     fn loc(&self) -> Result<(f64, f64, String), FfiError> {
         let (Some(lat), Some(lon)) = (self.lat, self.lon) else {
             return Err(err("no location set".into()));
@@ -185,6 +210,26 @@ impl ClientState {
         }
         if let Some((value, saved)) = bundle.pollen {
             apply!("pollen", pollen, value, saved);
+        }
+        if let Some((value, saved)) = bundle.biowetter {
+            apply!("biowetter", biowetter, value, saved);
+        }
+        if let Some((value, saved)) = bundle.fire_danger {
+            apply!("fire_danger", fire_danger, value, saved);
+        }
+        if let Some((value, saved)) = bundle.flood {
+            apply!("flood", flood, value, saved);
+        }
+        if let Some((value, saved)) = bundle.report {
+            let loadable = match (value.as_ref(), self.lat.zip(self.lon)) {
+                (Some(cached), Some((lat, lon))) => {
+                    report_region_matches(self.report_state.as_deref(), lat, lon, &cached.region)
+                }
+                _ => true,
+            };
+            if loadable {
+                apply!("report", report, value, saved);
+            }
         }
         if let Some((value, saved)) = bundle.aurora {
             apply!("aurora", aurora, value, saved);
@@ -825,6 +870,32 @@ impl RegenschirmClient {
         }
         Ok(())
     }
+
+    fn finish_report(
+        &self,
+        lat: f64,
+        lon: f64,
+        generation: u64,
+        state_name: Option<&str>,
+        result: Result<Option<DwdReport>, String>,
+    ) -> Result<(), FfiError> {
+        let is_dwd = regenschirm_core::provider::resolve(lat, lon)
+            == regenschirm_core::provider::ProviderId::Dwd;
+        let requested_region = is_dwd
+            .then(|| report::region_for(state_name, lat, lon))
+            .flatten()
+            .map(str::to_string);
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, generation,
+            |s| !is_dwd
+                || report::region_for(s.report_state.as_deref(), lat, lon)
+                    == requested_region.as_deref(),
+            "report", ttl::REPORT_TTL_SECS, result,
+            |s, resp| s.report = Some(resp.clone()),
+            |resp| cache.save("report", lat, lon, resp),
+        )
+    }
 }
 
 #[uniffi::export]
@@ -1105,11 +1176,7 @@ impl RegenschirmClient {
                     s.place = location::clean_area_name(&p);
                 }
             }
-            let prev_region = report::region_for(s.report_state.as_deref(), lat, lon);
-            let next_region = report::region_for(new_state.as_deref(), lat, lon);
-            let loaded_region = s.report.as_ref().and_then(|o| o.as_ref()).map(|r| r.region.as_str());
-            let refetch = next_region.is_some()
-                && (next_region != prev_region || loaded_region.is_some_and(|r| Some(r) != next_region));
+            let refetch = s.report_region_refetch(lat, lon, new_state.as_deref());
             if new_state.is_some() { s.report_state = new_state; }
             s.alerts = Some(resp);
             s.mark("alerts");
@@ -1317,42 +1384,35 @@ impl RegenschirmClient {
 
     pub fn fetch_biowetter(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
-        let value = match regenschirm_core::provider::biowetter(lat, lon) {
-            Ok(v) => v,
-            Err(e) => {
-                self.mark_failed(lat, lon, generation, "biowetter", ttl::BIOWETTER_TTL_SECS);
-                return Err(err(e));
-            }
-        };
-        self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.biowetter = Some(value); s.mark("biowetter"); });
-        Ok(())
+        let result = regenschirm_core::provider::biowetter(lat, lon);
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, generation, |_| true, "biowetter", ttl::BIOWETTER_TTL_SECS, result,
+            |s, resp| s.biowetter = Some(resp.clone()),
+            |resp| cache.save("biowetter", lat, lon, resp),
+        )
     }
 
     pub fn fetch_fire_danger(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
         let cache = self.with_state(|s| s.cache.clone());
-        let value = match regenschirm_core::provider::fire_danger(&cache, lat, lon) {
-            Ok(v) => v,
-            Err(e) => {
-                self.mark_failed(lat, lon, generation, "fire_danger", ttl::FIRE_DANGER_TTL_SECS);
-                return Err(err(e));
-            }
-        };
-        self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.fire_danger = Some(value); s.mark("fire_danger"); });
-        Ok(())
+        let result = regenschirm_core::provider::fire_danger(&cache, lat, lon);
+        self.finish_cached(
+            lat, lon, generation, |_| true, "fire_danger", ttl::FIRE_DANGER_TTL_SECS, result,
+            |s, resp| s.fire_danger = Some(resp.clone()),
+            |resp| cache.save("fire_danger", lat, lon, resp),
+        )
     }
 
     pub fn fetch_flood(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
-        let value = match regenschirm_core::provider::flood(lat, lon) {
-            Ok(v) => v,
-            Err(e) => {
-                self.mark_failed(lat, lon, generation, "flood", ttl::FLOOD_TTL_SECS);
-                return Err(err(e));
-            }
-        };
-        self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.flood = Some(value); s.mark("flood"); });
-        Ok(())
+        let result = regenschirm_core::provider::flood(lat, lon);
+        let cache = self.with_state(|s| s.cache.clone());
+        self.finish_cached(
+            lat, lon, generation, |_| true, "flood", ttl::FLOOD_TTL_SECS, result,
+            |s, resp| s.flood = Some(resp.clone()),
+            |resp| cache.save("flood", lat, lon, resp),
+        )
     }
 
     pub fn fetch_aurora(&self) -> Result<(), FfiError> {
@@ -1403,15 +1463,8 @@ impl RegenschirmClient {
     pub fn fetch_report(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
         let state_name = self.with_state(|s| s.report_state.clone());
-        let value = match regenschirm_core::provider::report(lat, lon, state_name.as_deref()) {
-            Ok(v) => v,
-            Err(e) => {
-                self.mark_failed(lat, lon, generation, "report", ttl::REPORT_TTL_SECS);
-                return Err(err(e));
-            }
-        };
-        self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.report = Some(value); s.mark("report"); });
-        Ok(())
+        let result = regenschirm_core::provider::report(lat, lon, state_name.as_deref());
+        self.finish_report(lat, lon, generation, state_name.as_deref(), result)
     }
 
     /// Which sources need refetching, judged from fetch/backoff stamps and
@@ -2016,26 +2069,10 @@ impl RegenschirmClient {
                     // render the scope image; do not download 24-30 PNGs.
                     // A small crop keeps the 200 px widget scope detailed; the
                     // map setting would send a much coarser national image.
-                    // KNMI shares one anonymous quota: widgets skip its radar
-                    // entirely once fewer than 20 requests remain.
-                    let knmi_quota = (regenschirm_core::provider::resolve(lat, lon)
-                        == regenschirm_core::provider::ProviderId::Knmi)
-                        .then(regenschirm_core::provider::knmi::known_quota)
-                        .flatten();
-                    let knmi_skip = knmi_quota.is_some_and(|q| {
-                        q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
-                    });
-                    let mut frames = if caps.radar && include_radar_image && !knmi_skip {
-                        let frames = regenschirm_core::provider::radar_frames(lat, lon, "100km").unwrap_or_default();
-                        if frames.quota.is_some_and(|q| {
-                            q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
-                        }) {
-                            RadarFrames { quota: frames.quota, ..RadarFrames::default() }
-                        } else {
-                            frames
-                        }
-                    } else if knmi_skip {
-                        RadarFrames { quota: knmi_quota, ..RadarFrames::default() }
+                    // Providers with a shared quota (KNMI) check the selected
+                    // widget frames in their own pre-flight.
+                    let frames = if caps.radar && include_radar_image {
+                        regenschirm_core::provider::widget_radar_frames(lat, lon, "100km").unwrap_or_default()
                     } else {
                         RadarFrames::default()
                     };
@@ -2049,10 +2086,7 @@ impl RegenschirmClient {
                         None
                     };
                     let widget_frames = if include_radar_image {
-                        let timestamps = frames.timestamps();
-                        let indices = select_widget_radar_indices(&timestamps, Utc::now(), 6);
-                        indices.iter().filter_map(|&index| {
-                            let (ts, data) = frames.frames.get(index)?;
+                        frames.frames.iter().filter_map(|(ts, data)| {
                             // National composites are not centred on the user;
                             // crop 50 km around the place before downscaling.
                             let crop_or_scale = |img: &regenschirm_core::radar::RadarOverlayImage| {
@@ -2092,9 +2126,13 @@ impl RegenschirmClient {
                         Vec::new()
                     };
                     *radar_frames_slot.lock().unwrap() = widget_frames;
-                    frames.compress_overlays();
+                    let quota = frames.quota;
                     self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
-                        s.radar_frames_state = (!frames.is_empty() || frames.quota.is_some()).then_some(frames);
+                        // Keep widget-trimmed frames out of the shared radar
+                        // timeline; only quota metadata belongs in client state.
+                        s.radar_frames_state = quota.map(|quota| RadarFrames {
+                            quota: Some(quota), ..RadarFrames::default()
+                        });
                         s.rain_nowcast_value = rain;
                         s.mark("radar");
                     });
@@ -2132,27 +2170,52 @@ impl RegenschirmClient {
                 // Mercator decode/render entirely. Six PNG-sized 200 px frames
                 // keep the Glance RemoteViews binder payload small.
                 let frames = if include_radar_image {
+                    let now = Utc::now();
                     let timestamps: Vec<String> = resp.radar.iter()
                         .map(|frame| frame.timestamp.clone()).collect();
-                    let indices = select_widget_radar_indices(&timestamps, Utc::now(), 6);
-                    resp.bbox.as_ref().map(|bbox| {
-                        indices.iter().filter_map(|&index| {
+                    let candidates = radar::widget_fetch_indices(
+                        &timestamps, now, radar::WIDGET_RADAR_FRAMES, radar::WIDGET_FALLBACK_5MIN,
+                    );
+                    let decoded: Vec<(String, FfiRadarWidgetFrame)> = resp.bbox.as_ref().map(|bbox| {
+                        candidates.iter().filter_map(|&index| {
                             let frame = resp.radar.get(index)?;
                             let grid = radar::decode(&frame.precipitation_5, bbox).ok()?;
                             let img = radar::render_mercator_rgba(&grid, 200)?;
                             let label = api::parse_ts(&frame.timestamp)
                                 .map(|ts| units.clock(&ts))
                                 .unwrap_or_else(|| frame.timestamp.clone());
-                            Some(FfiRadarWidgetFrame {
+                            Some((frame.timestamp.clone(), FfiRadarWidgetFrame {
                                 label,
                                 image: FfiRadarOverlayImage {
                                     width: img.width, height: img.height,
                                     north: img.north, south: img.south,
                                     west: img.west, east: img.east, rgba: img.rgba,
                                 },
-                            })
+                            }))
                         }).collect()
-                    }).unwrap_or_default()
+                    }).unwrap_or_default();
+                    let has_current = decoded.iter().any(|(ts, _)| {
+                        api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now)
+                    });
+                    if has_current {
+                        let decoded_ts: Vec<String> =
+                            decoded.iter().map(|(ts, _)| ts.clone()).collect();
+                        let keep_indices = radar::select_widget_radar_indices(
+                            &decoded_ts, now, radar::WIDGET_RADAR_FRAMES,
+                        );
+                        let mut keep = vec![false; decoded.len()];
+                        for index in keep_indices {
+                            if let Some(slot) = keep.get_mut(index) {
+                                *slot = true;
+                            }
+                        }
+                        decoded.into_iter()
+                            .zip(keep)
+                            .filter_map(|((_, frame), keep)| keep.then_some(frame))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    }
                 } else {
                     Vec::new()
                 };
@@ -2236,5 +2299,105 @@ impl RegenschirmClient {
         api::parse_ts(&timestamp)
             .map(|ts| units::format_hhmm(&ts.format("%H:%M").to_string(), clock_12h))
             .unwrap_or(timestamp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use regenschirm_core::cache::MAX_AGE_SECS;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-client-{name}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed),
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn finish_cached_saves_and_reloads_negative_result() {
+        let dir = scratch("negative");
+        let (lat, lon) = (52.52, 13.405);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let generation = client.with_state(|s| s.generation);
+        let cache = client.with_state(|s| s.cache.clone());
+        client.finish_cached(
+            lat, lon, generation, |_| true, "flood", ttl::FLOOD_TTL_SECS,
+            Ok(None::<FloodReport>),
+            |s, resp| s.flood = Some(resp.clone()),
+            |resp| cache.save("flood", lat, lon, resp),
+        ).unwrap();
+        assert!(client.with_state(|s| matches!(s.flood, Some(None))));
+        assert!(!client.stale_sources().flood);
+
+        let reloaded = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        reloaded.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        assert!(reloaded.with_state(|s| matches!(s.flood, Some(None))));
+        assert!(!reloaded.stale_sources().flood);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn report_region_refetch_only_uses_dwd_region_table() {
+        let dir = scratch("non-dwd-alerts");
+        let (lat, lon) = (49.61, 6.13);
+        let cache = Cache::new(dir.clone());
+        cache.save("report", lat, lon, &Some(DwdReport {
+            region: "LU".into(),
+            area_name: "Luxembourg".into(),
+            office: "MeteoLux".into(),
+            issued: "2026-12-23T08:00:00+01:00".into(),
+            headline: "Luxembourg report".into(),
+            synoptic: String::new(),
+            warn_short: String::new(),
+            warn_medium: String::new(),
+            forecasts: Vec::new(),
+        }));
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Luxemburg".into(), false, "Europe/Luxembourg".into());
+        assert!(client.with_state(|s| s.report.as_ref().and_then(|o| o.as_ref()).is_some()));
+        assert!(!client.with_state(|s| s.report_region_refetch(lat, lon, None)));
+        assert!(!client.with_state(|s| s.report_region_refetch(lat, lon, Some("Saarland"))));
+
+        // DWD places still refetch when alerts resolve a different report region.
+        let (de_lat, de_lon) = (52.40, 13.40);
+        client.set_location(de_lat, de_lon, "Berlin".into(), false, "Europe/Berlin".into());
+        assert!(client.with_state(|s| s.report_region_refetch(de_lat, de_lon, Some("Brandenburg"))));
+        assert!(!client.with_state(|s| s.report_region_refetch(de_lat, de_lon, Some("Berlin"))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn out_of_order_report_completion_is_rejected() {
+        let dir = scratch("report-race");
+        let (lat, lon) = (52.40, 13.40);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let generation = client.with_state(|s| s.generation);
+        let cache = client.with_state(|s| s.cache.clone());
+        // While the Berlin report request is in flight, alerts resolve Brandenburg.
+        client.with_state(|s| s.report_state = Some("Brandenburg".into()));
+        let report = DwdReport {
+            region: "Berlin".into(),
+            area_name: "Berlin".into(),
+            office: "DWD".into(),
+            issued: "2026-12-23T08:00:00+01:00".into(),
+            headline: "Berlin report".into(),
+            synoptic: String::new(),
+            warn_short: String::new(),
+            warn_medium: String::new(),
+            forecasts: Vec::new(),
+        };
+        client.finish_report(lat, lon, generation, None, Ok(Some(report))).unwrap();
+        assert!(client.with_state(|s| s.report.is_none()));
+        assert!(cache.load::<Option<DwdReport>>("report", lat, lon, MAX_AGE_SECS).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

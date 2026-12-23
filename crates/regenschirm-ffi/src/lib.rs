@@ -30,7 +30,7 @@ pub use types::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, FixedOffset, Utc};
+    use chrono::{FixedOffset, Utc};
     use regenschirm_core::api::{self, AlertSource, AlertsResponse, CurrentResponse};
     use regenschirm_core::cache::Cache;
     use regenschirm_core::daily;
@@ -159,20 +159,153 @@ mod tests {
     }
 
     #[test]
-    fn widget_radar_indices_pick_now_and_fifteen_minute_steps() {
-        let start = DateTime::parse_from_rfc3339("2026-11-22T23:00:00+01:00").unwrap();
-        let timestamps: Vec<String> = (0..27)
-            .map(|i| (start + chrono::Duration::minutes(5 * i)).to_rfc3339())
-            .collect();
-        let now = DateTime::parse_from_rfc3339("2026-11-22T23:12:00+01:00")
-            .unwrap().with_timezone(&Utc);
-        let picks = select_widget_radar_indices(&timestamps, now, 6);
-        assert_eq!(picks, vec![2, 5, 8, 11, 14, 17]);
-        // Fewer frames than requested: no duplicates, just stop at the end.
-        let short = select_widget_radar_indices(&timestamps[..5], now, 6);
-        assert_eq!(short, vec![2]);
-        assert!(select_widget_radar_indices(&[], now, 6).is_empty());
-        assert!(select_widget_radar_indices(&timestamps, now, 0).is_empty());
+    fn optional_dwd_feeds_round_trip_from_disk_cache() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-cache-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = Cache::new(dir.clone());
+        let (lat, lon) = (52.52, 13.405);
+        let biowetter = regenschirm_core::biowetter::BiowetterReport {
+            last_update: "2026-12-23T08:00:00+01:00".into(),
+            zone_id: "1".into(),
+            zone_name: "Berlin".into(),
+            periods: Vec::new(),
+        };
+        let fire_danger = regenschirm_core::fire_danger::FireDangerReport {
+            station_name: "Berlin".into(),
+            distance_km: 1.0,
+            issued_date: "2026-12-23".into(),
+            days: vec![regenschirm_core::fire_danger::FireDangerDay {
+                date: "2026-12-23".into(),
+                level: 3,
+            }],
+        };
+        let flood = regenschirm_core::flood::FloodReport {
+            station: "Pegel".into(),
+            water: "Spree".into(),
+            level: 240.0,
+            unit: "cm".into(),
+            updated: "2026-12-23T08:00:00+01:00".into(),
+        };
+        let report = regenschirm_core::report::DwdReport {
+            region: "Berlin".into(),
+            area_name: "Berlin".into(),
+            office: "DWD".into(),
+            issued: "2026-12-23T08:00:00+01:00".into(),
+            headline: "Test report".into(),
+            synoptic: String::new(),
+            warn_short: String::new(),
+            warn_medium: String::new(),
+            forecasts: Vec::new(),
+        };
+        cache.save("biowetter", lat, lon, &Some(biowetter));
+        cache.save("fire_danger", lat, lon, &Some(fire_danger));
+        cache.save("flood", lat, lon, &Some(flood));
+        cache.save("report", lat, lon, &Some(report));
+
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let stale = client.stale_sources();
+        assert!(!stale.biowetter, "biowetter cached");
+        assert!(!stale.fire_danger, "fire danger cached");
+        assert!(!stale.flood, "flood cached");
+        assert!(!stale.report, "report cached");
+        client.with_state(|s| {
+            assert!(s.biowetter.as_ref().is_some_and(|o| o.is_some()));
+            assert!(s.fire_danger.as_ref().and_then(|o| o.as_ref()).is_some_and(|r| r.station_name == "Berlin"));
+            assert_eq!(s.flood.as_ref().and_then(|o| o.as_ref()).map(|r| r.station.as_str()), Some("Pegel"));
+        });
+        assert_eq!(client.report().map(|r| r.headline), Some("Test report".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mismatched_cached_report_is_not_loaded() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-report-cache-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = Cache::new(dir.clone());
+        let (lat, lon) = (52.40, 13.40);
+        cache.save("alerts", lat, lon, &AlertsResponse {
+            alerts: Vec::new(),
+            location: Some(api::PlaceLocation {
+                name: Some("Brandenburg".into()),
+                state: Some("Brandenburg".into()),
+                warn_cell_id: None,
+            }),
+            civil_failed: false,
+        });
+        cache.save("report", lat, lon, &Some(regenschirm_core::report::DwdReport {
+            region: "Berlin".into(),
+            area_name: "Berlin".into(),
+            office: "DWD".into(),
+            issued: "2026-12-23T08:00:00+01:00".into(),
+            headline: "Berlin report".into(),
+            synoptic: String::new(),
+            warn_short: String::new(),
+            warn_medium: String::new(),
+            forecasts: Vec::new(),
+        }));
+
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        client.with_state(|s| {
+            assert_eq!(s.report_state.as_deref(), Some("Brandenburg"));
+            assert!(s.report.is_none(), "mismatched cached report must stay unloaded");
+        });
+        assert!(client.stale_sources().report, "mismatched report must refetch");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_dwd_cached_report_is_loaded() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-report-non-dwd-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = Cache::new(dir.clone());
+        let (lat, lon) = (49.61, 6.13);
+        cache.save("report", lat, lon, &Some(regenschirm_core::report::DwdReport {
+            region: "LU".into(),
+            area_name: "Luxembourg".into(),
+            office: "MeteoLux".into(),
+            issued: "2026-12-23T08:00:00+01:00".into(),
+            headline: "Luxembourg report".into(),
+            synoptic: String::new(),
+            warn_short: String::new(),
+            warn_medium: String::new(),
+            forecasts: Vec::new(),
+        }));
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Luxemburg".into(), false, "Europe/Luxembourg".into());
+        client.with_state(|s| {
+            assert_eq!(
+                s.report.as_ref().and_then(|o| o.as_ref()).map(|r| r.region.as_str()),
+                Some("LU"),
+            );
+        });
+        assert!(!client.stale_sources().report);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

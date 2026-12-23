@@ -1,6 +1,7 @@
 package io.github.bartkrauler.regenschirm.wear
 
 import androidx.compose.ui.graphics.Color
+import io.github.bartkrauler.regenschirm.core.runRefreshPhases
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

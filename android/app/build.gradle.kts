@@ -118,7 +118,10 @@ dependencies {
     testImplementation(libs.androidx.work.testing)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation("net.java.dev.jna:jna:5.17.0")
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
