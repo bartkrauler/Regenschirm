@@ -6,7 +6,6 @@ import io.github.bartkrauler.regenschirm.ui.frameLabel
 import io.github.bartkrauler.regenschirm.ui.frameLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.nowFrameIndex
 import io.github.bartkrauler.regenschirm.ui.radarCardVisible
-import io.github.bartkrauler.regenschirm.ui.shouldLoadSatellite
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -39,14 +38,6 @@ class RadarCardTest {
         visibility.onBounds(top = 100f, bottom = 460f, viewportHeight = 800)
         assertTrue(visibility.visible)
         assertTrue(visibility.built)
-    }
-
-    @Test
-    fun satelliteLoadsOnlyWhileVisibleWithoutAnExistingImage() {
-        assertTrue(shouldLoadSatellite(showSatellite = true, mapVisible = true, hasImage = false))
-        assertFalse(shouldLoadSatellite(showSatellite = true, mapVisible = false, hasImage = false))
-        assertFalse(shouldLoadSatellite(showSatellite = true, mapVisible = true, hasImage = true))
-        assertFalse(shouldLoadSatellite(showSatellite = false, mapVisible = true, hasImage = false))
     }
 
     @Test

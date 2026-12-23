@@ -216,13 +216,6 @@ private fun stormIconBitmap(): Bitmap {
 internal fun radarCardVisible(top: Float, bottom: Float, viewportHeight: Int): Boolean =
     viewportHeight > 0 && bottom > 0f && top < viewportHeight
 
-/** Whether satellite imagery still needs to be fetched for the visible map. */
-internal fun shouldLoadSatellite(
-    showSatellite: Boolean,
-    mapVisible: Boolean,
-    hasImage: Boolean,
-): Boolean = showSatellite && mapVisible && !hasImage
-
 /**
  * Tracks map visibility for pausing offscreen work, while remembering that the
  * map was built once so scrolling away never destroys the MapView or its camera.
@@ -300,12 +293,7 @@ fun RadarCard(
     LaunchedEffect(showSatellite, lat, lon) {
         if (!showSatellite) { satelliteImage = null; return@LaunchedEffect }
         if (satelliteImage != null) return@LaunchedEffect
-        if (!mapVisibility.visible) {
-            snapshotFlow { mapVisibility.visible }.first { it }
-        }
-        if (!shouldLoadSatellite(showSatellite, mapVisibility.visible, satelliteImage != null)) {
-            return@LaunchedEffect
-        }
+        snapshotFlow { mapVisibility.visible }.first { it }
         val image = withContext(Dispatchers.IO) {
             val loaded = viewModel.loadMapLayer("satellite") ?: return@withContext null
             val bitmap = android.graphics.BitmapFactory.decodeByteArray(
