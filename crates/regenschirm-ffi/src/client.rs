@@ -112,6 +112,19 @@ fn report_region_matches(state: Option<&str>, lat: f64, lon: f64, region: &str) 
 }
 
 impl ClientState {
+    fn report_region_refetch(&self, lat: f64, lon: f64, next_state: Option<&str>) -> bool {
+        if regenschirm_core::provider::resolve(lat, lon)
+            != regenschirm_core::provider::ProviderId::Dwd
+        {
+            return false;
+        }
+        let prev_region = report::region_for(self.report_state.as_deref(), lat, lon);
+        let next_region = report::region_for(next_state, lat, lon);
+        let loaded_region = self.report.as_ref().and_then(|o| o.as_ref()).map(|r| r.region.as_str());
+        next_region.is_some()
+            && (next_region != prev_region || loaded_region.is_some_and(|r| Some(r) != next_region))
+    }
+
     fn loc(&self) -> Result<(f64, f64, String), FfiError> {
         let (Some(lat), Some(lon)) = (self.lat, self.lon) else {
             return Err(err("no location set".into()));
@@ -1153,8 +1166,6 @@ impl RegenschirmClient {
                 return Err(err(e));
             }
         };
-        let is_dwd = regenschirm_core::provider::resolve(lat, lon)
-            == regenschirm_core::provider::ProviderId::Dwd;
         let keep = self.with_state(|s| {
             if !s.still_at_gen(lat, lon, generation) { return false; }
             let new_state = resp.location.as_ref().and_then(|l| l.state.clone());
@@ -1165,15 +1176,7 @@ impl RegenschirmClient {
                     s.place = location::clean_area_name(&p);
                 }
             }
-            let prev_region = is_dwd
-                .then(|| report::region_for(s.report_state.as_deref(), lat, lon))
-                .flatten();
-            let next_region = is_dwd
-                .then(|| report::region_for(new_state.as_deref(), lat, lon))
-                .flatten();
-            let loaded_region = s.report.as_ref().and_then(|o| o.as_ref()).map(|r| r.region.as_str());
-            let refetch = next_region.is_some()
-                && (next_region != prev_region || loaded_region.is_some_and(|r| Some(r) != next_region));
+            let refetch = s.report_region_refetch(lat, lon, new_state.as_deref());
             if new_state.is_some() { s.report_state = new_state; }
             s.alerts = Some(resp);
             s.mark("alerts");
@@ -2329,16 +2332,10 @@ mod tests {
     }
 
     #[test]
-    fn non_dwd_report_does_not_trigger_alerts_region_refetch() {
+    fn report_region_refetch_only_uses_dwd_region_table() {
         let dir = scratch("non-dwd-alerts");
         let (lat, lon) = (49.61, 6.13);
-        assert!(regenschirm_core::provider::capabilities_for(lat, lon).warnings);
         let cache = Cache::new(dir.clone());
-        cache.save("alerts", lat, lon, &AlertsResponse {
-            alerts: Vec::new(),
-            location: None,
-            civil_failed: false,
-        });
         cache.save("report", lat, lon, &Some(DwdReport {
             region: "LU".into(),
             area_name: "Luxembourg".into(),
@@ -2352,7 +2349,15 @@ mod tests {
         }));
         let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
         client.set_location(lat, lon, "Luxemburg".into(), false, "Europe/Luxembourg".into());
-        assert!(!client.fetch_alerts().unwrap());
+        assert!(client.with_state(|s| s.report.as_ref().and_then(|o| o.as_ref()).is_some()));
+        assert!(!client.with_state(|s| s.report_region_refetch(lat, lon, None)));
+        assert!(!client.with_state(|s| s.report_region_refetch(lat, lon, Some("Saarland"))));
+
+        // DWD places still refetch when alerts resolve a different report region.
+        let (de_lat, de_lon) = (52.40, 13.40);
+        client.set_location(de_lat, de_lon, "Berlin".into(), false, "Europe/Berlin".into());
+        assert!(client.with_state(|s| s.report_region_refetch(de_lat, de_lon, Some("Brandenburg"))));
+        assert!(!client.with_state(|s| s.report_region_refetch(de_lat, de_lon, Some("Berlin"))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
