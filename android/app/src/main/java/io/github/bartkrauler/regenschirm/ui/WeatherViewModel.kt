@@ -538,6 +538,8 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
             val nowStale = if (recovered) {
                 withContext(Dispatchers.IO) { runCatching { client.staleSources() }.getOrNull() }
             } else null
+            // A newer place change superseded this refresh: skip its optional fetches.
+            if (gen != generation.get()) return@launch
             // Phase 2: the slower/optional sources. Radar runs on its own so a
             // slow 500 km answer does not hide air, sun, pollen or report.
             coroutineScope {
