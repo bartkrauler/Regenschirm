@@ -1066,7 +1066,6 @@ private fun RadarPage(viewModel: WearViewModel) {
             viewModel = viewModel,
             lat = state.lat,
             lon = state.lon,
-            frames = frames,
             frameIndex = index,
             dataVersion = state.dataVersion,
             zoom = zoom,

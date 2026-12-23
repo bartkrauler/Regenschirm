@@ -3,7 +3,8 @@
  * Play Services). Frames, warning/storms GeoJSON and the satellite image come
  * from the Rust core; this file turns them into MapLibre image/GeoJSON layers
  * and playback controls. Theme flips recreate the map with the bright/fiord
- * style; frame bitmaps are cached and FFI/decoding stays off the main thread.
+ * style; frame bitmaps are rendered on demand and FFI/decoding stays off the
+ * main thread.
  */
 package io.github.bartkrauler.regenschirm.ui
 
