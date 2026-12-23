@@ -622,6 +622,18 @@ mod tests {
         assert!(combined.contains(&saved_ids[0]));
         assert!(saved_ids[0].starts_with(&format!("alert-{saved_key}-")));
 
+        // A saved place sharing the active rounded place id is skipped by the
+        // watch list; both active and prefixed saved tags must stay active.
+        let active_key = regenschirm_core::notifications::place_id(active_lat, active_lon);
+        let same_place_ids = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &settings, now_utc, Some(&active_key),
+        );
+        let mirrored = combine_active_alert_ids(
+            Some(active_ids.clone()), false, same_place_ids.clone(), false,
+        ).expect("same-place saved tag is kept active");
+        assert!(mirrored.contains(&active_ids[0]));
+        assert!(mirrored.contains(&same_place_ids[0]));
+
         // A failed or partial civil-protection answer makes the list unknown.
         let mut civil_failed = active_resp;
         civil_failed.civil_failed = true;

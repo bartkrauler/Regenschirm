@@ -1883,6 +1883,13 @@ impl RegenschirmClient {
         let mut active_alert_ids = if settings.notify_warnings { Some(Vec::new()) } else { None };
         let mut active_alerts_failed = false;
         let cache = self.with_state(|s| s.cache.clone());
+        let all_saved = location::parse_saved(&settings.saved_locations);
+        let place = notifications::place_id(lat, lon);
+        // A saved place sharing the active place id is skipped by the saved-place
+        // check; keep its prefixed notification tag from being cleaned up.
+        let same_place_saved = all_saved
+            .iter()
+            .any(|p| notifications::place_id(p.lat, p.lon) == place);
         let alerts = if settings.notify_warnings && caps.warnings {
             match regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz) {
                 Ok(resp) => {
@@ -1891,6 +1898,11 @@ impl RegenschirmClient {
                         active_alerts_failed = true;
                     } else if let Some(ids) = active_alert_ids.as_mut() {
                         ids.extend(notifications::active_alert_ids(&resp, &settings, now_utc, None));
+                        if same_place_saved {
+                            ids.extend(notifications::active_alert_ids(
+                                &resp, &settings, now_utc, Some(&place),
+                            ));
+                        }
                     }
                     Some(resp)
                 }
@@ -1960,7 +1972,6 @@ impl RegenschirmClient {
                 }
             }
         } else { None };
-        let place = notifications::place_id(lat, lon);
         let r = notifications::check_notifications(
             alerts.as_ref(), rain, storm, pollen_rep.as_ref(), aurora_report.as_ref(),
             &settings, &units, now_utc, &today, now.hour(), &place,
@@ -1969,8 +1980,7 @@ impl RegenschirmClient {
             mut events, notified_alerts, last_rain_notify, last_storm_notify,
             last_pollen_notify_date, last_aurora_notify,
         } = r;
-        let saved = location::parse_saved(&settings.saved_locations);
-        let saved = notifications::saved_places_to_watch(&saved, lat, lon);
+        let saved = notifications::saved_places_to_watch(&all_saved, lat, lon);
         let (saved_events, notified_alerts, saved_failed, saved_active_ids) =
             check_saved_places(&cache, &saved, &settings, &units, &tz, notified_alerts);
         events.extend(saved_events);
