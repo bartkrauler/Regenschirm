@@ -59,6 +59,21 @@ pub fn carry_civil_alerts(
     fresh.civil_fetched_at = Some(civil_at);
 }
 
+/// Drop carried-over civil alerts from a cached partial answer once the last
+/// complete civil fetch is missing or older than the fallback limit.
+pub fn expire_carried_civil(resp: &mut AlertsResponse, now: i64) {
+    if !resp.civil_failed {
+        return;
+    }
+    let fresh = resp
+        .civil_fetched_at
+        .is_some_and(|at| now >= at && now - at <= CIVIL_FALLBACK_MAX_AGE_SECS);
+    if !fresh {
+        resp.alerts.retain(|alert| !is_civil(alert));
+        resp.civil_fetched_at = None;
+    }
+}
+
 /// Note shown with the warning section when the list could not be refreshed.
 /// An incomplete civil-protection answer or a failed request yields a hint;
 /// with a previous response the hint names the time that status is from.
@@ -68,22 +83,22 @@ pub fn status_note(
     failed: bool,
     units: &crate::units::Units,
 ) -> Option<String> {
+    if failed {
+        return match (resp.is_some(), saved_at) {
+            (true, Some(saved)) => {
+                let local: chrono::DateTime<chrono::Local> = saved.into();
+                Some(tr_fmt(
+                    "Warnings could not be updated — showing the status from {time}",
+                    &[("time", &units.clock(&local.fixed_offset()))],
+                ))
+            }
+            _ => Some(tr("Warnings could not be updated")),
+        };
+    }
     if resp.is_some_and(|r| r.civil_failed) {
         return Some(tr("Warnings could not be updated"));
     }
-    if !failed {
-        return None;
-    }
-    match (resp.is_some(), saved_at) {
-        (true, Some(saved)) => {
-            let local: chrono::DateTime<chrono::Local> = saved.into();
-            Some(tr_fmt(
-                "Warnings could not be updated — showing the status from {time}",
-                &[("time", &units.clock(&local.fixed_offset()))],
-            ))
-        }
-        _ => Some(tr("Warnings could not be updated")),
-    }
+    None
 }
 
 /// Bright Sky DWD alerts plus NINA/KATWARN/BIWAPP warnings for the location's
@@ -731,6 +746,64 @@ mod tests {
         );
         let with_time = status_note(Some(&complete), Some(saved), true, &units).unwrap();
         assert!(with_time.contains("showing the status from"), "{with_time}");
+        // A failed refresh after an earlier partial answer still names the time.
+        let partial_failed = status_note(Some(&incomplete), Some(saved), true, &units).unwrap();
+        assert!(partial_failed.contains("showing the status from"), "{partial_failed}");
+    }
+
+    #[test]
+    fn cached_partial_civil_alerts_expire_after_24h() {
+        let now = 2_000_000_000i64;
+        let stamp = |offset_secs: i64| {
+            DateTime::<Utc>::from_timestamp(now + offset_secs, 0).unwrap().to_rfc3339()
+        };
+        let mut civil = alert(1, AlertSource::Nina, "severe", false);
+        civil.expires = Some(stamp(3600));
+        let dwd = alert(2, AlertSource::Dwd, "moderate", false);
+        let base = AlertsResponse {
+            alerts: vec![dwd.clone(), civil.clone()],
+            location: None,
+            civil_failed: true,
+            civil_fetched_at: Some(now - CIVIL_FALLBACK_MAX_AGE_SECS),
+        };
+        // Exactly 24 hours old still counts as fresh.
+        let mut at_limit = base.clone();
+        expire_carried_civil(&mut at_limit, now);
+        assert_eq!(at_limit.alerts.len(), 2);
+
+        let mut expired = base.clone();
+        expire_carried_civil(&mut expired, now + 1);
+        assert_eq!(expired.alerts.len(), 1);
+        assert!(!is_civil(&expired.alerts[0]));
+        assert_eq!(expired.civil_fetched_at, None);
+        assert!(expired.civil_failed);
+
+        // A cached partial entry without a complete timestamp keeps only DWD.
+        let mut unstamped = base;
+        unstamped.civil_fetched_at = None;
+        expire_carried_civil(&mut unstamped, now);
+        assert_eq!(unstamped.alerts.len(), 1);
+
+        // The shared cache read path applies the same expiry.
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-civil-expire-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = crate::cache::Cache::new(dir.clone());
+        let old = AlertsResponse {
+            alerts: vec![dwd, civil],
+            location: None,
+            civil_failed: true,
+            civil_fetched_at: Some(now - CIVIL_FALLBACK_MAX_AGE_SECS - 10),
+        };
+        cache.save("alerts", 52.52, 13.405, &old);
+        let (loaded, _) = crate::provider::cached_alerts(
+            &cache, 52.52, 13.405, crate::cache::MAX_AGE_SECS,
+        ).expect("cached alerts");
+        assert_eq!(loaded.alerts.len(), 1);
+        assert!(!is_civil(&loaded.alerts[0]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

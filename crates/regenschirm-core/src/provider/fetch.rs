@@ -522,7 +522,11 @@ pub fn alerts_cached(cache: &Cache, lat: f64, lon: f64, tz: &str) -> ApiResult<A
 pub fn cached_alerts(
     cache: &Cache, lat: f64, lon: f64, max_age_secs: i64,
 ) -> Option<(AlertsResponse, std::time::SystemTime)> {
-    match resolve(lat, lon) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let result = match resolve(lat, lon) {
         ProviderId::OpenMeteo if cap_feed::has_feed_for_point(lat, lon) => {
             cap_feed::cached_alerts(cache, lat, lon, max_age_secs)
         }
@@ -534,7 +538,11 @@ pub fn cached_alerts(
             meteoalarm::cached_alerts(cache, lat, lon, max_age_secs)
         }
         _ => cache.load("alerts", lat, lon, max_age_secs),
-    }
+    };
+    result.map(|(mut resp, saved)| {
+        crate::alerts::expire_carried_civil(&mut resp, now);
+        (resp, saved)
+    })
 }
 
 /// Storm cell and lightning forecast for the map (DWD, DMI, FMI only;
