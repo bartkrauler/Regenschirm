@@ -9,8 +9,8 @@
 //! `apply_lang`.
 
 use crate::helpers::{
-    CachedBundle, apply_lang, check_saved_places, effective_units, epoch_of, err, floor5,
-    load_bundle, next48_records, now_epoch, tone_hex,
+    CachedBundle, apply_lang, check_saved_places, combine_active_alert_ids, effective_units,
+    epoch_of, err, floor5, load_bundle, next48_records, now_epoch, tone_hex,
 };
 use crate::settings::FfiAppSettings;
 use crate::types::*;
@@ -1881,13 +1881,14 @@ impl RegenschirmClient {
         let mut should_retry = false;
         let now_utc = Utc::now();
         let mut active_alert_ids = if settings.notify_warnings { Some(Vec::new()) } else { None };
+        let mut active_alerts_failed = false;
         let cache = self.with_state(|s| s.cache.clone());
         let alerts = if settings.notify_warnings && caps.warnings {
             match regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz) {
                 Ok(resp) => {
                     if resp.civil_failed {
                         should_retry = true;
-                        active_alert_ids = None;
+                        active_alerts_failed = true;
                     } else if let Some(ids) = active_alert_ids.as_mut() {
                         ids.extend(notifications::active_alert_ids(&resp, &settings, now_utc, None));
                     }
@@ -1895,7 +1896,7 @@ impl RegenschirmClient {
                 }
                 Err(_) => {
                     should_retry = true;
-                    active_alert_ids = None;
+                    active_alerts_failed = true;
                     None
                 }
             }
@@ -1974,11 +1975,9 @@ impl RegenschirmClient {
             check_saved_places(&cache, &saved, &settings, &units, &tz, notified_alerts);
         events.extend(saved_events);
         should_retry |= saved_failed;
-        if saved_failed {
-            active_alert_ids = None;
-        } else if let Some(ids) = active_alert_ids.as_mut() {
-            ids.extend(saved_active_ids);
-        }
+        let active_alert_ids = combine_active_alert_ids(
+            active_alert_ids, active_alerts_failed, saved_active_ids, saved_failed,
+        );
         FfiNotificationCheckResult {
             events: events.into_iter().map(Into::into).collect(),
             notified_alerts,

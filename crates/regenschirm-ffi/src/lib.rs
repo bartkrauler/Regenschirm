@@ -553,6 +553,96 @@ mod tests {
     }
 
     #[test]
+    fn active_alert_ids_cover_active_and_saved_places_and_reject_partial_runs() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-active-ids-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        let now = Utc::now();
+        let make_alert = |id: i64, external: &str| api::Alert {
+            id,
+            severity: Some("severe".into()),
+            onset: (now - chrono::Duration::hours(1)).to_rfc3339(),
+            expires: Some((now + chrono::Duration::hours(6)).to_rfc3339()),
+            event_de: Some("Warnung".into()),
+            event_en: Some("Warning".into()),
+            headline_de: Some("Warnung".into()),
+            headline_en: Some("Warning".into()),
+            description_de: None,
+            description_en: None,
+            instruction_de: None,
+            instruction_en: None,
+            source: AlertSource::Nina,
+            is_civil: Some(true),
+            alert_source_label: Some("NINA".into()),
+            external_id: Some(external.into()),
+            area_desc: None,
+            sender_name: None,
+            url: None,
+            is_cancel: false,
+        };
+        let (active_lat, active_lon) = (52.52, 13.405);
+        let (saved_lat, saved_lon) = (53.55, 9.99);
+        cache.save("alerts", active_lat, active_lon, &AlertsResponse {
+            alerts: vec![make_alert(1, "nina.active")],
+            location: None,
+            civil_failed: false,
+        });
+        cache.save("alerts", saved_lat, saved_lon, &AlertsResponse {
+            alerts: vec![make_alert(2, "nina.saved")],
+            location: None,
+            civil_failed: false,
+        });
+        let age = regenschirm_core::cache::MAX_AGE_SECS;
+        let active_resp: AlertsResponse = cache.load("alerts", active_lat, active_lon, age).unwrap().0;
+        let saved_resp: AlertsResponse = cache.load("alerts", saved_lat, saved_lon, age).unwrap().0;
+        let mut settings = AppSettings::default();
+        settings.notify_warnings = true;
+        settings.notify_saved_places = true;
+        settings.notify_warning_min_severity = "minor".into();
+        let now_utc = Utc::now();
+        let active_ids = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &settings, now_utc, None,
+        );
+        let saved_key = regenschirm_core::notifications::place_id(saved_lat, saved_lon);
+        let saved_ids = regenschirm_core::notifications::active_alert_ids(
+            &saved_resp, &settings, now_utc, Some(&saved_key),
+        );
+        let combined = combine_active_alert_ids(
+            Some(active_ids.clone()), false, saved_ids.clone(), false,
+        ).expect("complete warning checks produce a tag list");
+        assert_eq!(combined.len(), 2);
+        assert!(combined.contains(&active_ids[0]));
+        assert!(combined.contains(&saved_ids[0]));
+        assert!(saved_ids[0].starts_with(&format!("alert-{saved_key}-")));
+
+        // A failed or partial civil-protection answer makes the list unknown.
+        let mut civil_failed = active_resp;
+        civil_failed.civil_failed = true;
+        let partial_ids = regenschirm_core::notifications::active_alert_ids(
+            &civil_failed, &settings, now_utc, None,
+        );
+        assert_eq!(
+            combine_active_alert_ids(
+                Some(partial_ids), civil_failed.civil_failed, saved_ids.clone(), false,
+            ),
+            None,
+        );
+        // A failed saved-place check makes the whole list unknown too.
+        assert_eq!(
+            combine_active_alert_ids(Some(active_ids), false, saved_ids, true),
+            None,
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn format_place_name_matches_the_snapshot_rule() {
         let _guard = lock();
         assert_eq!(

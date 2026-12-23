@@ -149,6 +149,49 @@ class NotificationDeliveryOrderTest {
     }
 
     @Test
+    fun droppedWarningDoesNotKeepDeliveredWarningsUnseen() {
+        val delivered = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-warn:moderate",
+            title = "Delivered",
+            body = "",
+            highPriority = false,
+        )
+        val dropped = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-warn:severe",
+            title = "Dropped",
+            body = "",
+            highPriority = true,
+        )
+        val result = FfiNotificationCheckResult(
+            events = listOf(delivered, dropped),
+            notifiedAlerts = listOf(
+                "52.52,13.41|old:minor",
+                "52.52,13.41|warn:moderate",
+                "52.52,13.41|warn:severe",
+            ),
+            lastRainNotify = 0L,
+            lastStormNotify = 0L,
+            lastPollenNotifyDate = "",
+            lastAuroraNotify = 0L,
+            shouldRetry = false,
+            activeAlertIds = null,
+        )
+        val settings = defaultFfiSettings().copy(
+            notifiedAlerts = listOf("52.52,13.41|old:minor"),
+        )
+        // Only the dropped event is kept unseen; the delivered warning stays seen.
+        val notified = notifyStateAfterBlocked(
+            result, settings, emptySet(), setOf(dropped.id),
+        )
+        assertEquals(
+            listOf("52.52,13.41|old:minor", "52.52,13.41|warn:moderate"),
+            notified,
+        )
+    }
+
+    @Test
     fun staleAlertTagsIncludeOnlyUnbackedWarningNotifications() {
         val active = setOf("alert-warn:severe", "alert-53.55,9.99-warn:minor")
         val existing = listOf(

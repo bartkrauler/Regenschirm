@@ -25,6 +25,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import uniffi.regenschirm_ffi.FfiAppSettings
@@ -120,18 +121,20 @@ internal fun sameCheckPlace(
 
 /**
  * Merges fresh "seen" bookkeeping with the previous state: alerts on blocked
- * channels stay unseen so they are re-posted once the user re-enables them.
+ * channels and individually dropped alert notifications stay unseen so they
+ * are re-posted later.
  */
 internal fun notifyStateAfterBlocked(
     result: FfiNotificationCheckResult,
     settings: FfiAppSettings,
     blockedChannels: Set<FfiNotificationChannel>,
+    droppedEventIds: Set<String> = emptySet(),
 ): List<String> {
     val blockedAlertKeys = result.events
         .filter {
             (it.channel == FfiNotificationChannel.WARNINGS ||
                 it.channel == FfiNotificationChannel.CIVIL_ALERTS) &&
-                it.channel in blockedChannels
+                (it.channel in blockedChannels || it.id in droppedEventIds)
         }
         .map { it.id.removePrefix("alert-") }
         .toSet()
@@ -157,12 +160,24 @@ internal fun staleAlertTags(activeIds: Set<String>, existingTags: List<String?>)
  */
 internal suspend fun deliverThenPersist(
     events: List<FfiNotificationEvent>,
-    post: (FfiNotificationEvent) -> Unit,
+    post: suspend (FfiNotificationEvent) -> Unit,
     persist: suspend () -> Unit,
 ) {
-    events.forEach(post)
+    events.forEach { post(it) }
     persist()
 }
+
+/** Bounded wait for the asynchronous post to show up in activeNotifications. */
+private suspend fun notificationPosted(manager: NotificationManager, tag: String): Boolean {
+    repeat(POST_CHECK_ATTEMPTS) { attempt ->
+        if (manager.activeNotifications.any { it.tag == tag && it.id == 0 }) return true
+        if (attempt < POST_CHECK_ATTEMPTS - 1) delay(POST_CHECK_DELAY_MS)
+    }
+    return false
+}
+
+private const val POST_CHECK_ATTEMPTS = 10
+private const val POST_CHECK_DELAY_MS = 50L
 
 /**
  * Schedules the shared 15-minute notification check for phone and watch.
@@ -283,6 +298,7 @@ class WeatherCheckWorker(
                 )
             }
             val blockedChannels = mutableSetOf<FfiNotificationChannel>()
+            val droppedEventIds = mutableSetOf<String>()
             deliverThenPersist(
                 result.events,
                 post = { event ->
@@ -317,35 +333,41 @@ class WeatherCheckWorker(
                     // The event id was designed as a notification tag; hashing it
                     // could collide between two alerts.
                     manager.notify(event.id, 0, notification)
-                    // Android silently drops notifications above the per-app limit;
-                    // treat a missing post like a blocked channel so it stays unseen.
-                    if (manager.activeNotifications.none { it.tag == event.id && it.id == 0 }) {
-                        blockedChannels += event.channel
+                    // Android silently drops notifications above the per-app limit.
+                    // Posting is asynchronous, so wait briefly before treating a
+                    // missing notification as dropped and keeping only it unseen.
+                    if (!notificationPosted(manager, event.id)) {
+                        droppedEventIds += event.id
                     }
                 },
                 persist = {
                     // Keep already-seen keys; only persist new keys/cooldowns for
-                    // events whose channel was actually able to post.
-                    val notified = notifyStateAfterBlocked(result, settings, blockedChannels)
+                    // events that actually posted.
+                    val failedChannels = blockedChannels + result.events
+                        .filter { it.id in droppedEventIds }
+                        .map { it.channel }
+                    val notified = notifyStateAfterBlocked(
+                        result, settings, blockedChannels, droppedEventIds,
+                    )
                     repo.update { current ->
                         current.copy(
                             notifiedAlerts = notified,
-                            lastRainNotify = if (FfiNotificationChannel.RAIN in blockedChannels) {
+                            lastRainNotify = if (FfiNotificationChannel.RAIN in failedChannels) {
                                 settings.lastRainNotify
                             } else {
                                 result.lastRainNotify
                             },
-                            lastStormNotify = if (FfiNotificationChannel.STORMS in blockedChannels) {
+                            lastStormNotify = if (FfiNotificationChannel.STORMS in failedChannels) {
                                 settings.lastStormNotify
                             } else {
                                 result.lastStormNotify
                             },
-                            lastPollenNotifyDate = if (FfiNotificationChannel.POLLEN in blockedChannels) {
+                            lastPollenNotifyDate = if (FfiNotificationChannel.POLLEN in failedChannels) {
                                 settings.lastPollenNotifyDate
                             } else {
                                 result.lastPollenNotifyDate
                             },
-                            lastAuroraNotify = if (FfiNotificationChannel.AURORA in blockedChannels) {
+                            lastAuroraNotify = if (FfiNotificationChannel.AURORA in failedChannels) {
                                 settings.lastAuroraNotify
                             } else {
                                 result.lastAuroraNotify

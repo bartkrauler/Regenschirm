@@ -150,6 +150,23 @@ pub(crate) fn tone_hex(class: Option<&str>) -> Option<String> {
     class.and_then(Tone::from_class).map(|t| t.hex_color().to_string())
 }
 
+/// Combine the active-place and saved-place warning tags for a notification
+/// check. Any failed or partial warning request makes the whole list unknown,
+/// so the worker must not cancel notifications from an incomplete list.
+pub(crate) fn combine_active_alert_ids(
+    active_ids: Option<Vec<String>>,
+    active_failed: bool,
+    saved_ids: Vec<String>,
+    saved_failed: bool,
+) -> Option<Vec<String>> {
+    if active_failed || saved_failed {
+        return None;
+    }
+    let mut ids = active_ids?;
+    ids.extend(saved_ids);
+    Some(ids)
+}
+
 /// Checks the warnings of the saved places. `seen` is the current list of
 /// seen keys; the result holds the new events, the updated list to persist and
 /// whether a feed failed. Fetches nothing unless both switches are on.
