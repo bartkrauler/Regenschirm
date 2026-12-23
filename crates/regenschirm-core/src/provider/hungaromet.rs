@@ -6,8 +6,12 @@
 //! under a hard 4 MB cap and parsed without any C NetCDF/HDF5 dependency.
 
 use crate::api::{ApiResult, WeatherResponse};
-use crate::provider::{cached_get_bytes, map_ordered};
-use crate::radar::{RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for};
+use crate::provider::{
+    ProviderId, cached_get_bytes, limit_radar_frames, map_ordered,
+};
+use crate::radar::{
+    RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_RADAR_FRAMES, color_rgba_for,
+};
 use chrono::{DateTime, NaiveDateTime, Utc};
 use std::io::Read as _;
 use std::time::Duration as StdDuration;
@@ -386,13 +390,40 @@ fn parse_listing(html: &str) -> Vec<String> {
     names
 }
 
-pub fn radar_frames(_lat: f64, _lon: f64, _coverage: &str) -> ApiResult<RadarFrames> {
+pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, None)
+}
+
+pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, Some(WIDGET_RADAR_FRAMES))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    _coverage: &str,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
     let bytes = cached_get_bytes(DIR_URL, &[], BODY_LIMIT, TTL)?;
     let html = String::from_utf8_lossy(&bytes);
     let mut names = parse_listing(&html);
     names.truncate(24);
     if names.is_empty() {
         return Err("HungaroMet radar listing had no usable files".to_string());
+    }
+    // Listings are newest-first; frame selection expects oldest-first.
+    names.reverse();
+    if max_frames.is_some() {
+        let timestamps: Vec<String> = names.iter()
+            .map(|name| {
+                file_time(name)
+                    .map(|time| crate::provider::to_local_rfc3339(
+                        &time.to_rfc3339(), ProviderId::HungaroMet, lat, lon,
+                    ))
+                    .unwrap_or_default()
+            })
+            .collect();
+        names = limit_radar_frames(names, &timestamps, Utc::now(), max_frames);
     }
     let jobs: Vec<String> = names;
     let fetched_options: Vec<Option<(DateTime<Utc>, RadarOverlayImage)>> =
@@ -415,8 +446,8 @@ pub fn radar_frames(_lat: f64, _lon: f64, _coverage: &str) -> ApiResult<RadarFra
                 crate::provider::to_local_rfc3339(
                     &time.to_rfc3339(),
                     crate::provider::ProviderId::HungaroMet,
-                    _lat,
-                    _lon,
+                    lat,
+                    lon,
                 ),
                 RadarFrameData::Overlay(img),
             )

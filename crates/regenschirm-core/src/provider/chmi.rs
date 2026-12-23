@@ -11,10 +11,13 @@ use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
     get_bytes_url_optional,
 };
-use crate::provider::{ProviderId, cached_get_bytes, map_ordered, to_local_dt, to_local_rfc3339};
+use crate::provider::{
+    ProviderId, cached_get_bytes, limit_radar_frames, map_ordered, to_local_dt,
+    to_local_rfc3339,
+};
 use crate::radar::{
-    Nowcast, RadarFrames, RadarOverlayImage, RadarFrameData, color_rgba_for, decode_png_rgba,
-    nowcast_from_samples_with_horizon,
+    Nowcast, RadarFrames, RadarOverlayImage, RadarFrameData, WIDGET_RADAR_FRAMES,
+    color_rgba_for, decode_png_rgba, nowcast_from_samples_with_horizon,
 };
 use crate::report::{DwdReport, ReportForecast};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Timelike, Utc};
@@ -717,59 +720,83 @@ fn local_frame_ts(utc: DateTime<Utc>, lat: f64, lon: f64) -> String {
     to_local_rfc3339(&utc.to_rfc3339(), ProviderId::Chmi, lat, lon)
 }
 
+enum RadarJob {
+    Past(DateTime<Utc>),
+    Forecast(DateTime<Utc>, Vec<u8>),
+}
+
+impl RadarJob {
+    fn time(&self) -> DateTime<Utc> {
+        match self {
+            Self::Past(time) | Self::Forecast(time, _) => *time,
+        }
+    }
+}
+
+fn small_radar_overlay(bytes: &[u8]) -> Option<RadarOverlayImage> {
+    let img = radar_overlay_from_png(bytes)?;
+    // 25 frames stay in memory for the client's life; keep them small.
+    Some(if img.width.max(img.height) > 1024 {
+        let (width, height, rgba) = crate::radar::downscale_rgba(&img.rgba, img.width, img.height, 1024);
+        RadarOverlayImage { width, height, rgba, ..img }
+    } else {
+        img
+    })
+}
+
 pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, None)
+}
+
+pub(crate) fn widget_radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, Some(WIDGET_RADAR_FRAMES))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
     let now = Utc::now();
     // 25 past frames at 5-minute steps cover the last two hours.
     let end = floor_five(now);
-    let times: Vec<DateTime<Utc>> = (0..25)
+    let past_times: Vec<DateTime<Utc>> = (0..25)
         .rev()
         .map(|i| end - Duration::minutes(i * 5))
         .collect();
-    let past: Vec<(DateTime<Utc>, RadarOverlayImage)> = map_ordered(&times, 6, |t| {
-        let url = past_png_url(*t);
-        let bytes = cached_get_bytes(&url, &[], RADAR_BODY_LIMIT, StdDuration::from_secs(300)).ok()?;
-        let img = radar_overlay_from_png(&bytes)?;
-        // 25 frames stay in memory for the client's life; keep them small.
-        let img = if img.width.max(img.height) > 1024 {
-            let (width, height, rgba) = crate::radar::downscale_rgba(&img.rgba, img.width, img.height, 1024);
-            RadarOverlayImage { width, height, rgba, ..img }
-        } else {
-            img
-        };
-        Some((*t, img))
-    })
-    .into_iter()
-    .flatten()
-    .collect();
-
     let forecast_frames = fetch_forecast_tar(now).unwrap_or_default();
-    let forecast: Vec<(DateTime<Utc>, RadarOverlayImage)> = map_ordered(&forecast_frames, 4, |(ts, bytes)| {
-        radar_overlay_from_png(bytes).map(|img| {
-            let img = if img.width.max(img.height) > 1024 {
-                let (width, height, rgba) = crate::radar::downscale_rgba(&img.rgba, img.width, img.height, 1024);
-                RadarOverlayImage { width, height, rgba, ..img }
-            } else {
-                img
-            };
-            (*ts, img)
-        })
-    })
-    .into_iter()
-    .flatten()
-    .collect();
-
-    let has_forecast = !forecast.is_empty();
-    let mut frames: Vec<(String, RadarFrameData)> = past
+    let mut jobs: Vec<RadarJob> = past_times
         .into_iter()
-        .chain(forecast)
-        .map(|(ts, img)| (local_frame_ts(ts, lat, lon), RadarFrameData::Overlay(img)))
+        .map(RadarJob::Past)
+        .chain(forecast_frames.into_iter().map(|(ts, bytes)| RadarJob::Forecast(ts, bytes)))
         .collect();
+    // Sort by UTC instant: local RFC3339 strings break lexical order across
+    // the DST fall-back hour.
+    jobs.sort_by_key(RadarJob::time);
+    if max_frames.is_some() {
+        let timestamps: Vec<String> = jobs.iter()
+            .map(|job| local_frame_ts(job.time(), lat, lon))
+            .collect();
+        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames);
+    }
+    let frames: Vec<(String, RadarFrameData)> = map_ordered(&jobs, 6, |job| {
+        let (ts, img) = match job {
+            RadarJob::Past(time) => {
+                let bytes = cached_get_bytes(
+                    &past_png_url(*time), &[], RADAR_BODY_LIMIT, StdDuration::from_secs(300),
+                ).ok()?;
+                (*time, small_radar_overlay(&bytes)?)
+            }
+            RadarJob::Forecast(time, bytes) => (*time, small_radar_overlay(bytes)?),
+        };
+        Some((local_frame_ts(ts, lat, lon), RadarFrameData::Overlay(img)))
+    }).into_iter().flatten().collect();
     if frames.is_empty() {
         return Err("CHMI radar frames unavailable".to_string());
     }
-    // Sort by parsed instant: local RFC3339 strings break lexical order across
-    // the DST fall-back hour.
-    frames.sort_by_key(|(ts, _)| crate::api::parse_ts(ts).map(|t| t.timestamp()));
+    let has_forecast = frames.iter().any(|(ts, _)| {
+        crate::api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) > end)
+    });
     Ok(RadarFrames { frames, has_forecast, quota: None })
 }
 

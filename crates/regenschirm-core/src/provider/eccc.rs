@@ -14,9 +14,9 @@ use crate::api::{
     WeatherSource, get_json_url_limited,
 };
 use crate::pollen::distance_km;
-use crate::provider::{finite_f64, ProviderId};
+use crate::provider::{finite_f64, limit_radar_frames, ProviderId};
 use crate::provider::nws::compass_deg_pub;
-use crate::radar::{Nowcast, RadarFrameData, RadarFrames};
+use crate::radar::{Nowcast, RadarFrameData, RadarFrames, WIDGET_RADAR_FRAMES};
 use crate::report::{ReportForecast, TextReport};
 use crate::uv::OfficialUvReport;
 use crate::warning_map::{WarningArea, WarningMap};
@@ -646,6 +646,19 @@ fn wms_url(layer: &str, bbox: (f64, f64, f64, f64), time: DateTime<Utc>) -> Stri
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, None)
+}
+
+pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, Some(WIDGET_RADAR_FRAMES))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
     // ECCC composites update every 6 minutes; fetch 20 past frames (2 h) and
     // 10 extrapolated frames (1 h) in local timestamps.
     let now = Utc::now();
@@ -656,6 +669,12 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
     }
     for i in 1..=10 {
         jobs.push((floor6 + Duration::minutes(6 * i), "Radar_1km_RainPrecipRate-Extrapolation"));
+    }
+    if max_frames.is_some() {
+        let timestamps: Vec<String> = jobs.iter()
+            .map(|(t, _)| crate::provider::to_local_rfc3339(&t.to_rfc3339(), ProviderId::Eccc, lat, lon))
+            .collect();
+        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames);
     }
     let frames = fetch_frames(lat, lon, coverage, &jobs);
     if frames.is_empty() {

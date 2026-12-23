@@ -13,8 +13,8 @@ use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
 };
-use crate::provider::{ProviderId, trusted_provider_url, valid_path_id};
-use crate::radar::{RadarFrameData, RadarFrames};
+use crate::provider::{ProviderId, limit_radar_frames, trusted_provider_url, valid_path_id};
+use crate::radar::{RadarFrameData, RadarFrames, WIDGET_RADAR_FRAMES};
 use crate::report::TextReport;
 use crate::warning_map::{WarningArea, WarningMap};
 use chrono::{DateTime, Duration, Timelike, Utc};
@@ -785,6 +785,19 @@ fn wms_layer(lat: f64, lon: f64) -> &'static str {
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, None)
+}
+
+pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, Some(WIDGET_RADAR_FRAMES))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
     let radius = crate::settings::radar_radius_m(coverage) as f64;
     let (min_x, min_y, max_x, max_y, north, south, west, east) =
         crate::provider::wms_mercator_box(lat, lon, radius);
@@ -796,6 +809,14 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
     let now = Utc::now();
     let floor10 = now - Duration::minutes(now.minute() as i64 % 10) - Duration::seconds(now.second() as i64);
     let times: Vec<DateTime<Utc>> = (0..12).map(|i| floor10 - Duration::minutes(10 * i)).collect::<Vec<_>>().into_iter().rev().collect();
+    let times = if max_frames.is_some() {
+        let timestamps: Vec<String> = times.iter()
+            .map(|t| crate::provider::to_local_rfc3339(&t.to_rfc3339(), ProviderId::Nws, lat, lon))
+            .collect();
+        limit_radar_frames(times, &timestamps, now, max_frames)
+    } else {
+        times
+    };
     let frames: Vec<(String, RadarFrameData)> = crate::provider::map_ordered(&times, 6, |t| {
         let url = format!(
             "https://opengeo.ncep.noaa.gov/geoserver/{workspace}/{}?service=WMS&version=1.3.0&request=GetMap&layers={layer}&bbox={min_x},{min_y},{max_x},{max_y}&width=512&height=512&crs=EPSG:3857&format=image/png&transparent=true&TIME={}",

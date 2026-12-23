@@ -77,7 +77,7 @@ pub use fetch::{
     air_quality, alerts, alerts_cached, biowetter, cached_alerts, current_weather, fire_danger,
     flood, history_day, official_uv, pollen, radar_frames, rain_nowcast, report, storms,
     storms_local, supports_official_uv, warning_map, warning_map_cached, warning_region_changed,
-    weather,
+    weather, widget_radar_frames,
 };
 pub use id::{resolve, ProviderId};
 pub use time::{local_date, place_offset};
@@ -121,6 +121,29 @@ pub fn map_ordered<T: Sync, R: Send>(
         }
     });
     results.into_iter().filter_map(|slot| slot.into_inner().ok().flatten()).collect()
+}
+
+/// Keep only the frames an animated radar widget shows when `max_frames` is
+/// set: the current frame plus future frames roughly 15 minutes apart.
+/// `items` and `timestamps` share the same oldest-first order.
+pub(crate) fn limit_radar_frames<T>(
+    items: Vec<T>,
+    timestamps: &[String],
+    now: DateTime<Utc>,
+    max_frames: Option<usize>,
+) -> Vec<T> {
+    let Some(max_frames) = max_frames else { return items };
+    let mut keep = vec![false; items.len()];
+    for index in crate::radar::select_widget_radar_indices(timestamps, now, max_frames) {
+        if let Some(slot) = keep.get_mut(index) {
+            *slot = true;
+        }
+    }
+    items
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(item, keep)| keep.then_some(item))
+        .collect()
 }
 
 /// Parse a number that a provider sends as text. `str::parse` also accepts

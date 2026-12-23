@@ -16,8 +16,8 @@ use crate::api::{
 };
 use crate::fire_danger::{FireDangerDay, FireDangerReport};
 use crate::pollen::distance_km;
-use crate::provider::{ProviderId, finite_f64, trusted_provider_url};
-use crate::radar::{RadarFrameData, RadarFrames, decode_png_rgba, smhi_tm_to_mercator};
+use crate::provider::{ProviderId, finite_f64, limit_radar_frames, trusted_provider_url};
+use crate::radar::{RadarFrameData, RadarFrames, WIDGET_RADAR_FRAMES, decode_png_rgba, smhi_tm_to_mercator};
 use crate::warning_map::{WarningArea, WarningMap};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::Deserialize;
@@ -879,6 +879,18 @@ fn png_links_from_days(days: &[RadarDay], limit: usize) -> Vec<(String, String)>
 }
 
 pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, None)
+}
+
+pub(crate) fn widget_radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, Some(WIDGET_RADAR_FRAMES))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
     let now = Utc::now();
     let mut days: Vec<RadarDay> = Vec::new();
     if let Some(today) = fetch_radar_day(now, 0) {
@@ -898,12 +910,19 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     if links.is_empty() {
         return Err("SMHI radar listing has no PNG frames".into());
     }
-    let frames: Vec<(String, RadarFrameData)> = crate::provider::map_ordered(&links, 6, |(valid, link)| {
-        // `valid` is `"YYYY-MM-DD HH:MM"` in UTC; append seconds and +00:00.
-        let ts = crate::provider::to_local_rfc3339(
+    // `valid` is `"YYYY-MM-DD HH:MM"` in UTC; append seconds and +00:00.
+    let link_ts = |valid: &str| {
+        crate::provider::to_local_rfc3339(
             &format!("{}:00+00:00", valid.replace(' ', "T")),
             ProviderId::Smhi, lat, lon,
-        );
+        )
+    };
+    if max_frames.is_some() {
+        let timestamps: Vec<String> = links.iter().map(|(valid, _)| link_ts(valid)).collect();
+        links = limit_radar_frames(links, &timestamps, now, max_frames);
+    }
+    let frames: Vec<(String, RadarFrameData)> = crate::provider::map_ordered(&links, 6, |(valid, link)| {
+        let ts = link_ts(valid);
         let bytes = crate::provider::cached_get_bytes(
             link, &[], 2 * 1024 * 1024, Duration::from_secs(300),
         ).ok()?;

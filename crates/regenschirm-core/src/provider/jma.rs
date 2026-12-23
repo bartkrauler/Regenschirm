@@ -12,9 +12,10 @@ use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, DailyForecast,
     WeatherResponse, WeatherSource,
 };
-use crate::provider::{cached_get_bytes, finite_f64, map_ordered, ProviderId};
+use crate::provider::{cached_get_bytes, finite_f64, limit_radar_frames, map_ordered, ProviderId};
 use crate::radar::{
-    Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for, decode_png_rgba,
+    Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_RADAR_FRAMES,
+    color_rgba_for, decode_png_rgba,
 };
 use crate::report::DwdReport;
 use chrono::{DateTime, FixedOffset, NaiveDateTime, Utc};
@@ -689,7 +690,27 @@ fn load_timeline() -> ApiResult<Vec<(String, String)>> {
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    let slots = load_timeline()?;
+    radar_frames_limited(lat, lon, coverage, None)
+}
+
+pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, Some(WIDGET_RADAR_FRAMES))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
+    let now = Utc::now();
+    let mut slots = load_timeline()?;
+    if max_frames.is_some() {
+        let timestamps: Vec<String> = slots.iter()
+            .map(|(_, valid)| jst_stamp(valid).unwrap_or_else(|| valid.clone()))
+            .collect();
+        slots = limit_radar_frames(slots, &timestamps, now, max_frames);
+    }
     let z = zoom_for(coverage);
     let jobs = slot_jobs(&slots, lat, lon, z, true);
     let tiles = fetch_tiles(z, &jobs);

@@ -22,6 +22,21 @@ fn wms_box_keeps_the_ground_radius_far_north() {
 }
 
 #[test]
+fn widget_radar_limit_keeps_only_selected_frames() {
+    let start = chrono::DateTime::parse_from_rfc3339("2026-11-22T23:00:00+01:00").unwrap();
+    let timestamps: Vec<String> = (0..12)
+        .map(|i| (start + chrono::Duration::minutes(5 * i)).to_rfc3339())
+        .collect();
+    let now = chrono::DateTime::parse_from_rfc3339("2026-11-22T23:12:00+01:00")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let items: Vec<usize> = (0..12).collect();
+    assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, Some(6)), vec![2, 5, 8, 11]);
+    assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, Some(1)), vec![2]);
+    assert_eq!(limit_radar_frames(items.clone(), &timestamps, now, None), items);
+}
+
+#[test]
 fn active_attribution_follows_the_place_and_used_sources() {
     let names = |list: Vec<(&'static str, &'static str)>| {
         list.into_iter().map(|(name, _)| name).collect::<Vec<_>>()

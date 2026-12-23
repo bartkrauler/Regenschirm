@@ -424,6 +424,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn widget_radar_indices_pick_now_and_fifteen_minute_steps() {
+        let start = DateTime::parse_from_rfc3339("2026-11-22T23:00:00+01:00").unwrap();
+        let timestamps: Vec<String> = (0..27)
+            .map(|i| (start + Duration::minutes(5 * i)).to_rfc3339())
+            .collect();
+        let now = DateTime::parse_from_rfc3339("2026-11-22T23:12:00+01:00")
+            .unwrap().with_timezone(&Utc);
+        let picks = select_widget_radar_indices(&timestamps, now, 6);
+        assert_eq!(picks, vec![2, 5, 8, 11, 14, 17]);
+        // Fewer frames than requested: no duplicates, just stop at the end.
+        let short = select_widget_radar_indices(&timestamps[..5], now, 6);
+        assert_eq!(short, vec![2]);
+        assert!(select_widget_radar_indices(&[], now, 6).is_empty());
+        assert!(select_widget_radar_indices(&timestamps, now, 0).is_empty());
+    }
+
+    #[test]
     fn decode_fixture_frame() {
         let r: crate::api::RadarResponse =
             serde_json::from_str(include_str!("../../../tests/fixtures/radar_small.json")).unwrap();
@@ -852,6 +869,39 @@ impl RadarFrames {
     pub fn is_empty(&self) -> bool {
         self.frames.is_empty()
     }
+}
+
+/// Number of frames the animated home-screen radar widget shows.
+pub const WIDGET_RADAR_FRAMES: usize = 6;
+
+/// Pick the "now" frame and up to `max_frames - 1` future frames roughly 15
+/// minutes apart (DWD delivers a 5-minute grid) for the animated radar widget.
+pub fn select_widget_radar_indices(
+    timestamps: &[String],
+    now_utc: DateTime<Utc>,
+    max_frames: usize,
+) -> Vec<usize> {
+    if timestamps.is_empty() || max_frames == 0 {
+        return Vec::new();
+    }
+    let now_index = timestamps
+        .iter()
+        .rposition(|ts| crate::api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now_utc))
+        .unwrap_or(0);
+    let mut indices = vec![now_index];
+    let mut next_pick = now_utc + Duration::minutes(12);
+    for (index, ts) in timestamps.iter().enumerate().skip(now_index + 1) {
+        if indices.len() >= max_frames {
+            break;
+        }
+        let Some(parsed) = crate::api::parse_ts(ts) else { continue };
+        let parsed = parsed.with_timezone(&Utc);
+        if parsed >= next_pick {
+            indices.push(index);
+            next_pick = parsed + Duration::minutes(12);
+        }
+    }
+    indices
 }
 
 /// Decode an 8-bit (or 1/2/4-bit palette/grey) non-interlaced PNG to RGBA8.

@@ -793,3 +793,23 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
         _ => Ok(RadarFrames::default()),
     }
 }
+
+/// Radar frames for the home-screen widget: providers fetch only the frames
+/// the widget shows (the current frame plus up to five future frames) instead
+/// of the whole loop.
+pub fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    match resolve(lat, lon) {
+        ProviderId::Smhi => smhi::widget_radar_frames(lat, lon),
+        ProviderId::Nws => nws::widget_radar_frames(lat, lon, coverage),
+        ProviderId::Eccc => eccc::widget_radar_frames(lat, lon, coverage),
+        ProviderId::Chmi => chmi::widget_radar_frames(lat, lon),
+        ProviderId::Arso => arso::radar_frames(lat, lon),
+        ProviderId::Dpc => dpc::widget_radar_frames(lat, lon),
+        ProviderId::Ilmateenistus => ilmateenistus::widget_radar_frames(lat, lon, coverage),
+        ProviderId::Nea => nea::widget_radar_frames(lat, lon, coverage),
+        ProviderId::Jma => jma::widget_radar_frames(lat, lon, coverage),
+        ProviderId::HungaroMet => hungaromet::widget_radar_frames(lat, lon, coverage),
+        ProviderId::Knmi => knmi::widget_radar_frames(lat, lon, coverage),
+        _ => Ok(RadarFrames::default()),
+    }
+}

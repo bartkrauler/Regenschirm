@@ -10,7 +10,7 @@
 
 use crate::helpers::{
     CachedBundle, apply_lang, check_saved_places, effective_units, epoch_of, err, floor5,
-    load_bundle, next48_records, now_epoch, select_widget_radar_indices, tone_hex,
+    load_bundle, next48_records, now_epoch, tone_hex,
 };
 use crate::settings::FfiAppSettings;
 use crate::types::*;
@@ -2024,7 +2024,7 @@ impl RegenschirmClient {
                         q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
                     });
                     let frames = if caps.radar && include_radar_image && !knmi_skip {
-                        let frames = regenschirm_core::provider::radar_frames(lat, lon, "100km").unwrap_or_default();
+                        let frames = regenschirm_core::provider::widget_radar_frames(lat, lon, "100km").unwrap_or_default();
                         if frames.quota.is_some_and(|q| {
                             q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
                         }) {
@@ -2047,10 +2047,7 @@ impl RegenschirmClient {
                         None
                     };
                     let widget_frames = if include_radar_image {
-                        let timestamps = frames.timestamps();
-                        let indices = select_widget_radar_indices(&timestamps, Utc::now(), 6);
-                        indices.iter().filter_map(|&index| {
-                            let (ts, data) = frames.frames.get(index)?;
+                        frames.frames.iter().filter_map(|(ts, data)| {
                             // National composites are not centred on the user;
                             // crop 50 km around the place before downscaling.
                             let crop_or_scale = |img: &regenschirm_core::radar::RadarOverlayImage| {
@@ -2131,7 +2128,9 @@ impl RegenschirmClient {
                 let frames = if include_radar_image {
                     let timestamps: Vec<String> = resp.radar.iter()
                         .map(|frame| frame.timestamp.clone()).collect();
-                    let indices = select_widget_radar_indices(&timestamps, Utc::now(), 6);
+                    let indices = radar::select_widget_radar_indices(
+                        &timestamps, Utc::now(), radar::WIDGET_RADAR_FRAMES,
+                    );
                     resp.bbox.as_ref().map(|bbox| {
                         indices.iter().filter_map(|&index| {
                             let frame = resp.radar.get(index)?;

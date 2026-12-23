@@ -11,9 +11,10 @@
 //! with an empty frame set instead of disturbing weather/warnings.
 
 use crate::api::{ApiResult, WeatherResponse};
-use crate::provider::{ProviderId, wms_mercator_box};
+use crate::provider::{ProviderId, limit_radar_frames, wms_mercator_box};
 use crate::radar::{
-    RadarFrameData, RadarFrames, RadarOverlayImage, RadarQuota, color_rgba_for, decode_png_rgba,
+    RadarFrameData, RadarFrames, RadarOverlayImage, RadarQuota, WIDGET_RADAR_FRAMES,
+    color_rgba_for, decode_png_rgba,
 };
 use chrono::{DateTime, Duration, Timelike, Utc};
 use std::collections::HashMap;
@@ -331,6 +332,15 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
         }
     }
     Ok(RadarFrames { frames, has_forecast: false, quota: known_quota() })
+}
+
+pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    let mut frames = radar_frames(lat, lon, coverage)?;
+    let timestamps = frames.timestamps();
+    frames.frames = limit_radar_frames(
+        frames.frames, &timestamps, Utc::now(), Some(WIDGET_RADAR_FRAMES),
+    );
+    Ok(frames)
 }
 
 #[cfg(test)]

@@ -9,9 +9,10 @@ use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather,
     WeatherResponse, WeatherSource, parse_ts,
 };
-use crate::provider::{ProviderId, cached_get_bytes, map_ordered};
+use crate::provider::{ProviderId, cached_get_bytes, limit_radar_frames, map_ordered};
 use crate::radar::{
-    Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for, decode_png_rgba,
+    Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_RADAR_FRAMES,
+    color_rgba_for, decode_png_rgba,
 };
 use crate::report::{DwdReport, ReportForecast};
 use crate::uv::OfficialUvReport;
@@ -876,8 +877,30 @@ fn frame_jobs(latest: DateTime<Utc>) -> Vec<(DateTime<Utc>, &'static str)> {
 }
 
 pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
-    let latest = latest_past_slot(Utc::now());
-    let jobs = frame_jobs(latest);
+    radar_frames_limited(lat, lon, coverage, None)
+}
+
+pub(crate) fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    radar_frames_limited(lat, lon, coverage, Some(WIDGET_RADAR_FRAMES))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    max_frames: Option<usize>,
+) -> ApiResult<RadarFrames> {
+    let now = Utc::now();
+    let latest = latest_past_slot(now);
+    let mut jobs = frame_jobs(latest);
+    if max_frames.is_some() {
+        let timestamps: Vec<String> = jobs.iter()
+            .map(|(t, _)| crate::provider::to_local_rfc3339(
+                &t.to_rfc3339(), ProviderId::Ilmateenistus, lat, lon,
+            ))
+            .collect();
+        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames);
+    }
     let radius = crate::settings::radar_radius_m(coverage) as f64;
     let fetched = fetch_frames(lat, lon, &jobs, radius);
     let has_forecast = fetched.iter().any(|(t, _)| *t > latest);
