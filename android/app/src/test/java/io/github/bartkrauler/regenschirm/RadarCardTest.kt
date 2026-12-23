@@ -1,15 +1,29 @@
 package io.github.bartkrauler.regenschirm
 
+import io.github.bartkrauler.regenschirm.ui.MAP_RESPONSE_LIMIT
+import io.github.bartkrauler.regenschirm.ui.MAX_SATELLITE_IMAGE_SIDE
 import io.github.bartkrauler.regenschirm.ui.RadarMapVisibility
 import io.github.bartkrauler.regenschirm.ui.earliestWarningExpiryMillis
+import io.github.bartkrauler.regenschirm.ui.enforceMapResponseLimit
 import io.github.bartkrauler.regenschirm.ui.frameLabel
 import io.github.bartkrauler.regenschirm.ui.frameLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.nowFrameIndex
 import io.github.bartkrauler.regenschirm.ui.radarCardVisible
+import io.github.bartkrauler.regenschirm.ui.satelliteDimensionsAllowed
+import okhttp3.MediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.BufferedSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.time.Instant
 
 class RadarCardTest {
@@ -71,6 +85,55 @@ class RadarCardTest {
         assertTrue(frameLabel("2026-01-01T14:09:00Z", { it }, { it }, now).contains("+5"))
         assertTrue(frameLabel("2026-01-01T13:59:00Z", { it }, { it }, now).contains("-5"))
         assertEquals("", frameLabel(null, { it }, { it }, now))
+    }
+
+    @Test
+    fun mapResponsesOverLimitAreRejected() {
+        val request = Request.Builder().url("https://example.org/style.json").build()
+        fun response(body: ResponseBody) = Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(body)
+            .build()
+        val over = MAP_RESPONSE_LIMIT.toInt() + 1
+        assertThrows(IOException::class.java) {
+            enforceMapResponseLimit(response(ByteArray(over).toResponseBody()))
+        }
+        // Unknown/chunked length must be capped while reading too.
+        val chunked = object : ResponseBody() {
+            override fun contentType(): MediaType? = null
+            override fun contentLength(): Long = -1L
+            override fun source(): BufferedSource = Buffer().write(ByteArray(over))
+        }
+        assertThrows(IOException::class.java) {
+            enforceMapResponseLimit(response(chunked))
+        }
+        val allowed = enforceMapResponseLimit(response(ByteArray(1024).toResponseBody()))
+        assertEquals(1024L, allowed.body?.contentLength())
+        allowed.close()
+        val atLimit = enforceMapResponseLimit(
+            response(ByteArray(MAP_RESPONSE_LIMIT.toInt()).toResponseBody()),
+        )
+        assertEquals(MAP_RESPONSE_LIMIT, atLimit.body?.contentLength())
+        atLimit.close()
+        val chunkedAtLimit = object : ResponseBody() {
+            override fun contentType(): MediaType? = null
+            override fun contentLength(): Long = -1L
+            override fun source(): BufferedSource = Buffer().write(ByteArray(MAP_RESPONSE_LIMIT.toInt()))
+        }
+        enforceMapResponseLimit(response(chunkedAtLimit)).close()
+    }
+
+    @Test
+    fun satelliteDimensionsAreBounded() {
+        assertTrue(satelliteDimensionsAllowed(512, 512))
+        assertTrue(satelliteDimensionsAllowed(MAX_SATELLITE_IMAGE_SIDE, MAX_SATELLITE_IMAGE_SIDE))
+        assertFalse(satelliteDimensionsAllowed(MAX_SATELLITE_IMAGE_SIDE + 1, 512))
+        assertFalse(satelliteDimensionsAllowed(512, MAX_SATELLITE_IMAGE_SIDE + 1))
+        assertFalse(satelliteDimensionsAllowed(0, 512))
+        assertFalse(satelliteDimensionsAllowed(-1, -1))
     }
 
     @Test
