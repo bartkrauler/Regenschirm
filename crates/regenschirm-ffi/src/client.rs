@@ -10,8 +10,8 @@
 
 use crate::helpers::{
     CachedBundle, alerts_for_notification_check, apply_lang, check_saved_places,
-    combine_active_alert_ids, effective_units, epoch_of, err, floor5, load_bundle, next48_records,
-    now_epoch, tone_hex,
+    check_saved_places_with, combine_active_alert_ids, effective_units, epoch_of, err, floor5,
+    load_bundle, next48_records, now_epoch, tone_hex,
 };
 use crate::settings::FfiAppSettings;
 use crate::types::*;
@@ -799,6 +799,162 @@ impl ClientState {
             },
         }
     }
+}
+
+pub(crate) fn check_notifications_inner<F>(
+    client: &RegenschirmClient,
+    lat: f64,
+    lon: f64,
+    tz: String,
+    settings: FfiAppSettings,
+    system_language: String,
+    clock_12h: bool,
+    fetch: F,
+) -> FfiNotificationCheckResult
+where
+    F: Fn(&Cache, f64, f64, &str) -> regenschirm_core::api::ApiResult<AlertsResponse> + Copy + Sync,
+{
+        let settings: AppSettings = settings.into();
+        apply_lang(&settings, &system_language);
+        let units = effective_units(&settings, &system_language, clock_12h);
+        let now = chrono::Local::now();
+        let today = now.date_naive().to_string();
+        let caps = regenschirm_core::provider::capabilities_for(lat, lon);
+        let mut should_retry = false;
+        let now_utc = Utc::now();
+        let mut active_alert_ids = if settings.notify_warnings { Some(Vec::new()) } else { None };
+        let mut active_alerts_failed = false;
+        let cache = client.with_state(|s| s.cache.clone());
+        let all_saved = location::parse_saved(&settings.saved_locations);
+        let place = notifications::place_id(lat, lon);
+        let alerts = if settings.notify_warnings && caps.warnings {
+            match fetch(&cache, lat, lon, &tz) {
+                Ok(resp) => {
+                    if resp.civil_failed {
+                        should_retry = true;
+                        active_alerts_failed = true;
+                    } else if let Some(ids) = active_alert_ids.as_mut() {
+                        let scoped = notifications::active_alert_ids(
+                            &resp, &settings, now_utc, Some(&place),
+                        );
+                        // Keep legacy unscoped notifications from older versions active.
+                        let legacy = notifications::active_alert_ids(
+                            &resp, &settings, now_utc, None,
+                        );
+                        ids.extend(scoped);
+                        ids.extend(legacy);
+                    }
+                    Some(resp)
+                }
+                Err(_) => {
+                    should_retry = true;
+                    active_alerts_failed = true;
+                    None
+                }
+            }
+        } else { None };
+        // Saved places covered by the active check still have their own
+        // notification tags; mirror the active tags so cleanup keeps them.
+        // With saved-place notifications off, no tags are kept.
+        let skipped_saved = if settings.notify_warnings && settings.notify_saved_places {
+            notifications::skipped_saved_place_ids(&all_saved, lat, lon, Some(&cache))
+        } else {
+            Vec::new()
+        };
+        if !skipped_saved.is_empty() && !active_alerts_failed {
+            if let (Some(resp), Some(ids)) = (alerts.as_ref(), active_alert_ids.as_mut()) {
+                for key in &skipped_saved {
+                    ids.extend(notifications::active_alert_ids(
+                        resp, &settings, now_utc, Some(key),
+                    ));
+                }
+            }
+        }
+        let rain_due = settings.notify_rain
+            && caps.rain_nowcast
+            && notifications::rain_notify_allowed(
+                now.hour(), settings.last_rain_notify, now.timestamp(),
+            );
+        let rain = if rain_due {
+            match regenschirm_core::provider::rain_nowcast(
+                lat, lon, &tz, Utc::now(), &settings.radar_coverage,
+            ) {
+                Ok(value) => value,
+                Err(_) => {
+                    should_retry = true;
+                    None
+                }
+            }
+        } else { None };
+        let storm = if settings.notify_storms
+            && caps.storms
+            && notifications::storm_notify_allowed(settings.last_storm_notify, now.timestamp())
+        {
+            let offset = *now.offset();
+            match regenschirm_core::provider::storms_local(lat, lon, Utc::now()) {
+                Ok(data) => data.nowcast(lat, lon, Utc::now(), offset),
+                Err(_) => {
+                    should_retry = true;
+                    None
+                }
+            }
+        } else { None };
+        // The pollen index updates once a day; do not fetch it before the
+        // notification window or after today's alert was already sent.
+        let pollen_due = settings.notify_pollen
+            && notifications::pollen_notify_allowed(&today, now.hour(), &settings.last_pollen_notify_date);
+        let pollen_rep = if pollen_due && caps.pollen {
+            match regenschirm_core::provider::pollen(lat, lon) {
+                Ok(value) => value,
+                Err(_) => {
+                    should_retry = true;
+                    None
+                }
+            }
+        } else { None };
+        let aurora_report = if settings.notify_aurora
+            && lat.abs() >= regenschirm_core::aurora::MIN_LAT
+            && notifications::aurora_notify_allowed(
+                settings.last_aurora_notify, now.timestamp(),
+            )
+        {
+            let cloud = regenschirm_core::provider::current_weather(lat, lon, &tz)
+                .ok()
+                .and_then(|c| c.weather.cloud_cover);
+            match regenschirm_core::aurora::fetch(lat, lon, cloud, Utc::now()) {
+                Ok(report) => Some(report),
+                Err(_) => {
+                    should_retry = true;
+                    None
+                }
+            }
+        } else { None };
+        let r = notifications::check_notifications(
+            alerts.as_ref(), rain, storm, pollen_rep.as_ref(), aurora_report.as_ref(),
+            &settings, &units, now_utc, &today, now.hour(), &place,
+        );
+        let regenschirm_core::notifications::NotificationCheckResult {
+            mut events, notified_alerts, last_rain_notify, last_storm_notify,
+            last_pollen_notify_date, last_aurora_notify,
+        } = r;
+        let saved = notifications::saved_places_to_watch(&all_saved, lat, lon, Some(&cache));
+        let (saved_events, notified_alerts, saved_failed, saved_active_ids) =
+            check_saved_places_with(&cache, &saved, &settings, &units, &tz, notified_alerts, fetch);
+        events.extend(saved_events);
+        should_retry |= saved_failed;
+        let active_alert_ids = combine_active_alert_ids(
+            active_alert_ids, active_alerts_failed, saved_active_ids, saved_failed,
+        );
+        FfiNotificationCheckResult {
+            events: events.into_iter().map(Into::into).collect(),
+            notified_alerts,
+            last_rain_notify,
+            last_storm_notify,
+            last_pollen_notify_date,
+            last_aurora_notify,
+            should_retry,
+            active_alert_ids,
+        }
 }
 
 /// Exported UniFFI object holding one client's state. All methods are
@@ -1873,147 +2029,10 @@ impl RegenschirmClient {
     /// fields to persist, and `should_retry` when any enabled feed failed. The
     /// state mutex is only used to clone the cache; language is applied globally.
     pub fn check_notifications(&self, lat: f64, lon: f64, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool) -> FfiNotificationCheckResult {
-        let settings: AppSettings = settings.into();
-        apply_lang(&settings, &system_language);
-        let units = effective_units(&settings, &system_language, clock_12h);
-        let now = chrono::Local::now();
-        let today = now.date_naive().to_string();
-        let caps = regenschirm_core::provider::capabilities_for(lat, lon);
-        let mut should_retry = false;
-        let now_utc = Utc::now();
-        let mut active_alert_ids = if settings.notify_warnings { Some(Vec::new()) } else { None };
-        let mut active_alerts_failed = false;
-        let cache = self.with_state(|s| s.cache.clone());
-        let all_saved = location::parse_saved(&settings.saved_locations);
-        let place = notifications::place_id(lat, lon);
-        let alerts = if settings.notify_warnings && caps.warnings {
-            match alerts_for_notification_check(&cache, lat, lon, &tz) {
-                Ok(resp) => {
-                    if resp.civil_failed {
-                        should_retry = true;
-                        active_alerts_failed = true;
-                    } else if let Some(ids) = active_alert_ids.as_mut() {
-                        let scoped = notifications::active_alert_ids(
-                            &resp, &settings, now_utc, Some(&place),
-                        );
-                        // Keep legacy unscoped notifications from older versions active.
-                        let legacy = notifications::active_alert_ids(
-                            &resp, &settings, now_utc, None,
-                        );
-                        ids.extend(scoped);
-                        ids.extend(legacy);
-                    }
-                    Some(resp)
-                }
-                Err(_) => {
-                    should_retry = true;
-                    active_alerts_failed = true;
-                    None
-                }
-            }
-        } else { None };
-        // Saved places covered by the active check still have their own
-        // notification tags; mirror the active tags so cleanup keeps them.
-        // With saved-place notifications off, no tags are kept.
-        let skipped_saved = if settings.notify_warnings && settings.notify_saved_places {
-            notifications::skipped_saved_place_ids(&all_saved, lat, lon, Some(&cache))
-        } else {
-            Vec::new()
-        };
-        if !skipped_saved.is_empty() && !active_alerts_failed {
-            if let (Some(resp), Some(ids)) = (alerts.as_ref(), active_alert_ids.as_mut()) {
-                for key in &skipped_saved {
-                    ids.extend(notifications::active_alert_ids(
-                        resp, &settings, now_utc, Some(key),
-                    ));
-                }
-            }
-        }
-        let rain_due = settings.notify_rain
-            && caps.rain_nowcast
-            && notifications::rain_notify_allowed(
-                now.hour(), settings.last_rain_notify, now.timestamp(),
-            );
-        let rain = if rain_due {
-            match regenschirm_core::provider::rain_nowcast(
-                lat, lon, &tz, Utc::now(), &settings.radar_coverage,
-            ) {
-                Ok(value) => value,
-                Err(_) => {
-                    should_retry = true;
-                    None
-                }
-            }
-        } else { None };
-        let storm = if settings.notify_storms
-            && caps.storms
-            && notifications::storm_notify_allowed(settings.last_storm_notify, now.timestamp())
-        {
-            let offset = *now.offset();
-            match regenschirm_core::provider::storms_local(lat, lon, Utc::now()) {
-                Ok(data) => data.nowcast(lat, lon, Utc::now(), offset),
-                Err(_) => {
-                    should_retry = true;
-                    None
-                }
-            }
-        } else { None };
-        // The pollen index updates once a day; do not fetch it before the
-        // notification window or after today's alert was already sent.
-        let pollen_due = settings.notify_pollen
-            && notifications::pollen_notify_allowed(&today, now.hour(), &settings.last_pollen_notify_date);
-        let pollen_rep = if pollen_due && caps.pollen {
-            match regenschirm_core::provider::pollen(lat, lon) {
-                Ok(value) => value,
-                Err(_) => {
-                    should_retry = true;
-                    None
-                }
-            }
-        } else { None };
-        let aurora_report = if settings.notify_aurora
-            && lat.abs() >= regenschirm_core::aurora::MIN_LAT
-            && notifications::aurora_notify_allowed(
-                settings.last_aurora_notify, now.timestamp(),
-            )
-        {
-            let cloud = regenschirm_core::provider::current_weather(lat, lon, &tz)
-                .ok()
-                .and_then(|c| c.weather.cloud_cover);
-            match regenschirm_core::aurora::fetch(lat, lon, cloud, Utc::now()) {
-                Ok(report) => Some(report),
-                Err(_) => {
-                    should_retry = true;
-                    None
-                }
-            }
-        } else { None };
-        let r = notifications::check_notifications(
-            alerts.as_ref(), rain, storm, pollen_rep.as_ref(), aurora_report.as_ref(),
-            &settings, &units, now_utc, &today, now.hour(), &place,
-        );
-        let regenschirm_core::notifications::NotificationCheckResult {
-            mut events, notified_alerts, last_rain_notify, last_storm_notify,
-            last_pollen_notify_date, last_aurora_notify,
-        } = r;
-        let saved = notifications::saved_places_to_watch(&all_saved, lat, lon, Some(&cache));
-        let (saved_events, notified_alerts, saved_failed, saved_active_ids) =
-            check_saved_places(&cache, &saved, &settings, &units, &tz, notified_alerts);
-        events.extend(saved_events);
-        should_retry |= saved_failed;
-        let active_alert_ids = combine_active_alert_ids(
-            active_alert_ids, active_alerts_failed, saved_active_ids, saved_failed,
-        );
-        FfiNotificationCheckResult {
-            events: events.into_iter().map(Into::into).collect(),
-            notified_alerts,
-            last_rain_notify,
-            last_storm_notify,
-            last_pollen_notify_date,
-            last_aurora_notify,
-            should_retry,
-            active_alert_ids,
-        }
+        check_notifications_inner(
+            self, lat, lon, tz, settings, system_language, clock_12h,
+            alerts_for_notification_check,
+        )
     }
 
     /// Warning check for the saved places only (blocking). The worker calls it

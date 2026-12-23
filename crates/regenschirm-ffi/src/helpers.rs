@@ -168,19 +168,41 @@ pub(crate) fn combine_active_alert_ids(
 }
 
 /// Shared cache-first warning read for background notification checks: reuse a
-/// fresh stored answer, otherwise fetch from the provider.
+/// fresh complete stored answer. A partial cached answer is refetched so the
+/// retry loop can recover a failed feed, with the cached partial answer kept as
+/// a fallback if the live call fails.
 pub(crate) fn alerts_for_notification_check(
     cache: &Cache,
     lat: f64,
     lon: f64,
     tz: &str,
 ) -> regenschirm_core::api::ApiResult<AlertsResponse> {
-    if let Some((resp, _)) = regenschirm_core::provider::cached_alerts(
+    let cached = regenschirm_core::provider::cached_alerts(
         cache, lat, lon, regenschirm_core::ttl::ALERTS_TTL_SECS as i64,
-    ) {
-        return Ok(resp);
+    );
+    choose_notification_alerts(cached, || {
+        regenschirm_core::provider::alerts_cached(cache, lat, lon, tz)
+    })
+}
+
+/// Use a fresh complete cached answer; refetch a partial one and fall back to
+/// the cached partial answer if the live request fails.
+pub(crate) fn choose_notification_alerts(
+    cached: Option<(AlertsResponse, std::time::SystemTime)>,
+    live: impl FnOnce() -> regenschirm_core::api::ApiResult<AlertsResponse>,
+) -> regenschirm_core::api::ApiResult<AlertsResponse> {
+    if let Some((resp, _)) = &cached {
+        if !resp.civil_failed {
+            return Ok(resp.clone());
+        }
     }
-    regenschirm_core::provider::alerts_cached(cache, lat, lon, tz)
+    match live() {
+        Ok(resp) => Ok(resp),
+        Err(error) => match cached {
+            Some((resp, _)) => Ok(resp),
+            None => Err(error),
+        },
+    }
 }
 
 /// Checks the warnings of the saved places. `seen` is the current list of
@@ -192,8 +214,25 @@ pub(crate) fn check_saved_places(
     settings: &AppSettings,
     units: &Units,
     tz: &str,
-    mut seen: Vec<String>,
+    seen: Vec<String>,
 ) -> (Vec<NotificationEvent>, Vec<String>, bool, Vec<String>) {
+    check_saved_places_with(
+        cache, saved, settings, units, tz, seen, alerts_for_notification_check,
+    )
+}
+
+pub(crate) fn check_saved_places_with<F>(
+    cache: &Cache,
+    saved: &[SavedLocation],
+    settings: &AppSettings,
+    units: &Units,
+    tz: &str,
+    mut seen: Vec<String>,
+    fetch: F,
+) -> (Vec<NotificationEvent>, Vec<String>, bool, Vec<String>)
+where
+    F: Fn(&Cache, f64, f64, &str) -> regenschirm_core::api::ApiResult<AlertsResponse> + Copy + Sync,
+{
     let mut events = Vec::new();
     let mut active_ids = Vec::new();
     let mut failed = false;
@@ -204,7 +243,7 @@ pub(crate) fn check_saved_places(
         if !regenschirm_core::provider::capabilities_for(place.lat, place.lon).warnings {
             return (place.clone(), Ok(None));
         }
-        let resp = alerts_for_notification_check(cache, place.lat, place.lon, tz);
+        let resp = fetch(cache, place.lat, place.lon, tz);
         (place.clone(), resp.map(Some))
     });
     let now = Utc::now();

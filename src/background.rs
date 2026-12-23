@@ -350,7 +350,7 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         settings.set_string("last-pollen-notify-date", &result.last_pollen_notify_date);
         settings.set_int64("last-aurora-notify", result.last_aurora_notify);
         for event in &result.events {
-            post_event(&app, event);
+            post_event(&app, &place, event);
         }
     });
 }
@@ -358,7 +358,11 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
 
 /// Post via `GApplication`, using `app.show` as the click action (registered in
 /// `main.rs`) and a priority based on the notification channel.
-fn post_event(app: &adw::Application, event: &regenschirm_core::notifications::NotificationEvent) {
+fn post_event(
+    app: &adw::Application,
+    active_place: &str,
+    event: &regenschirm_core::notifications::NotificationEvent,
+) {
     use regenschirm_core::notifications::NotificationChannel;
     let n = gio::Notification::new(&event.title);
     if !event.body.is_empty() {
@@ -371,7 +375,13 @@ fn post_event(app: &adw::Application, event: &regenschirm_core::notifications::N
         _ if event.high_priority => n.set_priority(gio::NotificationPriority::High),
         _ => {}
     }
-    app.send_notification(Some(&event.id), &n);
+    // Active-place alert tags are place-scoped; on Linux an unscoped id lets
+    // the same warning replace the old notification after the active place moves.
+    let active_prefix = format!("alert-{active_place}-");
+    let id = event.id.strip_prefix(&active_prefix)
+        .map(|key| format!("alert-{key}"))
+        .unwrap_or_else(|| event.id.clone());
+    app.send_notification(Some(&id), &n);
 }
 
 fn window_active(app: &adw::Application) -> bool {

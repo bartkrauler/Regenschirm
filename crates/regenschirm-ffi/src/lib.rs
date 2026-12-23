@@ -697,6 +697,27 @@ mod tests {
     }
 
     #[test]
+    fn partial_cached_alerts_are_refetched_with_cached_fallback() {
+        let _guard = lock();
+        let at = std::time::SystemTime::UNIX_EPOCH;
+        let complete = AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false };
+        let partial = AlertsResponse { alerts: Vec::new(), location: None, civil_failed: true };
+        // A fresh complete answer skips the live call.
+        let used = choose_notification_alerts(Some((complete.clone(), at)), || {
+            panic!("live call must not run for a complete cache hit")
+        }).unwrap();
+        assert!(!used.civil_failed);
+        // A partial answer triggers a live refetch.
+        let refreshed = choose_notification_alerts(Some((partial.clone(), at)), || Ok(complete.clone())).unwrap();
+        assert!(!refreshed.civil_failed);
+        // If the live refetch fails, the cached partial answer is the fallback.
+        let fallback = choose_notification_alerts(Some((partial, at)), || Err("offline".into())).unwrap();
+        assert!(fallback.civil_failed);
+        // Without a cached answer the live error is returned.
+        assert!(choose_notification_alerts(None, || Err("offline".into())).is_err());
+    }
+
+    #[test]
     fn check_notifications_returns_cached_saved_and_mirrored_tags() {
         let _guard = lock();
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -795,15 +816,19 @@ mod tests {
             assert!(ids.contains(expected), "missing tag {expected} in {ids:?}");
         }
 
-        // A partial/failed saved-place answer makes the active list unknown.
-        cache.save("alerts", far.lat, far.lon, &AlertsResponse {
-            alerts: far_resp.alerts.clone(),
-            location: None,
-            civil_failed: true,
-        });
-        let failed = client.check_notifications(
-            active_lat, active_lon, "Europe/Rome".into(),
-            settings, "en".into(), false,
+        // A failed saved-place fetch makes the active list unknown.
+        let fail_lat = far.lat;
+        let fail_lon = far.lon;
+        let failing_fetch = move |cache: &Cache, lat: f64, lon: f64, tz: &str| {
+            if (lat - fail_lat).abs() < 1e-6 && (lon - fail_lon).abs() < 1e-6 {
+                Err("saved place offline".into())
+            } else {
+                alerts_for_notification_check(cache, lat, lon, tz)
+            }
+        };
+        let failed = crate::client::check_notifications_inner(
+            &client, active_lat, active_lon, "Europe/Rome".into(),
+            settings, "en".into(), false, failing_fetch,
         );
         assert_eq!(failed.active_alert_ids, None);
         assert!(failed.should_retry);
