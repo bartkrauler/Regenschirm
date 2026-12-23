@@ -289,6 +289,43 @@ mod tests {
     }
 
     #[test]
+    fn non_dwd_cached_report_is_loaded() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-report-non-dwd-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = Cache::new(dir.clone());
+        let (lat, lon) = (49.61, 6.13);
+        cache.save("report", lat, lon, &Some(regenschirm_core::report::DwdReport {
+            region: "LU".into(),
+            area_name: "Luxembourg".into(),
+            office: "MeteoLux".into(),
+            issued: "2026-12-23T08:00:00+01:00".into(),
+            headline: "Luxembourg report".into(),
+            synoptic: String::new(),
+            warn_short: String::new(),
+            warn_medium: String::new(),
+            forecasts: Vec::new(),
+        }));
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Luxemburg".into(), false, "Europe/Luxembourg".into());
+        client.with_state(|s| {
+            assert_eq!(
+                s.report.as_ref().and_then(|o| o.as_ref()).map(|r| r.region.as_str()),
+                Some("LU"),
+            );
+        });
+        assert!(!client.stale_sources().report);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn cached_snapshot_round_trips_location() {
         let _guard = lock();
         let client = test_client();

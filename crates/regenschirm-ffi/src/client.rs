@@ -99,9 +99,15 @@ pub(crate) struct ClientState {
     pub(crate) settings_generation: u64,
 }
 
-/// True when a cached report region still matches the active warning state
-/// (non-DWD reports outside the German state table are accepted as-is).
+/// True when a cached report region still matches the active warning state.
+/// Only DWD reports use the German state-region table; other providers have
+/// their own region codes (e.g. LU, CZ) and are accepted as-is.
 fn report_region_matches(state: Option<&str>, lat: f64, lon: f64, region: &str) -> bool {
+    if regenschirm_core::provider::resolve(lat, lon)
+        != regenschirm_core::provider::ProviderId::Dwd
+    {
+        return true;
+    }
     report::region_for(state, lat, lon).is_none_or(|expected| expected == region)
 }
 
@@ -1420,12 +1426,19 @@ impl RegenschirmClient {
     pub fn fetch_report(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
         let state_name = self.with_state(|s| s.report_state.clone());
-        let requested_region = report::region_for(state_name.as_deref(), lat, lon).map(str::to_string);
+        let is_dwd = regenschirm_core::provider::resolve(lat, lon)
+            == regenschirm_core::provider::ProviderId::Dwd;
+        let requested_region = is_dwd
+            .then(|| report::region_for(state_name.as_deref(), lat, lon))
+            .flatten()
+            .map(str::to_string);
         let result = regenschirm_core::provider::report(lat, lon, state_name.as_deref());
         let cache = self.with_state(|s| s.cache.clone());
         self.finish_cached(
             lat, lon, generation,
-            |s| report::region_for(s.report_state.as_deref(), lat, lon) == requested_region.as_deref(),
+            |s| !is_dwd
+                || report::region_for(s.report_state.as_deref(), lat, lon)
+                    == requested_region.as_deref(),
             "report", ttl::REPORT_TTL_SECS, result,
             |s, resp| s.report = Some(resp.clone()),
             |resp| cache.save("report", lat, lon, resp),
