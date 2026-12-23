@@ -140,9 +140,7 @@ internal fun notifyStateAfterBlocked(
         .toSet()
     val oldSeen = settings.notifiedAlerts.toSet()
     return result.notifiedAlerts.filter { key ->
-        key in oldSeen ||
-            (key.substringAfter('|', key) !in blockedAlertKeys &&
-                key.replace('|', '-') !in blockedAlertKeys)
+        key in oldSeen || key.replace('|', '-') !in blockedAlertKeys
     }
 }
 

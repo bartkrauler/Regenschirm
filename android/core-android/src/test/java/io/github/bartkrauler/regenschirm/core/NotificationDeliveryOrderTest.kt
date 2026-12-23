@@ -106,14 +106,14 @@ class NotificationDeliveryOrderTest {
     fun blockedChannelEventsAreNotMarkedAsSeen() {
         val warningEvent = FfiNotificationEvent(
             channel = FfiNotificationChannel.WARNINGS,
-            id = "alert-warn:severe",
+            id = "alert-52.52,13.41-warn:severe",
             title = "Warning",
             body = "",
             highPriority = true,
         )
         val civilEvent = FfiNotificationEvent(
             channel = FfiNotificationChannel.CIVIL_ALERTS,
-            id = "alert-nina:x:extreme:false",
+            id = "alert-52.52,13.41-nina:x:extreme:false",
             title = "Civil",
             body = "",
             highPriority = true,
@@ -152,14 +152,14 @@ class NotificationDeliveryOrderTest {
     fun droppedWarningDoesNotKeepDeliveredWarningsUnseen() {
         val delivered = FfiNotificationEvent(
             channel = FfiNotificationChannel.WARNINGS,
-            id = "alert-warn:moderate",
+            id = "alert-52.52,13.41-warn:moderate",
             title = "Delivered",
             body = "",
             highPriority = false,
         )
         val dropped = FfiNotificationEvent(
             channel = FfiNotificationChannel.WARNINGS,
-            id = "alert-warn:severe",
+            id = "alert-52.52,13.41-warn:severe",
             title = "Dropped",
             body = "",
             highPriority = true,
@@ -187,6 +187,50 @@ class NotificationDeliveryOrderTest {
         )
         assertEquals(
             listOf("52.52,13.41|old:minor", "52.52,13.41|warn:moderate"),
+            notified,
+        )
+    }
+
+    @Test
+    fun droppedActiveWarningDoesNotUnseeDeliveredSavedWarning() {
+        val active = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-52.52,13.41-warn:moderate",
+            title = "Berlin: Warning",
+            body = "",
+            highPriority = false,
+        )
+        val saved = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-53.55,9.99-warn:moderate",
+            title = "Hamburg: Warning",
+            body = "",
+            highPriority = false,
+        )
+        val result = FfiNotificationCheckResult(
+            events = listOf(active, saved),
+            notifiedAlerts = listOf(
+                "52.52,13.41|old:minor",
+                "52.52,13.41|warn:moderate",
+                "53.55,9.99|warn:moderate",
+            ),
+            lastRainNotify = 0L,
+            lastStormNotify = 0L,
+            lastPollenNotifyDate = "",
+            lastAuroraNotify = 0L,
+            shouldRetry = false,
+            activeAlertIds = null,
+        )
+        val settings = defaultFfiSettings().copy(
+            notifiedAlerts = listOf("52.52,13.41|old:minor"),
+        )
+        val notified = notifyStateAfterBlocked(
+            result, settings, emptySet(), setOf(active.id),
+        )
+        // Only the dropped active-place key stays unseen; the delivered saved
+        // place key with the same alert suffix stays seen.
+        assertEquals(
+            listOf("52.52,13.41|old:minor", "53.55,9.99|warn:moderate"),
             notified,
         )
     }

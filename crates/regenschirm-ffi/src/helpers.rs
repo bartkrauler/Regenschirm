@@ -167,6 +167,22 @@ pub(crate) fn combine_active_alert_ids(
     Some(ids)
 }
 
+/// Shared cache-first warning read for background notification checks: reuse a
+/// fresh stored answer, otherwise fetch from the provider.
+pub(crate) fn alerts_for_notification_check(
+    cache: &Cache,
+    lat: f64,
+    lon: f64,
+    tz: &str,
+) -> regenschirm_core::api::ApiResult<AlertsResponse> {
+    if let Some((resp, _)) = regenschirm_core::provider::cached_alerts(
+        cache, lat, lon, regenschirm_core::ttl::ALERTS_TTL_SECS as i64,
+    ) {
+        return Ok(resp);
+    }
+    regenschirm_core::provider::alerts_cached(cache, lat, lon, tz)
+}
+
 /// Checks the warnings of the saved places. `seen` is the current list of
 /// seen keys; the result holds the new events, the updated list to persist and
 /// whether a feed failed. Fetches nothing unless both switches are on.
@@ -188,7 +204,7 @@ pub(crate) fn check_saved_places(
         if !regenschirm_core::provider::capabilities_for(place.lat, place.lon).warnings {
             return (place.clone(), Ok(None));
         }
-        let resp = regenschirm_core::provider::alerts_cached(cache, place.lat, place.lon, tz);
+        let resp = alerts_for_notification_check(cache, place.lat, place.lon, tz);
         (place.clone(), resp.map(Some))
     });
     let now = Utc::now();

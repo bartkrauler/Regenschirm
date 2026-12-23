@@ -67,11 +67,12 @@ fn covered_by_active_check(
     active_lon: f64,
     place_lat: f64,
     place_lon: f64,
+    cache: Option<&crate::cache::Cache>,
 ) -> bool {
     crate::pollen::distance_km(active_lat, active_lon, place_lat, place_lon)
         < SAVED_PLACE_MIN_DISTANCE_KM
         && crate::provider::capabilities_for(active_lat, active_lon).warnings
-        && crate::provider::warning_regions_comparable(active_lat, active_lon)
+        && crate::provider::warning_regions_comparable(cache, active_lat, active_lon)
         && !crate::provider::warning_region_changed(active_lat, active_lon, place_lat, place_lon)
 }
 
@@ -82,10 +83,11 @@ pub fn skipped_saved_place_ids(
     saved: &[crate::location::SavedLocation],
     active_lat: f64,
     active_lon: f64,
+    cache: Option<&crate::cache::Cache>,
 ) -> Vec<String> {
     let mut ids = Vec::new();
     for place in saved {
-        if covered_by_active_check(active_lat, active_lon, place.lat, place.lon) {
+        if covered_by_active_check(active_lat, active_lon, place.lat, place.lon, cache) {
             let id = place_id(place.lat, place.lon);
             if !ids.contains(&id) {
                 ids.push(id);
@@ -101,10 +103,11 @@ pub fn saved_places_to_watch(
     saved: &[crate::location::SavedLocation],
     active_lat: f64,
     active_lon: f64,
+    cache: Option<&crate::cache::Cache>,
 ) -> Vec<crate::location::SavedLocation> {
     saved
         .iter()
-        .filter(|p| !covered_by_active_check(active_lat, active_lon, p.lat, p.lon))
+        .filter(|p| !covered_by_active_check(active_lat, active_lon, p.lat, p.lon, cache))
         .cloned()
         .collect()
 }
@@ -343,7 +346,7 @@ pub fn check_notifications(
             let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
             let (_, new) = alert_diff(active, &settings.notified_alerts, place);
             result.notified_alerts = updated_seen_keys(resp, &settings.notified_alerts, now, place);
-            result.events.extend(alert_events(new, units, now, de, None, None));
+            result.events.extend(alert_events(new, units, now, de, None, Some(place)));
         }
     }
 
@@ -680,6 +683,7 @@ mod tests {
         assert_eq!(r.events.len(), 2);
         assert_eq!(r.events[0].channel, NotificationChannel::Warnings);
         assert!(r.events[0].high_priority);
+        assert!(r.events[0].id.starts_with("alert-52.52,13.41-"), "{}", r.events[0].id);
         assert_eq!(r.last_rain_notify, now.timestamp());
         // Second check with persisted state fires nothing.
         settings.notified_alerts = r.notified_alerts.clone();
@@ -829,14 +833,36 @@ mod tests {
 
     #[test]
     fn saved_place_duplicates_near_the_active_place_are_skipped() {
+        let base = std::env::temp_dir().join(format!(
+            "regenschirm-emma-skip-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let emma_cache = crate::cache::Cache::new(base.join("it"));
+        emma_cache.save_named(
+            "meteoalarm_feed_IT",
+            &include_str!("../../../tests/fixtures/meteoalarm_italy.xml").to_string(),
+        );
+        let nl_cache = crate::cache::Cache::new(base.join("nl"));
+        nl_cache.save_named(
+            "meteoalarm_feed_NL",
+            &include_str!("../../../tests/fixtures/meteoalarm_netherlands.xml").to_string(),
+        );
+        assert!(crate::provider::warning_regions_comparable(Some(&emma_cache), 41.9028, 12.4964));
+        // Feeds with inline CAP polygons bypass EMMA filtering and are not comparable.
+        assert!(!crate::provider::warning_regions_comparable(Some(&nl_cache), 52.90, 4.70));
+
         let saved = vec![
             crate::location::SavedLocation { name: "Rome".into(), lat: 41.9028, lon: 12.4964 },
             crate::location::SavedLocation { name: "Rome nearby".into(), lat: 41.90286, lon: 12.4964 },
             crate::location::SavedLocation { name: "Milan".into(), lat: 45.4642, lon: 9.19 },
         ];
-        let watched = saved_places_to_watch(&saved, 41.9028, 12.4964);
+        let watched = saved_places_to_watch(&saved, 41.9028, 12.4964, Some(&emma_cache));
         assert_eq!(watched.len(), 1);
         assert_eq!(watched[0].name, "Milan");
+
+        // Providers without EMMA outlines (LU, EE, CH, IL) are not comparable.
+        assert!(!crate::provider::warning_regions_comparable(Some(&emma_cache), 49.744, 6.13));
 
         // Across a warning-region border, a nearby saved place needs its own
         // check instead of being skipped by distance.
@@ -847,8 +873,8 @@ mod tests {
             crate::pollen::distance_km(47.663, 9.175, 47.646, 9.178)
                 < SAVED_PLACE_MIN_DISTANCE_KM
         );
-        assert_eq!(saved_places_to_watch(&border_saved, 47.663, 9.175).len(), 1);
-        assert!(skipped_saved_place_ids(&border_saved, 47.663, 9.175).is_empty());
+        assert_eq!(saved_places_to_watch(&border_saved, 47.663, 9.175, None).len(), 1);
+        assert!(skipped_saved_place_ids(&border_saved, 47.663, 9.175, None).is_empty());
 
         // Without warning coverage on the active side, a nearby saved place
         // is not treated as covered by the active check.
@@ -856,8 +882,8 @@ mod tests {
             crate::location::SavedLocation { name: "Nearby".into(), lat: 55.750, lon: 37.617 },
         ];
         assert!(!crate::provider::capabilities_for(55.755, 37.615).warnings);
-        assert_eq!(saved_places_to_watch(&no_feed_saved, 55.755, 37.615).len(), 1);
-        assert!(skipped_saved_place_ids(&no_feed_saved, 55.755, 37.615).is_empty());
+        assert_eq!(saved_places_to_watch(&no_feed_saved, 55.755, 37.615, None).len(), 1);
+        assert!(skipped_saved_place_ids(&no_feed_saved, 55.755, 37.615, None).is_empty());
 
         // SMHI IBWW warnings are polygons, not EMMA regions: an active point
         // just outside and a saved point just inside the polygon (< 2 km)
@@ -881,8 +907,9 @@ mod tests {
         let smhi_saved = vec![crate::location::SavedLocation {
             name: "Skåne".into(), lat: inside_lat, lon: inside_lon,
         }];
-        assert_eq!(saved_places_to_watch(&smhi_saved, active_lat, active_lon).len(), 1);
-        assert!(skipped_saved_place_ids(&smhi_saved, active_lat, active_lon).is_empty());
+        assert_eq!(saved_places_to_watch(&smhi_saved, active_lat, active_lon, None).len(), 1);
+        assert!(skipped_saved_place_ids(&smhi_saved, active_lat, active_lon, None).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

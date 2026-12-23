@@ -9,8 +9,9 @@
 //! `apply_lang`.
 
 use crate::helpers::{
-    CachedBundle, apply_lang, check_saved_places, combine_active_alert_ids, effective_units,
-    epoch_of, err, floor5, load_bundle, next48_records, now_epoch, tone_hex,
+    CachedBundle, alerts_for_notification_check, apply_lang, check_saved_places,
+    combine_active_alert_ids, effective_units, epoch_of, err, floor5, load_bundle, next48_records,
+    now_epoch, tone_hex,
 };
 use crate::settings::FfiAppSettings;
 use crate::types::*;
@@ -1885,27 +1886,22 @@ impl RegenschirmClient {
         let cache = self.with_state(|s| s.cache.clone());
         let all_saved = location::parse_saved(&settings.saved_locations);
         let place = notifications::place_id(lat, lon);
-        // Saved places covered by the active check still have their own
-        // notification tags; mirror the active tags so cleanup keeps them.
-        // With saved-place notifications off, no tags are kept.
-        let skipped_saved = if settings.notify_warnings && settings.notify_saved_places {
-            notifications::skipped_saved_place_ids(&all_saved, lat, lon)
-        } else {
-            Vec::new()
-        };
         let alerts = if settings.notify_warnings && caps.warnings {
-            match regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz) {
+            match alerts_for_notification_check(&cache, lat, lon, &tz) {
                 Ok(resp) => {
                     if resp.civil_failed {
                         should_retry = true;
                         active_alerts_failed = true;
                     } else if let Some(ids) = active_alert_ids.as_mut() {
-                        ids.extend(notifications::active_alert_ids(&resp, &settings, now_utc, None));
-                        for key in &skipped_saved {
-                            ids.extend(notifications::active_alert_ids(
-                                &resp, &settings, now_utc, Some(key),
-                            ));
-                        }
+                        let scoped = notifications::active_alert_ids(
+                            &resp, &settings, now_utc, Some(&place),
+                        );
+                        // Keep legacy unscoped notifications from older versions active.
+                        let legacy = notifications::active_alert_ids(
+                            &resp, &settings, now_utc, None,
+                        );
+                        ids.extend(scoped);
+                        ids.extend(legacy);
                     }
                     Some(resp)
                 }
@@ -1916,6 +1912,23 @@ impl RegenschirmClient {
                 }
             }
         } else { None };
+        // Saved places covered by the active check still have their own
+        // notification tags; mirror the active tags so cleanup keeps them.
+        // With saved-place notifications off, no tags are kept.
+        let skipped_saved = if settings.notify_warnings && settings.notify_saved_places {
+            notifications::skipped_saved_place_ids(&all_saved, lat, lon, Some(&cache))
+        } else {
+            Vec::new()
+        };
+        if !skipped_saved.is_empty() && !active_alerts_failed {
+            if let (Some(resp), Some(ids)) = (alerts.as_ref(), active_alert_ids.as_mut()) {
+                for key in &skipped_saved {
+                    ids.extend(notifications::active_alert_ids(
+                        resp, &settings, now_utc, Some(key),
+                    ));
+                }
+            }
+        }
         let rain_due = settings.notify_rain
             && caps.rain_nowcast
             && notifications::rain_notify_allowed(
@@ -1983,7 +1996,7 @@ impl RegenschirmClient {
             mut events, notified_alerts, last_rain_notify, last_storm_notify,
             last_pollen_notify_date, last_aurora_notify,
         } = r;
-        let saved = notifications::saved_places_to_watch(&all_saved, lat, lon);
+        let saved = notifications::saved_places_to_watch(&all_saved, lat, lon, Some(&cache));
         let (saved_events, notified_alerts, saved_failed, saved_active_ids) =
             check_saved_places(&cache, &saved, &settings, &units, &tz, notified_alerts);
         events.extend(saved_events);

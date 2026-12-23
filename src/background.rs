@@ -203,7 +203,9 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
     let radar_coverage = settings.string("radar-coverage");
     let saved_places = if want_saved {
         let saved = location::parse_saved(&settings.string("saved-locations"));
-        regenschirm_core::notifications::saved_places_to_watch(&saved, lat, lon)
+        regenschirm_core::notifications::saved_places_to_watch(
+            &saved, lat, lon, Some(crate::cache::instance()),
+        )
     } else {
         Vec::new()
     };

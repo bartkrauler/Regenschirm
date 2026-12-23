@@ -564,6 +564,10 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let cache = Cache::new(dir.clone());
+        cache.save_named(
+            "meteoalarm_feed_IT",
+            &include_str!("../../../tests/fixtures/meteoalarm_italy.xml").to_string(),
+        );
         let now = Utc::now();
         let make_alert = |id: i64, external: &str| api::Alert {
             id,
@@ -636,7 +640,7 @@ mod tests {
         );
         assert_eq!(
             regenschirm_core::notifications::skipped_saved_place_ids(
-                std::slice::from_ref(&near_saved), near_active.0, near_active.1,
+                std::slice::from_ref(&near_saved), near_active.0, near_active.1, Some(&cache),
             ),
             vec![near_key.clone()],
         );
@@ -689,6 +693,120 @@ mod tests {
             combine_active_alert_ids(Some(active_ids), false, saved_ids, true),
             None,
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_notifications_returns_cached_saved_and_mirrored_tags() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-notification-tags-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        // Active place: Rome (MeteoAlarm Italy). Use a future-dated copy of the
+        // fixture so the warnings are visible.
+        let italy = include_str!("../../../tests/fixtures/meteoalarm_italy.xml")
+            .replace("2026-", "2099-");
+        cache.save_named("meteoalarm_feed_IT", &italy);
+        let (active_lat, active_lon) = (41.9028, 12.4964);
+        let near = SavedLocation { name: "Nearby".into(), lat: 41.906, lon: 12.4964 };
+        let far = SavedLocation { name: "Hamburg".into(), lat: 53.55, lon: 9.99 };
+        let now = Utc::now();
+        let make_alert = |id: i64, external: &str| api::Alert {
+            id,
+            severity: Some("severe".into()),
+            onset: (now - chrono::Duration::hours(1)).to_rfc3339(),
+            expires: Some((now + chrono::Duration::hours(6)).to_rfc3339()),
+            event_de: Some("Warnung".into()),
+            event_en: Some("Warning".into()),
+            headline_de: Some("Warnung".into()),
+            headline_en: Some("Warning".into()),
+            description_de: None,
+            description_en: None,
+            instruction_de: None,
+            instruction_en: None,
+            source: AlertSource::Dwd,
+            is_civil: Some(false),
+            alert_source_label: Some("DWD".into()),
+            external_id: Some(external.into()),
+            area_desc: None,
+            sender_name: None,
+            url: None,
+            is_cancel: false,
+        };
+        let far_resp = AlertsResponse {
+            alerts: vec![make_alert(2, "far.saved")],
+            location: None,
+            civil_failed: false,
+        };
+        cache.save("alerts", far.lat, far.lon, &far_resp);
+        let age = regenschirm_core::cache::MAX_AGE_SECS;
+        let active_resp = regenschirm_core::provider::cached_alerts(
+            &cache, active_lat, active_lon, age,
+        ).expect("cached Italy warnings").0;
+        assert!(!active_resp.alerts.is_empty(), "Italy fixture must have active warnings");
+
+        let mut settings = FfiAppSettings::from(&AppSettings::default());
+        settings.notify_warnings = true;
+        settings.notify_saved_places = true;
+        settings.notify_rain = false;
+        settings.notify_storms = false;
+        settings.notify_pollen = false;
+        settings.notify_aurora = false;
+        settings.notify_warning_min_severity = "minor".into();
+        settings.saved_locations = location::serialize_saved(&[near.clone(), far.clone()]);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        let result = client.check_notifications(
+            active_lat, active_lon, "Europe/Rome".into(),
+            settings.clone(), "en".into(), false,
+        );
+        let ids = result.active_alert_ids.expect("complete check returns active tags");
+        let app_settings: AppSettings = settings.clone().into();
+        let now_utc = Utc::now();
+        let active_key = regenschirm_core::notifications::place_id(active_lat, active_lon);
+        let near_key = regenschirm_core::notifications::place_id(near.lat, near.lon);
+        let far_key = regenschirm_core::notifications::place_id(far.lat, far.lon);
+        let active_scoped = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &app_settings, now_utc, Some(&active_key),
+        );
+        let active_legacy = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &app_settings, now_utc, None,
+        );
+        let mirrored_near = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &app_settings, now_utc, Some(&near_key),
+        );
+        let far_prefixed = regenschirm_core::notifications::active_alert_ids(
+            &far_resp, &app_settings, now_utc, Some(&far_key),
+        );
+        let far_legacy = regenschirm_core::notifications::active_alert_ids(
+            &far_resp, &app_settings, now_utc, None,
+        );
+        for expected in active_scoped.iter()
+            .chain(active_legacy.iter())
+            .chain(mirrored_near.iter())
+            .chain(far_prefixed.iter())
+            .chain(far_legacy.iter())
+        {
+            assert!(ids.contains(expected), "missing tag {expected} in {ids:?}");
+        }
+
+        // A partial/failed saved-place answer makes the active list unknown.
+        cache.save("alerts", far.lat, far.lon, &AlertsResponse {
+            alerts: far_resp.alerts.clone(),
+            location: None,
+            civil_failed: true,
+        });
+        let failed = client.check_notifications(
+            active_lat, active_lon, "Europe/Rome".into(),
+            settings, "en".into(), false,
+        );
+        assert_eq!(failed.active_alert_ids, None);
+        assert!(failed.should_retry);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

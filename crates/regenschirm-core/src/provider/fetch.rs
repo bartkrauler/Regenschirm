@@ -451,14 +451,27 @@ fn uses_emma_warning_regions(provider: ProviderId) -> bool {
 
 /// True when warning regions at this point are compared by EMMA/MeteoAlarm
 /// region codes, so `warning_region_changed` can detect a short move across a
-/// warning-area border. Providers with polygon or warncell feeds (DWD, SMHI,
-/// NWS, CAP feeds, ...) return false and need their own point check.
-pub fn warning_regions_comparable(lat: f64, lon: f64) -> bool {
+/// warning-area border. Requires real EMMA outlines for the country and a
+/// cached country feed without inline CAP polygons; providers with polygon or
+/// warncell feeds (DWD, SMHI, NWS, CAP feeds, ...) return false and need their
+/// own point check.
+pub fn warning_regions_comparable(cache: Option<&Cache>, lat: f64, lon: f64) -> bool {
     let id = resolve(lat, lon);
     if id == ProviderId::OpenMeteo && cap_feed::has_feed_for_point(lat, lon) {
         return false;
     }
-    uses_emma_warning_regions(id)
+    if !uses_emma_warning_regions(id) {
+        return false;
+    }
+    let Some(iso) = geo::country_code(lat, lon) else { return false; };
+    if emma::codes_for_point(iso, lat, lon).is_empty() {
+        return false;
+    }
+    let Some(cache) = cache else { return false; };
+    matches!(
+        meteoalarm::cached_feed_has_inline_polygons(cache, iso, crate::cache::MAX_AGE_SECS),
+        Some(false),
+    )
 }
 
 /// True when moving between the two points crosses a provider, country or
