@@ -538,6 +538,8 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 }
                 publishSnapshot(coreFailed, gen)
             }
+            // A newer place change superseded this refresh: skip its optional fetches.
+            if (gen != generation.get()) return@launch
             val nowStale = if (recovered) {
                 withContext(Dispatchers.IO) { runCatching { client.staleSources() }.getOrNull() }
             } else null
