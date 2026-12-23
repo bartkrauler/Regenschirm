@@ -318,18 +318,20 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         // Scope the seen keys to the coordinates actually fetched (auto mode:
         // the portal fix, not the stored city setting).
         let place = regenschirm_core::notifications::place_id(lat, lon);
-        let result = regenschirm_core::notifications::check_notifications(
+        let scope = regenschirm_core::notifications::seen_scope(lat, lon);
+        let result = regenschirm_core::notifications::check_notifications_scoped(
             alerts.as_ref(), nowcast, storm_nc, pollen_rep.as_ref(), aurora_rep.as_ref(),
             &app_settings, &units, chrono::Utc::now(), &today_str, chrono::Local::now().hour(),
-            &place,
+            &place, &scope,
         );
         let mut result = result;
         for (saved_place, saved_resp) in saved_alerts {
             let Some(response) = saved_resp else { continue; };
             let saved_key = regenschirm_core::notifications::place_id(saved_place.lat, saved_place.lon);
-            let (events, seen) = regenschirm_core::notifications::check_saved_place_alerts(
+            let saved_scope = regenschirm_core::notifications::seen_scope(saved_place.lat, saved_place.lon);
+            let (events, seen) = regenschirm_core::notifications::check_saved_place_alerts_scoped(
                 &response, &app_settings, &units, chrono::Utc::now(),
-                &saved_key, &saved_place.name, &result.notified_alerts,
+                &saved_key, &saved_scope, &saved_place.name, &result.notified_alerts,
             );
             result.events.extend(events);
             result.notified_alerts = seen;

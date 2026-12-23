@@ -449,6 +449,51 @@ fn uses_emma_warning_regions(provider: ProviderId) -> bool {
     )
 }
 
+/// True when `cached_alerts` re-filters a coordinate-independent country feed
+/// at the requested point instead of reading a point-filtered response saved
+/// under a rounded coordinate cell. Only these cached answers are safe to
+/// reuse for another nearby point.
+pub fn cached_alerts_refilters_at_point(lat: f64, lon: f64) -> bool {
+    match resolve(lat, lon) {
+        ProviderId::OpenMeteo if cap_feed::has_feed_for_point(lat, lon) => true,
+        ProviderId::Bmkg => true,
+        ProviderId::Dmi
+        | ProviderId::OpenMeteo
+        | ProviderId::MeteoSwiss
+        | ProviderId::Lhmt
+        | ProviderId::Chmi
+        | ProviderId::Dhmz
+        | ProviderId::Arso
+        | ProviderId::Rmi
+        | ProviderId::Anm
+        | ProviderId::Dpc
+        | ProviderId::HungaroMet
+        | ProviderId::Knmi
+        | ProviderId::Lvgmc
+        | ProviderId::Ims
+        | ProviderId::Ipma => true,
+        _ => false,
+    }
+}
+
+/// Key identifying the warning region of a point for seen-key scoping, if
+/// EMMA region codes are available. Adjacent points on opposite sides of a
+/// region border get different keys even when they share a rounded place id.
+pub fn warning_region_key(lat: f64, lon: f64) -> Option<String> {
+    let id = resolve(lat, lon);
+    if !uses_emma_warning_regions(id) {
+        return None;
+    }
+    let iso = geo::country_code(lat, lon)?;
+    let mut codes = emma::codes_for_point(iso, lat, lon);
+    if codes.is_empty() {
+        return None;
+    }
+    codes.sort_unstable();
+    codes.dedup();
+    Some(format!("{iso}:{}", codes.join("+")))
+}
+
 /// True when warning regions at this point are compared by EMMA/MeteoAlarm
 /// region codes, so `warning_region_changed` can detect a short move across a
 /// warning-area border. Requires real EMMA outlines for the country and a

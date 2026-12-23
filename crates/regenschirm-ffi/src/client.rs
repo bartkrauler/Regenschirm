@@ -929,9 +929,10 @@ where
                 }
             }
         } else { None };
-        let r = notifications::check_notifications(
+        let scope = notifications::seen_scope(lat, lon);
+        let r = notifications::check_notifications_scoped(
             alerts.as_ref(), rain, storm, pollen_rep.as_ref(), aurora_report.as_ref(),
-            &settings, &units, now_utc, &today, now.hour(), &place,
+            &settings, &units, now_utc, &today, now.hour(), &place, &scope,
         );
         let regenschirm_core::notifications::NotificationCheckResult {
             mut events, notified_alerts, last_rain_notify, last_storm_notify,

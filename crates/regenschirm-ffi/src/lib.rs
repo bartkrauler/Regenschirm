@@ -697,6 +697,35 @@ mod tests {
     }
 
     #[test]
+    fn notification_cache_skips_point_filtered_answers_for_nearby_points() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-point-cache-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        // Both points round to 49.75,6.13; the point-filtered generic cache
+        // answer saved for one must not be reused for the other.
+        cache.save("alerts", 49.7499, 6.13, &AlertsResponse {
+            alerts: Vec::new(), location: None, civil_failed: false,
+        });
+        assert!(cached_notification_alerts(&cache, 49.7499, 6.13).is_none());
+        assert!(cached_notification_alerts(&cache, 49.7501, 6.13).is_none());
+        // MeteoAlarm raw feeds are re-filtered at the exact point,
+        // so those cached answers may be reused.
+        cache.save_named(
+            "meteoalarm_feed_IT",
+            &include_str!("../../../tests/fixtures/meteoalarm_italy.xml").to_string(),
+        );
+        assert!(cached_notification_alerts(&cache, 41.9028, 12.4964).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn partial_cached_alerts_are_refetched_with_cached_fallback() {
         let _guard = lock();
         let at = std::time::SystemTime::UNIX_EPOCH;
@@ -734,43 +763,21 @@ mod tests {
         let italy = include_str!("../../../tests/fixtures/meteoalarm_italy.xml")
             .replace("2026-", "2099-");
         cache.save_named("meteoalarm_feed_IT", &italy);
+        let france = include_str!("../../../tests/fixtures/meteoalarm_france.xml")
+            .replace("2026-", "2099-");
+        cache.save_named("meteoalarm_feed_FR", &france);
         let (active_lat, active_lon) = (41.9028, 12.4964);
         let near = SavedLocation { name: "Nearby".into(), lat: 41.906, lon: 12.4964 };
-        let far = SavedLocation { name: "Hamburg".into(), lat: 53.55, lon: 9.99 };
-        let now = Utc::now();
-        let make_alert = |id: i64, external: &str| api::Alert {
-            id,
-            severity: Some("severe".into()),
-            onset: (now - chrono::Duration::hours(1)).to_rfc3339(),
-            expires: Some((now + chrono::Duration::hours(6)).to_rfc3339()),
-            event_de: Some("Warnung".into()),
-            event_en: Some("Warning".into()),
-            headline_de: Some("Warnung".into()),
-            headline_en: Some("Warning".into()),
-            description_de: None,
-            description_en: None,
-            instruction_de: None,
-            instruction_en: None,
-            source: AlertSource::Dwd,
-            is_civil: Some(false),
-            alert_source_label: Some("DWD".into()),
-            external_id: Some(external.into()),
-            area_desc: None,
-            sender_name: None,
-            url: None,
-            is_cancel: false,
-        };
-        let far_resp = AlertsResponse {
-            alerts: vec![make_alert(2, "far.saved")],
-            location: None,
-            civil_failed: false,
-        };
-        cache.save("alerts", far.lat, far.lon, &far_resp);
+        let far = SavedLocation { name: "Grenoble".into(), lat: 45.1885, lon: 5.7245 };
         let age = regenschirm_core::cache::MAX_AGE_SECS;
         let active_resp = regenschirm_core::provider::cached_alerts(
             &cache, active_lat, active_lon, age,
         ).expect("cached Italy warnings").0;
         assert!(!active_resp.alerts.is_empty(), "Italy fixture must have active warnings");
+        let far_resp = regenschirm_core::provider::cached_alerts(
+            &cache, far.lat, far.lon, age,
+        ).expect("cached France warnings").0;
+        assert!(!far_resp.alerts.is_empty(), "France fixture must have active warnings");
 
         let mut settings = FfiAppSettings::from(&AppSettings::default());
         settings.notify_warnings = true;

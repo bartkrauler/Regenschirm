@@ -167,19 +167,33 @@ pub(crate) fn combine_active_alert_ids(
     Some(ids)
 }
 
+/// Cached warning answer safe to reuse for notification checks: only feeds
+/// that are re-filtered at the exact point from a stored raw feed. Responses
+/// keyed under a rounded coordinate cell are never reused for another point.
+pub(crate) fn cached_notification_alerts(
+    cache: &Cache,
+    lat: f64,
+    lon: f64,
+) -> Option<(AlertsResponse, std::time::SystemTime)> {
+    if !regenschirm_core::provider::cached_alerts_refilters_at_point(lat, lon) {
+        return None;
+    }
+    regenschirm_core::provider::cached_alerts(
+        cache, lat, lon, regenschirm_core::ttl::ALERTS_TTL_SECS as i64,
+    )
+}
+
 /// Shared cache-first warning read for background notification checks: reuse a
-/// fresh complete stored answer. A partial cached answer is refetched so the
-/// retry loop can recover a failed feed, with the cached partial answer kept as
-/// a fallback if the live call fails.
+/// fresh complete stored answer for point-refiltered feeds. A partial cached
+/// answer is refetched so the retry loop can recover a failed feed, with the
+/// cached partial answer kept as a fallback if the live call fails.
 pub(crate) fn alerts_for_notification_check(
     cache: &Cache,
     lat: f64,
     lon: f64,
     tz: &str,
 ) -> regenschirm_core::api::ApiResult<AlertsResponse> {
-    let cached = regenschirm_core::provider::cached_alerts(
-        cache, lat, lon, regenschirm_core::ttl::ALERTS_TTL_SECS as i64,
-    );
+    let cached = cached_notification_alerts(cache, lat, lon);
     choose_notification_alerts(cached, || {
         regenschirm_core::provider::alerts_cached(cache, lat, lon, tz)
     })
@@ -255,8 +269,9 @@ where
         };
         let Some(resp) = resp else { continue };
         failed |= resp.civil_failed;
-        let (new, updated) = notifications::check_saved_place_alerts(
-            &resp, settings, units, now, &key, &place.name, &seen,
+        let scope = notifications::seen_scope(place.lat, place.lon);
+        let (new, updated) = notifications::check_saved_place_alerts_scoped(
+            &resp, settings, units, now, &key, &scope, &place.name, &seen,
         );
         events.extend(new);
         seen = updated;
