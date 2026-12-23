@@ -881,7 +881,11 @@ mod tests {
         manifest.data.boundary_box.upper_left.latitude = 90.5;
         assert!(parse_radar_manifest(&manifest).is_err());
         manifest.data.boundary_box.upper_left.latitude = 1.97854;
-        manifest.data.boundary_box.lower_right.longitude = -180.5;
+        // Keep west < east so only the longitude range check can reject these.
+        manifest.data.boundary_box.upper_left.longitude = -180.5;
+        assert!(parse_radar_manifest(&manifest).is_err());
+        manifest.data.boundary_box.upper_left.longitude = 103.342685;
+        manifest.data.boundary_box.lower_right.longitude = 180.5;
         assert!(parse_radar_manifest(&manifest).is_err());
         manifest.data.boundary_box.lower_right.longitude = 104.602315;
         manifest.data.boundary_box.upper_left.latitude = f64::NAN;

@@ -113,6 +113,17 @@ class RadarCardTest {
         val allowed = enforceMapResponseLimit(response(ByteArray(1024).toResponseBody()))
         assertEquals(1024L, allowed.body?.contentLength())
         allowed.close()
+        val atLimit = enforceMapResponseLimit(
+            response(ByteArray(MAP_RESPONSE_LIMIT.toInt()).toResponseBody()),
+        )
+        assertEquals(MAP_RESPONSE_LIMIT, atLimit.body?.contentLength())
+        atLimit.close()
+        val chunkedAtLimit = object : ResponseBody() {
+            override fun contentType(): MediaType? = null
+            override fun contentLength(): Long = -1L
+            override fun source(): BufferedSource = Buffer().write(ByteArray(MAP_RESPONSE_LIMIT.toInt()))
+        }
+        enforceMapResponseLimit(response(chunkedAtLimit)).close()
     }
 
     @Test
