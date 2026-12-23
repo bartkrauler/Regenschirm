@@ -13,8 +13,8 @@ android {
         minSdk = 30
         targetSdk = 35
         // Wear OS code range: 20000 + n (mobile uses 10000 + n), shared applicationId.
-        versionCode = 20015
-        versionName = "1.9.2"
+        versionCode = 20016
+        versionName = "1.9.3"
         // Many Wear OS watches run a 32-bit userspace even on 64-bit CPUs;
         // x86_64 covers the emulator. Follow -PrustAbi like the phone app.
         val rustAbis = (project.findProperty("rustAbi") as? String)

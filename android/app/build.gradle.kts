@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Mobile code range: 10000 + n (Wear OS uses 20000 + n), shared applicationId.
-        versionCode = 10015
-        versionName = "1.9.2"
+        versionCode = 10016
+        versionName = "1.9.3"
         // Keep packaging in step with the Rust build (rustAbis in :core-android):
         // a local -PrustAbi=… build must not ship native libraries for ABIs that
         // have no Rust library.
