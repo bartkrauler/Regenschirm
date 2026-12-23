@@ -1164,6 +1164,8 @@ impl RegenschirmClient {
             } else {
                 None
             };
+            let mut frames = frames;
+            frames.compress_overlays();
             self.with_state(|s| {
                 // A slow answer for the old coverage must not overwrite a newer request.
                 if s.still_at_gen(lat, lon, generation) && s.settings.radar_coverage == coverage {
@@ -1579,8 +1581,8 @@ impl RegenschirmClient {
                         west: img.west, east: img.east, rgba: img.rgba,
                     })
                 }
-                RadarFrameData::Png { bytes, north, south, west, east } => {
-                    let img = radar::overlay_from_png(&bytes, north, south, west, east, true)?;
+                RadarFrameData::Png { bytes, north, south, west, east, dim } => {
+                    let img = radar::overlay_from_png(&bytes, north, south, west, east, dim)?;
                     let (w, h, rgba) = radar::downscale_rgba(&img.rgba, img.width, img.height, max_dim);
                     Some(FfiRadarOverlayImage {
                         width: w, height: h, north, south, west, east, rgba,
@@ -2023,7 +2025,7 @@ impl RegenschirmClient {
                     let knmi_skip = knmi_quota.is_some_and(|q| {
                         q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
                     });
-                    let frames = if caps.radar && include_radar_image && !knmi_skip {
+                    let mut frames = if caps.radar && include_radar_image && !knmi_skip {
                         let frames = regenschirm_core::provider::radar_frames(lat, lon, "100km").unwrap_or_default();
                         if frames.quota.is_some_and(|q| {
                             q.remaining < 20 && q.reset_epoch > chrono::Utc::now().timestamp()
@@ -2068,8 +2070,8 @@ impl RegenschirmClient {
                             };
                             let img = match data {
                                 RadarFrameData::Overlay(img) => crop_or_scale(img),
-                                RadarFrameData::Png { bytes, north, south, west, east } => {
-                                    let owned = radar::overlay_from_png(bytes, *north, *south, *west, *east, true)?;
+                                RadarFrameData::Png { bytes, north, south, west, east, dim } => {
+                                    let owned = radar::overlay_from_png(bytes, *north, *south, *west, *east, *dim)?;
                                     crop_or_scale(&owned)
                                 }
                                 _ => return None,
@@ -2090,6 +2092,7 @@ impl RegenschirmClient {
                         Vec::new()
                     };
                     *radar_frames_slot.lock().unwrap() = widget_frames;
+                    frames.compress_overlays();
                     self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
                         s.radar_frames_state = (!frames.is_empty() || frames.quota.is_some()).then_some(frames);
                         s.rain_nowcast_value = rain;

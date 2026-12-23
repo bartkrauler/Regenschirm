@@ -176,6 +176,33 @@ mod tests {
     }
 
     #[test]
+    fn compressed_overlay_frame_renders_without_second_dim() {
+        let _guard = lock();
+        let client = test_client();
+        let mut frames = regenschirm_core::radar::RadarFrames {
+            frames: vec![(
+                "2026-12-23T08:00:00+01:00".into(),
+                regenschirm_core::radar::RadarFrameData::Overlay(
+                    regenschirm_core::radar::RadarOverlayImage {
+                        width: 1, height: 1, north: 1.0, south: 0.0, west: 0.0, east: 1.0,
+                        rgba: vec![255, 0, 0, 191],
+                    },
+                ),
+            )],
+            has_forecast: false,
+            quota: None,
+        };
+        frames.compress_overlays();
+        assert!(matches!(
+            frames.frames[0].1,
+            regenschirm_core::radar::RadarFrameData::Png { dim: false, .. }
+        ));
+        client.with_state(|s| s.radar_frames_state = Some(frames));
+        let image = client.render_radar_frame(0, 1).expect("rendered");
+        assert_eq!(image.rgba[3], 191, "stored overlay alpha must not be dimmed twice");
+    }
+
+    #[test]
     fn cached_snapshot_round_trips_location() {
         let _guard = lock();
         let client = test_client();

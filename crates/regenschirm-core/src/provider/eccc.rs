@@ -708,7 +708,7 @@ fn fetch_frames(
         Some((crate::provider::to_local_rfc3339(
             &t.to_rfc3339(), ProviderId::Eccc, lat, lon,
         ), RadarFrameData::Png {
-            bytes, north, south, west, east,
+            bytes, north, south, west, east, dim: true,
         }))
     }).into_iter().flatten().collect()
 }
@@ -724,8 +724,8 @@ fn nowcast_from_frames(
 ) -> Option<Nowcast> {
     let mut samples: Vec<(DateTime<FixedOffset>, i16)> = frames.iter().filter_map(|(ts, data)| {
         let ts = crate::api::parse_ts(ts)?;
-        let RadarFrameData::Png { bytes, north, south, west, east } = data else { return None };
-        let img = crate::radar::overlay_from_png(bytes, *north, *south, *west, *east, true)?;
+        let RadarFrameData::Png { bytes, north, south, west, east, dim } = data else { return None };
+        let img = crate::radar::overlay_from_png(bytes, *north, *south, *west, *east, *dim)?;
         let wet = crate::radar::overlay_is_wet(&img, lat, lon)?;
         Some((ts, if wet { 10 } else { 0 }))
     }).collect();
@@ -757,7 +757,7 @@ mod tests {
             let ts = crate::provider::to_local_rfc3339(
                 &(now + Duration::minutes(minutes)).to_rfc3339(), ProviderId::Eccc, 43.65, -79.38,
             );
-            (ts, RadarFrameData::Png { bytes: bytes.clone(), north, south, west, east })
+            (ts, RadarFrameData::Png { bytes: bytes.clone(), north, south, west, east, dim: true })
         };
         let frames = vec![frame(-12), frame(-6), frame(0), frame(6), frame(12)];
         let rainy = nowcast_from_frames(&frames, 43.64949, -79.37815, now);

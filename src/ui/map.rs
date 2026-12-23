@@ -181,7 +181,7 @@ impl MapSection {
                         paint_overlay(cr, img);
                         return;
                     }
-                    Some(RadarFrameData::Png { bytes, north, south, west, east }) => {
+                    Some(RadarFrameData::Png { bytes, north, south, west, east, dim }) => {
                         // Legacy fallback: decode only on a viewport cache miss.
                         if cache.borrow().overlay_key == Some(key) {
                             let cache = cache.borrow();
@@ -192,7 +192,7 @@ impl MapSection {
                             }
                             return;
                         }
-                        if let Some(img) = radar::overlay_from_png(bytes, *north, *south, *west, *east, true) {
+                        if let Some(img) = radar::overlay_from_png(bytes, *north, *south, *west, *east, *dim) {
                             paint_overlay(cr, &img);
                         }
                         return;

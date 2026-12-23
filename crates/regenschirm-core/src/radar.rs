@@ -8,7 +8,7 @@
 
 use base64::Engine;
 use chrono::{DateTime, Duration, FixedOffset, Utc};
-use std::io::Read;
+use std::io::{Read, Write};
 
 const A: f64 = 6378137.0;
 const B: f64 = 6356752.3142451802;
@@ -424,6 +424,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn png_encoder_round_trips_rgba_and_writes_valid_crc() {
+        let rgba = vec![
+            255, 0, 0, 191, 0, 0, 0, 0,
+            0, 128, 255, 191, 10, 20, 30, 191,
+        ];
+        let png = encode_png_rgba(2, 2, &rgba).expect("encode");
+        assert_eq!(&png[png.len() - 8..], &[b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82], "IEND chunk");
+        let (w, h, decoded) = decode_png_rgba(&png).expect("decode");
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(decoded, rgba);
+        assert!(encode_png_rgba(2, 2, &[0; 8]).is_err());
+        assert!(encode_png_rgba(0, 1, &[]).is_err());
+    }
+
+    #[test]
+    fn compress_overlays_keeps_final_alpha() {
+        let img = RadarOverlayImage {
+            width: 1, height: 1, north: 1.0, south: 0.0, west: 0.0, east: 1.0,
+            rgba: vec![255, 0, 0, 191],
+        };
+        let mut frames = RadarFrames {
+            frames: vec![("2026-12-23T08:00:00+01:00".into(), RadarFrameData::Overlay(img))],
+            has_forecast: true,
+            quota: None,
+        };
+        frames.compress_overlays();
+        let decoded = match &frames.frames[0].1 {
+            RadarFrameData::Png { bytes, north, south, west, east, dim } => {
+                assert!(!*dim, "stored overlays already carry final alpha");
+                overlay_from_png(bytes, *north, *south, *west, *east, *dim).expect("decode")
+            }
+            _ => panic!("overlay was not compressed"),
+        };
+        assert_eq!(decoded.rgba, vec![255, 0, 0, 191]);
+    }
+
+    #[test]
     fn decode_fixture_frame() {
         let r: crate::api::RadarResponse =
             serde_json::from_str(include_str!("../../../tests/fixtures/radar_small.json")).unwrap();
@@ -797,12 +834,21 @@ pub fn render_mercator_rgba(grid: &RadarGrid, max_dim: u32) -> Option<RadarOverl
 
 /// One radar frame: a decoded DWD precipitation grid, a finished
 /// Web-Mercator RGBA overlay, or the raw Web-Mercator PNG kept compressed
-/// until it is actually rendered.
+/// until it is actually rendered. `dim` applies the 75 % alpha cap when the
+/// PNG came from an opaque provider image; overlays encoded back to PNG
+/// already carry their final alpha and set `dim: false`.
 #[derive(Clone)]
 pub enum RadarFrameData {
     Grid(RadarGrid),
     Overlay(RadarOverlayImage),
-    Png { bytes: Vec<u8>, north: f64, south: f64, west: f64, east: f64 },
+    Png {
+        bytes: Vec<u8>,
+        north: f64,
+        south: f64,
+        west: f64,
+        east: f64,
+        dim: bool,
+    },
 }
 
 /// Shared anonymous-API quota snapshot (KNMI): requests still allowed in
@@ -852,6 +898,80 @@ impl RadarFrames {
     pub fn is_empty(&self) -> bool {
         self.frames.is_empty()
     }
+
+    /// Replace decoded RGBA overlays with compressed PNGs (keeping their final
+    /// alpha) so retained radar animations do not hold tens of MB of pixels.
+    pub fn compress_overlays(&mut self) {
+        for (_, frame) in &mut self.frames {
+            let compressed = match frame {
+                RadarFrameData::Overlay(img) => encode_png_rgba(img.width, img.height, &img.rgba)
+                    .ok()
+                    .map(|bytes| RadarFrameData::Png {
+                        bytes,
+                        north: img.north,
+                        south: img.south,
+                        west: img.west,
+                        east: img.east,
+                        dim: false,
+                    }),
+                _ => None,
+            };
+            if let Some(compressed) = compressed {
+                *frame = compressed;
+            }
+        }
+    }
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in bytes {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+/// Encode straight RGBA8 pixels as a non-interlaced PNG using the existing
+/// flate2 dependency (filter 0 rows).
+pub fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    if width == 0 || height == 0 {
+        return Err("empty PNG".into());
+    }
+    let stride = (width as usize).checked_mul(4).ok_or("PNG stride overflow")?;
+    let expected = stride.checked_mul(height as usize).ok_or("PNG size overflow")?;
+    if rgba.len() != expected {
+        return Err("RGBA length does not match dimensions".into());
+    }
+    let mut raw = Vec::with_capacity((stride + 1) * height as usize);
+    for row in rgba.chunks_exact(stride) {
+        raw.push(0);
+        raw.extend_from_slice(row);
+    }
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(&raw).map_err(|e| format!("PNG compression: {e}"))?;
+    let idat = encoder.finish().map_err(|e| format!("PNG compression: {e}"))?;
+
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+        png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = png.len();
+        png.extend_from_slice(kind);
+        png.extend_from_slice(data);
+        let crc = crc32(&png[start..]);
+        png.extend_from_slice(&crc.to_be_bytes());
+    };
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(b"IHDR", &ihdr);
+    chunk(b"IDAT", &idat);
+    chunk(b"IEND", &[]);
+    Ok(png)
 }
 
 /// Decode an 8-bit (or 1/2/4-bit palette/grey) non-interlaced PNG to RGBA8.
