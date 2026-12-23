@@ -959,7 +959,9 @@ where
             last_pollen_notify_date, last_aurora_notify,
         } = r;
         let saved = if settings.notify_warnings && settings.notify_saved_places {
-            notifications::saved_places_to_watch(&all_saved, lat, lon, Some(&cache))
+            // A failed active check cannot cover nearby saved places.
+            let cache = if active_alerts_failed { None } else { Some(&cache) };
+            notifications::saved_places_to_watch(&all_saved, lat, lon, cache)
         } else {
             Vec::new()
         };
