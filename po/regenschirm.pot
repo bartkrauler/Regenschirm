@@ -38,6 +38,9 @@ msgstr ""
 msgid "Autoplay"
 msgstr ""
 
+msgid "Background checks for your current location are paused until the app has a current location."
+msgstr ""
+
 msgid "Built with"
 msgstr ""
 

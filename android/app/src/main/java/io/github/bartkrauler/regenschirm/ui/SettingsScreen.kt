@@ -61,11 +61,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import io.github.bartkrauler.regenschirm.BuildConfig
+import io.github.bartkrauler.regenschirm.core.backgroundCheckWaitingForLocation
+import io.github.bartkrauler.regenschirm.core.notificationsEnabled
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import uniffi.regenschirm_ffi.FfiMetricKind
 import uniffi.regenschirm_ffi.formatPlaceName
 import io.github.bartkrauler.regenschirm.core.metricIconRes
@@ -137,6 +142,13 @@ fun SettingsScreen(
     var tab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var showAbout by remember { mutableStateOf(false) }
     val tr = viewModel::tr
+    val context = LocalContext.current
+    var waitingForLocation by remember { mutableStateOf(false) }
+    LaunchedEffect(settings, state.lat, state.lon, state.dataVersion) {
+        waitingForLocation = settings != null && withContext(Dispatchers.IO) {
+            backgroundCheckWaitingForLocation(context, settings)
+        }
+    }
 
     BackHandler(onBack = onClose)
 
@@ -196,7 +208,7 @@ fun SettingsScreen(
                         onAbout = { showAbout = true },
                     )
                     1 -> TilesTab(viewModel, settings)
-                    2 -> NotificationsTab(viewModel, settings)
+                    2 -> NotificationsTab(viewModel, settings, waitingForLocation)
                 }
             }
         }
@@ -517,6 +529,7 @@ private fun TilesTab(
 private fun NotificationsTab(
     viewModel: WeatherViewModel,
     settings: uniffi.regenschirm_ffi.FfiAppSettings,
+    waitingForLocation: Boolean,
 ) {
     val tr = viewModel::tr
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -555,8 +568,7 @@ private fun NotificationsTab(
         }
     }
 
-    val enabled = settings.notifyWarnings || settings.notifyRain ||
-        settings.notifyStorms || settings.notifyPollen || settings.notifyAurora
+    val enabled = settings.notificationsEnabled()
     val permissionMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(
             context,
@@ -573,6 +585,14 @@ private fun NotificationsTab(
             text = tr("Notifications are blocked in system settings"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+    }
+    if (enabled && waitingForLocation) {
+        Text(
+            text = tr("Background checks for your current location are paused until the app has a current location."),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 8.dp),
         )
     }

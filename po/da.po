@@ -41,6 +41,9 @@ msgstr "Automatisk"
 msgid "Autoplay"
 msgstr "Automatisk afspilning"
 
+msgid "Background checks for your current location are paused until the app has a current location."
+msgstr "Baggrundskontrollerne for din nuværende placering er sat på pause, indtil appen har en aktuel placering."
+
 msgid "Built with"
 msgstr "Bygget med"
 
