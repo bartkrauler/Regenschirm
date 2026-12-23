@@ -21,6 +21,7 @@ import io.github.bartkrauler.regenschirm.core.changedForDisplay
 import io.github.bartkrauler.regenschirm.core.hasLocationMoved
 import io.github.bartkrauler.regenschirm.core.invalidateWidgetSnapshotCache
 import io.github.bartkrauler.regenschirm.core.rgbaToBitmap
+import io.github.bartkrauler.regenschirm.core.runRefreshPhases
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -52,26 +53,6 @@ internal data class RadarPreviewKey(
     val lat: Double?,
     val lon: Double?,
 )
-
-/**
- * Two-phase refresh: [mainFetch], then [publishFirst] immediately (never waiting
- * for the place job created by [placeJobFactory]), then [loadRest] with that job,
- * then [publishFinal]. The place job's scope is this function's scope, so the
- * first publish cannot be blocked by reverse geocoding.
- */
-internal suspend fun runRefreshPhases(
-    placeJobFactory: suspend kotlinx.coroutines.CoroutineScope.() -> kotlinx.coroutines.Deferred<Result<Unit>>?,
-    mainFetch: suspend () -> Unit,
-    publishFirst: suspend () -> Unit,
-    loadRest: suspend kotlinx.coroutines.CoroutineScope.(kotlinx.coroutines.Deferred<Result<Unit>>?) -> Unit,
-    publishFinal: suspend () -> Unit,
-) = kotlinx.coroutines.coroutineScope {
-    val placeJob = placeJobFactory()
-    mainFetch()
-    publishFirst()
-    loadRest(placeJob)
-    publishFinal()
-}
 
 internal fun shouldStopRefreshing(gen: Long, currentGen: Long, refreshing: Boolean): Boolean =
     gen == currentGen && refreshing
