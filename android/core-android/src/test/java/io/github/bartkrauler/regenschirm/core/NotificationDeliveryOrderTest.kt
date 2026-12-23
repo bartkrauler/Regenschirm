@@ -149,6 +149,34 @@ class NotificationDeliveryOrderTest {
     }
 
     @Test
+    fun blockedRegionScopedAlertIsNotMarkedAsSeen() {
+        val warningEvent = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-41.90,12.50-warn:severe",
+            title = "Warning",
+            body = "",
+            highPriority = true,
+        )
+        val old = "41.90,12.50~IT:IT010|old:minor"
+        val blockedKey = "41.90,12.50~IT:IT010|warn:severe"
+        val result = FfiNotificationCheckResult(
+            events = listOf(warningEvent),
+            notifiedAlerts = listOf(old, blockedKey),
+            lastRainNotify = 0L,
+            lastStormNotify = 0L,
+            lastPollenNotifyDate = "",
+            lastAuroraNotify = 0L,
+            shouldRetry = false,
+            activeAlertIds = null,
+        )
+        val settings = defaultFfiSettings().copy(notifiedAlerts = listOf(old))
+        val notified = notifyStateAfterBlocked(
+            result, settings, setOf(FfiNotificationChannel.WARNINGS),
+        )
+        assertEquals(listOf(old), notified)
+    }
+
+    @Test
     fun droppedWarningDoesNotKeepDeliveredWarningsUnseen() {
         val delivered = FfiNotificationEvent(
             channel = FfiNotificationChannel.WARNINGS,

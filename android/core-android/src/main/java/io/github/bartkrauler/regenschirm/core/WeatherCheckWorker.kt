@@ -130,17 +130,22 @@ internal fun notifyStateAfterBlocked(
     blockedChannels: Set<FfiNotificationChannel>,
     droppedEventIds: Set<String> = emptySet(),
 ): List<String> {
-    val blockedAlertKeys = result.events
+    val blockedAlertIds = result.events
         .filter {
             (it.channel == FfiNotificationChannel.WARNINGS ||
                 it.channel == FfiNotificationChannel.CIVIL_ALERTS) &&
                 (it.channel in blockedChannels || it.id in droppedEventIds)
         }
-        .map { it.id.removePrefix("alert-") }
+        .map { it.id }
         .toSet()
     val oldSeen = settings.notifiedAlerts.toSet()
     return result.notifiedAlerts.filter { key ->
-        key in oldSeen || key.replace('|', '-') !in blockedAlertKeys
+        if (key in oldSeen) return@filter true
+        // Seen keys may carry a "~region" scope suffix; notification tags only
+        // use the base place id. Rebuild the event tag to match blocked/dropped alerts.
+        val placeBase = key.substringBefore('|').substringBefore('~')
+        val alertSuffix = key.substringAfter('|')
+        "alert-$placeBase-$alertSuffix" !in blockedAlertIds
     }
 }
 
