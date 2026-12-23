@@ -732,7 +732,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
         Ok(resp) => resp,
         Err(error) => {
             meteo_err = Some(error);
-            AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false }
+            AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None }
         }
     };
     let meteoalarm_count = resp.alerts.len();

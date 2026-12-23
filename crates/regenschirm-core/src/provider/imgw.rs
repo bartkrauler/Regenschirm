@@ -274,7 +274,7 @@ fn teryt_regions(teryt: &[String]) -> Vec<&'static str> {
 /// time) are dropped.
 fn alerts_from_json(raw: &str, lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<AlertsResponse> {
     let Some((vcode, _)) = voivodeship_for(lat, lon) else {
-        return Ok(AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false });
+        return Ok(AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None });
     };
     let list: Vec<Value> = serde_json::from_str(raw).map_err(|e| format!("parse failed: {e}"))?;
     let alerts = list
@@ -340,7 +340,7 @@ fn alerts_from_json(raw: &str, lat: f64, lon: f64, now: DateTime<Utc>) -> ApiRes
             })
         })
         .collect();
-    Ok(AlertsResponse { alerts, location: None, civil_failed: false })
+    Ok(AlertsResponse { alerts, location: None, civil_failed: false, civil_fetched_at: None })
 }
 
 pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {

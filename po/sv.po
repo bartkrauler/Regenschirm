@@ -1729,3 +1729,9 @@ msgstr "Pollenrapporten (Naturhistoriska riksmuseet) publicerar dagliga pollenha
 
 msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
 msgstr "Open-Meteo / CAMS pollenprognos visar dagliga halter av sex pollentyper i Europa. Kortet mappar halten till en belastningsklass; det är en vägledning, inte en medicinsk diagnos."
+
+msgid "Warnings could not be updated"
+msgstr "Varningarna kunde inte uppdateras"
+
+msgid "Warnings could not be updated — showing the status from {time}"
+msgstr "Varningarna kunde inte uppdateras — visar status från {time}"

@@ -71,6 +71,11 @@ pub(crate) struct ClientState {
     pub(crate) current_saved: Option<i64>,
     pub(crate) weather: Option<WeatherResponse>,
     pub(crate) alerts: Option<AlertsResponse>,
+    /// When the shown alerts were last fetched successfully (not touched by a
+    /// failed refresh's retry backoff).
+    pub(crate) alerts_saved: Option<i64>,
+    /// The last alert refresh failed; `alerts` may still hold the previous answer.
+    pub(crate) alerts_failed: bool,
     pub(crate) radar: Option<RadarResponse>,
     pub(crate) storms: Option<StormData>,
     pub(crate) warning_map: Option<WarningMap>,
@@ -193,6 +198,8 @@ impl ClientState {
             self.report_state = value.location.as_ref().and_then(|l| l.state.clone());
             if self.alerts.is_none() {
                 self.alerts = Some(value);
+                self.alerts_saved = Some(saved);
+                self.alerts_failed = false;
                 self.mark_at("alerts", saved);
             }
         }
@@ -530,6 +537,18 @@ impl ClientState {
             .alerts
             .as_ref()
             .is_some_and(|resp| alerts::has_active_civil_alert(resp, now_utc));
+        let alerts_note = alerts::status_note(
+            self.alerts.as_ref(),
+            self.alerts_saved.and_then(|epoch| {
+                (epoch >= 0)
+                    .then(|| {
+                        UNIX_EPOCH.checked_add(std::time::Duration::from_secs(epoch as u64))
+                    })
+                    .flatten()
+            }),
+            self.alerts_failed,
+            u,
+        );
         let alerts = self.alerts.as_ref().map(|resp| {
             alerts::grouped_visible_alerts(resp, now_utc, u).into_iter().map(|a| {
                 let (r, g, b) = regenschirm_core::alerts::severity_color(a.severity.as_deref());
@@ -740,6 +759,7 @@ impl ClientState {
             report_issued: report_ref.map(|r| r.issued.clone()),
             alerts, hourly, daily: daily_rows, tiles, pinned,
             has_active_civil_alert,
+            alerts_note,
             capabilities,
             outlook_extended: self.weather.as_ref().is_some_and(|w| w.days4_10_open_meteo),
             climate_line: climate_line.clone(),
@@ -923,6 +943,7 @@ impl RegenschirmClient {
                 place_resolved: true, used_nominatim: false,
                 automatic: true, tz: String::new(),
                 current: None, current_saved: None, weather: None, alerts: None, radar: None, storms: None,
+                alerts_saved: None, alerts_failed: false,
                 warning_map: None, air: None, uv: None, sun: None, pressure: None,
                 pollen: None, biowetter: None, fire_danger: None, flood: None, report: None,
                 aurora: None, climate: None,
@@ -985,6 +1006,7 @@ impl RegenschirmClient {
                 s.lat = None; s.lon = None; s.place = String::new();
                 s.place_state = None; s.place_country = None;
                 s.current = None; s.current_saved = None; s.weather = None; s.alerts = None; s.radar = None;
+                s.alerts_saved = None; s.alerts_failed = false;
                 s.storms = None; s.warning_map = None; s.air = None; s.uv = None;
                 s.sun = None; s.pressure = None; s.pollen = None; s.biowetter = None;
                 s.fire_danger = None; s.flood = None; s.report = None; s.report_state = None;
@@ -1030,6 +1052,7 @@ impl RegenschirmClient {
             // Everything below belongs to the previous coordinates: drop it so
             // the new place never shows the old city's radar, warnings or pollen.
             s.current = None; s.current_saved = None; s.weather = None; s.alerts = None; s.radar = None;
+            s.alerts_saved = None; s.alerts_failed = false;
             s.storms = None; s.warning_map = None; s.air = None; s.uv = None;
             s.sun = None; s.pressure = None; s.pollen = None; s.biowetter = None;
             s.fire_danger = None; s.flood = None; s.report = None; s.report_state = None;
@@ -1162,7 +1185,12 @@ impl RegenschirmClient {
         let resp = match regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz) {
             Ok(resp) => resp,
             Err(e) => {
-                self.mark_failed(lat, lon, generation, "alerts", ttl::ALERTS_TTL_SECS);
+                self.with_state(|s| {
+                    if s.still_at_gen(lat, lon, generation) {
+                        s.alerts_failed = true;
+                        s.mark_retry("alerts", ttl::ALERTS_TTL_SECS);
+                    }
+                });
                 return Err(err(e));
             }
         };
@@ -1179,6 +1207,8 @@ impl RegenschirmClient {
             let refetch = s.report_region_refetch(lat, lon, new_state.as_deref());
             if new_state.is_some() { s.report_state = new_state; }
             s.alerts = Some(resp);
+            s.alerts_saved = Some(now_epoch());
+            s.alerts_failed = false;
             s.mark("alerts");
             refetch
         });
@@ -1762,7 +1792,14 @@ impl RegenschirmClient {
                             if let Some(c) = &cur { cache.save("current", place.lat, place.lon, c); }
                         }
                         if al.is_none() {
-                            al = regenschirm_core::provider::alerts_cached(cache, place.lat, place.lon, tz).ok();
+                            // Failed refresh: keep showing the stored answer while it is at most a day old.
+                            al = regenschirm_core::provider::alerts_cached(cache, place.lat, place.lon, tz)
+                                .ok()
+                                .or_else(|| {
+                                    regenschirm_core::provider::cached_alerts(
+                                        cache, place.lat, place.lon, regenschirm_core::cache::MAX_AGE_SECS,
+                                    ).map(|(value, _)| value)
+                                });
                         }
                     }
                     FfiSavedPlacePreview {

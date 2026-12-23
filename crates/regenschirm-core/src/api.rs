@@ -442,6 +442,11 @@ pub struct AlertsResponse {
     /// Persisted so a cached partial answer is not mistaken for a complete one.
     #[serde(default)]
     pub civil_failed: bool,
+    /// Epoch seconds of the last complete civil-protection fetch. A partial
+    /// answer keeps its previous civil alerts for at most 24 hours, and this
+    /// time lets the next failure still honour that limit.
+    #[serde(default)]
+    pub civil_fetched_at: Option<i64>,
 }
 
 /// Where an alert came from. `Dwd` is the Bright Sky default; all other
@@ -570,13 +575,20 @@ mod tests {
 
     #[test]
     fn civil_failed_flag_round_trips_through_the_cache_format() {
-        let resp = AlertsResponse { alerts: Vec::new(), location: None, civil_failed: true };
+        let resp = AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: true,
+            civil_fetched_at: Some(1_700_000_000),
+        };
         let json = serde_json::to_string(&resp).unwrap();
         let back: AlertsResponse = serde_json::from_str(&json).unwrap();
         assert!(back.civil_failed);
-        // Old cached files without the field still load as complete answers.
+        assert_eq!(back.civil_fetched_at, Some(1_700_000_000));
+        // Old cached files without the fields still load as complete answers.
         let old: AlertsResponse = serde_json::from_str(r#"{"alerts":[]}"#).unwrap();
         assert!(!old.civil_failed);
+        assert_eq!(old.civil_fetched_at, None);
     }
 
     #[test]

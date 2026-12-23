@@ -433,7 +433,7 @@ pub fn alerts(lat: f64, lon: f64, _tz: &str) -> ApiResult<AlertsResponse> {
         ProviderId::Hko => hko::alerts(lat, lon),
         ProviderId::Imo => imo::alerts(lat, lon),
         ProviderId::Jma => jma::alerts(lat, lon),
-        ProviderId::Nea => Ok(AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false }),
+        ProviderId::Nea => Ok(AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None }),
     }
 }
 
@@ -487,7 +487,30 @@ pub fn alerts_cached(cache: &Cache, lat: f64, lon: f64, tz: &str) -> ApiResult<A
             meteoalarm::alerts_cached(cache, lat, lon)
         }
         _ => {
-            let resp = alerts(lat, lon, tz)?;
+            let mut resp = alerts(lat, lon, tz)?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let previous = if resp.civil_failed {
+                cache
+                    .load::<AlertsResponse>("alerts", lat, lon, crate::cache::MAX_AGE_SECS)
+                    .map(|(value, saved)| {
+                        let saved_at = saved
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs() as i64)
+                            .unwrap_or(0);
+                        (value, saved_at)
+                    })
+            } else {
+                None
+            };
+            match previous.as_ref() {
+                Some((prev, saved_at)) => {
+                    crate::alerts::carry_civil_alerts(&mut resp, Some((prev, *saved_at)), now);
+                }
+                None => crate::alerts::carry_civil_alerts(&mut resp, None, now),
+            }
             cache.save("alerts", lat, lon, &resp);
             Ok(resp)
         }

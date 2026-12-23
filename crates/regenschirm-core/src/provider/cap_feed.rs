@@ -1107,6 +1107,7 @@ fn empty_alerts() -> AlertsResponse {
         alerts: Vec::new(),
         location: None,
         civil_failed: false,
+        civil_fetched_at: None,
     }
 }
 
@@ -1120,6 +1121,7 @@ pub(crate) fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
         alerts: alerts_from_feed(&feed, iso, lat, lon, now),
         location: None,
         civil_failed: false,
+        civil_fetched_at: None,
     })
 }
 
@@ -1133,6 +1135,7 @@ pub(crate) fn alerts_cached(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Aler
         alerts: alerts_from_feed(&feed, iso, lat, lon, now),
         location: None,
         civil_failed: false,
+        civil_fetched_at: None,
     })
 }
 
@@ -1155,6 +1158,7 @@ pub(crate) fn cached_alerts(
                     alerts: alerts_from_feed(&mem.feed, iso, lat, lon, now),
                     location: None,
                     civil_failed: false,
+                    civil_fetched_at: None,
                 },
                 mem.fetched_at,
             ));
@@ -1168,6 +1172,7 @@ pub(crate) fn cached_alerts(
             alerts: alerts_from_feed(&feed, iso, lat, lon, now),
             location: None,
             civil_failed: false,
+            civil_fetched_at: None,
         },
         saved,
     ))

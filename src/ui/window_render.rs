@@ -243,7 +243,12 @@ impl Ctx {
             self.hourly.update(&w.weather, confidence, &units);
             self.daily.update(&w, w.days4_10_open_meteo, &units);
         }
-        if let Some(a) = &s.alerts { self.alerts.update(a, &units, &self.toast); }
+        let alerts_note = regenschirm_core::alerts::status_note(
+            s.alerts.as_ref(), s.t_alerts_ok, s.alerts_failed, &units,
+        );
+        if let Some(a) = &s.alerts {
+            self.alerts.update(a, alerts_note.as_deref(), &units, &self.toast);
+        }
         self.set_place(
             &s.place,
             s.place_state.as_deref().or(s.report_state.as_deref()),

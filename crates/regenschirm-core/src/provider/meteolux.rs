@@ -826,7 +826,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
         Ok(resp) => resp,
         // MeteoLux's own vigilances must survive a MeteoAlarm outage.
         Err(error) if native.is_err() => return Err(error),
-        Err(_) => AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false },
+        Err(_) => AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None },
     };
     if let Ok(raw) = native {
         let meteoalarm_count = resp.alerts.len();

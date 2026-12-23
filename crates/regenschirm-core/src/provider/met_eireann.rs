@@ -534,7 +534,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
             }
         })
         .collect();
-    Ok(AlertsResponse { alerts, location: None, civil_failed: false })
+    Ok(AlertsResponse { alerts, location: None, civil_failed: false, civil_fetched_at: None })
 }
 
 fn county_polygons(regions: &[String]) -> Vec<WarningPoly> {

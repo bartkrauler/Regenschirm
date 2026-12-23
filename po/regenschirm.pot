@@ -1726,3 +1726,9 @@ msgstr ""
 
 msgid "The Open-Meteo / CAMS pollen forecast shows daily concentrations of six pollen types across Europe. The tile maps the concentration to a load class; it is an orientation, not a medical diagnosis."
 msgstr ""
+
+msgid "Warnings could not be updated"
+msgstr ""
+
+msgid "Warnings could not be updated — showing the status from {time}"
+msgstr ""

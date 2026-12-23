@@ -269,6 +269,17 @@ internal fun WearHomePage(
                         minHeight = heroHeight,
                     )
                 }
+                snapshot.alertsNote?.let { note ->
+                    item(key = "alerts-note") {
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = sideInset),
+                        )
+                    }
+                }
                 if (showWarnings) {
                     item(key = "warnings") {
                         WarningsPreviewPill(
