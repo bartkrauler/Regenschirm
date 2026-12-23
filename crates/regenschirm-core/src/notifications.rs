@@ -59,6 +59,21 @@ pub const SAVED_PLACE_MIN_DISTANCE_KM: f64 = 2.0;
 
 const MAX_SEEN_ALERTS: usize = 300;
 
+/// A saved place is covered by the active check only when it is close enough,
+/// the active location has warnings at all, and both points share the same
+/// warning provider/region so the alert keys match.
+fn covered_by_active_check(
+    active_lat: f64,
+    active_lon: f64,
+    place_lat: f64,
+    place_lon: f64,
+) -> bool {
+    crate::pollen::distance_km(active_lat, active_lon, place_lat, place_lon)
+        < SAVED_PLACE_MIN_DISTANCE_KM
+        && crate::provider::capabilities_for(active_lat, active_lon).warnings
+        && !crate::provider::warning_region_changed(active_lat, active_lon, place_lat, place_lon)
+}
+
 /// Saved places that are close enough to the active location to be covered by
 /// its check, as unique rounded place ids. Their existing saved-place
 /// notification tags must stay active alongside the active-place tags.
@@ -69,9 +84,7 @@ pub fn skipped_saved_place_ids(
 ) -> Vec<String> {
     let mut ids = Vec::new();
     for place in saved {
-        if crate::pollen::distance_km(active_lat, active_lon, place.lat, place.lon)
-            < SAVED_PLACE_MIN_DISTANCE_KM
-        {
+        if covered_by_active_check(active_lat, active_lon, place.lat, place.lon) {
             let id = place_id(place.lat, place.lon);
             if !ids.contains(&id) {
                 ids.push(id);
@@ -81,8 +94,8 @@ pub fn skipped_saved_place_ids(
     ids
 }
 
-/// Saved places that are far enough from the active location to need their
-/// own warning check.
+/// Saved places that are far enough from the active location, or use a
+/// different warning region/provider, to need their own warning check.
 pub fn saved_places_to_watch(
     saved: &[crate::location::SavedLocation],
     active_lat: f64,
@@ -90,10 +103,7 @@ pub fn saved_places_to_watch(
 ) -> Vec<crate::location::SavedLocation> {
     saved
         .iter()
-        .filter(|p| {
-            crate::pollen::distance_km(active_lat, active_lon, p.lat, p.lon)
-                >= SAVED_PLACE_MIN_DISTANCE_KM
-        })
+        .filter(|p| !covered_by_active_check(active_lat, active_lon, p.lat, p.lon))
         .cloned()
         .collect()
 }
@@ -826,6 +836,27 @@ mod tests {
         let watched = saved_places_to_watch(&saved, 52.52, 13.405);
         assert_eq!(watched.len(), 1);
         assert_eq!(watched[0].name, "Hamburg");
+
+        // Across a warning-region border, a nearby saved place needs its own
+        // check instead of being skipped by distance.
+        let border_saved = vec![
+            crate::location::SavedLocation { name: "Swiss side".into(), lat: 47.646, lon: 9.178 },
+        ];
+        assert!(
+            crate::pollen::distance_km(47.663, 9.175, 47.646, 9.178)
+                < SAVED_PLACE_MIN_DISTANCE_KM
+        );
+        assert_eq!(saved_places_to_watch(&border_saved, 47.663, 9.175).len(), 1);
+        assert!(skipped_saved_place_ids(&border_saved, 47.663, 9.175).is_empty());
+
+        // Without warning coverage on the active side, a nearby saved place
+        // is not treated as covered by the active check.
+        let no_feed_saved = vec![
+            crate::location::SavedLocation { name: "Nearby".into(), lat: 55.750, lon: 37.617 },
+        ];
+        assert!(!crate::provider::capabilities_for(55.755, 37.615).warnings);
+        assert_eq!(saved_places_to_watch(&no_feed_saved, 55.755, 37.615).len(), 1);
+        assert!(skipped_saved_place_ids(&no_feed_saved, 55.755, 37.615).is_empty());
     }
 
     #[test]

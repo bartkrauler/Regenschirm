@@ -1887,7 +1887,12 @@ impl RegenschirmClient {
         let place = notifications::place_id(lat, lon);
         // Saved places covered by the active check still have their own
         // notification tags; mirror the active tags so cleanup keeps them.
-        let skipped_saved = notifications::skipped_saved_place_ids(&all_saved, lat, lon);
+        // With saved-place notifications off, no tags are kept.
+        let skipped_saved = if settings.notify_warnings && settings.notify_saved_places {
+            notifications::skipped_saved_place_ids(&all_saved, lat, lon)
+        } else {
+            Vec::new()
+        };
         let alerts = if settings.notify_warnings && caps.warnings {
             match regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz) {
                 Ok(resp) => {
