@@ -210,9 +210,50 @@ private fun stormIconBitmap(): Bitmap {
     return bitmap
 }
 
-/** True while any part of the card overlaps the visible window vertically. */
+/** True while any part of the map slot overlaps the visible window vertically. */
 internal fun radarCardVisible(top: Float, bottom: Float, viewportHeight: Int): Boolean =
     viewportHeight > 0 && bottom > 0f && top < viewportHeight
+
+/** Whether satellite imagery still needs to be fetched for the visible map. */
+internal fun shouldLoadSatellite(
+    showSatellite: Boolean,
+    mapVisible: Boolean,
+    hasImage: Boolean,
+): Boolean = showSatellite && mapVisible && !hasImage
+
+/**
+ * Tracks map visibility for pausing offscreen work, while remembering that the
+ * map was built once so scrolling away never destroys the MapView or its camera.
+ */
+internal class RadarMapVisibility {
+    var visible by mutableStateOf(false)
+        private set
+    var built by mutableStateOf(false)
+        private set
+
+    fun onBounds(top: Float, bottom: Float, viewportHeight: Int) {
+        val nowVisible = radarCardVisible(top, bottom, viewportHeight)
+        visible = nowVisible
+        if (nowVisible) built = true
+    }
+}
+
+@Composable
+internal fun RadarMapSlot(
+    visibility: RadarMapVisibility,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val view = LocalView.current
+    Box(
+        modifier = modifier.onGloballyPositioned { coords ->
+            val bounds = coords.boundsInWindow()
+            visibility.onBounds(bounds.top, bounds.bottom, view.height)
+        },
+    ) {
+        if (visibility.built) content()
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -237,11 +278,10 @@ fun RadarCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val autoplayState = rememberUpdatedState(autoplay)
-    // Start unbuilt until the first layout proves the map overlaps the window.
-    var mapVisible by remember { mutableStateOf(false) }
+    val mapVisibility = remember { RadarMapVisibility() }
+    val mapVisible = mapVisibility.visible
     var frameIndex by remember(radarFrames) {
         mutableIntStateOf(nowFrameIndex(radarFrames))
     }
@@ -255,7 +295,9 @@ fun RadarCard(
     var satelliteImage by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
     LaunchedEffect(showSatellite, lat, lon, mapVisible) {
         if (!showSatellite) { satelliteImage = null; return@LaunchedEffect }
-        if (!mapVisible) return@LaunchedEffect
+        if (!shouldLoadSatellite(showSatellite, mapVisible, satelliteImage != null)) {
+            return@LaunchedEffect
+        }
         val image = withContext(Dispatchers.IO) {
             val loaded = viewModel.loadMapLayer("satellite") ?: return@withContext null
             val bitmap = android.graphics.BitmapFactory.decodeByteArray(
@@ -356,27 +398,22 @@ fun RadarCard(
     }
 
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .onGloballyPositioned { coords ->
-                val bounds = coords.boundsInWindow()
-                mapVisible = radarCardVisible(bounds.top, bounds.bottom, view.height)
-            },
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Box(
+            RadarMapSlot(
+                visibility = mapVisibility,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(360.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .semantics { contentDescription = tr(if (hasRadar) "Rain radar" else "Weather map") },
             ) {
-                if (mapVisible) {
-                    RadarMap(
+                RadarMap(
                         centerLat = lat, centerLon = lon,
                         dark = dark,
                         frameIndex = frameIndex,
@@ -424,7 +461,6 @@ fun RadarCard(
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
-                }
             }
 
             if (hasRadar) {
