@@ -93,6 +93,7 @@ class NotificationDeliveryOrderTest {
             lastPollenNotifyDate = "",
             lastAuroraNotify = 0L,
             shouldRetry = false,
+            activeAlertIds = null,
         )
         val settings = defaultFfiSettings().copy(notifiedAlerts = listOf(prev))
         val notified = notifyStateAfterBlocked(
@@ -105,14 +106,14 @@ class NotificationDeliveryOrderTest {
     fun blockedChannelEventsAreNotMarkedAsSeen() {
         val warningEvent = FfiNotificationEvent(
             channel = FfiNotificationChannel.WARNINGS,
-            id = "alert-warn:severe",
+            id = "alert-52.52,13.41-warn:severe",
             title = "Warning",
             body = "",
             highPriority = true,
         )
         val civilEvent = FfiNotificationEvent(
             channel = FfiNotificationChannel.CIVIL_ALERTS,
-            id = "alert-nina:x:extreme:false",
+            id = "alert-52.52,13.41-nina:x:extreme:false",
             title = "Civil",
             body = "",
             highPriority = true,
@@ -129,6 +130,7 @@ class NotificationDeliveryOrderTest {
             lastPollenNotifyDate = "",
             lastAuroraNotify = 0L,
             shouldRetry = false,
+            activeAlertIds = null,
         )
         val settings = defaultFfiSettings().copy(
             notifiedAlerts = listOf("52.52,13.41|old:minor"),
@@ -143,6 +145,149 @@ class NotificationDeliveryOrderTest {
                 "52.52,13.41|nina:x:extreme:false",
             ),
             notified,
+        )
+    }
+
+    @Test
+    fun blockedRegionScopedAlertIsNotMarkedAsSeen() {
+        val warningEvent = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-41.90,12.50-warn:severe",
+            title = "Warning",
+            body = "",
+            highPriority = true,
+        )
+        val old = "41.90,12.50~IT:IT010|old:minor"
+        val blockedKey = "41.90,12.50~IT:IT010|warn:severe"
+        val result = FfiNotificationCheckResult(
+            events = listOf(warningEvent),
+            notifiedAlerts = listOf(old, blockedKey),
+            lastRainNotify = 0L,
+            lastStormNotify = 0L,
+            lastPollenNotifyDate = "",
+            lastAuroraNotify = 0L,
+            shouldRetry = false,
+            activeAlertIds = null,
+        )
+        val settings = defaultFfiSettings().copy(notifiedAlerts = listOf(old))
+        val notified = notifyStateAfterBlocked(
+            result, settings, setOf(FfiNotificationChannel.WARNINGS),
+        )
+        assertEquals(listOf(old), notified)
+    }
+
+    @Test
+    fun droppedWarningDoesNotKeepDeliveredWarningsUnseen() {
+        val delivered = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-52.52,13.41-warn:moderate",
+            title = "Delivered",
+            body = "",
+            highPriority = false,
+        )
+        val dropped = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-52.52,13.41-warn:severe",
+            title = "Dropped",
+            body = "",
+            highPriority = true,
+        )
+        val result = FfiNotificationCheckResult(
+            events = listOf(delivered, dropped),
+            notifiedAlerts = listOf(
+                "52.52,13.41|old:minor",
+                "52.52,13.41|warn:moderate",
+                "52.52,13.41|warn:severe",
+            ),
+            lastRainNotify = 0L,
+            lastStormNotify = 0L,
+            lastPollenNotifyDate = "",
+            lastAuroraNotify = 0L,
+            shouldRetry = false,
+            activeAlertIds = null,
+        )
+        val settings = defaultFfiSettings().copy(
+            notifiedAlerts = listOf("52.52,13.41|old:minor"),
+        )
+        // Only the dropped event is kept unseen; the delivered warning stays seen.
+        val notified = notifyStateAfterBlocked(
+            result, settings, emptySet(), setOf(dropped.id),
+        )
+        assertEquals(
+            listOf("52.52,13.41|old:minor", "52.52,13.41|warn:moderate"),
+            notified,
+        )
+    }
+
+    @Test
+    fun droppedActiveWarningDoesNotUnseeDeliveredSavedWarning() {
+        val active = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-52.52,13.41-warn:moderate",
+            title = "Berlin: Warning",
+            body = "",
+            highPriority = false,
+        )
+        val saved = FfiNotificationEvent(
+            channel = FfiNotificationChannel.WARNINGS,
+            id = "alert-53.55,9.99-warn:moderate",
+            title = "Hamburg: Warning",
+            body = "",
+            highPriority = false,
+        )
+        val result = FfiNotificationCheckResult(
+            events = listOf(active, saved),
+            notifiedAlerts = listOf(
+                "52.52,13.41|old:minor",
+                "52.52,13.41|warn:moderate",
+                "53.55,9.99|warn:moderate",
+            ),
+            lastRainNotify = 0L,
+            lastStormNotify = 0L,
+            lastPollenNotifyDate = "",
+            lastAuroraNotify = 0L,
+            shouldRetry = false,
+            activeAlertIds = null,
+        )
+        val settings = defaultFfiSettings().copy(
+            notifiedAlerts = listOf("52.52,13.41|old:minor"),
+        )
+        val notified = notifyStateAfterBlocked(
+            result, settings, emptySet(), setOf(active.id),
+        )
+        // Only the dropped active-place key stays unseen; the delivered saved
+        // place key with the same alert suffix stays seen.
+        assertEquals(
+            listOf("52.52,13.41|old:minor", "53.55,9.99|warn:moderate"),
+            notified,
+        )
+    }
+
+    @Test
+    fun staleAlertTagsIncludeOnlyUnbackedWarningNotifications() {
+        val active = setOf("alert-warn:severe", "alert-53.55,9.99-warn:minor")
+        val existing = listOf(
+            "alert-warn:severe",
+            "alert-53.55,9.99-warn:minor",
+            "alert-old:moderate",
+            "alert-53.55,9.99-old:minor",
+            "rain",
+            "storm",
+            null,
+        )
+        assertEquals(
+            listOf("alert-old:moderate", "alert-53.55,9.99-old:minor"),
+            staleAlertTags(active, existing),
+        )
+        // No active warning IDs (e.g. all warnings ended): every alert tag goes.
+        assertEquals(
+            listOf(
+                "alert-warn:severe",
+                "alert-53.55,9.99-warn:minor",
+                "alert-old:moderate",
+                "alert-53.55,9.99-old:minor",
+            ),
+            staleAlertTags(emptySet(), existing),
         )
     }
 

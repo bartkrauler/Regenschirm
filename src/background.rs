@@ -201,9 +201,8 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
     };
     let tz_offset = *now.offset();
     let radar_coverage = settings.string("radar-coverage");
-    let saved_places = if want_saved {
-        let saved = location::parse_saved(&settings.string("saved-locations"));
-        regenschirm_core::notifications::saved_places_to_watch(&saved, lat, lon)
+    let saved = if want_saved {
+        location::parse_saved(&settings.string("saved-locations"))
     } else {
         Vec::new()
     };
@@ -222,6 +221,15 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
                     }
                 }
             } else { None };
+            // Decide after the active fetch so a freshly cached country feed
+            // is available for the nearby-place comparison.
+            let saved_places = if want_saved {
+                regenschirm_core::notifications::saved_places_to_watch(
+                    &saved, lat, lon, Some(crate::cache::instance()),
+                )
+            } else {
+                Vec::new()
+            };
             let saved_alerts: Vec<(regenschirm_core::location::SavedLocation, Option<regenschirm_core::api::AlertsResponse>)> =
                 if want_saved {
                     regenschirm_core::provider::map_ordered(&saved_places, 4, |place| {
@@ -310,18 +318,20 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         // Scope the seen keys to the coordinates actually fetched (auto mode:
         // the portal fix, not the stored city setting).
         let place = regenschirm_core::notifications::place_id(lat, lon);
-        let result = regenschirm_core::notifications::check_notifications(
+        let scope = regenschirm_core::notifications::seen_scope(lat, lon);
+        let result = regenschirm_core::notifications::check_notifications_scoped(
             alerts.as_ref(), nowcast, storm_nc, pollen_rep.as_ref(), aurora_rep.as_ref(),
             &app_settings, &units, chrono::Utc::now(), &today_str, chrono::Local::now().hour(),
-            &place,
+            &place, &scope,
         );
         let mut result = result;
         for (saved_place, saved_resp) in saved_alerts {
             let Some(response) = saved_resp else { continue; };
             let saved_key = regenschirm_core::notifications::place_id(saved_place.lat, saved_place.lon);
-            let (events, seen) = regenschirm_core::notifications::check_saved_place_alerts(
+            let saved_scope = regenschirm_core::notifications::seen_scope(saved_place.lat, saved_place.lon);
+            let (events, seen) = regenschirm_core::notifications::check_saved_place_alerts_scoped(
                 &response, &app_settings, &units, chrono::Utc::now(),
-                &saved_key, &saved_place.name, &result.notified_alerts,
+                &saved_key, &saved_scope, &saved_place.name, &result.notified_alerts,
             );
             result.events.extend(events);
             result.notified_alerts = seen;
@@ -348,7 +358,7 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         settings.set_string("last-pollen-notify-date", &result.last_pollen_notify_date);
         settings.set_int64("last-aurora-notify", result.last_aurora_notify);
         for event in &result.events {
-            post_event(&app, event);
+            post_event(&app, &place, event);
         }
     });
 }
@@ -356,7 +366,11 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
 
 /// Post via `GApplication`, using `app.show` as the click action (registered in
 /// `main.rs`) and a priority based on the notification channel.
-fn post_event(app: &adw::Application, event: &regenschirm_core::notifications::NotificationEvent) {
+fn post_event(
+    app: &adw::Application,
+    active_place: &str,
+    event: &regenschirm_core::notifications::NotificationEvent,
+) {
     use regenschirm_core::notifications::NotificationChannel;
     let n = gio::Notification::new(&event.title);
     if !event.body.is_empty() {
@@ -369,7 +383,13 @@ fn post_event(app: &adw::Application, event: &regenschirm_core::notifications::N
         _ if event.high_priority => n.set_priority(gio::NotificationPriority::High),
         _ => {}
     }
-    app.send_notification(Some(&event.id), &n);
+    // Active-place alert tags are place-scoped; on Linux an unscoped id lets
+    // the same warning replace the old notification after the active place moves.
+    let active_prefix = format!("alert-{active_place}-");
+    let id = event.id.strip_prefix(&active_prefix)
+        .map(|key| format!("alert-{key}"))
+        .unwrap_or_else(|| event.id.clone());
+    app.send_notification(Some(&id), &n);
 }
 
 fn window_active(app: &adw::Application) -> bool {

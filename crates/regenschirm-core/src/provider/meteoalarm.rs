@@ -551,6 +551,22 @@ fn alerts_from_feed(xml: &str, iso: &str, lat: f64, lon: f64) -> Vec<Alert> {
         .collect()
 }
 
+/// True when the cached raw country feed contains any inline CAP polygon
+/// groups; `None` when no cached feed is available. Inline polygons bypass
+/// EMMA region filtering, so nearby points cannot be compared by EMMA codes.
+pub(crate) fn cached_feed_has_inline_polygons(
+    cache: &Cache,
+    iso: &str,
+    max_age_secs: i64,
+) -> Option<bool> {
+    let (body, _) = cache.load_named::<String>(&feed_cache_key(iso), max_age_secs)?;
+    Some(
+        groups_from_feed(&body, iso)
+            .into_iter()
+            .any(|group| !group.inline_polygons.is_empty()),
+    )
+}
+
 /// Fetch the country feed and filter it to the point; places without feed
 /// coverage return an empty alert list, not an error.
 pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {

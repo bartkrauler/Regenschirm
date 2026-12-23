@@ -819,14 +819,29 @@ fn merge_vigilances(
 
 /// Merge MeteoAlarm polygons and MeteoLux vigilances; either source alone can
 /// answer, and only a double failure is an error.
-pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
-    let meteoalarm = super::meteoalarm::alerts(lat, lon);
-    let native = fetch_weather(lat, lon);
+fn combine_alerts(
+    meteoalarm: ApiResult<AlertsResponse>,
+    native: ApiResult<WeatherRaw>,
+    lat: f64,
+    lon: f64,
+) -> ApiResult<AlertsResponse> {
+    let native_failed = native.is_err();
     let mut resp = match meteoalarm {
-        Ok(resp) => resp,
-        // MeteoLux's own vigilances must survive a MeteoAlarm outage.
-        Err(error) if native.is_err() => return Err(error),
-        Err(_) => AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None },
+        Ok(mut resp) => {
+            if native_failed {
+                resp.civil_failed = true;
+            }
+            resp
+        }
+        // MeteoLux's own vigilances must survive a MeteoAlarm outage, but the
+        // partial answer must stay marked incomplete for notification cleanup.
+        Err(error) if native_failed => return Err(error),
+        Err(_) => AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: true,
+            civil_fetched_at: None,
+        },
     };
     if let Ok(raw) = native {
         let meteoalarm_count = resp.alerts.len();
@@ -835,12 +850,35 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     Ok(resp)
 }
 
+pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
+    combine_alerts(super::meteoalarm::alerts(lat, lon), fetch_weather(lat, lon), lat, lon)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn weather_fixture() -> WeatherRaw {
         serde_json::from_str(include_str!("../../../../tests/fixtures/meteolux_weather.json")).unwrap()
+    }
+
+    #[test]
+    fn partial_feed_failure_marks_the_answer_incomplete() {
+        let empty = || Ok(AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: None,
+        });
+        let native = || Ok(weather_fixture());
+        let meteo_err = || Err("meteoalarm offline".to_string());
+        let native_err = || Err("meteolux offline".to_string());
+        // Either feed alone is a partial answer.
+        assert!(combine_alerts(empty(), native_err(), 49.6116, 6.1319).unwrap().civil_failed);
+        assert!(combine_alerts(meteo_err(), native(), 49.6116, 6.1319).unwrap().civil_failed);
+        // No answer at all stays an error; both answering is complete.
+        assert!(combine_alerts(meteo_err(), native_err(), 49.6116, 6.1319).is_err());
+        assert!(!combine_alerts(empty(), native(), 49.6116, 6.1319).unwrap().civil_failed);
     }
 
     #[test]

@@ -436,6 +436,10 @@ pub struct FfiNotificationCheckResult {
     /// True when an enabled feed failed, so WorkManager should retry later
     /// instead of treating the check as a quiet success.
     pub should_retry: bool,
+    /// Notification tags of all currently active warnings. `None` when any
+    /// warning request failed (or only saved places were checked), so stale
+    /// notifications must not be removed from an incomplete list.
+    pub active_alert_ids: Option<Vec<String>>,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]

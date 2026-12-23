@@ -592,6 +592,302 @@ mod tests {
     }
 
     #[test]
+    fn active_alert_ids_cover_active_and_saved_places_and_reject_partial_runs() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-active-ids-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        cache.save_named(
+            "meteoalarm_feed_IT",
+            &include_str!("../../../tests/fixtures/meteoalarm_italy.xml").to_string(),
+        );
+        let now = Utc::now();
+        let make_alert = |id: i64, external: &str| api::Alert {
+            id,
+            severity: Some("severe".into()),
+            onset: (now - chrono::Duration::hours(1)).to_rfc3339(),
+            expires: Some((now + chrono::Duration::hours(6)).to_rfc3339()),
+            event_de: Some("Warnung".into()),
+            event_en: Some("Warning".into()),
+            headline_de: Some("Warnung".into()),
+            headline_en: Some("Warning".into()),
+            description_de: None,
+            description_en: None,
+            instruction_de: None,
+            instruction_en: None,
+            source: AlertSource::Nina,
+            is_civil: Some(true),
+            alert_source_label: Some("NINA".into()),
+            external_id: Some(external.into()),
+            area_desc: None,
+            sender_name: None,
+            url: None,
+            is_cancel: false,
+        };
+        let (active_lat, active_lon) = (52.52, 13.405);
+        let (saved_lat, saved_lon) = (53.55, 9.99);
+        cache.save("alerts", active_lat, active_lon, &AlertsResponse {
+            alerts: vec![make_alert(1, "nina.active")],
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: None,
+        });
+        cache.save("alerts", saved_lat, saved_lon, &AlertsResponse {
+            alerts: vec![make_alert(2, "nina.saved")],
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: None,
+        });
+        let age = regenschirm_core::cache::MAX_AGE_SECS;
+        let active_resp: AlertsResponse = cache.load("alerts", active_lat, active_lon, age).unwrap().0;
+        let saved_resp: AlertsResponse = cache.load("alerts", saved_lat, saved_lon, age).unwrap().0;
+        let mut settings = AppSettings::default();
+        settings.notify_warnings = true;
+        settings.notify_saved_places = true;
+        settings.notify_warning_min_severity = "minor".into();
+        let now_utc = Utc::now();
+        let active_ids = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &settings, now_utc, None,
+        );
+        let saved_key = regenschirm_core::notifications::place_id(saved_lat, saved_lon);
+        let saved_ids = regenschirm_core::notifications::active_alert_ids(
+            &saved_resp, &settings, now_utc, Some(&saved_key),
+        );
+        let combined = combine_active_alert_ids(
+            Some(active_ids.clone()), false, saved_ids.clone(), false,
+        ).expect("complete warning checks produce a tag list");
+        assert_eq!(combined.len(), 2);
+        assert!(combined.contains(&active_ids[0]));
+        assert!(combined.contains(&saved_ids[0]));
+        assert!(saved_ids[0].starts_with(&format!("alert-{saved_key}-")));
+
+        // A saved place within 2 km in the same EMMA warning region is skipped
+        // even when rounding gives it a different place id; both tags stay active.
+        let active_key = regenschirm_core::notifications::place_id(active_lat, active_lon);
+        let near_active = (41.9028, 12.4964);
+        let near_saved = SavedLocation {
+            name: "Nearby".into(), lat: 41.906, lon: 12.4964,
+        };
+        let near_key = regenschirm_core::notifications::place_id(near_saved.lat, near_saved.lon);
+        assert_ne!(
+            near_key,
+            regenschirm_core::notifications::place_id(near_active.0, near_active.1),
+        );
+        assert_eq!(
+            regenschirm_core::notifications::skipped_saved_place_ids(
+                std::slice::from_ref(&near_saved), near_active.0, near_active.1, Some(&cache),
+            ),
+            vec![near_key.clone()],
+        );
+        let same_place_ids = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &settings, now_utc, Some(&active_key),
+        );
+        let near_ids = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &settings, now_utc, Some(&near_key),
+        );
+        let mirrored = combine_active_alert_ids(
+            Some(active_ids.clone()), false,
+            same_place_ids.iter().chain(near_ids.iter()).cloned().collect(), false,
+        ).expect("skipped saved tags are kept active");
+        assert!(mirrored.contains(&active_ids[0]));
+        assert!(mirrored.contains(&same_place_ids[0]));
+        assert!(mirrored.contains(&near_ids[0]));
+
+        // Active place A -> active place B with A saved: A's old unscoped
+        // notification tag must stay active alongside its saved-place tag.
+        let active_a_ids = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &settings, now_utc, None,
+        );
+        let active_b_ids = regenschirm_core::notifications::active_alert_ids(
+            &saved_resp, &settings, now_utc, None,
+        );
+        let mut saved_a_ids = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &settings, now_utc, Some(&active_key),
+        );
+        saved_a_ids.extend(active_a_ids.iter().cloned());
+        let after_move = combine_active_alert_ids(
+            Some(active_b_ids), false, saved_a_ids, false,
+        ).expect("moving away keeps saved-place tags");
+        assert!(after_move.contains(&active_a_ids[0]));
+        assert!(after_move.contains(&format!("alert-{active_key}-{}", active_a_ids[0].strip_prefix("alert-").unwrap())));
+
+        // A failed or partial civil-protection answer makes the list unknown.
+        let mut civil_failed = active_resp;
+        civil_failed.civil_failed = true;
+        let partial_ids = regenschirm_core::notifications::active_alert_ids(
+            &civil_failed, &settings, now_utc, None,
+        );
+        assert_eq!(
+            combine_active_alert_ids(
+                Some(partial_ids), civil_failed.civil_failed, saved_ids.clone(), false,
+            ),
+            None,
+        );
+        // A failed saved-place check makes the whole list unknown too.
+        assert_eq!(
+            combine_active_alert_ids(Some(active_ids), false, saved_ids, true),
+            None,
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn notification_cache_skips_point_filtered_answers_for_nearby_points() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-point-cache-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        // Both points round to 49.75,6.13; the point-filtered generic cache
+        // answer saved for one must not be reused for the other.
+        cache.save("alerts", 49.7499, 6.13, &AlertsResponse {
+            alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None,
+        });
+        assert!(cached_notification_alerts(&cache, 49.7499, 6.13).is_none());
+        assert!(cached_notification_alerts(&cache, 49.7501, 6.13).is_none());
+        // MeteoAlarm raw feeds are re-filtered at the exact point,
+        // so those cached answers may be reused.
+        cache.save_named(
+            "meteoalarm_feed_IT",
+            &include_str!("../../../tests/fixtures/meteoalarm_italy.xml").to_string(),
+        );
+        assert!(cached_notification_alerts(&cache, 41.9028, 12.4964).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn partial_cached_alerts_are_refetched_with_cached_fallback() {
+        let _guard = lock();
+        let at = std::time::SystemTime::UNIX_EPOCH;
+        let complete = AlertsResponse {
+            alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None,
+        };
+        let partial = AlertsResponse {
+            alerts: Vec::new(), location: None, civil_failed: true, civil_fetched_at: None,
+        };
+        // A fresh complete answer skips the live call.
+        let used = choose_notification_alerts(Some((complete.clone(), at)), || {
+            panic!("live call must not run for a complete cache hit")
+        }).unwrap();
+        assert!(!used.civil_failed);
+        // A partial answer triggers a live refetch.
+        let refreshed = choose_notification_alerts(Some((partial.clone(), at)), || Ok(complete.clone())).unwrap();
+        assert!(!refreshed.civil_failed);
+        // If the live refetch fails, the cached partial answer is the fallback.
+        let fallback = choose_notification_alerts(Some((partial, at)), || Err("offline".into())).unwrap();
+        assert!(fallback.civil_failed);
+        // Without a cached answer the live error is returned.
+        assert!(choose_notification_alerts(None, || Err("offline".into())).is_err());
+    }
+
+    #[test]
+    fn check_notifications_returns_cached_saved_and_mirrored_tags() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-notification-tags-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        // Active place: Rome (MeteoAlarm Italy). Use a future-dated copy of the
+        // fixture so the warnings are visible.
+        let italy = include_str!("../../../tests/fixtures/meteoalarm_italy.xml")
+            .replace("2026-", "2099-");
+        cache.save_named("meteoalarm_feed_IT", &italy);
+        let france = include_str!("../../../tests/fixtures/meteoalarm_france.xml")
+            .replace("2026-", "2099-");
+        cache.save_named("meteoalarm_feed_FR", &france);
+        let (active_lat, active_lon) = (41.9028, 12.4964);
+        let near = SavedLocation { name: "Nearby".into(), lat: 41.906, lon: 12.4964 };
+        let far = SavedLocation { name: "Grenoble".into(), lat: 45.1885, lon: 5.7245 };
+        let age = regenschirm_core::cache::MAX_AGE_SECS;
+        let active_resp = regenschirm_core::provider::cached_alerts(
+            &cache, active_lat, active_lon, age,
+        ).expect("cached Italy warnings").0;
+        assert!(!active_resp.alerts.is_empty(), "Italy fixture must have active warnings");
+        let far_resp = regenschirm_core::provider::cached_alerts(
+            &cache, far.lat, far.lon, age,
+        ).expect("cached France warnings").0;
+        assert!(!far_resp.alerts.is_empty(), "France fixture must have active warnings");
+
+        let mut settings = FfiAppSettings::from(&AppSettings::default());
+        settings.notify_warnings = true;
+        settings.notify_saved_places = true;
+        settings.notify_rain = false;
+        settings.notify_storms = false;
+        settings.notify_pollen = false;
+        settings.notify_aurora = false;
+        settings.notify_warning_min_severity = "minor".into();
+        settings.saved_locations = location::serialize_saved(&[near.clone(), far.clone()]);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        let result = client.check_notifications(
+            active_lat, active_lon, "Europe/Rome".into(),
+            settings.clone(), "en".into(), false,
+        );
+        let ids = result.active_alert_ids.expect("complete check returns active tags");
+        let app_settings: AppSettings = settings.clone().into();
+        let now_utc = Utc::now();
+        let active_key = regenschirm_core::notifications::place_id(active_lat, active_lon);
+        let near_key = regenschirm_core::notifications::place_id(near.lat, near.lon);
+        let far_key = regenschirm_core::notifications::place_id(far.lat, far.lon);
+        let active_scoped = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &app_settings, now_utc, Some(&active_key),
+        );
+        let active_legacy = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &app_settings, now_utc, None,
+        );
+        let mirrored_near = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &app_settings, now_utc, Some(&near_key),
+        );
+        let far_prefixed = regenschirm_core::notifications::active_alert_ids(
+            &far_resp, &app_settings, now_utc, Some(&far_key),
+        );
+        let far_legacy = regenschirm_core::notifications::active_alert_ids(
+            &far_resp, &app_settings, now_utc, None,
+        );
+        for expected in active_scoped.iter()
+            .chain(active_legacy.iter())
+            .chain(mirrored_near.iter())
+            .chain(far_prefixed.iter())
+            .chain(far_legacy.iter())
+        {
+            assert!(ids.contains(expected), "missing tag {expected} in {ids:?}");
+        }
+
+        // A failed saved-place fetch makes the active list unknown.
+        let fail_lat = far.lat;
+        let fail_lon = far.lon;
+        let failing_fetch = move |cache: &Cache, lat: f64, lon: f64, tz: &str| {
+            if (lat - fail_lat).abs() < 1e-6 && (lon - fail_lon).abs() < 1e-6 {
+                Err("saved place offline".into())
+            } else {
+                alerts_for_notification_check(cache, lat, lon, tz)
+            }
+        };
+        let failed = crate::client::check_notifications_inner(
+            &client, active_lat, active_lon, "Europe/Rome".into(),
+            settings, "en".into(), false, failing_fetch,
+        );
+        assert_eq!(failed.active_alert_ids, None);
+        assert!(failed.should_retry);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn format_place_name_matches_the_snapshot_rule() {
         let _guard = lock();
         assert_eq!(

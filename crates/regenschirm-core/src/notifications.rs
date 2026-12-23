@@ -53,25 +53,81 @@ pub fn place_id(lat: f64, lon: f64) -> String {
     format!("{lat:.2},{lon:.2}")
 }
 
+/// Scope for "already notified" keys. Equals `place_id` unless EMMA warning
+/// region codes are available; then the region is appended so two checked
+/// points on opposite sides of a border that round to the same place id keep
+/// separate seen keys.
+pub fn seen_scope(lat: f64, lon: f64) -> String {
+    let place = place_id(lat, lon);
+    match crate::provider::warning_region_key(lat, lon) {
+        Some(region) => format!("{place}~{region}"),
+        None => place,
+    }
+}
+
 /// A saved place this close to the active location is already covered by the
 /// active-place checks and must not notify twice.
 pub const SAVED_PLACE_MIN_DISTANCE_KM: f64 = 2.0;
 
 const MAX_SEEN_ALERTS: usize = 300;
 
-/// Saved places that are far enough from the active location to need their
-/// own warning check.
+/// A saved place is covered by the active check only when it is close enough,
+/// the active location has warnings at all, and both points share the same
+/// warning provider/region so the alert keys match.
+fn covered_by_active_check(
+    active_lat: f64,
+    active_lon: f64,
+    place_lat: f64,
+    place_lon: f64,
+    regions_comparable: bool,
+) -> bool {
+    crate::pollen::distance_km(active_lat, active_lon, place_lat, place_lon)
+        < SAVED_PLACE_MIN_DISTANCE_KM
+        && crate::provider::capabilities_for(active_lat, active_lon).warnings
+        && regions_comparable
+        && !crate::provider::warning_region_changed(active_lat, active_lon, place_lat, place_lon)
+}
+
+/// Saved places that are close enough to the active location to be covered by
+/// its check, as unique rounded place ids. Their existing saved-place
+/// notification tags must stay active alongside the active-place tags.
+pub fn skipped_saved_place_ids(
+    saved: &[crate::location::SavedLocation],
+    active_lat: f64,
+    active_lon: f64,
+    cache: Option<&crate::cache::Cache>,
+) -> Vec<String> {
+    let comparable =
+        crate::provider::warning_regions_comparable(cache, active_lat, active_lon);
+    let mut ids = Vec::new();
+    for place in saved {
+        if covered_by_active_check(
+            active_lat, active_lon, place.lat, place.lon, comparable,
+        ) {
+            let id = place_id(place.lat, place.lon);
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+/// Saved places that are far enough from the active location, or use a
+/// different warning region/provider, to need their own warning check.
 pub fn saved_places_to_watch(
     saved: &[crate::location::SavedLocation],
     active_lat: f64,
     active_lon: f64,
+    cache: Option<&crate::cache::Cache>,
 ) -> Vec<crate::location::SavedLocation> {
+    let comparable =
+        crate::provider::warning_regions_comparable(cache, active_lat, active_lon);
     saved
         .iter()
-        .filter(|p| {
-            crate::pollen::distance_km(active_lat, active_lon, p.lat, p.lon)
-                >= SAVED_PLACE_MIN_DISTANCE_KM
-        })
+        .filter(|p| !covered_by_active_check(
+            active_lat, active_lon, p.lat, p.lon, comparable,
+        ))
         .cloned()
         .collect()
 }
@@ -161,6 +217,28 @@ fn updated_seen_keys(
     seen
 }
 
+fn alert_event_id(a: &Alert, id_place: Option<&str>) -> String {
+    match id_place {
+        Some(place) => format!("alert-{place}-{}", alert_key(a)),
+        None => format!("alert-{}", alert_key(a)),
+    }
+}
+
+/// Notification tags for every currently visible warning that passes the same
+/// severity filter as new alert events. Used to remove notifications of ended
+/// or cancelled warnings.
+pub fn active_alert_ids(
+    resp: &AlertsResponse,
+    settings: &AppSettings,
+    now: DateTime<Utc>,
+    id_place: Option<&str>,
+) -> Vec<String> {
+    filter_alerts(resp, &settings.notify_warning_min_severity, now)
+        .into_iter()
+        .map(|a| alert_event_id(a, id_place))
+        .collect()
+}
+
 fn alert_events(
     new_alerts: Vec<&Alert>,
     units: &Units,
@@ -187,10 +265,7 @@ fn alert_events(
             }
             NotificationEvent {
                 channel: if civil { NotificationChannel::CivilAlerts } else { NotificationChannel::Warnings },
-                id: match id_place {
-                    Some(place) => format!("alert-{place}-{}", alert_key(a)),
-                    None => format!("alert-{}", alert_key(a)),
-                },
+                id: alert_event_id(a, id_place),
                 title,
                 body,
                 high_priority: civil
@@ -214,12 +289,27 @@ pub fn check_saved_place_alerts(
     place_name: &str,
     prior_seen: &[String],
 ) -> (Vec<NotificationEvent>, Vec<String>) {
+    check_saved_place_alerts_scoped(
+        resp, settings, units, now, place_key, place_key, place_name, prior_seen,
+    )
+}
+
+pub fn check_saved_place_alerts_scoped(
+    resp: &AlertsResponse,
+    settings: &AppSettings,
+    units: &Units,
+    now: DateTime<Utc>,
+    place_key: &str,
+    seen_scope: &str,
+    place_name: &str,
+    prior_seen: &[String],
+) -> (Vec<NotificationEvent>, Vec<String>) {
     if !(settings.notify_warnings && settings.notify_saved_places) {
         return (Vec::new(), prior_seen.to_vec());
     }
     let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
-    let (_, new) = alert_diff(active, prior_seen, place_key);
-    let seen = updated_seen_keys(resp, prior_seen, now, place_key);
+    let (_, new) = alert_diff(active, prior_seen, seen_scope);
+    let seen = updated_seen_keys(resp, prior_seen, now, seen_scope);
     let de = crate::i18n::lang().is_german();
     let events = alert_events(new, units, now, de, Some(place_name), Some(place_key));
     (events, seen)
@@ -274,6 +364,25 @@ pub fn check_notifications(
     hour: u32,
     place: &str,
 ) -> NotificationCheckResult {
+    check_notifications_scoped(
+        alerts, rain, storm, pollen, aurora, settings, units, now, today, hour, place, place,
+    )
+}
+
+pub fn check_notifications_scoped(
+    alerts: Option<&AlertsResponse>,
+    rain: Option<Nowcast>,
+    storm: Option<StormNowcast>,
+    pollen: Option<&PollenReport>,
+    aurora: Option<&crate::aurora::AuroraReport>,
+    settings: &AppSettings,
+    units: &Units,
+    now: DateTime<Utc>,
+    today: &str,
+    hour: u32,
+    place: &str,
+    seen_scope: &str,
+) -> NotificationCheckResult {
     let now_ts = now.timestamp();
     let de = crate::i18n::lang().is_german();
     let mut result = NotificationCheckResult {
@@ -289,9 +398,9 @@ pub fn check_notifications(
         if let Some(resp) = alerts {
             // A missing alert answer leaves persisted seen keys untouched.
             let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
-            let (_, new) = alert_diff(active, &settings.notified_alerts, place);
-            result.notified_alerts = updated_seen_keys(resp, &settings.notified_alerts, now, place);
-            result.events.extend(alert_events(new, units, now, de, None, None));
+            let (_, new) = alert_diff(active, &settings.notified_alerts, seen_scope);
+            result.notified_alerts = updated_seen_keys(resp, &settings.notified_alerts, now, seen_scope);
+            result.events.extend(alert_events(new, units, now, de, None, Some(place)));
         }
     }
 
@@ -628,6 +737,7 @@ mod tests {
         assert_eq!(r.events.len(), 2);
         assert_eq!(r.events[0].channel, NotificationChannel::Warnings);
         assert!(r.events[0].high_priority);
+        assert!(r.events[0].id.starts_with("alert-52.52,13.41-"), "{}", r.events[0].id);
         assert_eq!(r.last_rain_notify, now.timestamp());
         // Second check with persisted state fires nothing.
         settings.notified_alerts = r.notified_alerts.clone();
@@ -686,6 +796,32 @@ mod tests {
             Utc::now(), "2026-12-01", 12, "52.52,13.41",
         );
         assert_eq!(r.notified_alerts.len(), 300);
+    }
+
+    #[test]
+    fn active_alert_ids_match_notification_tags() {
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts.truncate(1);
+        resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        resp.alerts[0].severity = Some("moderate".into());
+        let now = Utc::now();
+        let mut settings = AppSettings::default();
+        settings.notify_warnings = true;
+        settings.notify_warning_min_severity = "minor".into();
+        let ids = active_alert_ids(&resp, &settings, now, None);
+        assert_eq!(ids, vec![format!("alert-{}", alert_key(&resp.alerts[0]))]);
+        let saved = active_alert_ids(&resp, &settings, now, Some("53.55,9.99"));
+        assert_eq!(saved, vec![format!("alert-53.55,9.99-{}", alert_key(&resp.alerts[0]))]);
+
+        // Below the minimum severity or cancelled: no active tag, so an old
+        // notification would be removed.
+        settings.notify_warning_min_severity = "severe".into();
+        assert!(active_alert_ids(&resp, &settings, now, None).is_empty());
+        resp.alerts[0].is_civil = Some(true);
+        assert_eq!(active_alert_ids(&resp, &settings, now, None).len(), 1);
+        resp.alerts[0].is_cancel = true;
+        assert!(active_alert_ids(&resp, &settings, now, None).is_empty());
     }
 
     #[test]
@@ -751,14 +887,115 @@ mod tests {
 
     #[test]
     fn saved_place_duplicates_near_the_active_place_are_skipped() {
+        let base = std::env::temp_dir().join(format!(
+            "regenschirm-emma-skip-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let emma_cache = crate::cache::Cache::new(base.join("it"));
+        emma_cache.save_named(
+            "meteoalarm_feed_IT",
+            &include_str!("../../../tests/fixtures/meteoalarm_italy.xml").to_string(),
+        );
+        let nl_cache = crate::cache::Cache::new(base.join("nl"));
+        nl_cache.save_named(
+            "meteoalarm_feed_NL",
+            &include_str!("../../../tests/fixtures/meteoalarm_netherlands.xml").to_string(),
+        );
+        assert!(crate::provider::warning_regions_comparable(Some(&emma_cache), 41.9028, 12.4964));
+        // Feeds with inline CAP polygons bypass EMMA filtering and are not comparable.
+        assert!(!crate::provider::warning_regions_comparable(Some(&nl_cache), 52.90, 4.70));
+
         let saved = vec![
-            crate::location::SavedLocation { name: "Berlin".into(), lat: 52.52, lon: 13.405 },
-            crate::location::SavedLocation { name: "Berlin nearby".into(), lat: 52.525, lon: 13.41 },
-            crate::location::SavedLocation { name: "Hamburg".into(), lat: 53.55, lon: 9.99 },
+            crate::location::SavedLocation { name: "Rome".into(), lat: 41.9028, lon: 12.4964 },
+            crate::location::SavedLocation { name: "Rome nearby".into(), lat: 41.90286, lon: 12.4964 },
+            crate::location::SavedLocation { name: "Milan".into(), lat: 45.4642, lon: 9.19 },
         ];
-        let watched = saved_places_to_watch(&saved, 52.52, 13.405);
+        let watched = saved_places_to_watch(&saved, 41.9028, 12.4964, Some(&emma_cache));
         assert_eq!(watched.len(), 1);
-        assert_eq!(watched[0].name, "Hamburg");
+        assert_eq!(watched[0].name, "Milan");
+
+        // Providers without EMMA outlines (LU, EE, CH, IL) are not comparable.
+        assert!(!crate::provider::warning_regions_comparable(Some(&emma_cache), 49.744, 6.13));
+
+        // Across a warning-region border, a nearby saved place needs its own
+        // check instead of being skipped by distance.
+        let border_saved = vec![
+            crate::location::SavedLocation { name: "Swiss side".into(), lat: 47.646, lon: 9.178 },
+        ];
+        assert!(
+            crate::pollen::distance_km(47.663, 9.175, 47.646, 9.178)
+                < SAVED_PLACE_MIN_DISTANCE_KM
+        );
+        assert_eq!(saved_places_to_watch(&border_saved, 47.663, 9.175, None).len(), 1);
+        assert!(skipped_saved_place_ids(&border_saved, 47.663, 9.175, None).is_empty());
+
+        // Without warning coverage on the active side, a nearby saved place
+        // is not treated as covered by the active check.
+        let no_feed_saved = vec![
+            crate::location::SavedLocation { name: "Nearby".into(), lat: 55.750, lon: 37.617 },
+        ];
+        assert!(!crate::provider::capabilities_for(55.755, 37.615).warnings);
+        assert_eq!(saved_places_to_watch(&no_feed_saved, 55.755, 37.615, None).len(), 1);
+        assert!(skipped_saved_place_ids(&no_feed_saved, 55.755, 37.615, None).is_empty());
+
+        // SMHI IBWW warnings are polygons, not EMMA regions: an active point
+        // just outside and a saved point just inside the polygon (< 2 km)
+        // must not be skipped by the active check.
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/smhi_warnings.json"
+        ))
+        .unwrap();
+        let geometry = &fixture[0]["warningAreas"][0]["area"]["geometry"];
+        let polys = crate::warning_map::geojson_polygons(geometry);
+        let (active_lat, active_lon) = (55.4, 13.62);
+        let inside_lat = 55.4;
+        let inside_lon = 13.6;
+        assert!(!crate::warning_map::point_in_polys(active_lat, active_lon, &polys));
+        assert!(crate::warning_map::point_in_polys(inside_lat, inside_lon, &polys));
+        assert!(crate::pollen::distance_km(active_lat, active_lon, inside_lat, inside_lon)
+            < SAVED_PLACE_MIN_DISTANCE_KM);
+        assert!(!crate::provider::warning_region_changed(
+            active_lat, active_lon, inside_lat, inside_lon,
+        ));
+        let smhi_saved = vec![crate::location::SavedLocation {
+            name: "Skåne".into(), lat: inside_lat, lon: inside_lon,
+        }];
+        assert_eq!(saved_places_to_watch(&smhi_saved, active_lat, active_lon, None).len(), 1);
+        assert!(skipped_saved_place_ids(&smhi_saved, active_lat, active_lon, None).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn warning_region_border_same_rounded_place_keeps_separate_seen_keys() {
+        let (a_lat, a_lon) = (42.86909, 12.98042);
+        let (b_lat, b_lon) = (42.87029, 12.98042);
+        assert_eq!(place_id(a_lat, a_lon), place_id(b_lat, b_lon));
+        let scope_a = seen_scope(a_lat, a_lon);
+        let scope_b = seen_scope(b_lat, b_lon);
+        assert_ne!(scope_a, scope_b, "{scope_a} == {scope_b}");
+        assert!(scope_a.contains('~') && scope_b.contains('~'));
+
+        let mut resp: AlertsResponse =
+            serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        resp.alerts.truncate(1);
+        resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
+        resp.alerts[0].severity = Some("moderate".into());
+        let settings = settings_with_saved();
+        let now = Utc::now();
+        let place_key = place_id(a_lat, a_lon);
+        let key_a = scoped_alert_key(&resp.alerts[0], &scope_a);
+        let prior = vec![key_a.clone()];
+        // The separately checked saved point must not drop the active point's key.
+        let (_, seen_b) = check_saved_place_alerts_scoped(
+            &resp, &settings, &units(), now, &place_key, &scope_b,
+            "Border saved", &prior,
+        );
+        assert!(seen_b.contains(&key_a), "{seen_b:?}");
+        assert!(
+            seen_b.iter().any(|key| key.starts_with(&format!("{scope_b}|"))),
+            "{seen_b:?}",
+        );
     }
 
     #[test]

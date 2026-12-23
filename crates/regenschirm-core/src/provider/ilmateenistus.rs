@@ -726,22 +726,27 @@ fn merge_hoiatus(
 
 /// Combine MeteoAlarm polygons with county alerts. Either source alone is
 /// enough to answer; only when both fail is an error returned.
-pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
+fn combine_alerts(
+    meteoalarm: ApiResult<AlertsResponse>,
+    hoiatus: ApiResult<Vec<u8>>,
+    lat: f64,
+    lon: f64,
+) -> ApiResult<AlertsResponse> {
     let mut meteo_err = None;
-    let mut resp = match super::meteoalarm::alerts(lat, lon) {
+    let mut resp = match meteoalarm {
         Ok(resp) => resp,
         Err(error) => {
             meteo_err = Some(error);
-            AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None }
+            AlertsResponse {
+                alerts: Vec::new(),
+                location: None,
+                civil_failed: true,
+                civil_fetched_at: None,
+            }
         }
     };
     let meteoalarm_count = resp.alerts.len();
-    match cached_get_bytes(
-        WARN_URL,
-        &[("lang", "eng".to_string())],
-        BODY_LIMIT,
-        StdDuration::from_secs(300),
-    ) {
+    match hoiatus {
         Ok(bytes) => {
             let xml = String::from_utf8_lossy(&bytes);
             merge_hoiatus(&mut resp.alerts, meteoalarm_count, &xml, lat, lon, Utc::now());
@@ -755,9 +760,23 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
             if let Some(meteo) = meteo_err {
                 return Err(format!("{meteo}; hoiatus: {error}"));
             }
+            // MeteoAlarm answered but the national feed failed: keep the
+            // partial answer marked incomplete for notification cleanup.
+            resp.civil_failed = true;
         }
     }
     Ok(resp)
+}
+
+pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
+    let meteoalarm = super::meteoalarm::alerts(lat, lon);
+    let hoiatus = cached_get_bytes(
+        WARN_URL,
+        &[("lang", "eng".to_string())],
+        BODY_LIMIT,
+        StdDuration::from_secs(300),
+    );
+    combine_alerts(meteoalarm, hoiatus, lat, lon)
 }
 
 // ---- radar: GeoServer WMS composites + nowcasting ----
@@ -1082,6 +1101,34 @@ mod tests {
         assert_eq!(report.forecasts[0].title, "2026-12-18 – Night");
         assert!(report.forecasts[0].text.contains("Moderate rain"));
         assert!(!report.headline.is_empty());
+    }
+
+    #[test]
+    fn partial_feed_failure_marks_the_answer_incomplete() {
+        let xml = br#"<warnings><warning>
+            <timestamp>1</timestamp>
+            <area_est>Harju maakond</area_est>
+            <area_eng>Harju County</area_eng>
+            <content_est>Udu. 2099-01-01 04:00 - 2099-01-01 16:00</content_est>
+            <content_eng>Fog 2099-01-01 04:00 - 2099-01-01 16:00</content_eng>
+        </warning></warnings>"#.to_vec();
+        let empty = || Ok(AlertsResponse {
+            alerts: Vec::new(),
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: None,
+        });
+        let meteo_err = || Err("meteoalarm offline".to_string());
+        let hoiatus_err = || Err("hoiatus offline".to_string());
+        // MeteoAlarm down, national feed answers: partial but usable.
+        let partial = combine_alerts(meteo_err(), Ok(xml.clone()), 59.437, 24.754).unwrap();
+        assert!(partial.civil_failed);
+        assert!(!partial.alerts.is_empty());
+        // National feed down, MeteoAlarm answers: also partial.
+        assert!(combine_alerts(empty(), hoiatus_err(), 59.437, 24.754).unwrap().civil_failed);
+        // Both down is still an error; both up is complete.
+        assert!(combine_alerts(meteo_err(), hoiatus_err(), 59.437, 24.754).is_err());
+        assert!(!combine_alerts(empty(), Ok(xml), 59.437, 24.754).unwrap().civil_failed);
     }
 
     #[test]

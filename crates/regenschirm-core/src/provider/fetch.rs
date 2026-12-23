@@ -437,6 +437,88 @@ pub fn alerts(lat: f64, lon: f64, _tz: &str) -> ApiResult<AlertsResponse> {
     }
 }
 
+fn uses_emma_warning_regions(provider: ProviderId) -> bool {
+    matches!(
+        provider,
+        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss
+            | ProviderId::Lhmt | ProviderId::MeteoLux | ProviderId::Chmi
+            | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
+            | ProviderId::Ilmateenistus | ProviderId::Anm | ProviderId::Dpc
+            | ProviderId::HungaroMet | ProviderId::Knmi | ProviderId::Lvgmc | ProviderId::Ims
+            | ProviderId::Ipma
+    )
+}
+
+/// True when `cached_alerts` re-filters a coordinate-independent country feed
+/// at the requested point instead of reading a point-filtered response saved
+/// under a rounded coordinate cell. Only these cached answers are safe to
+/// reuse for another nearby point.
+pub fn cached_alerts_refilters_at_point(lat: f64, lon: f64) -> bool {
+    match resolve(lat, lon) {
+        ProviderId::OpenMeteo if cap_feed::has_feed_for_point(lat, lon) => true,
+        ProviderId::Bmkg => true,
+        ProviderId::Dmi
+        | ProviderId::OpenMeteo
+        | ProviderId::MeteoSwiss
+        | ProviderId::Lhmt
+        | ProviderId::Chmi
+        | ProviderId::Dhmz
+        | ProviderId::Arso
+        | ProviderId::Rmi
+        | ProviderId::Anm
+        | ProviderId::Dpc
+        | ProviderId::HungaroMet
+        | ProviderId::Knmi
+        | ProviderId::Lvgmc
+        | ProviderId::Ims
+        | ProviderId::Ipma => true,
+        _ => false,
+    }
+}
+
+/// Key identifying the warning region of a point for seen-key scoping, if
+/// EMMA region codes are available. Adjacent points on opposite sides of a
+/// region border get different keys even when they share a rounded place id.
+pub fn warning_region_key(lat: f64, lon: f64) -> Option<String> {
+    let id = resolve(lat, lon);
+    if !uses_emma_warning_regions(id) {
+        return None;
+    }
+    let iso = geo::country_code(lat, lon)?;
+    let mut codes = emma::codes_for_point(iso, lat, lon);
+    if codes.is_empty() {
+        return None;
+    }
+    codes.sort_unstable();
+    codes.dedup();
+    Some(format!("{iso}:{}", codes.join("+")))
+}
+
+/// True when warning regions at this point are compared by EMMA/MeteoAlarm
+/// region codes, so `warning_region_changed` can detect a short move across a
+/// warning-area border. Requires real EMMA outlines for the country and a
+/// cached country feed without inline CAP polygons; providers with polygon or
+/// warncell feeds (DWD, SMHI, NWS, CAP feeds, ...) return false and need their
+/// own point check.
+pub fn warning_regions_comparable(cache: Option<&Cache>, lat: f64, lon: f64) -> bool {
+    let id = resolve(lat, lon);
+    if id == ProviderId::OpenMeteo && cap_feed::has_feed_for_point(lat, lon) {
+        return false;
+    }
+    if !uses_emma_warning_regions(id) {
+        return false;
+    }
+    let Some(iso) = geo::country_code(lat, lon) else { return false; };
+    if emma::codes_for_point(iso, lat, lon).is_empty() {
+        return false;
+    }
+    let Some(cache) = cache else { return false; };
+    matches!(
+        meteoalarm::cached_feed_has_inline_polygons(cache, iso, crate::cache::MAX_AGE_SECS),
+        Some(false),
+    )
+}
+
 /// True when moving between the two points crosses a provider, country or
 /// MeteoAlarm warning-region border, even when the move is shorter than the
 /// general GPS drift threshold. Includes providers whose alerts merge
@@ -455,15 +537,7 @@ pub fn warning_region_changed(from_lat: f64, from_lon: f64, to_lat: f64, to_lon:
     if from_provider == ProviderId::OpenMeteo && from_iso.is_some_and(cap_feed::has_feed) {
         return false;
     }
-    if matches!(
-        from_provider,
-        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss
-            | ProviderId::Lhmt | ProviderId::MeteoLux | ProviderId::Chmi
-            | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
-            | ProviderId::Ilmateenistus | ProviderId::Anm | ProviderId::Dpc
-            | ProviderId::HungaroMet | ProviderId::Knmi | ProviderId::Lvgmc | ProviderId::Ims
-            | ProviderId::Ipma
-    ) {
+    if uses_emma_warning_regions(from_provider) {
         let Some(iso) = to_iso else { return false; };
         return emma::codes_for_point(iso, from_lat, from_lon)
             != emma::codes_for_point(iso, to_lat, to_lon);
