@@ -762,6 +762,13 @@ mod tests {
         // A failed refresh after an earlier partial answer still names the time.
         let partial_failed = status_note(Some(&incomplete), Some(saved), true, &units).unwrap();
         assert!(partial_failed.contains("showing the status from"), "{partial_failed}");
+        // The older civil fetch time wins over the newer partial fetch time.
+        let civil = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let local: chrono::DateTime<chrono::Local> = civil.into();
+        assert!(
+            partial_failed.contains(&units.clock(&local.fixed_offset())),
+            "{partial_failed}",
+        );
     }
 
     #[test]
