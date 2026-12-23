@@ -76,8 +76,8 @@ pub use capabilities::{capabilities, capabilities_for, Capabilities};
 pub use fetch::{
     air_quality, alerts, alerts_cached, biowetter, cached_alerts, current_weather, fire_danger,
     flood, history_day, official_uv, pollen, radar_frames, rain_nowcast, report, storms,
-    storms_local, supports_official_uv, warning_map, warning_map_cached, warning_region_changed,
-    weather, widget_radar_frames,
+    storms_local, supports_official_uv, warning_map, warning_map_cached,
+    warning_region_changed, warning_regions_comparable, weather, widget_radar_frames,
 };
 pub use id::{resolve, ProviderId};
 pub use time::{local_date, place_offset};

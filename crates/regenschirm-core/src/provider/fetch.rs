@@ -437,6 +437,30 @@ pub fn alerts(lat: f64, lon: f64, _tz: &str) -> ApiResult<AlertsResponse> {
     }
 }
 
+fn uses_emma_warning_regions(provider: ProviderId) -> bool {
+    matches!(
+        provider,
+        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss
+            | ProviderId::Lhmt | ProviderId::MeteoLux | ProviderId::Chmi
+            | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
+            | ProviderId::Ilmateenistus | ProviderId::Anm | ProviderId::Dpc
+            | ProviderId::HungaroMet | ProviderId::Knmi | ProviderId::Lvgmc | ProviderId::Ims
+            | ProviderId::Ipma
+    )
+}
+
+/// True when warning regions at this point are compared by EMMA/MeteoAlarm
+/// region codes, so `warning_region_changed` can detect a short move across a
+/// warning-area border. Providers with polygon or warncell feeds (DWD, SMHI,
+/// NWS, CAP feeds, ...) return false and need their own point check.
+pub fn warning_regions_comparable(lat: f64, lon: f64) -> bool {
+    let id = resolve(lat, lon);
+    if id == ProviderId::OpenMeteo && cap_feed::has_feed_for_point(lat, lon) {
+        return false;
+    }
+    uses_emma_warning_regions(id)
+}
+
 /// True when moving between the two points crosses a provider, country or
 /// MeteoAlarm warning-region border, even when the move is shorter than the
 /// general GPS drift threshold. Includes providers whose alerts merge
@@ -455,15 +479,7 @@ pub fn warning_region_changed(from_lat: f64, from_lon: f64, to_lat: f64, to_lon:
     if from_provider == ProviderId::OpenMeteo && from_iso.is_some_and(cap_feed::has_feed) {
         return false;
     }
-    if matches!(
-        from_provider,
-        ProviderId::Dmi | ProviderId::OpenMeteo | ProviderId::MeteoSwiss
-            | ProviderId::Lhmt | ProviderId::MeteoLux | ProviderId::Chmi
-            | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Rmi
-            | ProviderId::Ilmateenistus | ProviderId::Anm | ProviderId::Dpc
-            | ProviderId::HungaroMet | ProviderId::Knmi | ProviderId::Lvgmc | ProviderId::Ims
-            | ProviderId::Ipma
-    ) {
+    if uses_emma_warning_regions(from_provider) {
         let Some(iso) = to_iso else { return false; };
         return emma::codes_for_point(iso, from_lat, from_lon)
             != emma::codes_for_point(iso, to_lat, to_lon);

@@ -622,15 +622,18 @@ mod tests {
         assert!(combined.contains(&saved_ids[0]));
         assert!(saved_ids[0].starts_with(&format!("alert-{saved_key}-")));
 
-        // A saved place within 2 km is skipped by the watch list even when GPS
-        // rounding gives it a different place id; both prefixed tags stay active.
+        // A saved place within 2 km in the same EMMA warning region is skipped
+        // even when rounding gives it a different place id; both tags stay active.
         let active_key = regenschirm_core::notifications::place_id(active_lat, active_lon);
+        let near_active = (41.9028, 12.4964);
         let near_saved = SavedLocation {
-            name: "Nearby".into(), lat: 53.554, lon: 9.994,
+            name: "Nearby".into(), lat: 41.906, lon: 12.4964,
         };
-        let near_active = (53.556, 9.994);
         let near_key = regenschirm_core::notifications::place_id(near_saved.lat, near_saved.lon);
-        assert_ne!(near_key, regenschirm_core::notifications::place_id(near_active.0, near_active.1));
+        assert_ne!(
+            near_key,
+            regenschirm_core::notifications::place_id(near_active.0, near_active.1),
+        );
         assert_eq!(
             regenschirm_core::notifications::skipped_saved_place_ids(
                 std::slice::from_ref(&near_saved), near_active.0, near_active.1,
@@ -650,6 +653,24 @@ mod tests {
         assert!(mirrored.contains(&active_ids[0]));
         assert!(mirrored.contains(&same_place_ids[0]));
         assert!(mirrored.contains(&near_ids[0]));
+
+        // Active place A -> active place B with A saved: A's old unscoped
+        // notification tag must stay active alongside its saved-place tag.
+        let active_a_ids = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &settings, now_utc, None,
+        );
+        let active_b_ids = regenschirm_core::notifications::active_alert_ids(
+            &saved_resp, &settings, now_utc, None,
+        );
+        let mut saved_a_ids = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &settings, now_utc, Some(&active_key),
+        );
+        saved_a_ids.extend(active_a_ids.iter().cloned());
+        let after_move = combine_active_alert_ids(
+            Some(active_b_ids), false, saved_a_ids, false,
+        ).expect("moving away keeps saved-place tags");
+        assert!(after_move.contains(&active_a_ids[0]));
+        assert!(after_move.contains(&format!("alert-{active_key}-{}", active_a_ids[0].strip_prefix("alert-").unwrap())));
 
         // A failed or partial civil-protection answer makes the list unknown.
         let mut civil_failed = active_resp;

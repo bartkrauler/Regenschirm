@@ -71,6 +71,7 @@ fn covered_by_active_check(
     crate::pollen::distance_km(active_lat, active_lon, place_lat, place_lon)
         < SAVED_PLACE_MIN_DISTANCE_KM
         && crate::provider::capabilities_for(active_lat, active_lon).warnings
+        && crate::provider::warning_regions_comparable(active_lat, active_lon)
         && !crate::provider::warning_region_changed(active_lat, active_lon, place_lat, place_lon)
 }
 
@@ -829,13 +830,13 @@ mod tests {
     #[test]
     fn saved_place_duplicates_near_the_active_place_are_skipped() {
         let saved = vec![
-            crate::location::SavedLocation { name: "Berlin".into(), lat: 52.52, lon: 13.405 },
-            crate::location::SavedLocation { name: "Berlin nearby".into(), lat: 52.525, lon: 13.41 },
-            crate::location::SavedLocation { name: "Hamburg".into(), lat: 53.55, lon: 9.99 },
+            crate::location::SavedLocation { name: "Rome".into(), lat: 41.9028, lon: 12.4964 },
+            crate::location::SavedLocation { name: "Rome nearby".into(), lat: 41.90286, lon: 12.4964 },
+            crate::location::SavedLocation { name: "Milan".into(), lat: 45.4642, lon: 9.19 },
         ];
-        let watched = saved_places_to_watch(&saved, 52.52, 13.405);
+        let watched = saved_places_to_watch(&saved, 41.9028, 12.4964);
         assert_eq!(watched.len(), 1);
-        assert_eq!(watched[0].name, "Hamburg");
+        assert_eq!(watched[0].name, "Milan");
 
         // Across a warning-region border, a nearby saved place needs its own
         // check instead of being skipped by distance.
@@ -857,6 +858,31 @@ mod tests {
         assert!(!crate::provider::capabilities_for(55.755, 37.615).warnings);
         assert_eq!(saved_places_to_watch(&no_feed_saved, 55.755, 37.615).len(), 1);
         assert!(skipped_saved_place_ids(&no_feed_saved, 55.755, 37.615).is_empty());
+
+        // SMHI IBWW warnings are polygons, not EMMA regions: an active point
+        // just outside and a saved point just inside the polygon (< 2 km)
+        // must not be skipped by the active check.
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/smhi_warnings.json"
+        ))
+        .unwrap();
+        let geometry = &fixture[0]["warningAreas"][0]["area"]["geometry"];
+        let polys = crate::warning_map::geojson_polygons(geometry);
+        let (active_lat, active_lon) = (55.4, 13.62);
+        let inside_lat = 55.4;
+        let inside_lon = 13.6;
+        assert!(!crate::warning_map::point_in_polys(active_lat, active_lon, &polys));
+        assert!(crate::warning_map::point_in_polys(inside_lat, inside_lon, &polys));
+        assert!(crate::pollen::distance_km(active_lat, active_lon, inside_lat, inside_lon)
+            < SAVED_PLACE_MIN_DISTANCE_KM);
+        assert!(!crate::provider::warning_region_changed(
+            active_lat, active_lon, inside_lat, inside_lon,
+        ));
+        let smhi_saved = vec![crate::location::SavedLocation {
+            name: "Skåne".into(), lat: inside_lat, lon: inside_lon,
+        }];
+        assert_eq!(saved_places_to_watch(&smhi_saved, active_lat, active_lon).len(), 1);
+        assert!(skipped_saved_place_ids(&smhi_saved, active_lat, active_lon).is_empty());
     }
 
     #[test]
