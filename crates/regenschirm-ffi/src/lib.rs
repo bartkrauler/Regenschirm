@@ -30,7 +30,7 @@ pub use types::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, FixedOffset, Utc};
+    use chrono::{FixedOffset, Utc};
     use regenschirm_core::api::{self, AlertSource, AlertsResponse, CurrentResponse};
     use regenschirm_core::cache::Cache;
     use regenschirm_core::daily;
@@ -156,23 +156,6 @@ mod tests {
             "de".to_string(), false,
         );
         assert!(client.stale_sources().weather);
-    }
-
-    #[test]
-    fn widget_radar_indices_pick_now_and_fifteen_minute_steps() {
-        let start = DateTime::parse_from_rfc3339("2026-11-22T23:00:00+01:00").unwrap();
-        let timestamps: Vec<String> = (0..27)
-            .map(|i| (start + chrono::Duration::minutes(5 * i)).to_rfc3339())
-            .collect();
-        let now = DateTime::parse_from_rfc3339("2026-11-22T23:12:00+01:00")
-            .unwrap().with_timezone(&Utc);
-        let picks = select_widget_radar_indices(&timestamps, now, 6);
-        assert_eq!(picks, vec![2, 5, 8, 11, 14, 17]);
-        // Fewer frames than requested: no duplicates, just stop at the end.
-        let short = select_widget_radar_indices(&timestamps[..5], now, 6);
-        assert_eq!(short, vec![2]);
-        assert!(select_widget_radar_indices(&[], now, 6).is_empty());
-        assert!(select_widget_radar_indices(&timestamps, now, 0).is_empty());
     }
 
     #[test]

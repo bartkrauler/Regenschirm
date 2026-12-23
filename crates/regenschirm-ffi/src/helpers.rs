@@ -9,7 +9,7 @@ use crate::client::ClientState;
 use crate::types::FfiError;
 use chrono::{DateTime, FixedOffset, Timelike, Utc};
 use regenschirm_core::air::AirResponse;
-use regenschirm_core::api::{self, AlertsResponse, CurrentResponse, WeatherResponse};
+use regenschirm_core::api::{AlertsResponse, CurrentResponse, WeatherResponse};
 use regenschirm_core::biowetter::BiowetterReport;
 use regenschirm_core::cache::{Cache, MAX_AGE_SECS};
 use regenschirm_core::fire_danger::FireDangerReport;
@@ -144,36 +144,6 @@ pub(crate) fn floor5(dt: DateTime<chrono::Local>) -> DateTime<chrono::Local> {
 
 pub(crate) fn next48_records(s: &ClientState, now: DateTime<FixedOffset>) -> Vec<regenschirm_core::api::WeatherRecord> {
     s.weather.as_ref().map(|w| viewmodel::next_48(&w.weather, now)).unwrap_or_default()
-}
-
-/// Pick the "now" frame and up to `max_frames` future frames roughly 15
-/// minutes apart (DWD delivers a 5-minute grid) for the animated radar widget.
-pub(crate) fn select_widget_radar_indices(
-    timestamps: &[String],
-    now_utc: DateTime<Utc>,
-    max_frames: usize,
-) -> Vec<usize> {
-    if timestamps.is_empty() || max_frames == 0 {
-        return Vec::new();
-    }
-    let now_index = timestamps
-        .iter()
-        .rposition(|ts| api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now_utc))
-        .unwrap_or(0);
-    let mut indices = vec![now_index];
-    let mut next_pick = now_utc + chrono::Duration::minutes(12);
-    for (index, ts) in timestamps.iter().enumerate().skip(now_index + 1) {
-        if indices.len() >= max_frames {
-            break;
-        }
-        let Some(parsed) = api::parse_ts(ts) else { continue };
-        let parsed = parsed.with_timezone(&Utc);
-        if parsed >= next_pick {
-            indices.push(index);
-            next_pick = parsed + chrono::Duration::minutes(12);
-        }
-    }
-    indices
 }
 
 pub(crate) fn tone_hex(class: Option<&str>) -> Option<String> {

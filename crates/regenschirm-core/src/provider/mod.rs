@@ -77,7 +77,7 @@ pub use fetch::{
     air_quality, alerts, alerts_cached, biowetter, cached_alerts, current_weather, fire_danger,
     flood, history_day, official_uv, pollen, radar_frames, rain_nowcast, report, storms,
     storms_local, supports_official_uv, warning_map, warning_map_cached, warning_region_changed,
-    weather,
+    weather, widget_radar_frames,
 };
 pub use id::{resolve, ProviderId};
 pub use time::{local_date, place_offset};
@@ -121,6 +121,72 @@ pub fn map_ordered<T: Sync, R: Send>(
         }
     });
     results.into_iter().filter_map(|slot| slot.into_inner().ok().flatten()).collect()
+}
+
+/// Keep only the frames an animated radar widget fetches when `max_frames` is
+/// set: up to `fallback_past` earlier past frames, the current frame and future
+/// frames roughly 15 minutes apart. `items` and `timestamps` share the same
+/// oldest-first order.
+pub(crate) fn limit_radar_frames<T>(
+    items: Vec<T>,
+    timestamps: &[String],
+    now: DateTime<Utc>,
+    max_frames: Option<usize>,
+    fallback_past: usize,
+) -> Vec<T> {
+    let Some(max_frames) = max_frames else { return items };
+    let mut keep = vec![false; items.len()];
+    for index in crate::radar::widget_fetch_indices(timestamps, now, max_frames, fallback_past) {
+        if let Some(slot) = keep.get_mut(index) {
+            *slot = true;
+        }
+    }
+    items
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(item, keep)| keep.then_some(item))
+        .collect()
+}
+
+/// Trim fetched widget frames to what the widget shows: the latest delivered
+/// frame at/before `now` plus future frames roughly 15 minutes apart. If no
+/// past/current frame survived, no forecast frame is shown as "now".
+pub(crate) fn finalize_widget_frames(
+    frames: crate::radar::RadarFrames,
+    now: DateTime<Utc>,
+    max_frames: usize,
+) -> crate::radar::RadarFrames {
+    let timestamps = frames.timestamps();
+    let has_current = timestamps.iter().any(|ts| {
+        crate::api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now)
+    });
+    if !has_current {
+        return crate::radar::RadarFrames {
+            frames: Vec::new(),
+            has_forecast: false,
+            quota: frames.quota,
+        };
+    }
+    let mut keep = vec![false; frames.frames.len()];
+    for index in crate::radar::select_widget_radar_indices(&timestamps, now, max_frames) {
+        if let Some(slot) = keep.get_mut(index) {
+            *slot = true;
+        }
+    }
+    let frames_kept: Vec<_> = frames
+        .frames
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(frame, keep)| keep.then_some(frame))
+        .collect();
+    let has_forecast = frames_kept.iter().any(|(ts, _)| {
+        crate::api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) > now)
+    });
+    crate::radar::RadarFrames {
+        frames: frames_kept,
+        has_forecast,
+        quota: frames.quota,
+    }
 }
 
 /// Parse a number that a provider sends as text. `str::parse` also accepts

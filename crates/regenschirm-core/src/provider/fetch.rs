@@ -21,16 +21,17 @@
 
 use super::time::{dwd_day_window, is_solar_day, DWD_TZ};
 use super::{
-    anm, arso, bmkg, cap_feed, chmi, dhmz, dmi, dpc, dwd, eccc, emma, fmi, geo, geosphere, hko,
-    hungaromet, ilmateenistus, imgw, imo, ims, ipma, jma, knmi, lhmt, lvgmc, met_eireann,
-    meteoalarm, meteolux, meteoswiss, metno, nea, nws, open_meteo, rmi, resolve, smhi, ProviderId,
+    anm, arso, bmkg, cap_feed, chmi, dhmz, dmi, dpc, dwd, eccc, emma, finalize_widget_frames, fmi,
+    geo, geosphere, hko, hungaromet, ilmateenistus, imgw, imo, ims, ipma, jma, knmi, lhmt, lvgmc,
+    met_eireann, meteoalarm, meteolux, meteoswiss, metno, nea, nws, open_meteo, rmi, resolve, smhi,
+    ProviderId,
 };
 use crate::api::{AlertsResponse, ApiResult, CurrentResponse, WeatherResponse};
 use crate::biowetter::BiowetterReport;
 use crate::cache::Cache;
 use crate::fire_danger::FireDangerReport;
 use crate::pollen::PollenReport;
-use crate::radar::{Nowcast, RadarFrames};
+use crate::radar::{Nowcast, RadarFrames, WIDGET_RADAR_FRAMES};
 use crate::report::DwdReport;
 use crate::storms::StormData;
 use crate::uv::OfficialUvReport;
@@ -792,4 +793,28 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
         ProviderId::Knmi => knmi::radar_frames(lat, lon, coverage),
         _ => Ok(RadarFrames::default()),
     }
+}
+
+/// Radar frames for the home-screen widget: providers fetch only the frames
+/// the widget shows (the current frame, one fallback past frame and up to
+/// five future frames) instead of the whole loop. DWD is served by the FFI
+/// client's Bright Sky response and returns an error here.
+pub fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+    let now = Utc::now();
+    let frames = match resolve(lat, lon) {
+        ProviderId::Dwd => return Err("DWD widget radar is fetched by the client".into()),
+        ProviderId::Smhi => smhi::widget_radar_frames(lat, lon, now),
+        ProviderId::Nws => nws::widget_radar_frames(lat, lon, coverage, now),
+        ProviderId::Eccc => eccc::widget_radar_frames(lat, lon, coverage, now),
+        ProviderId::Chmi => chmi::widget_radar_frames(lat, lon, now),
+        ProviderId::Arso => arso::radar_frames(lat, lon),
+        ProviderId::Dpc => dpc::widget_radar_frames(lat, lon, now),
+        ProviderId::Ilmateenistus => ilmateenistus::widget_radar_frames(lat, lon, coverage, now),
+        ProviderId::Nea => nea::widget_radar_frames(lat, lon, coverage, now),
+        ProviderId::Jma => jma::widget_radar_frames(lat, lon, coverage, now),
+        ProviderId::HungaroMet => hungaromet::widget_radar_frames(lat, lon, coverage, now),
+        ProviderId::Knmi => knmi::widget_radar_frames(lat, lon, coverage, now),
+        _ => Ok(RadarFrames::default()),
+    }?;
+    Ok(finalize_widget_frames(frames, now, WIDGET_RADAR_FRAMES))
 }
