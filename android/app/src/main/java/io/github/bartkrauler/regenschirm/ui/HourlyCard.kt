@@ -765,7 +765,7 @@ private fun DrawScope.drawPrecipitationChart(
     textMeasurer: TextMeasurer,
 ) {
     val points = chart.points
-    if (points.isEmpty()) return
+    if (points.isEmpty() && chart.probabilities.isEmpty()) return
     val top = 34.dp.toPx()
     val bottom = 166.dp.toPx()
     val probY = 172.dp.toPx()
@@ -849,23 +849,39 @@ private fun DrawScope.drawPrecipitationChart(
     }
 
     var lastLabelX = -Float.MAX_VALUE
-    var hourlyIndex = 0
-    points.forEach { point ->
-        val ts = runCatching { OffsetDateTime.parse(point.timestamp) }.getOrNull()
-        val show = if (point.highRes) {
-            ts != null && ts.minute % 30 == 0
-        } else {
+    if (points.isEmpty()) {
+        chart.probabilities.forEachIndexed { index, probability ->
+            val ts = runCatching { OffsetDateTime.parse(probability.timestamp) }.getOrNull()
             val midnight = ts != null && ts.hour == 0 && ts.minute == 0
-            val everyThird = hourlyIndex % 3 == 0
-            hourlyIndex++
-            everyThird || midnight
+            if (index % 3 == 0 || midnight) {
+                val x = xFor(probability.x)
+                if (x - lastLabelX >= 32.dp.toPx()) {
+                    val style = if (midnight) dayStyle else dimStyle
+                    val layout = textMeasurer.measure(probability.axisText, style)
+                    drawText(layout, topLeft = Offset(x - layout.size.width / 2f, timeY))
+                    lastLabelX = x
+                }
+            }
         }
-        val x = xFor(point.x)
-        if (show && x - lastLabelX >= 32.dp.toPx()) {
-            val style = if (!point.highRes && ts != null && ts.hour == 0) dayStyle else dimStyle
-            val layout = textMeasurer.measure(point.axisText, style)
-            drawText(layout, topLeft = Offset(x - layout.size.width / 2f, timeY))
-            lastLabelX = x
+    } else {
+        var hourlyIndex = 0
+        points.forEach { point ->
+            val ts = runCatching { OffsetDateTime.parse(point.timestamp) }.getOrNull()
+            val show = if (point.highRes) {
+                ts != null && ts.minute % 30 == 0
+            } else {
+                val midnight = ts != null && ts.hour == 0 && ts.minute == 0
+                val everyThird = hourlyIndex % 3 == 0
+                hourlyIndex++
+                everyThird || midnight
+            }
+            val x = xFor(point.x)
+            if (show && x - lastLabelX >= 32.dp.toPx()) {
+                val style = if (!point.highRes && ts != null && ts.hour == 0) dayStyle else dimStyle
+                val layout = textMeasurer.measure(point.axisText, style)
+                drawText(layout, topLeft = Offset(x - layout.size.width / 2f, timeY))
+                lastLabelX = x
+            }
         }
     }
 

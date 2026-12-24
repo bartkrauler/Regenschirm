@@ -839,6 +839,9 @@ mod tests {
         assert!(rain_rates_from_samples(&[(at(30), 10)], at(30).with_timezone(&Utc)).is_empty());
         let far_future = vec![(at(30), 10), (at(30) + Duration::minutes(126), 20)];
         assert!(rain_rates_from_samples(&far_future, at(30).with_timezone(&Utc)).is_empty());
+        // Two fresh samples entirely in the past cannot form a forecast series.
+        let past_only = vec![(at(25), 5), (at(30), 10)];
+        assert!(rain_rates_from_samples(&past_only, at(32).with_timezone(&Utc)).is_empty());
         // Duplicate timestamps would make the lead-in span collapse to one millisecond.
         let duplicate = vec![(at(30), 10), (at(30), 20)];
         assert!(rain_rates_from_samples(&duplicate, at(30).with_timezone(&Utc)).is_empty());

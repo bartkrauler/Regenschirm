@@ -635,7 +635,7 @@ fn draw(
     mode: HourlyMode,
 ) {
     if mode == HourlyMode::Precipitation {
-        if !precip.points.is_empty() {
+        if !precip.points.is_empty() || !precip.probabilities.is_empty() {
             draw_precipitation(cr, area, precip, selected, hover);
         }
         return;
@@ -1016,22 +1016,37 @@ fn draw_precipitation(
 
     // Time labels: every 30 minutes in the radar lead-in, every third hour later.
     let mut last_label_x = f64::NEG_INFINITY;
-    let mut hourly_index = 0usize;
-    for point in points {
-        let ts = api::parse_ts(&point.timestamp);
-        let show = if point.high_res {
-            ts.is_some_and(|t| t.minute() % 30 == 0)
-        } else {
-            let show = hourly_index % 3 == 0 || ts.is_some_and(|t| t.hour() == 0 && t.minute() == 0);
-            hourly_index += 1;
-            show
-        };
-        let x = x_for(point);
-        if show && x - last_label_x >= 32.0 {
-            let strong = !point.high_res && ts.is_some_and(|t| t.hour() == 0);
-            cr.set_source_rgba(fr, fg_g, fb, if strong { 0.9 } else { 0.7 });
-            text_center(cr, &point.axis_text, x, TIME_Y);
-            last_label_x = x;
+    if points.is_empty() {
+        for (hourly_index, probability) in chart.probabilities.iter().enumerate() {
+            let ts = api::parse_ts(&probability.timestamp);
+            let midnight = ts.is_some_and(|t| t.hour() == 0 && t.minute() == 0);
+            if hourly_index % 3 == 0 || midnight {
+                let x = probability.x * COL_W;
+                if x - last_label_x >= 32.0 {
+                    cr.set_source_rgba(fr, fg_g, fb, if midnight { 0.9 } else { 0.7 });
+                    text_center(cr, &probability.axis_text, x, TIME_Y);
+                    last_label_x = x;
+                }
+            }
+        }
+    } else {
+        let mut hourly_index = 0usize;
+        for point in points {
+            let ts = api::parse_ts(&point.timestamp);
+            let show = if point.high_res {
+                ts.is_some_and(|t| t.minute() % 30 == 0)
+            } else {
+                let show = hourly_index % 3 == 0 || ts.is_some_and(|t| t.hour() == 0 && t.minute() == 0);
+                hourly_index += 1;
+                show
+            };
+            let x = x_for(point);
+            if show && x - last_label_x >= 32.0 {
+                let strong = !point.high_res && ts.is_some_and(|t| t.hour() == 0);
+                cr.set_source_rgba(fr, fg_g, fb, if strong { 0.9 } else { 0.7 });
+                text_center(cr, &point.axis_text, x, TIME_Y);
+                last_label_x = x;
+            }
         }
     }
 

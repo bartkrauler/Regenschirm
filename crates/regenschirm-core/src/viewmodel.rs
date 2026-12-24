@@ -1204,6 +1204,10 @@ pub struct PrecipAxisTick {
 pub struct PrecipProbability {
     pub x: f64,
     pub text: String,
+    pub timestamp: String,
+    /// Clock time (or weekday at midnight) for the x axis, used when the
+    /// forecast has probabilities but no precipitation amounts.
+    pub axis_text: String,
 }
 
 /// Full precipitation chart model shared by GTK4 and Compose.
@@ -1247,6 +1251,7 @@ pub fn precip_chart(
     }
     let mut raw: Vec<RawPoint> = Vec::new();
     let mut now_x;
+    let mut probability_cutoff: Option<i64> = None;
     let hourly_x: Box<dyn Fn(&DateTime<FixedOffset>) -> f64>;
     let build_hourly = |x_for: &dyn Fn(&DateTime<FixedOffset>) -> Option<f64>| -> Vec<RawPoint> {
         hourly.iter().filter_map(|r| {
@@ -1281,6 +1286,7 @@ pub fn precip_chart(
             });
         }
         let lead_end = last;
+        probability_cutoff = Some(lead_end.timestamp_millis());
         let now_frac = ((now.timestamp_millis() - first.timestamp_millis()) as f64 / span_ms)
             .clamp(0.0, 1.0);
         now_x = 0.5 + now_frac * PRECIP_LEAD_IN_TRAVEL_COLUMNS;
@@ -1303,7 +1309,20 @@ pub fn precip_chart(
     let probabilities: Vec<PrecipProbability> = hourly.iter().filter_map(|r| {
         let probability = r.precipitation_probability?;
         let ts = api::parse_ts(&r.timestamp)?;
-        Some(PrecipProbability { x: hourly_x(&ts), text: units.percent(probability) })
+        if probability_cutoff.is_some_and(|cutoff| ts.timestamp_millis() <= cutoff) {
+            return None;
+        }
+        let axis_text = if ts.hour() == 0 && ts.minute() == 0 {
+            weekday_short(ts.weekday())
+        } else {
+            units.clock(&ts)
+        };
+        Some(PrecipProbability {
+            x: hourly_x(&ts),
+            text: units.percent(probability),
+            timestamp: ts.to_rfc3339(),
+            axis_text,
+        })
     }).collect();
 
     let limits = crate::tone::PRECIPITATION_LIMITS;
@@ -1351,7 +1370,9 @@ pub fn precip_chart(
         }
     }).collect();
 
-    let max_x = points.iter().map(|p| p.x).reduce(f64::max);
+    let max_x = points.iter().map(|p| p.x)
+        .chain(probabilities.iter().map(|p| p.x))
+        .reduce(f64::max);
     let base_columns = if has_high_res { PRECIP_LEAD_IN_COLUMNS } else { PRECIP_FALLBACK_COLUMNS };
     let columns = max_x.map_or(base_columns, |max_x| (max_x + 0.5).max(base_columns));
     now_x = now_x.clamp(0.0, columns);
@@ -2069,9 +2090,10 @@ mod tests {
         assert!(hourly[0].x > PRECIP_LEAD_IN_COLUMNS);
         assert!(hourly.windows(2).all(|w| w[1].x - w[0].x > 0.99));
         assert!(hourly[0].scrub_text.contains("50 %"), "{}", hourly[0].scrub_text);
-        assert_eq!(chart.probabilities.len(), 48);
+        assert_eq!(chart.probabilities.len(), 45);
         assert!(chart.probabilities.iter().all(|p| p.text == "50 %"));
-        assert!(chart.probabilities[0].x < PRECIP_LEAD_IN_COLUMNS);
+        assert!((chart.probabilities[0].x - hourly[0].x).abs() < 1e-9);
+        assert_eq!(chart.probabilities[0].timestamp.as_str(), hourly[0].timestamp.as_str());
         assert_eq!(chart.bands.len(), 3);
         assert_eq!(chart.ticks.len(), 3, "extra top tick for > 2 mm/h peak");
         assert!((chart.bands[0].upper_y - (0.5_f64 / 6.0).sqrt()).abs() < 1e-9);
@@ -2106,6 +2128,38 @@ mod tests {
 
         let without_radar = precip_chart(&records, None, now, &u);
         assert_eq!(without_radar, chart);
+    }
+
+    #[test]
+    fn precip_chart_shows_probability_only_forecasts_and_keeps_them_in_width() {
+        let u = test_units();
+        let now = DateTime::parse_from_rfc3339("2026-12-23T14:30:00+01:00").unwrap();
+        let start = DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap();
+        let mut records = hourly_precip_records(start, 0.0);
+        for record in &mut records {
+            record.precipitation = None;
+        }
+        let chart = precip_chart(&records, None, now, &u);
+        assert!(chart.points.is_empty());
+        assert_eq!(chart.probabilities.len(), 48);
+        assert_eq!(chart.probabilities[0].timestamp, "2026-12-23T14:00:00+01:00");
+        assert_eq!(chart.probabilities[0].axis_text, "14:00");
+        assert_eq!(chart.columns, 48.0);
+
+        let now = DateTime::parse_from_rfc3339("2026-12-23T14:12:00+01:00").unwrap();
+        let samples = vec![
+            (DateTime::parse_from_rfc3339("2026-12-23T14:10:00+01:00").unwrap(), 0),
+            (DateTime::parse_from_rfc3339("2026-12-23T14:15:00+01:00").unwrap(), 0),
+        ];
+        let high_res = precip_chart(&records, Some(&samples), now, &u);
+        assert!(high_res.points.iter().all(|p| p.high_res));
+        let last = high_res.probabilities.last().unwrap();
+        assert!(
+            high_res.columns >= last.x + 0.5 - 1e-9,
+            "columns {} must include trailing probability at {}",
+            high_res.columns,
+            last.x,
+        );
     }
 
     #[test]
