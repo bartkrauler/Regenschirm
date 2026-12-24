@@ -2,7 +2,12 @@ package io.github.bartkrauler.regenschirm
 
 import android.content.ComponentName
 import android.view.LayoutInflater
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
 import android.widget.ViewFlipper
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -11,11 +16,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.xmlpull.v1.XmlPullParser
 import uniffi.regenschirm_ffi.FfiRadarOverlayImage
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class WidgetRenderingTest {
 
     @Test
@@ -128,11 +135,17 @@ class WidgetRenderingTest {
     @Test
     fun radarLayersStaySmallAndTransparentAsPngIcons() {
         val backdrop = WidgetRadarRenderer.renderBackdrop(dark = true)
-        val frame = WidgetRadarRenderer.renderRainFrame(null, "09:25", dark = true)
-        val foreground = WidgetRadarRenderer.renderForeground(dark = true)
+        val frame = WidgetRadarRenderer.renderRainFrame(null)
+        val foreground = WidgetRadarRenderer.renderForeground()
         assertEquals(320, backdrop.width)
         assertEquals(200, frame.width)
         assertEquals(320, foreground.width)
+        // No baked-in text anywhere: the old time pill sat near the top of
+        // the frame, and the old "N" near the top of the foreground.
+        val framePixels = IntArray(frame.width * frame.height)
+        frame.getPixels(framePixels, 0, frame.width, 0, 0, frame.width, frame.height)
+        assertTrue("empty frame must be fully transparent", framePixels.all { it == 0 })
+        assertEquals(0, foreground.getPixel(160, 20))
         for (bitmap in listOf(backdrop, frame, foreground)) {
             assertEquals(0, bitmap.getPixel(2, 2))
             val png = WidgetRadarRenderer.toPngBytes(bitmap)
@@ -182,8 +195,151 @@ class WidgetRenderingTest {
         val flipper = view.findViewById<ViewFlipper>(R.id.radar_flipper)
         assertNotNull(flipper)
         assertEquals(6, flipper.childCount)
-        assertNotNull(view.findViewById<android.widget.ImageView>(R.id.radar_backdrop))
-        assertNotNull(view.findViewById<android.widget.ImageView>(R.id.radar_foreground))
+        for (index in 0 until 6) {
+            val child = flipper.getChildAt(index) as FrameLayout
+            assertEquals("frame $index needs image and label", 2, child.childCount)
+            assertTrue(child.getChildAt(0) is ImageView)
+            assertTrue(child.getChildAt(1) is TextView)
+        }
+        val frameIds = intArrayOf(
+            R.id.radar_frame_0, R.id.radar_frame_1, R.id.radar_frame_2,
+            R.id.radar_frame_3, R.id.radar_frame_4, R.id.radar_frame_5,
+        )
+        val labelIds = intArrayOf(
+            R.id.radar_frame_label_0, R.id.radar_frame_label_1, R.id.radar_frame_label_2,
+            R.id.radar_frame_label_3, R.id.radar_frame_label_4, R.id.radar_frame_label_5,
+        )
+        for (id in frameIds) assertNotNull(view.findViewById<ImageView>(id))
+        for (id in labelIds) assertNotNull(view.findViewById<TextView>(id))
+        assertNotNull(view.findViewById<TextView>(R.id.radar_north_label))
+        assertNotNull(view.findViewById<ImageView>(R.id.radar_backdrop))
+        assertNotNull(view.findViewById<ImageView>(R.id.radar_foreground))
+    }
+
+    @Test
+    fun fullForecastKeepsDailyColumnsOnWideSizes() {
+        assertFalse(useFullDailyRows(DpSize(320.dp, 360.dp)))
+        assertFalse(useFullDailyRows(DpSize(250.dp, 340.dp)))
+        assertTrue(useFullDailyRows(DpSize(200.dp, 360.dp)))
+        assertFalse(useFullDailyRows(DpSize(200.dp, 280.dp)))
+    }
+
+    @Test
+    fun radarLayoutAdaptsToWidgetSize() {
+        assertEquals(RadarLayoutMode.CIRCLE, radarLayoutMode(DpSize(160.dp, 160.dp)))
+        assertEquals(RadarLayoutMode.CIRCLE, radarLayoutMode(DpSize(180.dp, 210.dp)))
+        assertEquals(RadarLayoutMode.WIDE, radarLayoutMode(DpSize(320.dp, 160.dp)))
+        assertEquals(RadarLayoutMode.RECTANGULAR, radarLayoutMode(DpSize(240.dp, 240.dp)))
+        assertEquals(RadarLayoutMode.RECTANGULAR, radarLayoutMode(DpSize(320.dp, 240.dp)))
+        assertEquals(RadarLayoutMode.RECTANGULAR, radarLayoutMode(DpSize(160.dp, 260.dp)))
+    }
+
+    @Test
+    fun radarLayersKeepTheirAspectRatioOnExtremeSizes() {
+        val (backdropW, backdropH) = radarLayerPx(110.dp, 420.dp, 640, density = 3f)
+        val (frameW, frameH) = radarLayerPx(
+            110.dp, 420.dp, WidgetRadarRenderer.FRAME_PX, density = 3f,
+        )
+        assertEquals(168 to 640, backdropW to backdropH)
+        assertEquals(52 to 200, frameW to frameH)
+        val backdropRatio = backdropW.toDouble() / backdropH
+        val frameRatio = frameW.toDouble() / frameH
+        assertTrue(kotlin.math.abs(backdropRatio - frameRatio) < 0.01)
+        val frame = WidgetRadarRenderer.renderRainFrame(
+            null,
+            widthPx = frameW,
+            heightPx = frameH,
+            rectangular = true,
+            cornerRadiusPx = 10f,
+        )
+        assertEquals(52, frame.width)
+        assertEquals(200, frame.height)
+    }
+
+    @Test
+    fun radarCornerRadiusScalesWithTheLayerBitmap() {
+        val backdrop = radarCornerRadiusPx(
+            cornerRadius = 28.dp,
+            width = 110.dp,
+            height = 420.dp,
+            bitmapWidth = 168,
+            bitmapHeight = 640,
+            density = 3f,
+            rectangular = true,
+        )
+        val frame = radarCornerRadiusPx(
+            cornerRadius = 28.dp,
+            width = 110.dp,
+            height = 420.dp,
+            bitmapWidth = 52,
+            bitmapHeight = 200,
+            density = 3f,
+            rectangular = true,
+        )
+        assertTrue(kotlin.math.abs(backdrop / 168f - frame / 52f) < 0.01f)
+        assertEquals(
+            0f,
+            radarCornerRadiusPx(
+                cornerRadius = 28.dp,
+                width = 160.dp,
+                height = 160.dp,
+                bitmapWidth = 320,
+                bitmapHeight = 320,
+                density = 2f,
+                rectangular = false,
+            ),
+        )
+    }
+
+    @Test
+    fun rectangularRadarLayersKeepRoundedCorners() {
+        val bitmap = WidgetRadarRenderer.render(
+            snapshot = null,
+            dark = false,
+            widthPx = 320,
+            heightPx = 200,
+            rectangular = true,
+            cornerRadiusPx = 32f,
+        )
+        assertEquals(320, bitmap.width)
+        assertEquals(200, bitmap.height)
+        for ((x, y) in listOf(0 to 0, 319 to 0, 0 to 199, 319 to 199)) {
+            assertEquals("corner ($x,$y) must stay transparent", 0, bitmap.getPixel(x, y))
+        }
+        assertTrue(bitmap.getPixel(160, 4) != 0)
+        assertTrue(bitmap.getPixel(160, 100) != 0)
+        val backdrop = WidgetRadarRenderer.renderBackdrop(
+            dark = true,
+            widthPx = 320,
+            heightPx = 200,
+            rectangular = true,
+            cornerRadiusPx = 32f,
+        )
+        assertEquals(0, backdrop.getPixel(0, 0))
+        assertTrue(backdrop.getPixel(160, 100) != 0)
+    }
+
+    @Test
+    fun rectangularRainFrameIsClippedToRoundedCorners() {
+        val overlay = FfiRadarOverlayImage(
+            width = 8u,
+            height = 8u,
+            north = 1.0,
+            south = 0.0,
+            west = 0.0,
+            east = 1.0,
+            rgba = ByteArray(8 * 8 * 4) { 0x80.toByte() },
+        )
+        val frame = WidgetRadarRenderer.renderRainFrame(
+            overlay,
+            widthPx = 320,
+            heightPx = 200,
+            rectangular = true,
+            cornerRadiusPx = 32f,
+        )
+        assertEquals(0, frame.getPixel(0, 0))
+        assertEquals(0, frame.getPixel(319, 199))
+        assertTrue(frame.getPixel(160, 100) != 0)
     }
 
     @Test
