@@ -525,7 +525,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "regenschirm-core"
-version = "1.9.3"
+version = "1.9.4"
 dependencies = [
  "base64",
  "chrono",
@@ -538,7 +538,7 @@ dependencies = [
 
 [[package]]
 name = "regenschirm-ffi"
-version = "1.9.3"
+version = "1.9.4"
 dependencies = [
  "chrono",
  "regenschirm-core",

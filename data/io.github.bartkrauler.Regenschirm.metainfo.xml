@@ -91,6 +91,11 @@
   </supports>
 
   <releases>
+    <release version="1.9.4" date="2026-12-24">
+      <description>
+        <p>Add a precipitation tab to the next-48-hours chart with rain probability, and move the rain probability display there. Improve Android full forecast widgets with columns on wide sizes and let enlarged radar widgets adapt their shape, with sharp native text labels and frame times.</p>
+      </description>
+    </release>
     <release version="1.9.3" date="2026-12-23">
       <description>
         <p>Reduce Android network, battery and memory use: fetch only stale sources on start and place changes, stop superseded refreshes before optional fetches, load only the radar-widget frames that are shown, render the radar map only while on screen and pause offscreen playback, keep radar frames compressed in memory, and cache biowetter, fire danger, flood and regional reports on disk. Show cached weather immediately without waiting for the place name, and remove the non-hitting radar bitmap caches on phone and watch.</p>
