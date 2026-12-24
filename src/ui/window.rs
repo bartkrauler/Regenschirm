@@ -76,6 +76,7 @@ pub(super) struct State {
     pub(super) report: Option<report::DwdReport>,
     pub(super) report_state: Option<String>,
     pub(super) rain_nowcast: Option<Nowcast>,
+    pub(super) rain_samples: Option<Vec<(chrono::DateTime<chrono::FixedOffset>, i16)>>,
     pub(super) storm_nowcast: Option<storms::StormNowcast>,
     pub(super) t_current: Option<SystemTime>,
     pub(super) t_weather: Option<SystemTime>,
@@ -411,7 +412,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             biowetter: None, fire_danger: None, flood: None,
             aurora: None, climate: None,
             report: None, report_state: None,
-            rain_nowcast: None, storm_nowcast: None,
+            rain_nowcast: None, rain_samples: None, storm_nowcast: None,
             t_current: None, t_weather: None, t_alerts: None,
             t_alerts_ok: None, alerts_failed: false, t_radar: None,
             t_radar_ok: None, t_storms: None, t_storms_ok: None,
@@ -440,7 +441,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
 
     let rain_id = {
         let c = ctx.clone();
-        rain_btn.connect_clicked(move |_| c.show_radar())
+        rain_btn.connect_clicked(move |_| c.show_precipitation())
     };
     let history_id = {
         let c = ctx.clone();
@@ -453,6 +454,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             match target {
                 BriefingTarget::Alerts => c.show_alerts(),
                 BriefingTarget::Radar => c.show_radar(),
+                BriefingTarget::Precipitation => c.show_precipitation(),
                 BriefingTarget::Metric(kind) => c.current.show_metric(kind),
                 BriefingTarget::Report => c.show_report(),
             }
@@ -821,15 +823,25 @@ impl Ctx {
 
     /// Scrolls the dashboard to the radar and starts playback.
     fn show_radar(&self) {
+        self.scroll_to_section(&self.map.section.root);
+        self.map.play();
+    }
+
+    /// Scrolls to "Next 48 hours" and opens its Precipitation tab.
+    fn show_precipitation(&self) {
+        self.scroll_to_section(&self.hourly.section.root);
+        self.hourly.show_precipitation();
+    }
+
+    fn scroll_to_section(&self, root: &gtk::Box) {
         let adjustment = self.scrolled.vadjustment();
-        if let Some(point) = self.map.section.root.compute_point(
+        if let Some(point) = root.compute_point(
             &self.scrolled,
             &gtk::graphene::Point::new(0.0, 0.0),
         ) {
             // point.y() is relative to the viewport, so add the current offset.
             adjustment.set_value(adjustment.value() + point.y() as f64);
         }
-        self.map.play();
     }
 
 }

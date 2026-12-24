@@ -7,6 +7,7 @@
 //! to compile here until this binding is updated.
 
 use regenschirm_core::api::AlertSource;
+use regenschirm_core::daily::PrecipKind;
 use regenschirm_core::notifications::{NotificationChannel as CoreChannel, NotificationEvent as CoreEvent};
 use regenschirm_core::viewmodel::{self, MetricKind};
 
@@ -97,6 +98,7 @@ impl From<AlertSource> for FfiAlertSource {
 pub enum FfiBriefingTarget {
     Alerts,
     Radar,
+    Precipitation,
     Metric { kind: FfiMetricKind },
     Report,
 }
@@ -116,6 +118,7 @@ impl From<viewmodel::BriefingModel> for FfiBriefing {
         let target = match b.target {
             viewmodel::BriefingTarget::Alerts => FfiBriefingTarget::Alerts,
             viewmodel::BriefingTarget::Radar => FfiBriefingTarget::Radar,
+            viewmodel::BriefingTarget::Precipitation => FfiBriefingTarget::Precipitation,
             viewmodel::BriefingTarget::Metric(kind) => {
                 FfiBriefingTarget::Metric { kind: kind.into() }
             }
@@ -161,6 +164,107 @@ pub struct FfiHourlyRecord {
     /// Preformatted chart labels ("0,6 mm", "18,0 km/h", "N").
     pub precip_text: Option<String>, pub wind_text: Option<String>,
     pub wind_dir_text: Option<String>,
+}
+
+#[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FfiPrecipKind { Rain, Sleet, Snow, Hail }
+
+impl From<PrecipKind> for FfiPrecipKind {
+    fn from(kind: PrecipKind) -> Self {
+        match kind {
+            PrecipKind::Rain => Self::Rain,
+            PrecipKind::Sleet => Self::Sleet,
+            PrecipKind::Snow => Self::Snow,
+            PrecipKind::Hail => Self::Hail,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiPrecipPoint {
+    pub timestamp: String,
+    pub axis_text: String,
+    pub mm_per_hour: f64,
+    pub rate_text: String,
+    pub kind: FfiPrecipKind,
+    pub kind_label: String,
+    pub high_res: bool,
+    pub x: f64,
+    pub y: f64,
+    pub scrub_text: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiPrecipProbability {
+    pub x: f64,
+    pub text: String,
+    pub timestamp: String,
+    pub axis_text: String,
+    pub scrub_text: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiPrecipBand {
+    pub label: String,
+    pub lower_y: f64,
+    pub upper_y: f64,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiPrecipTick {
+    pub y: f64,
+    pub label: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiPrecipChart {
+    pub points: Vec<FfiPrecipPoint>,
+    pub probabilities: Vec<FfiPrecipProbability>,
+    pub bands: Vec<FfiPrecipBand>,
+    pub ticks: Vec<FfiPrecipTick>,
+    pub summary: String,
+    pub columns: f64,
+    pub now_x: f64,
+    pub has_high_res: bool,
+}
+
+impl From<viewmodel::PrecipChart> for FfiPrecipChart {
+    fn from(chart: viewmodel::PrecipChart) -> Self {
+        Self {
+            points: chart.points.into_iter().map(|p| FfiPrecipPoint {
+                timestamp: p.timestamp,
+                axis_text: p.axis_text,
+                mm_per_hour: p.mm_per_hour,
+                rate_text: p.rate_text,
+                kind: p.kind.into(),
+                kind_label: p.kind_label,
+                high_res: p.high_res,
+                x: p.x,
+                y: p.y,
+                scrub_text: p.scrub_text,
+            }).collect(),
+            probabilities: chart.probabilities.into_iter().map(|p| FfiPrecipProbability {
+                x: p.x,
+                text: p.text,
+                timestamp: p.timestamp,
+                axis_text: p.axis_text,
+                scrub_text: p.scrub_text,
+            }).collect(),
+            bands: chart.bands.into_iter().map(|b| FfiPrecipBand {
+                label: b.label,
+                lower_y: b.lower_y,
+                upper_y: b.upper_y,
+            }).collect(),
+            ticks: chart.ticks.into_iter().map(|t| FfiPrecipTick {
+                y: t.y,
+                label: t.label,
+            }).collect(),
+            summary: chart.summary,
+            columns: chart.columns,
+            now_x: chart.now_x,
+            has_high_res: chart.has_high_res,
+        }
+    }
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
@@ -300,6 +404,7 @@ pub struct FfiDashboardSnapshot {
     pub radar_quota_note: Option<String>,
     pub briefing: Option<FfiBriefing>,
     pub hourly: Vec<FfiHourlyRecord>,
+    pub precip_chart: FfiPrecipChart,
     pub daily: Vec<FfiDailyRow>,
     pub tiles: Vec<FfiMetricTile>,
     pub pinned: Vec<FfiMetricTile>,

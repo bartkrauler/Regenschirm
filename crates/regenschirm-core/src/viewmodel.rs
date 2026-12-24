@@ -349,6 +349,7 @@ impl MetricKind {
 pub enum BriefingTarget {
     Alerts,
     Radar,
+    Precipitation,
     Metric(MetricKind),
     Report,
 }
@@ -1103,7 +1104,7 @@ pub fn briefing(input: &BriefingInputs) -> Option<BriefingModel> {
         return Some(BriefingModel { text, target: BriefingTarget::Radar, level: BriefingLevel::Warning });
     }
     if let Some(text) = nowcast_text(input.rain, input.units) {
-        return Some(BriefingModel { text, target: BriefingTarget::Radar, level: BriefingLevel::Info });
+        return Some(BriefingModel { text, target: BriefingTarget::Precipitation, level: BriefingLevel::Info });
     }
     if let Some(gust) = input.gust_kmh.filter(|g| *g >= 50.0) {
         return Some(BriefingModel {
@@ -1159,6 +1160,282 @@ pub fn briefing(input: &BriefingInputs) -> Option<BriefingModel> {
     None
 }
 
+
+/// Width of the high-resolution radar lead-in in hourly-column units.
+pub const PRECIP_LEAD_IN_COLUMNS: f64 = 4.0;
+const PRECIP_LEAD_IN_TRAVEL_COLUMNS: f64 = 3.0;
+const PRECIP_FALLBACK_COLUMNS: f64 = 48.0;
+
+/// One point of the precipitation intensity chart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrecipPoint {
+    pub timestamp: String,
+    /// Clock time (or weekday at midnight) for the x axis.
+    pub axis_text: String,
+    pub mm_per_hour: f64,
+    pub rate_text: String,
+    pub kind: PrecipKind,
+    pub kind_label: String,
+    /// True for 5-minute radar samples, false for hourly forecast points.
+    pub high_res: bool,
+    /// Horizontal position in hourly-column units (one hour step = 1.0).
+    pub x: f64,
+    /// Square-root-scaled height from 0 (dry) to 1 (chart maximum).
+    pub y: f64,
+    /// Preformatted scrubbing line ("Mon 14:35 · 1.2 mm/h · Rain").
+    pub scrub_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrecipBand {
+    pub label: String,
+    pub lower_y: f64,
+    pub upper_y: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrecipAxisTick {
+    pub y: f64,
+    pub label: String,
+}
+
+/// Hourly precipitation probability label at a chart column position.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrecipProbability {
+    pub x: f64,
+    pub text: String,
+    pub timestamp: String,
+    /// Clock time (or weekday at midnight) for the x axis, used when the
+    /// forecast has probabilities but no precipitation amounts.
+    pub axis_text: String,
+    /// Preformatted scrubbing line ("Mon 14:00 · 65 %").
+    pub scrub_text: String,
+}
+
+/// Full precipitation chart model shared by GTK4 and Compose.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrecipChart {
+    pub points: Vec<PrecipPoint>,
+    pub probabilities: Vec<PrecipProbability>,
+    pub bands: Vec<PrecipBand>,
+    pub ticks: Vec<PrecipAxisTick>,
+    pub summary: String,
+    /// Total scrollable width in hourly-column units.
+    pub columns: f64,
+    /// Position of "now" in the same column units.
+    pub now_x: f64,
+    /// Whether fresh radar samples form the wider 2 h lead-in.
+    pub has_high_res: bool,
+}
+
+/// Build the "Precipitation" tab chart from hourly records and optional radar
+/// point samples. Fresh samples (at most 15 minutes old) form a wider 2 h
+/// lead-in; stale or missing samples fall back to hourly steps across all 48 h.
+pub fn precip_chart(
+    records: &[WeatherRecord],
+    samples: Option<&[(DateTime<FixedOffset>, i16)]>,
+    now: DateTime<FixedOffset>,
+    units: &Units,
+) -> PrecipChart {
+    let hourly = next_48(records, now);
+    let rates = samples
+        .map(|s| crate::radar::rain_rates_from_samples(s, now.with_timezone(&Utc)))
+        .unwrap_or_default();
+    let has_high_res = !rates.is_empty();
+
+    struct RawPoint {
+        ts: DateTime<FixedOffset>,
+        mm_per_hour: f64,
+        probability: Option<f64>,
+        kind: PrecipKind,
+        high_res: bool,
+        x: f64,
+    }
+    let mut raw: Vec<RawPoint> = Vec::new();
+    let mut now_x;
+    let mut probability_cutoff: Option<i64> = None;
+    let hourly_x: Box<dyn Fn(&DateTime<FixedOffset>) -> f64>;
+    let build_hourly = |x_for: &dyn Fn(&DateTime<FixedOffset>) -> Option<f64>| -> Vec<RawPoint> {
+        hourly.iter().filter_map(|r| {
+            let mm_per_hour = r.precipitation?;
+            let ts = api::parse_ts(&r.timestamp)?;
+            let x = x_for(&ts)?;
+            Some(RawPoint {
+                ts,
+                mm_per_hour,
+                probability: r.precipitation_probability,
+                kind: PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref()),
+                high_res: false,
+                x,
+            })
+        }).collect()
+    };
+
+    if has_high_res {
+        let first = rates[0].0;
+        let last = rates[rates.len() - 1].0;
+        let span_ms = (last.timestamp_millis() - first.timestamp_millis()).max(1) as f64;
+        for (ts, mm_per_hour) in &rates {
+            let frac = ((ts.timestamp_millis() - first.timestamp_millis()) as f64 / span_ms)
+                .clamp(0.0, 1.0);
+            raw.push(RawPoint {
+                ts: *ts,
+                mm_per_hour: *mm_per_hour,
+                probability: None,
+                kind: PrecipKind::Rain,
+                high_res: true,
+                x: 0.5 + frac * PRECIP_LEAD_IN_TRAVEL_COLUMNS,
+            });
+        }
+        let lead_end = last;
+        probability_cutoff = Some(lead_end.timestamp_millis());
+        let now_frac = ((now.timestamp_millis() - first.timestamp_millis()) as f64 / span_ms)
+            .clamp(0.0, 1.0);
+        now_x = 0.5 + now_frac * PRECIP_LEAD_IN_TRAVEL_COLUMNS;
+        hourly_x = Box::new(move |ts| {
+            PRECIP_LEAD_IN_COLUMNS
+                + (ts.timestamp_millis() - lead_end.timestamp_millis()) as f64 / 3_600_000.0
+        });
+        raw.extend(build_hourly(&|ts| {
+            (ts.timestamp_millis() > lead_end.timestamp_millis()).then(|| hourly_x(ts))
+        }));
+    } else {
+        let origin = hourly.first().and_then(|r| api::parse_ts(&r.timestamp)).unwrap_or(now);
+        now_x = 0.5 + (now.timestamp_millis() - origin.timestamp_millis()) as f64 / 3_600_000.0;
+        hourly_x = Box::new(move |ts| {
+            0.5 + (ts.timestamp_millis() - origin.timestamp_millis()) as f64 / 3_600_000.0
+        });
+        raw.extend(build_hourly(&|ts| Some(hourly_x(ts))));
+    }
+    raw.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let probabilities: Vec<PrecipProbability> = hourly.iter().filter_map(|r| {
+        let probability = r.precipitation_probability?;
+        let ts = api::parse_ts(&r.timestamp)?;
+        if probability_cutoff.is_some_and(|cutoff| ts.timestamp_millis() <= cutoff) {
+            return None;
+        }
+        let axis_text = if ts.hour() == 0 && ts.minute() == 0 {
+            weekday_short(ts.weekday())
+        } else {
+            units.clock(&ts)
+        };
+        let text = units.percent(probability);
+        let scrub_text = format!(
+            "{} {} · {}",
+            weekday_short(ts.weekday()),
+            units.clock(&ts),
+            text,
+        );
+        Some(PrecipProbability {
+            x: hourly_x(&ts),
+            text,
+            timestamp: ts.to_rfc3339(),
+            axis_text,
+            scrub_text,
+        })
+    }).collect();
+
+    let limits = crate::tone::PRECIPITATION_LIMITS;
+    let max_rate = raw.iter().map(|p| p.mm_per_hour).fold(0.0_f64, f64::max);
+    let scale_max = max_rate.max(limits[1]);
+    let y_of = |mm_per_hour: f64| (mm_per_hour.max(0.0) / scale_max).sqrt().clamp(0.0, 1.0);
+
+    let points: Vec<PrecipPoint> = raw.into_iter().map(|p| {
+        let clock = units.clock(&p.ts);
+        let axis_text = if p.ts.hour() == 0 && p.ts.minute() == 0 {
+            weekday_short(p.ts.weekday())
+        } else {
+            clock.clone()
+        };
+        let rate_text = units.precip_rate(p.mm_per_hour);
+        let kind_label = p.kind.label();
+        let mut scrub_text = format!("{} {} · {}", weekday_short(p.ts.weekday()), clock, rate_text);
+        if let Some(probability) = p.probability {
+            scrub_text.push_str(&format!(" · {}", units.percent(probability)));
+        }
+        if p.mm_per_hour > 0.0 {
+            scrub_text.push_str(&format!(" · {kind_label}"));
+        }
+        PrecipPoint {
+            timestamp: p.ts.to_rfc3339(),
+            axis_text,
+            mm_per_hour: p.mm_per_hour,
+            rate_text,
+            kind: p.kind,
+            kind_label,
+            high_res: p.high_res,
+            x: p.x,
+            y: y_of(p.mm_per_hour),
+            scrub_text,
+        }
+    }).collect();
+
+    let max_x = points.iter().map(|p| p.x)
+        .chain(probabilities.iter().map(|p| p.x))
+        .reduce(f64::max);
+    let base_columns = if has_high_res { PRECIP_LEAD_IN_COLUMNS } else { PRECIP_FALLBACK_COLUMNS };
+    let columns = max_x.map_or(base_columns, |max_x| (max_x + 0.5).max(base_columns));
+    now_x = now_x.clamp(0.0, columns);
+
+    let limit_light = y_of(limits[0]);
+    let limit_heavy = y_of(limits[1]);
+    let bands = vec![
+        PrecipBand {
+            label: precipitation_label(limits[0] / 2.0),
+            lower_y: 0.0,
+            upper_y: limit_light,
+        },
+        PrecipBand {
+            label: precipitation_label((limits[0] + limits[1]) / 2.0),
+            lower_y: limit_light,
+            upper_y: limit_heavy,
+        },
+        PrecipBand {
+            label: precipitation_label(limits[1]),
+            lower_y: limit_heavy,
+            upper_y: 1.0,
+        },
+    ];
+    let mut ticks = vec![
+        PrecipAxisTick { y: limit_light, label: units.precip_rate(limits[0]) },
+        PrecipAxisTick { y: limit_heavy, label: units.precip_rate(limits[1]) },
+    ];
+    if scale_max > limits[1] + f64::EPSILON {
+        ticks.push(PrecipAxisTick { y: 1.0, label: units.precip_rate(scale_max) });
+    }
+
+    let peak_probability = hourly.iter()
+        .filter_map(|r| r.precipitation_probability.map(|p| (p, units.percent(p))))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, text)| text);
+    let summary = if points.is_empty() {
+        match peak_probability.filter(|_| !probabilities.is_empty()) {
+            Some(peak) => tr_fmt("Peak rain probability {peak}", &[("peak", &peak)]),
+            None => tr("No data"),
+        }
+    } else if max_rate <= 0.0 {
+        tr("Dry")
+    } else {
+        let peak = points.iter().max_by(|a, b| a.mm_per_hour.total_cmp(&b.mm_per_hour)).unwrap();
+        let mut text = tr_fmt("Peak precipitation {peak}", &[("peak", &peak.rate_text)]);
+        if peak.kind != PrecipKind::Rain {
+            text.push_str(" \u{00B7} ");
+            text.push_str(&peak.kind_label);
+        }
+        text
+    };
+
+    PrecipChart {
+        points,
+        probabilities,
+        bands,
+        ticks,
+        summary,
+        columns,
+        now_x,
+        has_high_res,
+    }
+}
 
 /// One-line summary for a run of hourly records: wind maxima in wind mode,
 /// otherwise peak precipitation and temperature range.
@@ -1487,7 +1764,7 @@ mod tests {
             units: &units,
         })
         .unwrap();
-        assert_eq!(rain_briefing.target, BriefingTarget::Radar);
+        assert_eq!(rain_briefing.target, BriefingTarget::Precipitation);
         assert_eq!(rain_briefing.level, BriefingLevel::Info);
 
         let calm = briefing(&BriefingInputs {
@@ -1755,6 +2032,199 @@ mod tests {
             Some(tr("now")),
         );
         assert_eq!(storm_nowcast_short(None), None);
+    }
+
+    fn precip_record(
+        timestamp: String,
+        precipitation: Option<f64>,
+        condition: Option<&str>,
+    ) -> WeatherRecord {
+        WeatherRecord {
+            timestamp,
+            temperature: Some(10.0),
+            precipitation,
+            precipitation_probability: Some(50.0),
+            relative_humidity: None,
+            condition: condition.map(str::to_string),
+            icon: None,
+            solar: None,
+            sunshine: None,
+            wind_speed: None,
+            wind_direction: None,
+            wind_gust_speed: None,
+        }
+    }
+
+    fn hourly_precip_records(start: DateTime<FixedOffset>, amount: f64) -> Vec<WeatherRecord> {
+        (0..48)
+            .map(|hour| {
+                let ts = start + chrono::Duration::hours(hour);
+                precip_record(ts.to_rfc3339(), Some(amount), Some("rain"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn precip_chart_uses_fresh_radar_lead_in_then_hourly_points() {
+        let u = test_units();
+        let now = DateTime::parse_from_rfc3339("2026-12-23T14:12:00+01:00").unwrap();
+        let start = DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap();
+        let records = hourly_precip_records(start, 0.2);
+        // 25 samples from 14:05 to 16:05; the first one is before "now".
+        let samples: Vec<(DateTime<FixedOffset>, i16)> = (0..25)
+            .map(|i| {
+                let ts = DateTime::parse_from_rfc3339("2026-12-23T14:05:00+01:00").unwrap()
+                    + chrono::Duration::minutes(i * 5);
+                let value = if i == 3 { 50 } else { 0 }; // 6.0 mm/h at 14:20
+                (ts, value)
+            })
+            .collect();
+        let chart = precip_chart(&records, Some(&samples), now, &u);
+        assert!(chart.has_high_res);
+        let lead: Vec<&PrecipPoint> = chart.points.iter().filter(|p| p.high_res).collect();
+        assert_eq!(lead.len(), 24, "current 14:10 through 16:05 in 5-minute steps");
+        assert!((lead[0].x - 0.5).abs() < 1e-9);
+        assert!((lead.last().unwrap().x - 3.5).abs() < 1e-9);
+        assert!(lead.iter().all(|p| p.kind == PrecipKind::Rain));
+        let peak = chart.points.iter().find(|p| p.high_res && p.mm_per_hour > 0.0).unwrap();
+        assert!((peak.mm_per_hour - 6.0).abs() < 1e-9);
+        assert!((peak.y - 1.0).abs() < 1e-9);
+        assert!(peak.scrub_text.contains("6.0 mm/h"), "{}", peak.scrub_text);
+
+        let hourly: Vec<&PrecipPoint> = chart.points.iter().filter(|p| !p.high_res).collect();
+        assert_eq!(hourly.len(), 45, "hours at or before the lead-in end are not duplicated");
+        assert!(hourly[0].timestamp.starts_with("2026-12-23T17:00:00+01:00"));
+        assert!(hourly[0].x > PRECIP_LEAD_IN_COLUMNS);
+        assert!(hourly.windows(2).all(|w| w[1].x - w[0].x > 0.99));
+        assert!(hourly[0].scrub_text.contains("50 %"), "{}", hourly[0].scrub_text);
+        assert_eq!(chart.probabilities.len(), 45);
+        assert!(chart.probabilities.iter().all(|p| p.text == "50 %"));
+        assert!((chart.probabilities[0].x - hourly[0].x).abs() < 1e-9);
+        assert_eq!(chart.probabilities[0].timestamp.as_str(), hourly[0].timestamp.as_str());
+        assert_eq!(chart.bands.len(), 3);
+        assert_eq!(chart.ticks.len(), 3, "extra top tick for > 2 mm/h peak");
+        assert!((chart.bands[0].upper_y - (0.5_f64 / 6.0).sqrt()).abs() < 1e-9);
+        assert_eq!(chart.bands[0].lower_y, 0.0);
+        assert_eq!(chart.bands[2].upper_y, 1.0);
+        assert!(chart.summary.contains("6.0 mm/h"), "{}", chart.summary);
+        assert!(chart.columns > 48.0);
+        assert!(chart.now_x > 0.5 && chart.now_x < 3.5);
+    }
+
+    #[test]
+    fn precip_chart_falls_back_to_hourly_when_radar_is_stale() {
+        let u = test_units();
+        let now = DateTime::parse_from_rfc3339("2026-12-23T14:30:00+01:00").unwrap();
+        let start = DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap();
+        let records = hourly_precip_records(start, 0.4);
+        let stale = vec![(
+            DateTime::parse_from_rfc3339("2026-12-23T14:05:00+01:00").unwrap(),
+            10,
+        )];
+        let chart = precip_chart(&records, Some(&stale), now, &u);
+        assert!(!chart.has_high_res);
+        assert_eq!(chart.points.len(), 48);
+        assert!(chart.points.iter().all(|p| !p.high_res));
+        assert!((chart.points[0].x - 0.5).abs() < 1e-9);
+        assert!((chart.points[1].x - 1.5).abs() < 1e-9);
+        assert_eq!(chart.probabilities.len(), 48);
+        assert!((chart.probabilities[0].x - 0.5).abs() < 1e-9);
+        assert_eq!(chart.columns, 48.0);
+        assert!((chart.now_x - 1.0).abs() < 1e-9);
+        assert_eq!(chart.ticks.len(), 2);
+
+        let without_radar = precip_chart(&records, None, now, &u);
+        assert_eq!(without_radar, chart);
+    }
+
+    #[test]
+    fn precip_chart_shows_probability_only_forecasts_and_keeps_them_in_width() {
+        let u = test_units();
+        let now = DateTime::parse_from_rfc3339("2026-12-23T14:30:00+01:00").unwrap();
+        let start = DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap();
+        let mut records = hourly_precip_records(start, 0.0);
+        for record in &mut records {
+            record.precipitation = None;
+        }
+        let chart = precip_chart(&records, None, now, &u);
+        assert!(chart.points.is_empty());
+        assert_eq!(chart.probabilities.len(), 48);
+        assert_eq!(chart.probabilities[0].timestamp, "2026-12-23T14:00:00+01:00");
+        assert_eq!(chart.probabilities[0].axis_text, "14:00");
+        assert!(chart.probabilities[0].scrub_text.contains("50 %"), "{}", chart.probabilities[0].scrub_text);
+        assert!(chart.summary.contains("Peak rain probability 50 %"), "{}", chart.summary);
+        assert_eq!(chart.columns, 48.0);
+
+        let now = DateTime::parse_from_rfc3339("2026-12-23T14:12:00+01:00").unwrap();
+        let samples = vec![
+            (DateTime::parse_from_rfc3339("2026-12-23T14:10:00+01:00").unwrap(), 0),
+            (DateTime::parse_from_rfc3339("2026-12-23T14:15:00+01:00").unwrap(), 0),
+        ];
+        let high_res = precip_chart(&records, Some(&samples), now, &u);
+        assert!(high_res.points.iter().all(|p| p.high_res));
+        let last = high_res.probabilities.last().unwrap();
+        assert!(
+            high_res.columns >= last.x + 0.5 - 1e-9,
+            "columns {} must include trailing probability at {}",
+            high_res.columns,
+            last.x,
+        );
+    }
+
+    #[test]
+    fn precip_chart_keeps_dry_days_calm_and_uses_kind_colors() {
+        let u = test_units();
+        let now = DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap();
+        let start = DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap();
+        let dry = precip_chart(&hourly_precip_records(start, 0.0), None, now, &u);
+        assert_eq!(dry.summary, "Dry");
+        assert_eq!(dry.points.len(), 48);
+        assert!(dry.points.iter().all(|p| p.y == 0.0), "dry baseline stays at zero");
+        assert!(dry.points[0].scrub_text.contains("0.0 mm/h"), "{}", dry.points[0].scrub_text);
+        assert!(!dry.points[0].scrub_text.contains("Rain"), "{}", dry.points[0].scrub_text);
+        assert_eq!(dry.bands.len(), 3);
+
+        let mut snow = precip_record("2026-12-23T14:00:00+01:00".into(), Some(1.0), Some("snow"));
+        snow.icon = Some("snow".into());
+        let chart = precip_chart(&[snow], None, now, &u);
+        assert_eq!(chart.points[0].kind, PrecipKind::Snow);
+        assert_eq!(chart.points[0].kind_label, "Snow");
+        assert!(chart.points[0].scrub_text.contains("Snow"), "{}", chart.points[0].scrub_text);
+        assert!(chart.summary.contains("Snow"), "{}", chart.summary);
+
+        let missing = precip_record("2026-12-23T14:00:00+01:00".into(), None, None);
+        let empty = precip_chart(&[missing], None, now, &u);
+        assert!(empty.points.is_empty());
+        assert_eq!(empty.summary, "Peak rain probability 50 %");
+    }
+
+    #[test]
+    fn precip_chart_only_uses_weekday_axis_label_at_exact_midnight() {
+        use chrono::Datelike;
+        let u = test_units();
+        let now = DateTime::parse_from_rfc3339("2026-12-24T00:02:00+01:00").unwrap();
+        let sample = |ts: &str, value: i16| {
+            (DateTime::parse_from_rfc3339(ts).unwrap(), value)
+        };
+        let samples = vec![
+            sample("2026-12-23T23:55:00+01:00", 0),
+            sample("2026-12-24T00:00:00+01:00", 10),
+            sample("2026-12-24T00:05:00+01:00", 20),
+            sample("2026-12-24T00:30:00+01:00", 5),
+        ];
+        let chart = precip_chart(&[], Some(&samples), now, &u);
+        assert!(!chart.points.is_empty());
+        let midnight = chart.points.iter()
+            .find(|p| p.timestamp.starts_with("2026-12-24T00:00:00"))
+            .expect("midnight sample");
+        assert_eq!(
+            midnight.axis_text,
+            weekday_short(NaiveDate::from_ymd_opt(2026, 12, 24).unwrap().weekday()),
+        );
+        let half = chart.points.iter()
+            .find(|p| p.timestamp.starts_with("2026-12-24T00:30:00"))
+            .expect("00:30 sample");
+        assert_eq!(half.axis_text, "00:30");
     }
 
     #[test]

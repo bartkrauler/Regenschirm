@@ -14,7 +14,9 @@ use crate::i18n::tr;
 use crate::units::Units;
 use gtk::prelude::*;
 use regenschirm_core::confidence::ConfidencePoint;
-use regenschirm_core::viewmodel::{hour_summary, monotone_tangents, next_48};
+use regenschirm_core::viewmodel::{
+    hour_summary, monotone_tangents, next_48, precip_chart, PrecipChart, PrecipPoint,
+};
 use chrono::{Datelike, Timelike};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -22,15 +24,14 @@ use std::rc::Rc;
 const COL_W: f64 = 56.0;
 const H: f64 = 232.0;
 const TEMP_TOP: f64 = 20.0;
-const TEMP_BOT: f64 = 104.0;
-const PRECIP_TOP: f64 = 118.0;
 const PRECIP_BOT: f64 = 178.0;
 const PROB_Y: f64 = 194.0;
 const TIME_Y: f64 = 214.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HourlyMode {
-    Weather,
+    Temperature,
+    Precipitation,
     Wind,
 }
 
@@ -42,8 +43,10 @@ pub struct HourlySection {
     summary: gtk::Label,
     kind_legend: gtk::Box,
     range_key: gtk::Label,
+    precip_tab: gtk::ToggleButton,
     data: Rc<RefCell<Vec<WeatherRecord>>>,
     confidence: Rc<RefCell<Vec<ConfidencePoint>>>,
+    precip: Rc<RefCell<PrecipChart>>,
     units: Rc<RefCell<Units>>,
     now_x: Rc<RefCell<f64>>,
     selected: Rc<Cell<Option<usize>>>,
@@ -56,10 +59,16 @@ impl HourlySection {
         let data: Rc<RefCell<Vec<WeatherRecord>>> = Rc::new(RefCell::new(Vec::new()));
         let confidence: Rc<RefCell<Vec<ConfidencePoint>>> = Rc::new(RefCell::new(Vec::new()));
         let units = Rc::new(RefCell::new(units));
+        let precip = Rc::new(RefCell::new(precip_chart(
+            &[],
+            None,
+            chrono::Local::now().fixed_offset(),
+            &units.borrow(),
+        )));
         let now_x = Rc::new(RefCell::new(COL_W / 2.0));
         let selected: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
         let hover: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
-        let mode: Rc<Cell<HourlyMode>> = Rc::new(Cell::new(HourlyMode::Weather));
+        let mode: Rc<Cell<HourlyMode>> = Rc::new(Cell::new(HourlyMode::Temperature));
 
         let area = gtk::DrawingArea::new();
         area.set_content_height(H as i32);
@@ -89,15 +98,20 @@ impl HourlySection {
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         tabs.add_css_class("hourly-tabs");
         tabs.set_valign(gtk::Align::Center);
-        let weather_tab = gtk::ToggleButton::with_label(&tr("Weather"));
-        weather_tab.add_css_class("flat");
-        weather_tab.add_css_class("caption");
-        weather_tab.set_active(true);
+        let temp_tab = gtk::ToggleButton::with_label(&tr("Temperature"));
+        temp_tab.add_css_class("flat");
+        temp_tab.add_css_class("caption");
+        temp_tab.set_active(true);
+        let precip_tab = gtk::ToggleButton::with_label(&tr("Precipitation"));
+        precip_tab.add_css_class("flat");
+        precip_tab.add_css_class("caption");
+        precip_tab.set_group(Some(&temp_tab));
         let wind_tab = gtk::ToggleButton::with_label(&tr("Wind"));
         wind_tab.add_css_class("flat");
         wind_tab.add_css_class("caption");
-        wind_tab.set_group(Some(&weather_tab));
-        tabs.append(&weather_tab);
+        wind_tab.set_group(Some(&temp_tab));
+        tabs.append(&temp_tab);
+        tabs.append(&precip_tab);
         tabs.append(&wind_tab);
 
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -108,7 +122,9 @@ impl HourlySection {
         header.append(&summary);
         header.append(&tabs);
 
-        let weather_key = chart_key(HourlyMode::Weather);
+        let temp_key = chart_key(HourlyMode::Temperature);
+        let precip_key = chart_key(HourlyMode::Precipitation);
+        precip_key.set_visible(false);
         let wind_key = chart_key(HourlyMode::Wind);
         wind_key.set_visible(false);
         let range_key = gtk::Label::new(Some(&tr("Shaded band: 10–90 % ensemble range")));
@@ -120,9 +136,15 @@ impl HourlySection {
         key_row.set_margin_start(12);
         key_row.set_margin_end(12);
         key_row.set_margin_bottom(4);
-        key_row.append(&weather_key);
+        key_row.append(&temp_key);
+        key_row.append(&precip_key);
         key_row.append(&wind_key);
         key_row.append(&range_key);
+        let key_scroll = gtk::ScrolledWindow::new();
+        key_scroll.set_hscrollbar_policy(gtk::PolicyType::Automatic);
+        key_scroll.set_vscrollbar_policy(gtk::PolicyType::Never);
+        key_scroll.set_propagate_natural_height(true);
+        key_scroll.set_child(Some(&key_row));
 
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("card");
@@ -132,7 +154,7 @@ impl HourlySection {
         canvas.set_margin_start(10);
         canvas.set_margin_end(10);
         card.append(&header);
-        card.append(&key_row);
+        card.append(&key_scroll);
         card.append(&scrolled);
 
         let kind_legend = build_kind_legend();
@@ -147,6 +169,7 @@ impl HourlySection {
         {
             let data = data.clone();
             let confidence = confidence.clone();
+            let precip = precip.clone();
             let units = units.clone();
             let now_x = now_x.clone();
             let selected = selected.clone();
@@ -158,6 +181,7 @@ impl HourlySection {
                     cr,
                     &data.borrow(),
                     &confidence.borrow(),
+                    &precip.borrow(),
                     &units.borrow(),
                     *now_x.borrow(),
                     selected.get(),
@@ -170,47 +194,88 @@ impl HourlySection {
         {
             let data = data.clone();
             let confidence = confidence.clone();
+            let precip = precip.clone();
             let units = units.clone();
             let selected = selected.clone();
             let mode = mode.clone();
             let icons = icons.clone();
             let summary = summary.clone();
             let area = area.clone();
-            let weather_key = weather_key.clone();
+            let temp_key = temp_key.clone();
+            let precip_key = precip_key.clone();
             let wind_key = wind_key.clone();
             let kind_legend = kind_legend.clone();
             let range_key = range_key.clone();
-            wind_tab.connect_toggled(move |btn| {
-                let next = if btn.is_active() { HourlyMode::Wind } else { HourlyMode::Weather };
+            let apply_mode: Rc<dyn Fn(HourlyMode)> = Rc::new(move |next| {
                 if mode.replace(next) == next {
                     return;
                 }
+                selected.set(None);
                 let records = data.borrow();
+                let chart = precip.borrow();
+                let columns = if next == HourlyMode::Precipitation {
+                    chart.columns
+                } else {
+                    records.len() as f64
+                };
+                area.set_content_width((columns * COL_W).max(COL_W) as i32);
                 fill_icons(&icons, &records, next);
-                weather_key.set_visible(next == HourlyMode::Weather);
+                icons.set_visible(next != HourlyMode::Precipitation);
+                temp_key.set_visible(next == HourlyMode::Temperature);
+                precip_key.set_visible(next == HourlyMode::Precipitation);
                 wind_key.set_visible(next == HourlyMode::Wind);
-                kind_legend.set_visible(next == HourlyMode::Weather && has_frozen_precip(&records));
-                range_key.set_visible(next == HourlyMode::Weather && !confidence.borrow().is_empty());
-                summary.set_text(&summary_line(&records, selected.get(), next, &units.borrow()));
+                kind_legend.set_visible(
+                    next == HourlyMode::Precipitation
+                        && chart.points.iter().any(|p| p.mm_per_hour > 0.0 && p.kind != PrecipKind::Rain),
+                );
+                range_key.set_visible(
+                    next == HourlyMode::Temperature && !confidence.borrow().is_empty(),
+                );
+                summary.set_text(&summary_line(&records, None, next, &units.borrow(), &chart));
                 area.queue_draw();
+            });
+            let temp_apply = apply_mode.clone();
+            temp_tab.connect_toggled(move |btn| {
+                if btn.is_active() {
+                    temp_apply(HourlyMode::Temperature);
+                }
+            });
+            let precip_apply = apply_mode.clone();
+            precip_tab.connect_toggled(move |btn| {
+                if btn.is_active() {
+                    precip_apply(HourlyMode::Precipitation);
+                }
+            });
+            let wind_apply = apply_mode;
+            wind_tab.connect_toggled(move |btn| {
+                if btn.is_active() {
+                    wind_apply(HourlyMode::Wind);
+                }
             });
         }
 
         {
             // Hovering a column highlights it, so the click target is discoverable.
             let data = data.clone();
+            let precip = precip.clone();
+            let mode = mode.clone();
             let hover = hover.clone();
             let hover_motion = hover.clone();
             let area_for_hover = area.downgrade();
             let motion = gtk::EventControllerMotion::new();
             motion.connect_motion(move |_, x, _| {
-                let index = if data.borrow().is_empty() {
-                    None
+                let index = if mode.get() == HourlyMode::Precipitation {
+                    precip_index_at(x, &precip.borrow())
                 } else {
-                    Some(
-                        ((x / COL_W).floor() as isize)
-                            .clamp(0, data.borrow().len() as isize - 1) as usize,
-                    )
+                    let records = data.borrow();
+                    if records.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            ((x / COL_W).floor() as isize)
+                                .clamp(0, records.len() as isize - 1) as usize,
+                        )
+                    }
                 };
                 if hover_motion.get() != index {
                     hover_motion.set(index);
@@ -236,6 +301,7 @@ impl HourlySection {
         {
             // Click a column to pin its hour details, click again to release.
             let data = data.clone();
+            let precip = precip.clone();
             let units = units.clone();
             let selected = selected.clone();
             let mode = mode.clone();
@@ -243,15 +309,29 @@ impl HourlySection {
             let area_for_click = area.downgrade();
             let gesture = gtk::GestureClick::new();
             gesture.connect_released(move |_, _n, x, _y| {
-                let data = data.borrow();
-                if data.is_empty() {
-                    return;
-                }
-                let index = ((x / COL_W).floor() as isize)
-                    .clamp(0, data.len() as isize - 1) as usize;
+                let mode_now = mode.get();
+                let index = if mode_now == HourlyMode::Precipitation {
+                    precip_index_at(x, &precip.borrow())
+                } else {
+                    let records = data.borrow();
+                    if records.is_empty() {
+                        return;
+                    }
+                    Some(
+                        ((x / COL_W).floor() as isize)
+                            .clamp(0, records.len() as isize - 1) as usize,
+                    )
+                };
+                let Some(index) = index else { return; };
                 let next = if selected.get() == Some(index) { None } else { Some(index) };
                 selected.set(next);
-                summary.set_text(&summary_line(&data, next, mode.get(), &units.borrow()));
+                summary.set_text(&summary_line(
+                    &data.borrow(),
+                    next,
+                    mode_now,
+                    &units.borrow(),
+                    &precip.borrow(),
+                ));
                 if let Some(area) = area_for_click.upgrade() {
                     area.queue_draw();
                 }
@@ -259,13 +339,25 @@ impl HourlySection {
             area.add_controller(gesture);
         }
 
-        Self { section, area, icons, summary, kind_legend, range_key, data, confidence, units, now_x, selected, mode }
+        Self {
+            section, area, icons, summary, kind_legend, range_key, precip_tab,
+            data, confidence, precip, units, now_x, selected, mode,
+        }
     }
 
-    pub fn update(&self, records: &[WeatherRecord], confidence: &[ConfidencePoint], units: &Units) {
-        let records = next_48(records, chrono::Local::now().fixed_offset());
+    pub fn update(
+        &self,
+        records: &[WeatherRecord],
+        confidence: &[ConfidencePoint],
+        units: &Units,
+        rain_samples: Option<&[(chrono::DateTime<chrono::FixedOffset>, i16)]>,
+    ) {
+        let now = chrono::Local::now().fixed_offset();
+        let chart = precip_chart(records, rain_samples, now, units);
+        let records = next_48(records, now);
         *self.confidence.borrow_mut() = confidence.to_vec();
         *self.units.borrow_mut() = *units;
+        *self.precip.borrow_mut() = chart;
         // A new forecast invalidates the pinned hour index.
         self.selected.set(None);
         let mode = self.mode.get();
@@ -281,28 +373,58 @@ impl HourlySection {
             .unwrap_or(COL_W / 2.0);
         *self.now_x.borrow_mut() = nx;
 
-        self.area.set_content_width((records.len() as f64 * COL_W).max(COL_W) as i32);
+        let chart = self.precip.borrow();
+        let columns = if mode == HourlyMode::Precipitation {
+            chart.columns
+        } else {
+            records.len() as f64
+        };
+        self.area.set_content_width((columns * COL_W).max(COL_W) as i32);
         fill_icons(&self.icons, &records, mode);
+        self.icons.set_visible(mode != HourlyMode::Precipitation);
 
-        let summary_text = summary_line(&records, None, mode, units);
+        let summary_text = summary_line(&records, None, mode, units, &chart);
         self.summary.set_text(&summary_text);
         self.area.update_property(&[gtk::accessible::Property::Label(&summary_text)]);
 
-        self.kind_legend.set_visible(mode == HourlyMode::Weather && has_frozen_precip(&records));
+        self.kind_legend.set_visible(
+            mode == HourlyMode::Precipitation
+                && chart.points.iter().any(|p| p.mm_per_hour > 0.0 && p.kind != PrecipKind::Rain),
+        );
         self.range_key
-            .set_visible(mode == HourlyMode::Weather && !confidence.is_empty());
+            .set_visible(mode == HourlyMode::Temperature && !confidence.is_empty());
+        drop(chart);
 
         *self.data.borrow_mut() = records;
         self.area.queue_draw();
         self.section.show();
     }
+
+    pub fn show_precipitation(&self) {
+        self.precip_tab.set_active(true);
+    }
+
+    /// Subtle blue cue on the Precipitation tab when rain is active or imminent.
+    pub fn set_rain_active(&self, active: bool) {
+        if active {
+            self.precip_tab.add_css_class("rain-cue");
+        } else {
+            self.precip_tab.remove_css_class("rain-cue");
+        }
+    }
 }
 
-fn has_frozen_precip(records: &[WeatherRecord]) -> bool {
-    records.iter().any(|r| {
-        r.precipitation.unwrap_or(0.0) > 0.0
-            && PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref()) != PrecipKind::Rain
-    })
+fn precip_index_at(x: f64, chart: &PrecipChart) -> Option<usize> {
+    let xs: Vec<f64> = if chart.points.is_empty() {
+        chart.probabilities.iter().map(|p| p.x).collect()
+    } else {
+        chart.points.iter().map(|p| p.x).collect()
+    };
+    xs.iter().enumerate()
+        .min_by(|(_, a), (_, b)| {
+            (x - *a * COL_W).abs().total_cmp(&(x - *b * COL_W).abs())
+        })
+        .map(|(index, _)| index)
 }
 
 fn fill_icons(icons: &gtk::Box, records: &[WeatherRecord], mode: HourlyMode) {
@@ -311,7 +433,7 @@ fn fill_icons(icons: &gtk::Box, records: &[WeatherRecord], mode: HourlyMode) {
     }
     for r in records {
         match mode {
-            HourlyMode::Weather => {
+            HourlyMode::Temperature => {
                 let icon = gtk::Image::from_icon_name(super::weather_icon(r.icon.as_deref()));
                 icon.set_pixel_size(22);
                 icon.set_size_request(COL_W as i32, 30);
@@ -319,6 +441,7 @@ fn fill_icons(icons: &gtk::Box, records: &[WeatherRecord], mode: HourlyMode) {
                 icon.set_valign(gtk::Align::Center);
                 icons.append(&icon);
             }
+            HourlyMode::Precipitation => {}
             HourlyMode::Wind => {
                 icons.append(&gauges::wind_arrow_cell(r.wind_direction, r.wind_speed, COL_W as i32));
             }
@@ -371,7 +494,21 @@ fn summary_line(
     selected: Option<usize>,
     mode: HourlyMode,
     units: &Units,
+    chart: &PrecipChart,
 ) -> String {
+    if mode == HourlyMode::Precipitation {
+        if let Some(index) = selected {
+            let text = if chart.points.is_empty() {
+                chart.probabilities.get(index).map(|p| p.scrub_text.clone())
+            } else {
+                chart.points.get(index).map(|p| p.scrub_text.clone())
+            };
+            if let Some(text) = text {
+                return text;
+            }
+        }
+        return chart.summary.clone();
+    }
     if let Some(record) = selected.and_then(|index| records.get(index)) {
         return hour_summary(record, units);
     }
@@ -407,7 +544,7 @@ fn series_colors(fg: &gtk::gdk::RGBA) -> ((f64, f64, f64), (f64, f64, f64)) {
 /// Compact key for the active chart series.
 fn chart_key(mode: HourlyMode) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    let item = |kind: u8, label: String| {
+    let item = |kind: u8, alpha: f64, label: String| {
         let item = gtk::Box::new(gtk::Orientation::Horizontal, 5);
         let swatch = gtk::DrawingArea::new();
         swatch.set_content_width(14);
@@ -426,7 +563,7 @@ fn chart_key(mode: HourlyMode) -> gtk::Box {
                     cr.stroke().ok();
                 }
                 1 => {
-                    cr.set_source_rgb(prob_color.0, prob_color.1, prob_color.2);
+                    cr.set_source_rgba(prob_color.0, prob_color.1, prob_color.2, alpha);
                     super::rounded_rect(cr, 1.0, 1.0, w as f64 - 2.0, h as f64 - 2.0, 2.0);
                     cr.fill().ok();
                 }
@@ -456,13 +593,23 @@ fn chart_key(mode: HourlyMode) -> gtk::Box {
         item
     };
     match mode {
-        HourlyMode::Weather => {
-            row.append(&item(0, tr("Temperature")));
-            row.append(&item(1, tr("Rain")));
+        HourlyMode::Temperature => {
+            row.append(&item(0, 1.0, tr("Temperature")));
+        }
+        HourlyMode::Precipitation => {
+            let limits = regenschirm_core::tone::PRECIPITATION_LIMITS;
+            let mids = [limits[0] / 2.0, (limits[0] + limits[1]) / 2.0, limits[1]];
+            for (index, mm_per_hour) in mids.into_iter().enumerate() {
+                row.append(&item(
+                    1,
+                    0.30 + 0.25 * index as f64,
+                    regenschirm_core::viewmodel::precipitation_label(mm_per_hour),
+                ));
+            }
         }
         HourlyMode::Wind => {
-            row.append(&item(2, tr("Wind")));
-            row.append(&item(3, tr("Gusts")));
+            row.append(&item(2, 1.0, tr("Wind")));
+            row.append(&item(3, 1.0, tr("Gusts")));
         }
     }
     row
@@ -497,12 +644,19 @@ fn draw(
     cr: &gtk::cairo::Context,
     data: &[WeatherRecord],
     confidence: &[ConfidencePoint],
+    precip: &PrecipChart,
     units: &Units,
     now_x: f64,
     selected: Option<usize>,
     hover: Option<usize>,
     mode: HourlyMode,
 ) {
+    if mode == HourlyMode::Precipitation {
+        if !precip.points.is_empty() || !precip.probabilities.is_empty() {
+            draw_precipitation(cr, area, precip, selected, hover);
+        }
+        return;
+    }
     if data.is_empty() { return; }
     let fg = area.color();
     let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
@@ -560,7 +714,7 @@ fn draw(
     }
 
     // Faint guides make the vertical scale readable without adding noise.
-    let guide_bot = if mode == HourlyMode::Wind { PRECIP_BOT } else { TEMP_BOT };
+    let guide_bot = PRECIP_BOT;
     cr.set_source_rgba(fr, fg_g, fb, 0.08);
     cr.set_line_width(1.0);
     for step in 0..=2 {
@@ -583,7 +737,7 @@ fn draw(
     }
 
     let selected_dot: Option<(f64, (f64, f64, f64))> = match mode {
-        HourlyMode::Weather => {
+        HourlyMode::Temperature => {
             let conf_map: std::collections::HashMap<i64, (f64, f64)> = confidence
                 .iter()
                 .filter_map(|p| api::parse_ts(&p.timestamp).map(|ts| (ts.timestamp(), (p.p10, p.p90))))
@@ -599,39 +753,9 @@ fn draw(
                 }
             }
             let (tmin, tmax) = extremes(&temps);
-            let max_p = data.iter().filter_map(|r| r.precipitation).fold(1.0_f64, f64::max);
-            let temp_y = |t: f64| TEMP_BOT - (t - tmin) / (tmax - tmin) * (TEMP_BOT - TEMP_TOP);
-
-            // precipitation bars
-            for (i, r) in data.iter().enumerate() {
-                if let Some(p) = r.precipitation {
-                    if p > 0.0 {
-                        let kind = PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref());
-                        let (red, green, blue, alpha) = precip_color(kind);
-                        let h = (p / max_p) * (PRECIP_BOT - PRECIP_TOP);
-                        let x = cx(i) - 9.0;
-                        let y = PRECIP_BOT - h;
-                        cr.set_source_rgba(red, green, blue, alpha);
-                        super::rounded_rect(cr, x, y, 18.0, h.max(1.0), 3.0);
-                        cr.fill().ok();
-                        if kind == PrecipKind::Snow {
-                            cr.set_source_rgba(0.35, 0.55, 0.80, 0.9);
-                            cr.set_line_width(1.0);
-                            cr.rectangle(x + 0.5, y + 0.5, 17.0, (h - 1.0).max(0.5));
-                            cr.stroke().ok();
-                        }
-                    }
-                }
-            }
-            cr.set_source_rgba(fr, fg_g, fb, 0.9);
-            for (i, r) in data.iter().enumerate() {
-                if let Some(p) = r.precipitation {
-                    if p > 0.0 && i % 3 == 0 {
-                        let h = (p / max_p) * (PRECIP_BOT - PRECIP_TOP);
-                        text_center(cr, &units.precip(p), cx(i), PRECIP_BOT - h - 4.0);
-                    }
-                }
-            }
+            let temp_top = TEMP_TOP + 6.0;
+            let temp_bot = PRECIP_BOT - 6.0;
+            let temp_y = |t: f64| temp_bot - (t - tmin) / (tmax - tmin) * (temp_bot - temp_top);
 
             // Opt-in 10–90 % ensemble band behind the temperature curve.
             let band: Vec<(f64, f64, f64)> = (0..data.len())
@@ -662,8 +786,8 @@ fn draw(
                 .collect();
             if let (Some(&(first_x, _)), Some(&(last_x, _))) = (points.first(), points.last()) {
                 trace_monotone(cr, &points);
-                cr.line_to(last_x, TEMP_BOT);
-                cr.line_to(first_x, TEMP_BOT);
+                cr.line_to(last_x, temp_bot);
+                cr.line_to(first_x, temp_bot);
                 cr.close_path();
                 cr.set_source_rgba(line.0, line.1, line.2, 0.10);
                 cr.fill().ok();
@@ -677,16 +801,8 @@ fn draw(
             for (i, r) in data.iter().enumerate() {
                 if let Some(t) = r.temperature {
                     if i % 3 == 0 {
-                        text_center(cr, &units.temperature_value(t), cx(i), temp_y(t) - 8.0);
+                        text_center(cr, &units.temperature(t), cx(i), PROB_Y);
                     }
-                }
-            }
-
-            // probability row
-            for (i, r) in data.iter().enumerate() {
-                if let Some(p) = r.precipitation_probability {
-                    cr.set_source_rgb(prob.0, prob.1, prob.2);
-                    text_center(cr, &units.percent(p), cx(i), PROB_Y);
                 }
             }
 
@@ -757,6 +873,7 @@ fn draw(
                 .and_then(|r| r.wind_speed)
                 .map(|s| (wind_y(s), prob))
         }
+        HourlyMode::Precipitation => unreachable!(),
     };
 
     // time axis
@@ -805,6 +922,179 @@ fn draw(
     text_center(cr, &now_label, now_x, 11.0);
 }
 
+fn precip_point_color(point: &PrecipPoint, blue: (f64, f64, f64)) -> (f64, f64, f64, f64) {
+    if point.high_res {
+        (blue.0, blue.1, blue.2, 0.9)
+    } else {
+        precip_color(point.kind)
+    }
+}
+
+fn draw_precipitation(
+    cr: &gtk::cairo::Context,
+    area: &gtk::DrawingArea,
+    chart: &PrecipChart,
+    selected: Option<usize>,
+    hover: Option<usize>,
+) {
+    let fg = area.color();
+    let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
+    let (_, blue) = series_colors(&fg);
+    let top = TEMP_TOP + 6.0;
+    let bottom = PRECIP_BOT;
+    let width = chart.columns * COL_W;
+    let x_for = |point: &PrecipPoint| point.x * COL_W;
+    let y_for = |point: &PrecipPoint| bottom - point.y.clamp(0.0, 1.0) * (bottom - top);
+
+    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
+    cr.set_line_width(2.0);
+
+    // Intensity bands from PRECIPITATION_LIMITS, already y-scaled by the core.
+    for (index, band) in chart.bands.iter().enumerate() {
+        let y_top = bottom - band.upper_y.clamp(0.0, 1.0) * (bottom - top);
+        let y_bottom = bottom - band.lower_y.clamp(0.0, 1.0) * (bottom - top);
+        cr.set_source_rgba(blue.0, blue.1, blue.2, 0.05 + 0.035 * index as f64);
+        cr.rectangle(0.0, y_top, width, (y_bottom - y_top).max(1.0));
+        cr.fill().ok();
+    }
+    cr.set_source_rgba(fr, fg_g, fb, 0.08);
+    cr.set_line_width(1.0);
+    for band in &chart.bands[..chart.bands.len().saturating_sub(1)] {
+        let y = bottom - band.upper_y.clamp(0.0, 1.0) * (bottom - top);
+        cr.move_to(0.0, y);
+        cr.line_to(width, y);
+        cr.stroke().ok();
+    }
+    cr.set_source_rgba(fr, fg_g, fb, 0.16);
+    cr.move_to(0.0, bottom + 0.5);
+    cr.line_to(width, bottom + 0.5);
+    cr.stroke().ok();
+
+    let points = &chart.points;
+    if points.len() >= 2 {
+        cr.move_to(x_for(&points[0]), y_for(&points[0]));
+        for point in &points[1..] {
+            cr.line_to(x_for(point), y_for(point));
+        }
+        cr.line_to(x_for(points.last().unwrap()), bottom);
+        cr.line_to(x_for(&points[0]), bottom);
+        cr.close_path();
+        cr.set_source_rgba(blue.0, blue.1, blue.2, 0.10);
+        cr.fill().ok();
+    }
+    for pair in points.windows(2) {
+        let (r, g, b, a) = precip_point_color(&pair[1], blue);
+        cr.set_source_rgba(r, g, b, a);
+        cr.set_line_width(if pair[1].high_res { 2.0 } else { 2.5 });
+        cr.move_to(x_for(&pair[0]), y_for(&pair[0]));
+        cr.line_to(x_for(&pair[1]), y_for(&pair[1]));
+        cr.stroke().ok();
+    }
+    for point in points.iter().filter(|p| !p.high_res && p.mm_per_hour > 0.0) {
+        let (r, g, b, a) = precip_point_color(point, blue);
+        cr.set_source_rgba(r, g, b, a);
+        cr.arc(x_for(point), y_for(point), 2.5, 0.0, std::f64::consts::TAU);
+        cr.fill().ok();
+    }
+
+    let selectable_x = |index: usize| -> Option<f64> {
+        if points.is_empty() {
+            chart.probabilities.get(index).map(|p| p.x * COL_W)
+        } else {
+            points.get(index).map(|p| p.x * COL_W)
+        }
+    };
+    if let Some(index) = hover {
+        if let Some(x) = selectable_x(index) {
+            cr.set_source_rgba(fr, fg_g, fb, 0.06);
+            cr.rectangle(x - COL_W / 2.0, top - 4.0, COL_W, bottom - top + 4.0);
+            cr.fill().ok();
+        }
+    }
+    if let Some(index) = selected {
+        if let Some(x) = selectable_x(index) {
+            cr.set_source_rgba(fr, fg_g, fb, 0.35);
+            cr.set_line_width(1.0);
+            cr.move_to(x, top - 4.0);
+            cr.line_to(x, bottom);
+            cr.stroke().ok();
+            if let Some(point) = points.get(index) {
+                let (r, g, b, a) = precip_point_color(point, blue);
+                cr.set_source_rgba(r, g, b, a);
+                cr.arc(x, y_for(point), 4.0, 0.0, std::f64::consts::TAU);
+                cr.fill().ok();
+            }
+        }
+    }
+
+    cr.set_font_size(10.0);
+    for tick in &chart.ticks {
+        let y = bottom - tick.y.clamp(0.0, 1.0) * (bottom - top);
+        cr.set_source_rgba(fr, fg_g, fb, 0.55);
+        cr.move_to(6.0, y - 2.0);
+        let _ = cr.show_text(&tick.label);
+    }
+
+    cr.set_font_size(11.0);
+    cr.set_source_rgb(blue.0, blue.1, blue.2);
+    for probability in &chart.probabilities {
+        text_center(cr, &probability.text, probability.x * COL_W, PROB_Y);
+    }
+
+    // Time labels: every 30 minutes in the radar lead-in, every third hour later.
+    let mut last_label_x = f64::NEG_INFINITY;
+    if points.is_empty() {
+        for (hourly_index, probability) in chart.probabilities.iter().enumerate() {
+            let ts = api::parse_ts(&probability.timestamp);
+            let midnight = ts.is_some_and(|t| t.hour() == 0 && t.minute() == 0);
+            if hourly_index % 3 == 0 || midnight {
+                let x = probability.x * COL_W;
+                if x - last_label_x >= 32.0 {
+                    cr.set_source_rgba(fr, fg_g, fb, if midnight { 0.9 } else { 0.7 });
+                    text_center(cr, &probability.axis_text, x, TIME_Y);
+                    last_label_x = x;
+                }
+            }
+        }
+    } else {
+        let mut hourly_index = 0usize;
+        for point in points {
+            let ts = api::parse_ts(&point.timestamp);
+            let show = if point.high_res {
+                ts.is_some_and(|t| t.minute() % 30 == 0)
+            } else {
+                let show = hourly_index % 3 == 0 || ts.is_some_and(|t| t.hour() == 0 && t.minute() == 0);
+                hourly_index += 1;
+                show
+            };
+            let x = x_for(point);
+            if show && x - last_label_x >= 32.0 {
+                let strong = !point.high_res && ts.is_some_and(|t| t.hour() == 0);
+                cr.set_source_rgba(fr, fg_g, fb, if strong { 0.9 } else { 0.7 });
+                text_center(cr, &point.axis_text, x, TIME_Y);
+                last_label_x = x;
+            }
+        }
+    }
+
+    let now_x = chart.now_x * COL_W;
+    cr.set_source_rgba(fr, fg_g, fb, 0.35);
+    cr.set_line_width(1.0);
+    cr.set_dash(&[4.0, 4.0], 0.0);
+    cr.move_to(now_x, 16.0);
+    cr.line_to(now_x, bottom);
+    cr.stroke().ok();
+    cr.set_dash(&[], 0.0);
+    let now_label = tr("Now");
+    let pill_w = cr.text_extents(&now_label).map(|e| e.x_advance()).unwrap_or(24.0) + 12.0;
+    let pill_x = (now_x - pill_w / 2.0).clamp(1.0, (width - pill_w - 1.0).max(1.0));
+    super::rounded_rect(cr, pill_x, 0.0, pill_w, 15.0, 7.5);
+    cr.set_source_rgba(blue.0, blue.1, blue.2, 0.16);
+    cr.fill().ok();
+    cr.set_source_rgb(blue.0, blue.1, blue.2);
+    text_center(cr, &now_label, now_x, 11.0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -841,25 +1131,45 @@ mod tests {
     #[test]
     fn wind_summary_reports_peaks() {
         let records = vec![record()];
-        let text = summary_line(&records, None, HourlyMode::Wind, &test_units());
+        let units = test_units();
+        let chart = precip_chart(&[], None, chrono::Local::now().fixed_offset(), &units);
+        let text = summary_line(&records, None, HourlyMode::Wind, &units, &chart);
         assert!(text.contains("18.0 km/h"), "{text}");
         assert!(text.contains("32.0 km/h"), "{text}");
     }
 
     #[test]
-    fn weather_summary_uses_real_or_missing_temperatures() {
+    fn temperature_summary_uses_real_or_missing_temperatures() {
+        let units = test_units();
+        let chart = precip_chart(&[], None, chrono::Local::now().fixed_offset(), &units);
         let mut first = record();
         first.temperature = Some(3.0);
         let mut second = record();
         second.temperature = Some(3.0);
-        let flat = summary_line(&[first, second], None, HourlyMode::Weather, &test_units());
+        let flat = summary_line(&[first, second], None, HourlyMode::Temperature, &units, &chart);
         assert!(flat.contains("temperature 3.0 °C to 3.0 °C"), "{flat}");
 
         let mut first = record();
         first.temperature = None;
         let mut second = record();
         second.temperature = None;
-        let missing = summary_line(&[first, second], None, HourlyMode::Weather, &test_units());
+        let missing = summary_line(&[first, second], None, HourlyMode::Temperature, &units, &chart);
         assert!(!missing.contains("temperature"), "{missing}");
+    }
+
+    #[test]
+    fn precipitation_summary_uses_core_chart_text_and_scrubbing() {
+        let records = vec![record()];
+        let units = test_units();
+        let now = api::parse_ts("2026-11-30T14:00:00+01:00").unwrap();
+        let chart = precip_chart(&records, None, now, &units);
+        let overview = summary_line(&records, None, HourlyMode::Precipitation, &units, &chart);
+        assert!(overview.contains("0.4 mm/h"), "{overview}");
+        let pinned = summary_line(&records, Some(0), HourlyMode::Precipitation, &units, &chart);
+        assert!(pinned.contains("0.4 mm/h"), "{pinned}");
+        assert!(pinned.contains("Rain"), "{pinned}");
+        let index = precip_index_at(chart.points[0].x * COL_W + 2.0, &chart);
+        assert_eq!(index, Some(0));
+        assert_eq!(precip_index_at(0.0, &precip_chart(&[], None, now, &units)), None);
     }
 }
