@@ -49,53 +49,86 @@ object WidgetRadarRenderer {
     fun render(
         snapshot: FfiWidgetSnapshot?,
         dark: Boolean,
-        sizePx: Int = SCOPE_PX,
-    ): Bitmap = renderOverlay(snapshot?.radarNow, dark, sizePx)
+        widthPx: Int = SCOPE_PX,
+        heightPx: Int = widthPx,
+        rectangular: Boolean = false,
+        cornerRadiusPx: Float = 0f,
+    ): Bitmap = renderOverlay(
+        snapshot?.radarNow, dark, widthPx, heightPx, rectangular, cornerRadiusPx,
+    )
 
     fun renderOverlay(
         overlay: FfiRadarOverlayImage?,
         dark: Boolean,
-        sizePx: Int = SCOPE_PX,
+        widthPx: Int = SCOPE_PX,
+        heightPx: Int = widthPx,
+        rectangular: Boolean = false,
+        cornerRadiusPx: Float = 0f,
     ): Bitmap {
-        val size = sizePx.coerceAtLeast(64)
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val width = widthPx.coerceAtLeast(1)
+        val height = heightPx.coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        drawBackdrop(canvas, size, dark, scopeRadiusKm(overlay))
-        overlay?.let { drawOverlay(canvas, size, it) }
-        drawForeground(canvas, size, dark)
+        canvas.save()
+        canvas.clipPath(clipPath(width, height, rectangular, cornerRadiusPx))
+        drawBackdrop(canvas, width, height, dark, rectangular, cornerRadiusPx, scopeRadiusKm(overlay))
+        overlay?.let { drawOverlay(canvas, width, height, it, rectangular) }
+        drawForeground(canvas, width, height)
+        canvas.restore()
         return bitmap
     }
 
     /** Static scope with all rings and the location dot, without any rain. */
-    fun renderBackdrop(dark: Boolean, sizePx: Int = SCOPE_PX): Bitmap {
-        val size = sizePx.coerceAtLeast(64)
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        drawBackdrop(Canvas(bitmap), size, dark)
+    fun renderBackdrop(
+        dark: Boolean,
+        widthPx: Int = SCOPE_PX,
+        heightPx: Int = widthPx,
+        rectangular: Boolean = false,
+        cornerRadiusPx: Float = 0f,
+        radiusKm: Int = 50,
+    ): Bitmap {
+        val width = widthPx.coerceAtLeast(1)
+        val height = heightPx.coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.save()
+        canvas.clipPath(clipPath(width, height, rectangular, cornerRadiusPx))
+        drawBackdrop(canvas, width, height, dark, rectangular, cornerRadiusPx, radiusKm)
+        canvas.restore()
         return bitmap
     }
 
-    /** Transparent rain layer for one frame, including the frame time pill. */
+    /**
+     * Transparent rain layer for one frame. Frame labels are native TextViews,
+     * so no text is baked into this bitmap and upscaling cannot blur it.
+     */
     fun renderRainFrame(
         overlay: FfiRadarOverlayImage?,
-        timeLabel: String?,
-        dark: Boolean,
-        sizePx: Int = FRAME_PX,
+        widthPx: Int = FRAME_PX,
+        heightPx: Int = widthPx,
+        rectangular: Boolean = false,
+        cornerRadiusPx: Float = 0f,
     ): Bitmap {
-        val size = sizePx.coerceAtLeast(64)
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val width = widthPx.coerceAtLeast(1)
+        val height = heightPx.coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        overlay?.let { drawOverlay(canvas, size, it) }
-        if (!timeLabel.isNullOrBlank()) {
-            drawTimePill(canvas, size, timeLabel, dark)
-        }
+        canvas.save()
+        canvas.clipPath(clipPath(width, height, rectangular, cornerRadiusPx))
+        overlay?.let { drawOverlay(canvas, width, height, it, rectangular) }
+        canvas.restore()
         return bitmap
     }
 
-    /** Transparent foreground: "N" and the sky-blue location dot. */
-    fun renderForeground(dark: Boolean, sizePx: Int = SCOPE_PX): Bitmap {
-        val size = sizePx.coerceAtLeast(64)
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        drawForeground(Canvas(bitmap), size, dark)
+    /** Transparent foreground: the sky-blue location dot (the "N" is native text). */
+    fun renderForeground(
+        widthPx: Int = SCOPE_PX,
+        heightPx: Int = widthPx,
+    ): Bitmap {
+        val width = widthPx.coerceAtLeast(1)
+        val height = heightPx.coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        drawForeground(Canvas(bitmap), width, height)
         return bitmap
     }
 
@@ -127,129 +160,157 @@ object WidgetRadarRenderer {
         return Icon.createWithData(bytes, 0, bytes.size)
     }
 
-    private fun drawBackdrop(canvas: Canvas, size: Int, dark: Boolean, radiusKm: Int = 50) {
-        val center = size / 2f
-        val innerRadius = size * SCOPE_RADIUS_FRAC
+    /**
+     * Clip outline applied to every layer. Circle is the compact scope; a
+     * rounded rect lets enlarged widgets fill their card while keeping soft
+     * corners even where launchers do not clip RemoteViews to the card shape.
+     */
+    private fun clipPath(
+        width: Int,
+        height: Int,
+        rectangular: Boolean,
+        cornerRadiusPx: Float,
+    ): Path {
+        val path = Path()
+        if (rectangular) {
+            val radius = cornerRadiusPx.coerceIn(0f, minOf(width, height) / 2f)
+            path.addRoundRect(
+                RectF(0f, 0f, width.toFloat(), height.toFloat()),
+                radius, radius, Path.Direction.CW,
+            )
+        } else {
+            path.addCircle(
+                width / 2f, height / 2f,
+                minOf(width, height) * SCOPE_RADIUS_FRAC, Path.Direction.CW,
+            )
+        }
+        return path
+    }
+
+    private fun drawBackdrop(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        dark: Boolean,
+        rectangular: Boolean,
+        cornerRadiusPx: Float,
+        radiusKm: Int = 50,
+    ) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val side = minOf(width, height)
+        val scopeRadius = if (rectangular) maxOf(width, height) / 2f else side * SCOPE_RADIUS_FRAC
         val scopePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             isDither = false
             shader = if (dark) {
                 RadialGradient(
-                    center, center * 0.6f, innerRadius * 1.2f,
+                    cx, cy * 0.6f, scopeRadius * 1.2f,
                     0xFF0B3B5C.toInt(), 0xFF082F49.toInt(), Shader.TileMode.CLAMP,
                 )
             } else {
                 RadialGradient(
-                    center, center * 0.6f, innerRadius * 1.2f,
+                    cx, cy * 0.6f, scopeRadius * 1.2f,
                     0xFFF0F9FF.toInt(), 0xFFBAE6FD.toInt(), Shader.TileMode.CLAMP,
                 )
             }
         }
-        canvas.drawCircle(center, center, innerRadius, scopePaint)
+        if (rectangular) {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scopePaint)
+        } else {
+            canvas.drawCircle(cx, cy, scopeRadius, scopePaint)
+        }
 
         val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = max(1.5f, size * 0.006f)
+            strokeWidth = max(1.5f, side * 0.006f)
             color = if (dark) Color.argb(60, 186, 230, 253) else Color.argb(70, 2, 132, 199)
         }
         if (radiusKm > 150) {
             // A national composite (~600 km) would shrink true-distance rings
             // to centre dots; keep the classic visual rhythm instead.
             for (frac in floatArrayOf(0.3f, 0.7f)) {
-                canvas.drawCircle(center, center, innerRadius * frac, ringPaint)
+                canvas.drawCircle(cx, cy, scopeRadius * frac, ringPaint)
             }
         } else {
             for (km in intArrayOf(15, 35)) {
-                if (km < radiusKm) canvas.drawCircle(center, center, innerRadius * km / radiusKm, ringPaint)
+                if (km < radiusKm) canvas.drawCircle(cx, cy, scopeRadius * km / radiusKm, ringPaint)
             }
         }
+        val rimStroke = max(1.5f, side * 0.007f)
         val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = max(1.5f, size * 0.007f)
+            strokeWidth = rimStroke
             color = if (dark) Color.argb(115, 186, 230, 253) else Color.argb(130, 2, 132, 199)
         }
-        canvas.drawCircle(center, center, innerRadius, rimPaint)
+        if (rectangular) {
+            // Inset by half the stroke so the clipped rounded edge keeps the
+            // full rim instead of cutting it in half.
+            val inset = rimStroke / 2f
+            val radius = (cornerRadiusPx.coerceIn(0f, side / 2f) - inset).coerceAtLeast(0f)
+            canvas.drawRoundRect(
+                RectF(inset, inset, width - inset, height - inset),
+                radius, radius, rimPaint,
+            )
+        } else {
+            canvas.drawCircle(cx, cy, (scopeRadius - rimStroke / 2f).coerceAtLeast(1f), rimPaint)
+        }
 
         val crossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1f
             color = if (dark) Color.argb(34, 255, 255, 255) else Color.argb(34, 2, 132, 199)
         }
-        canvas.drawLine(center, center - innerRadius, center, center + innerRadius, crossPaint)
-        canvas.drawLine(center - innerRadius, center, center + innerRadius, center, crossPaint)
+        if (rectangular) {
+            canvas.drawLine(0f, cy, width.toFloat(), cy, crossPaint)
+            canvas.drawLine(cx, 0f, cx, height.toFloat(), crossPaint)
+        } else {
+            canvas.drawLine(cx, cy - scopeRadius, cx, cy + scopeRadius, crossPaint)
+            canvas.drawLine(cx - scopeRadius, cy, cx + scopeRadius, cy, crossPaint)
+        }
     }
 
     private fun drawOverlay(
         canvas: Canvas,
-        size: Int,
+        width: Int,
+        height: Int,
         overlay: FfiRadarOverlayImage,
+        rectangular: Boolean,
     ) {
         if (overlay.width == 0u || overlay.height == 0u) return
-        val width = overlay.width.toInt()
-        val height = overlay.height.toInt()
-        val rain = rgbaToBitmap(overlay.rgba, width, height) ?: return
+        val ow = overlay.width.toInt()
+        val oh = overlay.height.toInt()
+        val rain = rgbaToBitmap(overlay.rgba, ow, oh) ?: return
         // The scope circle represents the overlay bbox's own ground radius, so
-        // the square overlay maps onto the circle's bounding square.
-        val center = size / 2f
-        val side = size * SCOPE_RADIUS_FRAC * 2f
-        val scale = minOf(side / width, side / height)
-        val dstW = width * scale
-        val dstH = height * scale
-        val left = center - dstW / 2f
-        val top = center - dstH / 2f
-        canvas.save()
-        canvas.clipPath(
-            Path().apply {
-                addCircle(center, center, size * SCOPE_RADIUS_FRAC, Path.Direction.CW)
-            },
-        )
+        // the square overlay maps onto the circle's bounding square. On a
+        // rounded rect, center-crop so the map fills the whole widget.
+        val centerX = width / 2f
+        val centerY = height / 2f
+        val scale = if (rectangular) {
+            maxOf(width.toFloat() / ow, height.toFloat() / oh)
+        } else {
+            minOf(minOf(width, height) * SCOPE_RADIUS_FRAC * 2f / ow,
+                minOf(width, height) * SCOPE_RADIUS_FRAC * 2f / oh)
+        }
+        val dstW = ow * scale
+        val dstH = oh * scale
+        val left = centerX - dstW / 2f
+        val top = centerY - dstH / 2f
         canvas.drawBitmap(
             rain,
             null,
             RectF(left, top, left + dstW, top + dstH),
             Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true },
         )
-        canvas.restore()
     }
 
-    private fun drawForeground(canvas: Canvas, size: Int, dark: Boolean) {
-        val center = size / 2f
-        val innerRadius = size * SCOPE_RADIUS_FRAC
-
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = size * 0.05f
-            isFakeBoldText = true
-            textAlign = Paint.Align.CENTER
-            color = if (dark) Color.argb(230, 255, 255, 255) else Color.argb(235, 7, 89, 133)
-        }
-        canvas.drawText("N", center, center - innerRadius + size * 0.065f, labelPaint)
-
+    private fun drawForeground(canvas: Canvas, width: Int, height: Int) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val side = minOf(width, height).toFloat()
         val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        canvas.drawCircle(center, center, size * 0.028f, halo)
+        canvas.drawCircle(cx, cy, side * 0.028f, halo)
         val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x38, 0xBD, 0xF8) }
-        canvas.drawCircle(center, center, size * 0.019f, dot)
-    }
-
-    private fun drawTimePill(canvas: Canvas, size: Int, label: String, dark: Boolean) {
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = size * 0.042f
-            isFakeBoldText = true
-            textAlign = Paint.Align.CENTER
-            color = if (dark) Color.WHITE else Color.rgb(7, 89, 133)
-        }
-        val pillHeight = textPaint.textSize * 1.65f
-        val pillWidth = textPaint.measureText(label) + textPaint.textSize * 1.4f
-        val cx = size / 2f
-        val cy = size * 0.205f
-        val rect = RectF(
-            cx - pillWidth / 2f, cy - pillHeight / 2f,
-            cx + pillWidth / 2f, cy + pillHeight / 2f,
-        )
-        val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.argb(205, 8, 47, 73) else Color.argb(230, 255, 255, 255)
-        }
-        canvas.drawRoundRect(rect, pillHeight / 2f, pillHeight / 2f, background)
-        val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
-        canvas.drawText(label, cx, baseline, textPaint)
+        canvas.drawCircle(cx, cy, side * 0.019f, dot)
     }
 }
 

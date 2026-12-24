@@ -46,7 +46,8 @@ import uniffi.regenschirm_ffi.FfiWidgetSnapshot
 /**
  * Combined widget: now, next 24 h and the multi-day outlook in one card.
  * Height drives the layout: hourly strip only below 260 dp, day columns from
- * 260 dp and day rows from 320 dp.
+ * 260 dp, and stacked day rows only on tall narrow sizes (from 320 dp high
+ * when narrower than 250 dp) so wide widgets keep the preview's columns.
  */
 class ForecastFullWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
@@ -85,12 +86,13 @@ private fun ForecastFullContent(snapshot: FfiWidgetSnapshot?) {
         Header(snapshot, civil, palette, highLow)
         Spacer(GlanceModifier.height(8.dp))
         val showDaily = size.height >= 260.dp
+        val stackDaily = showDaily && useFullDailyRows(size)
         HourlyStrip(
             snapshot = snapshot,
             civil = civil,
             palette = palette,
             size = size,
-            modifier = if (showDaily) {
+            modifier = if (stackDaily) {
                 GlanceModifier.fillMaxWidth()
             } else {
                 GlanceModifier.fillMaxWidth().defaultWeight()
@@ -98,7 +100,7 @@ private fun ForecastFullContent(snapshot: FfiWidgetSnapshot?) {
         )
         if (showDaily) {
             Spacer(GlanceModifier.height(6.dp))
-            if (size.height >= 320.dp) {
+            if (stackDaily) {
                 DailyRows(snapshot, civil, palette, size)
             } else {
                 DailyColumns(snapshot, civil, palette, size)
@@ -106,6 +108,9 @@ private fun ForecastFullContent(snapshot: FfiWidgetSnapshot?) {
         }
     }
 }
+
+internal fun useFullDailyRows(size: androidx.compose.ui.unit.DpSize): Boolean =
+    size.height >= 320.dp && size.width < 250.dp
 
 @Composable
 private fun Header(
@@ -196,7 +201,7 @@ private fun ColumnScope.DailyColumns(
     palette: WidgetSurfacePalette,
     size: androidx.compose.ui.unit.DpSize,
 ) {
-    val columns = ((size.width - 36.dp) / 54.dp).toInt().coerceIn(4, 6)
+    val columns = ((size.width - 36.dp) / 54.dp).toInt().coerceIn(4, 7)
     WidgetSurfaceStrip(
         background = palette.strip,
         modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
