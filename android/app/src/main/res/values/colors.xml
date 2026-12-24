@@ -8,4 +8,6 @@
     <color name="widget_preview_on_accent">#001D36</color>
     <color name="widget_preview_rain">#0284C7</color>
     <color name="widget_preview_aqi_bg">#F7F1DA</color>
+    <color name="widget_radar_text">#EB075985</color>
+    <color name="widget_radar_pill_bg">#E6FFFFFF</color>
 </resources>
