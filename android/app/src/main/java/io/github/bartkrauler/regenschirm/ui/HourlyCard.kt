@@ -137,7 +137,9 @@ fun HourlyCard(
 ) {
     val records = snapshot.hourly
     val precip = snapshot.precipChart
-    val precipXs = remember(precip) { precip.points.map { it.x } }
+    val precipXs = remember(precip) {
+        if (precip.points.isNotEmpty()) precip.points.map { it.x } else precip.probabilities.map { it.x }
+    }
     var mode by remember { mutableStateOf(HourlyMode.Temperature) }
     var selected by remember(records) { mutableStateOf<Int?>(null) }
     val haptics = LocalHapticFeedback.current
@@ -217,7 +219,13 @@ fun HourlyCard(
 
             Spacer(modifier = Modifier.height(8.dp))
             val summary = if (mode == HourlyMode.Precipitation) {
-                selected?.let { precip.points.getOrNull(it)?.scrubText } ?: precip.summary
+                selected?.let { index ->
+                    if (precip.points.isEmpty()) {
+                        precip.probabilities.getOrNull(index)?.scrubText
+                    } else {
+                        precip.points.getOrNull(index)?.scrubText
+                    }
+                } ?: precip.summary
             } else {
                 selected?.let { hourSummaries.getOrNull(it) }
                     ?: if (mode == HourlyMode.Wind) overviewWind else overviewWeather
@@ -832,19 +840,31 @@ private fun DrawScope.drawPrecipitationChart(
     }
 
     selected?.let { index ->
-        points.getOrNull(index)?.let { point ->
-            val x = xFor(point.x)
-            drawLine(
-                color = fg.copy(alpha = 0.35f),
-                start = Offset(x, top - 4.dp.toPx()),
-                end = Offset(x, bottom),
-                strokeWidth = 1.dp.toPx(),
-            )
-            drawCircle(
-                color = if (point.highRes) blueSeries else precipKindColor(point.kind, blueSeries),
-                radius = 4.dp.toPx(),
-                center = Offset(x, yFor(point.y)),
-            )
+        if (points.isEmpty()) {
+            chart.probabilities.getOrNull(index)?.let { probability ->
+                val x = xFor(probability.x)
+                drawLine(
+                    color = fg.copy(alpha = 0.35f),
+                    start = Offset(x, top - 4.dp.toPx()),
+                    end = Offset(x, bottom),
+                    strokeWidth = 1.dp.toPx(),
+                )
+            }
+        } else {
+            points.getOrNull(index)?.let { point ->
+                val x = xFor(point.x)
+                drawLine(
+                    color = fg.copy(alpha = 0.35f),
+                    start = Offset(x, top - 4.dp.toPx()),
+                    end = Offset(x, bottom),
+                    strokeWidth = 1.dp.toPx(),
+                )
+                drawCircle(
+                    color = if (point.highRes) blueSeries else precipKindColor(point.kind, blueSeries),
+                    radius = 4.dp.toPx(),
+                    center = Offset(x, yFor(point.y)),
+                )
+            }
         }
     }
 

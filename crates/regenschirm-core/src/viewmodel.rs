@@ -1208,6 +1208,8 @@ pub struct PrecipProbability {
     /// Clock time (or weekday at midnight) for the x axis, used when the
     /// forecast has probabilities but no precipitation amounts.
     pub axis_text: String,
+    /// Preformatted scrubbing line ("Mon 14:00 · 65 %").
+    pub scrub_text: String,
 }
 
 /// Full precipitation chart model shared by GTK4 and Compose.
@@ -1317,11 +1319,19 @@ pub fn precip_chart(
         } else {
             units.clock(&ts)
         };
+        let text = units.percent(probability);
+        let scrub_text = format!(
+            "{} {} · {}",
+            weekday_short(ts.weekday()),
+            units.clock(&ts),
+            text,
+        );
         Some(PrecipProbability {
             x: hourly_x(&ts),
-            text: units.percent(probability),
+            text,
             timestamp: ts.to_rfc3339(),
             axis_text,
+            scrub_text,
         })
     }).collect();
 
@@ -1339,23 +1349,13 @@ pub fn precip_chart(
         };
         let rate_text = units.precip_rate(p.mm_per_hour);
         let kind_label = p.kind.label();
-        let scrub_text = match p.probability {
-            Some(probability) => format!(
-                "{} {} · {} · {} · {}",
-                weekday_short(p.ts.weekday()),
-                clock,
-                rate_text,
-                units.percent(probability),
-                kind_label,
-            ),
-            None => format!(
-                "{} {} · {} · {}",
-                weekday_short(p.ts.weekday()),
-                clock,
-                rate_text,
-                kind_label,
-            ),
-        };
+        let mut scrub_text = format!("{} {} · {}", weekday_short(p.ts.weekday()), clock, rate_text);
+        if let Some(probability) = p.probability {
+            scrub_text.push_str(&format!(" · {}", units.percent(probability)));
+        }
+        if p.mm_per_hour > 0.0 {
+            scrub_text.push_str(&format!(" · {kind_label}"));
+        }
         PrecipPoint {
             timestamp: p.ts.to_rfc3339(),
             axis_text,
@@ -1404,8 +1404,15 @@ pub fn precip_chart(
         ticks.push(PrecipAxisTick { y: 1.0, label: units.precip_rate(scale_max) });
     }
 
+    let peak_probability = hourly.iter()
+        .filter_map(|r| r.precipitation_probability.map(|p| (p, units.percent(p))))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, text)| text);
     let summary = if points.is_empty() {
-        tr("No data")
+        match peak_probability.filter(|_| !probabilities.is_empty()) {
+            Some(peak) => tr_fmt("Peak rain probability {peak}", &[("peak", &peak)]),
+            None => tr("No data"),
+        }
     } else if max_rate <= 0.0 {
         tr("Dry")
     } else {
@@ -2144,6 +2151,8 @@ mod tests {
         assert_eq!(chart.probabilities.len(), 48);
         assert_eq!(chart.probabilities[0].timestamp, "2026-12-23T14:00:00+01:00");
         assert_eq!(chart.probabilities[0].axis_text, "14:00");
+        assert!(chart.probabilities[0].scrub_text.contains("50 %"), "{}", chart.probabilities[0].scrub_text);
+        assert!(chart.summary.contains("Peak rain probability 50 %"), "{}", chart.summary);
         assert_eq!(chart.columns, 48.0);
 
         let now = DateTime::parse_from_rfc3339("2026-12-23T14:12:00+01:00").unwrap();
@@ -2171,6 +2180,8 @@ mod tests {
         assert_eq!(dry.summary, "Dry");
         assert_eq!(dry.points.len(), 48);
         assert!(dry.points.iter().all(|p| p.y == 0.0), "dry baseline stays at zero");
+        assert!(dry.points[0].scrub_text.contains("0.0 mm/h"), "{}", dry.points[0].scrub_text);
+        assert!(!dry.points[0].scrub_text.contains("Rain"), "{}", dry.points[0].scrub_text);
         assert_eq!(dry.bands.len(), 3);
 
         let mut snow = precip_record("2026-12-23T14:00:00+01:00".into(), Some(1.0), Some("snow"));
@@ -2184,7 +2195,7 @@ mod tests {
         let missing = precip_record("2026-12-23T14:00:00+01:00".into(), None, None);
         let empty = precip_chart(&[missing], None, now, &u);
         assert!(empty.points.is_empty());
-        assert_eq!(empty.summary, "No data");
+        assert_eq!(empty.summary, "Peak rain probability 50 %");
     }
 
     #[test]

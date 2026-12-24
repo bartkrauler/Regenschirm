@@ -200,6 +200,7 @@ pub struct FfiPrecipProbability {
     pub text: String,
     pub timestamp: String,
     pub axis_text: String,
+    pub scrub_text: String,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
@@ -247,6 +248,7 @@ impl From<viewmodel::PrecipChart> for FfiPrecipChart {
                 text: p.text,
                 timestamp: p.timestamp,
                 axis_text: p.axis_text,
+                scrub_text: p.scrub_text,
             }).collect(),
             bands: chart.bands.into_iter().map(|b| FfiPrecipBand {
                 label: b.label,

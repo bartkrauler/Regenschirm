@@ -140,6 +140,11 @@ impl HourlySection {
         key_row.append(&precip_key);
         key_row.append(&wind_key);
         key_row.append(&range_key);
+        let key_scroll = gtk::ScrolledWindow::new();
+        key_scroll.set_hscrollbar_policy(gtk::PolicyType::Automatic);
+        key_scroll.set_vscrollbar_policy(gtk::PolicyType::Never);
+        key_scroll.set_propagate_natural_height(true);
+        key_scroll.set_child(Some(&key_row));
 
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("card");
@@ -149,7 +154,7 @@ impl HourlySection {
         canvas.set_margin_start(10);
         canvas.set_margin_end(10);
         card.append(&header);
-        card.append(&key_row);
+        card.append(&key_scroll);
         card.append(&scrolled);
 
         let kind_legend = build_kind_legend();
@@ -410,9 +415,14 @@ impl HourlySection {
 }
 
 fn precip_index_at(x: f64, chart: &PrecipChart) -> Option<usize> {
-    chart.points.iter().enumerate()
+    let xs: Vec<f64> = if chart.points.is_empty() {
+        chart.probabilities.iter().map(|p| p.x).collect()
+    } else {
+        chart.points.iter().map(|p| p.x).collect()
+    };
+    xs.iter().enumerate()
         .min_by(|(_, a), (_, b)| {
-            (x - a.x * COL_W).abs().total_cmp(&(x - b.x * COL_W).abs())
+            (x - *a * COL_W).abs().total_cmp(&(x - *b * COL_W).abs())
         })
         .map(|(index, _)| index)
 }
@@ -487,10 +497,17 @@ fn summary_line(
     chart: &PrecipChart,
 ) -> String {
     if mode == HourlyMode::Precipitation {
-        return selected
-            .and_then(|index| chart.points.get(index))
-            .map(|point| point.scrub_text.clone())
-            .unwrap_or_else(|| chart.summary.clone());
+        if let Some(index) = selected {
+            let text = if chart.points.is_empty() {
+                chart.probabilities.get(index).map(|p| p.scrub_text.clone())
+            } else {
+                chart.points.get(index).map(|p| p.scrub_text.clone())
+            };
+            if let Some(text) = text {
+                return text;
+            }
+        }
+        return chart.summary.clone();
     }
     if let Some(record) = selected.and_then(|index| records.get(index)) {
         return hour_summary(record, units);
@@ -905,9 +922,9 @@ fn draw(
     text_center(cr, &now_label, now_x, 11.0);
 }
 
-fn precip_point_color(point: &PrecipPoint) -> (f64, f64, f64, f64) {
+fn precip_point_color(point: &PrecipPoint, blue: (f64, f64, f64)) -> (f64, f64, f64, f64) {
     if point.high_res {
-        (0.208, 0.518, 0.894, 0.9)
+        (blue.0, blue.1, blue.2, 0.9)
     } else {
         precip_color(point.kind)
     }
@@ -922,7 +939,7 @@ fn draw_precipitation(
 ) {
     let fg = area.color();
     let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
-    let blue = (0.208, 0.518, 0.894);
+    let (_, blue) = series_colors(&fg);
     let top = TEMP_TOP + 6.0;
     let bottom = PRECIP_BOT;
     let width = chart.columns * COL_W;
@@ -966,7 +983,7 @@ fn draw_precipitation(
         cr.fill().ok();
     }
     for pair in points.windows(2) {
-        let (r, g, b, a) = precip_point_color(&pair[1]);
+        let (r, g, b, a) = precip_point_color(&pair[1], blue);
         cr.set_source_rgba(r, g, b, a);
         cr.set_line_width(if pair[1].high_res { 2.0 } else { 2.5 });
         cr.move_to(x_for(&pair[0]), y_for(&pair[0]));
@@ -974,30 +991,40 @@ fn draw_precipitation(
         cr.stroke().ok();
     }
     for point in points.iter().filter(|p| !p.high_res && p.mm_per_hour > 0.0) {
-        let (r, g, b, a) = precip_point_color(point);
+        let (r, g, b, a) = precip_point_color(point, blue);
         cr.set_source_rgba(r, g, b, a);
         cr.arc(x_for(point), y_for(point), 2.5, 0.0, std::f64::consts::TAU);
         cr.fill().ok();
     }
 
-    if let Some(index) = hover.filter(|index| *index < points.len()) {
-        let x = x_for(&points[index]);
-        cr.set_source_rgba(fr, fg_g, fb, 0.06);
-        cr.rectangle(x - COL_W / 2.0, top - 4.0, COL_W, bottom - top + 4.0);
-        cr.fill().ok();
+    let selectable_x = |index: usize| -> Option<f64> {
+        if points.is_empty() {
+            chart.probabilities.get(index).map(|p| p.x * COL_W)
+        } else {
+            points.get(index).map(|p| p.x * COL_W)
+        }
+    };
+    if let Some(index) = hover {
+        if let Some(x) = selectable_x(index) {
+            cr.set_source_rgba(fr, fg_g, fb, 0.06);
+            cr.rectangle(x - COL_W / 2.0, top - 4.0, COL_W, bottom - top + 4.0);
+            cr.fill().ok();
+        }
     }
-    if let Some(index) = selected.filter(|index| *index < points.len()) {
-        let point = &points[index];
-        let x = x_for(point);
-        cr.set_source_rgba(fr, fg_g, fb, 0.35);
-        cr.set_line_width(1.0);
-        cr.move_to(x, top - 4.0);
-        cr.line_to(x, bottom);
-        cr.stroke().ok();
-        let (r, g, b, a) = precip_point_color(point);
-        cr.set_source_rgba(r, g, b, a);
-        cr.arc(x, y_for(point), 4.0, 0.0, std::f64::consts::TAU);
-        cr.fill().ok();
+    if let Some(index) = selected {
+        if let Some(x) = selectable_x(index) {
+            cr.set_source_rgba(fr, fg_g, fb, 0.35);
+            cr.set_line_width(1.0);
+            cr.move_to(x, top - 4.0);
+            cr.line_to(x, bottom);
+            cr.stroke().ok();
+            if let Some(point) = points.get(index) {
+                let (r, g, b, a) = precip_point_color(point, blue);
+                cr.set_source_rgba(r, g, b, a);
+                cr.arc(x, y_for(point), 4.0, 0.0, std::f64::consts::TAU);
+                cr.fill().ok();
+            }
+        }
     }
 
     cr.set_font_size(10.0);
