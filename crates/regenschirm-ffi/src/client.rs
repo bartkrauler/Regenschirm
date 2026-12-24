@@ -604,6 +604,12 @@ impl ClientState {
                 }
             }).collect()
         }).unwrap_or_default();
+        let precip_chart = viewmodel::precip_chart(
+            self.weather.as_ref().map(|resp| resp.weather.as_slice()).unwrap_or(&[]),
+            self.rain_samples.as_deref(),
+            now_fixed,
+            u,
+        ).into();
         let daily_rows = self.weather.as_ref().map(|resp| {
             daily::days_for(resp).iter().map(|d| FfiDailyRow {
                 date: d.date.to_string(), weekday: viewmodel::weekday_short(d.date.weekday()),
@@ -758,7 +764,7 @@ impl ClientState {
             }),
             report_headline: report_ref.map(|r| r.headline.clone()),
             report_issued: report_ref.map(|r| r.issued.clone()),
-            alerts, hourly, daily: daily_rows, tiles, pinned,
+            alerts, hourly, precip_chart, daily: daily_rows, tiles, pinned,
             has_active_civil_alert,
             alerts_note,
             capabilities,
