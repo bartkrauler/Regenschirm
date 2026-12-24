@@ -415,14 +415,9 @@ impl HourlySection {
 }
 
 fn precip_index_at(x: f64, chart: &PrecipChart) -> Option<usize> {
-    let xs: Vec<f64> = if chart.points.is_empty() {
-        chart.probabilities.iter().map(|p| p.x).collect()
-    } else {
-        chart.points.iter().map(|p| p.x).collect()
-    };
-    xs.iter().enumerate()
+    chart.selections.iter().enumerate()
         .min_by(|(_, a), (_, b)| {
-            (x - *a * COL_W).abs().total_cmp(&(x - *b * COL_W).abs())
+            (x - a.x * COL_W).abs().total_cmp(&(x - b.x * COL_W).abs())
         })
         .map(|(index, _)| index)
 }
@@ -466,8 +461,13 @@ fn build_kind_legend() -> gtk::Box {
         swatch.set_content_width(10);
         swatch.set_content_height(10);
         swatch.set_valign(gtk::Align::Center);
-        let (r, g, b, a) = precip_color(kind);
-        swatch.set_draw_func(move |_, cr, w, h| {
+        swatch.set_draw_func(move |area, cr, w, h| {
+            let (r, g, b, a) = if kind == PrecipKind::Rain {
+                let (_, blue) = series_colors(&area.color());
+                (blue.0, blue.1, blue.2, 0.9)
+            } else {
+                precip_color(kind)
+            };
             cr.set_source_rgba(r, g, b, a);
             cr.rectangle(0.0, 0.0, w as f64, h as f64);
             let _ = cr.fill();
@@ -497,17 +497,10 @@ fn summary_line(
     chart: &PrecipChart,
 ) -> String {
     if mode == HourlyMode::Precipitation {
-        if let Some(index) = selected {
-            let text = if chart.points.is_empty() {
-                chart.probabilities.get(index).map(|p| p.scrub_text.clone())
-            } else {
-                chart.points.get(index).map(|p| p.scrub_text.clone())
-            };
-            if let Some(text) = text {
-                return text;
-            }
-        }
-        return chart.summary.clone();
+        return selected
+            .and_then(|index| chart.selections.get(index))
+            .map(|selection| selection.scrub_text.clone())
+            .unwrap_or_else(|| chart.summary.clone());
     }
     if let Some(record) = selected.and_then(|index| records.get(index)) {
         return hour_summary(record, units);
@@ -923,7 +916,7 @@ fn draw(
 }
 
 fn precip_point_color(point: &PrecipPoint, blue: (f64, f64, f64)) -> (f64, f64, f64, f64) {
-    if point.high_res {
+    if point.high_res || point.kind == PrecipKind::Rain {
         (blue.0, blue.1, blue.2, 0.9)
     } else {
         precip_color(point.kind)
@@ -997,33 +990,24 @@ fn draw_precipitation(
         cr.fill().ok();
     }
 
-    let selectable_x = |index: usize| -> Option<f64> {
-        if points.is_empty() {
-            chart.probabilities.get(index).map(|p| p.x * COL_W)
-        } else {
-            points.get(index).map(|p| p.x * COL_W)
-        }
-    };
-    if let Some(index) = hover {
-        if let Some(x) = selectable_x(index) {
-            cr.set_source_rgba(fr, fg_g, fb, 0.06);
-            cr.rectangle(x - COL_W / 2.0, top - 4.0, COL_W, bottom - top + 4.0);
-            cr.fill().ok();
-        }
+    if let Some(selection) = hover.and_then(|index| chart.selections.get(index)) {
+        let x = selection.x * COL_W;
+        cr.set_source_rgba(fr, fg_g, fb, 0.06);
+        cr.rectangle(x - COL_W / 2.0, top - 4.0, COL_W, bottom - top + 4.0);
+        cr.fill().ok();
     }
-    if let Some(index) = selected {
-        if let Some(x) = selectable_x(index) {
-            cr.set_source_rgba(fr, fg_g, fb, 0.35);
-            cr.set_line_width(1.0);
-            cr.move_to(x, top - 4.0);
-            cr.line_to(x, bottom);
-            cr.stroke().ok();
-            if let Some(point) = points.get(index) {
-                let (r, g, b, a) = precip_point_color(point, blue);
-                cr.set_source_rgba(r, g, b, a);
-                cr.arc(x, y_for(point), 4.0, 0.0, std::f64::consts::TAU);
-                cr.fill().ok();
-            }
+    if let Some(selection) = selected.and_then(|index| chart.selections.get(index)) {
+        let x = selection.x * COL_W;
+        cr.set_source_rgba(fr, fg_g, fb, 0.35);
+        cr.set_line_width(1.0);
+        cr.move_to(x, top - 4.0);
+        cr.line_to(x, bottom);
+        cr.stroke().ok();
+        if let Some(point) = selection.point_index.and_then(|index| points.get(index)) {
+            let (r, g, b, a) = precip_point_color(point, blue);
+            cr.set_source_rgba(r, g, b, a);
+            cr.arc(x, y_for(point), 4.0, 0.0, std::f64::consts::TAU);
+            cr.fill().ok();
         }
     }
 
@@ -1171,5 +1155,45 @@ mod tests {
         let index = precip_index_at(chart.points[0].x * COL_W + 2.0, &chart);
         assert_eq!(index, Some(0));
         assert_eq!(precip_index_at(0.0, &precip_chart(&[], None, now, &units)), None);
+
+        let mut probability_only = record();
+        probability_only.precipitation = None;
+        let probability_chart = precip_chart(&[probability_only.clone()], None, now, &units);
+        assert!(probability_chart.points.is_empty());
+        let probability_index = precip_index_at(
+            probability_chart.probabilities[0].x * COL_W + 2.0,
+            &probability_chart,
+        );
+        assert_eq!(probability_index, Some(0));
+        let probability_summary = summary_line(
+            &[probability_only],
+            probability_index,
+            HourlyMode::Precipitation,
+            &units,
+            &probability_chart,
+        );
+        assert!(probability_summary.contains("65 %"), "{probability_summary}");
+
+        let mut first = record();
+        first.precipitation = None;
+        first.precipitation_probability = Some(80.0);
+        let mut second = record();
+        second.timestamp = "2026-11-30T15:00:00+01:00".to_string();
+        second.precipitation_probability = Some(10.0);
+        let mixed_records = vec![first, second];
+        let mixed_chart = precip_chart(&mixed_records, None, now, &units);
+        let mixed_index = precip_index_at(
+            mixed_chart.probabilities[0].x * COL_W + 2.0,
+            &mixed_chart,
+        );
+        let mixed_summary = summary_line(
+            &mixed_records,
+            mixed_index,
+            HourlyMode::Precipitation,
+            &units,
+            &mixed_chart,
+        );
+        assert!(mixed_summary.contains("80 %"), "{mixed_summary}");
+        assert!(!mixed_summary.contains("0.4 mm/h"), "{mixed_summary}");
     }
 }

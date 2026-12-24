@@ -137,9 +137,7 @@ fun HourlyCard(
 ) {
     val records = snapshot.hourly
     val precip = snapshot.precipChart
-    val precipXs = remember(precip) {
-        if (precip.points.isNotEmpty()) precip.points.map { it.x } else precip.probabilities.map { it.x }
-    }
+    val precipXs = remember(precip) { precip.selections.map { it.x } }
     var mode by remember { mutableStateOf(HourlyMode.Temperature) }
     var selected by remember(records) { mutableStateOf<Int?>(null) }
     val haptics = LocalHapticFeedback.current
@@ -219,13 +217,8 @@ fun HourlyCard(
 
             Spacer(modifier = Modifier.height(8.dp))
             val summary = if (mode == HourlyMode.Precipitation) {
-                selected?.let { index ->
-                    if (precip.points.isEmpty()) {
-                        precip.probabilities.getOrNull(index)?.scrubText
-                    } else {
-                        precip.points.getOrNull(index)?.scrubText
-                    }
-                } ?: precip.summary
+                selected?.let { index -> precip.selections.getOrNull(index)?.scrubText }
+                    ?: precip.summary
             } else {
                 selected?.let { hourSummaries.getOrNull(it) }
                     ?: if (mode == HourlyMode.Wind) overviewWind else overviewWeather
@@ -362,7 +355,7 @@ fun HourlyCard(
                         )
                     }
                 } else if (mode == HourlyMode.Precipitation) {
-                    PrecipLegend(precip.points, tr)
+                    PrecipLegend(precip.points, blueSeries, tr)
                 }
             }
         }
@@ -467,6 +460,7 @@ private fun precipKindColor(kind: FfiPrecipKind, blue: Color): Color = when (kin
 @Composable
 private fun PrecipLegend(
     points: List<FfiPrecipPoint>,
+    blueSeries: Color,
     tr: (String) -> String,
 ) {
     if (points.none { it.mmPerHour > 0.0 && it.kind != FfiPrecipKind.RAIN }) return
@@ -485,7 +479,7 @@ private fun PrecipLegend(
                 Box(
                     modifier = Modifier
                         .size(10.dp)
-                        .background(precipKindColor(kind, Color(0xFF3584E4)), RoundedCornerShape(3.dp)),
+                        .background(precipKindColor(kind, blueSeries), RoundedCornerShape(3.dp)),
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(text = tr(label), style = MaterialTheme.typography.labelSmall)
@@ -840,30 +834,22 @@ private fun DrawScope.drawPrecipitationChart(
     }
 
     selected?.let { index ->
-        if (points.isEmpty()) {
-            chart.probabilities.getOrNull(index)?.let { probability ->
-                val x = xFor(probability.x)
-                drawLine(
-                    color = fg.copy(alpha = 0.35f),
-                    start = Offset(x, top - 4.dp.toPx()),
-                    end = Offset(x, bottom),
-                    strokeWidth = 1.dp.toPx(),
-                )
-            }
-        } else {
-            points.getOrNull(index)?.let { point ->
-                val x = xFor(point.x)
-                drawLine(
-                    color = fg.copy(alpha = 0.35f),
-                    start = Offset(x, top - 4.dp.toPx()),
-                    end = Offset(x, bottom),
-                    strokeWidth = 1.dp.toPx(),
-                )
-                drawCircle(
-                    color = if (point.highRes) blueSeries else precipKindColor(point.kind, blueSeries),
-                    radius = 4.dp.toPx(),
-                    center = Offset(x, yFor(point.y)),
-                )
+        chart.selections.getOrNull(index)?.let { selection ->
+            val x = xFor(selection.x)
+            drawLine(
+                color = fg.copy(alpha = 0.35f),
+                start = Offset(x, top - 4.dp.toPx()),
+                end = Offset(x, bottom),
+                strokeWidth = 1.dp.toPx(),
+            )
+            selection.pointIndex?.let { pointIndex ->
+                points.getOrNull(pointIndex)?.let { point ->
+                    drawCircle(
+                        color = if (point.highRes) blueSeries else precipKindColor(point.kind, blueSeries),
+                        radius = 4.dp.toPx(),
+                        center = Offset(x, yFor(point.y)),
+                    )
+                }
             }
         }
     }

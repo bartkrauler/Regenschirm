@@ -1212,11 +1212,21 @@ pub struct PrecipProbability {
     pub scrub_text: String,
 }
 
+/// One selectable chart column: an intensity point, or a probability-only hour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrecipSelection {
+    pub x: f64,
+    pub scrub_text: String,
+    /// Index into `PrecipChart::points` when this column has an intensity point.
+    pub point_index: Option<usize>,
+}
+
 /// Full precipitation chart model shared by GTK4 and Compose.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrecipChart {
     pub points: Vec<PrecipPoint>,
     pub probabilities: Vec<PrecipProbability>,
+    pub selections: Vec<PrecipSelection>,
     pub bands: Vec<PrecipBand>,
     pub ticks: Vec<PrecipAxisTick>,
     pub summary: String,
@@ -1425,9 +1435,28 @@ pub fn precip_chart(
         text
     };
 
+    let mut selections: Vec<PrecipSelection> = points.iter().enumerate().map(|(index, point)| {
+        PrecipSelection {
+            x: point.x,
+            scrub_text: point.scrub_text.clone(),
+            point_index: Some(index),
+        }
+    }).collect();
+    for probability in &probabilities {
+        if !points.iter().any(|point| (point.x - probability.x).abs() < 1e-6) {
+            selections.push(PrecipSelection {
+                x: probability.x,
+                scrub_text: probability.scrub_text.clone(),
+                point_index: None,
+            });
+        }
+    }
+    selections.sort_by(|a, b| a.x.total_cmp(&b.x));
+
     PrecipChart {
         points,
         probabilities,
+        selections,
         bands,
         ticks,
         summary,
@@ -2153,6 +2182,8 @@ mod tests {
         assert_eq!(chart.probabilities[0].axis_text, "14:00");
         assert!(chart.probabilities[0].scrub_text.contains("50 %"), "{}", chart.probabilities[0].scrub_text);
         assert!(chart.summary.contains("Peak rain probability 50 %"), "{}", chart.summary);
+        assert_eq!(chart.selections.len(), 48);
+        assert!(chart.selections.iter().all(|s| s.point_index.is_none()));
         assert_eq!(chart.columns, 48.0);
 
         let now = DateTime::parse_from_rfc3339("2026-12-23T14:12:00+01:00").unwrap();
