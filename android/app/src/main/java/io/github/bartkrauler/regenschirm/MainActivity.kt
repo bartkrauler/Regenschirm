@@ -176,9 +176,7 @@ private fun RegenschirmApp(
     var radarFocusToken by remember { mutableStateOf(0) }
     var wideLayout by remember { mutableStateOf(false) }
     val radarRequester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    val hourlyRequester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     val alertsRequester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    var hourlyFocusToken by remember { mutableIntStateOf(0) }
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.error) {
@@ -191,12 +189,6 @@ private fun RegenschirmApp(
         radarFocusToken++
         if (!wideLayout) {
             coroutineScope.launch { radarRequester.bringIntoView() }
-        }
-    }
-    val focusPrecipitation: () -> Unit = {
-        hourlyFocusToken++
-        if (!wideLayout) {
-            coroutineScope.launch { hourlyRequester.bringIntoView() }
         }
     }
     LaunchedEffect(externalDetail.value) {
@@ -333,7 +325,6 @@ private fun RegenschirmApp(
                                         FfiBriefingTarget.Alerts ->
                                             coroutineScope.launch { alertsRequester.bringIntoView() }
                                         FfiBriefingTarget.Radar -> focusRadar()
-                                        FfiBriefingTarget.Precipitation -> focusPrecipitation()
                                         is FfiBriefingTarget.Metric -> detailKind = target.kind
                                         FfiBriefingTarget.Report -> showReport = true
                                     }
@@ -372,7 +363,7 @@ private fun RegenschirmApp(
                             }
                         }
                         val hourlySection: @Composable () -> Unit = {
-                            Column(modifier = Modifier.bringIntoViewRequester(hourlyRequester)) {
+                            Column {
                                 SectionTitle(viewModel.tr("Next 48 hours"))
                                 Spacer(modifier = Modifier.height(6.dp))
                                 HourlyCard(
@@ -382,7 +373,6 @@ private fun RegenschirmApp(
                                     overviewWind = state.overviewWind,
                                     hourSummaries = state.hourSummaries,
                                     tr = viewModel::tr,
-                                    precipitationFocusToken = hourlyFocusToken,
                                 )
                             }
                         }

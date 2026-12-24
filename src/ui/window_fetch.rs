@@ -395,18 +395,17 @@ impl Ctx {
             match res {
                 Ok(Ok(resp)) => {
                     crate::cache::save(&weather_key, lat, lon, &resp);
-                    let (units, samples) = {
+                    let units = {
                         let mut s = c.state.borrow_mut();
                         s.weather = Some(resp.clone());
                         s.t_weather = Some(SystemTime::now());
                         s.offline_toast_shown = false;
-                        (s.units, s.rain_samples.clone())
+                        s.units
                     };
                     c.hourly.update(
                         &resp.weather,
                         if confidence_enabled { resp.confidence.as_slice() } else { &[] },
                         &units,
-                        samples.as_deref(),
                     );
                     c.daily.update(&resp, resp.days4_10_open_meteo, &units);
                     // The hero card takes today's high/low from the forecast.
@@ -423,16 +422,15 @@ impl Ctx {
                         (had, notify)
                     };
                     if had {
-                        let (units, weather, samples) = {
+                        let (units, weather) = {
                             let s = c.state.borrow();
-                            (s.units, s.weather.clone(), s.rain_samples.clone())
+                            (s.units, s.weather.clone())
                         };
                         if let Some(weather) = weather {
                             c.hourly.update(
                                 &weather.weather,
                                 if confidence_enabled { weather.confidence.as_slice() } else { &[] },
                                 &units,
-                                samples.as_deref(),
                             );
                             c.daily.update(&weather, weather.days4_10_open_meteo, &units);
                         }
@@ -802,11 +800,9 @@ impl Ctx {
                             s.t_radar = Some(SystemTime::now());
                             s.t_radar_ok = s.t_radar;
                             s.rain_nowcast = nc;
-                            s.rain_samples = None;
                             s.units
                         };
                         c.set_rain(nc.as_ref(), &units);
-                        c.refresh_hourly();
                         if caps.radar {
                             let quota_note = frames.quota.map(radar::format_quota_note);
                             c.map.update(frames.frames);
@@ -830,11 +826,9 @@ impl Ctx {
                             let units = {
                                 let mut s = c.state.borrow_mut();
                                 s.rain_nowcast = None;
-                                s.rain_samples = None;
                                 s.units
                             };
                             c.set_rain(None, &units);
-                            c.refresh_hourly();
                             c.render_current();
                         }
                         if (first || first_now) && caps.radar {
@@ -884,18 +878,14 @@ impl Ctx {
                     return;
                 }
                 if let Some((frames, saved)) = cached {
-                    let samples = radar::samples_from_frames(&frames, lat, lon);
-                    let nc = samples.clone()
-                        .and_then(|s| radar::nowcast_from_samples(s, chrono::Utc::now()));
+                    let nc = radar::nowcast(&frames, lat, lon, chrono::Utc::now());
                     let units = {
                         let mut s = c.state.borrow_mut();
                         s.t_radar_ok = Some(saved);
                         s.rain_nowcast = nc;
-                        s.rain_samples = samples;
                         s.units
                     };
                     c.set_rain(nc.as_ref(), &units);
-                    c.refresh_hourly();
                     c.map.update(frames.into_iter().map(|(t, g)| (t, radar::RadarFrameData::Grid(g))).collect());
                     c.map.set_quota_note(None);
                     c.render_current();
@@ -931,17 +921,13 @@ impl Ctx {
                         s.t_radar = Some(SystemTime::now());
                         s.t_radar_ok = s.t_radar;
                     }
-                    let samples = radar::samples_from_frames(&frames, lat, lon);
-                    let nc = samples.clone()
-                        .and_then(|s| radar::nowcast_from_samples(s, chrono::Utc::now()));
+                    let nc = radar::nowcast(&frames, lat, lon, chrono::Utc::now());
                     let units = {
                         let mut s = c.state.borrow_mut();
                         s.rain_nowcast = nc;
-                        s.rain_samples = samples;
                         s.units
                     };
                     c.set_rain(nc.as_ref(), &units);
-                    c.refresh_hourly();
                     c.map.update(frames.into_iter().map(|(t, g)| (t, radar::RadarFrameData::Grid(g))).collect());
                     c.map.set_quota_note(None);
                     c.render_current();
@@ -964,11 +950,9 @@ impl Ctx {
                         let units = {
                             let mut s = c.state.borrow_mut();
                             s.rain_nowcast = None;
-                            s.rain_samples = None;
                             s.units
                         };
                         c.set_rain(None, &units);
-                        c.refresh_hourly();
                         c.render_current();
                     }
                     if first {

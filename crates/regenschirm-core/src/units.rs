@@ -134,14 +134,6 @@ impl Units {
         }
     }
 
-    /// Precipitation intensity in mm/h or in/h.
-    pub fn precip_rate(&self, mm_per_h: f64) -> String {
-        match self.precip {
-            PrecipUnit::Mm => format!("{} mm/h", self.number(mm_per_h, 1)),
-            PrecipUnit::In => format!("{} in/h", self.number(mm_per_h / 25.4, 2)),
-        }
-    }
-
     pub fn visibility(&self, m: f64) -> String {
         match self.vis {
             VisUnit::M => format!("{} m", self.number(m, 0)),
@@ -259,16 +251,6 @@ mod tests {
         assert!(u.pressure(1013.25).starts_with("760.0"));
         u.precip = PrecipUnit::In;
         assert_eq!(u.precip(25.4), "1.00 in");
-    }
-
-    #[test]
-    fn precipitation_rate_uses_precip_unit_and_decimal_separator() {
-        let mut u = units();
-        assert_eq!(u.precip_rate(1.26), "1.3 mm/h");
-        u.comma = true;
-        assert_eq!(u.precip_rate(1.26), "1,3 mm/h");
-        u.precip = PrecipUnit::In;
-        assert_eq!(u.precip_rate(25.4), "1,00 in/h");
     }
 
     #[test]

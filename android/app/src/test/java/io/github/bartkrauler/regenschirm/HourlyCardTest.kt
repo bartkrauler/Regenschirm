@@ -1,7 +1,6 @@
 package io.github.bartkrauler.regenschirm
 
 import io.github.bartkrauler.regenschirm.ui.hourIndexAt
-import io.github.bartkrauler.regenschirm.ui.nearestPointIndexAt
 import io.github.bartkrauler.regenschirm.ui.nowMarkerX
 import io.github.bartkrauler.regenschirm.ui.nowPillX
 import io.github.bartkrauler.regenschirm.ui.toggleHourSelection
@@ -51,15 +50,5 @@ class HourlyCardTest {
         assertEquals(1000f - 80f - margin, nowPillX(1000f, 80f, 1000f, margin), 0.01f)
         // One hour left: the label is wider than the chart (the old crash).
         assertEquals(margin, nowPillX(77f, 160f, 154f, margin), 0.01f)
-    }
-
-    @Test
-    fun nearestPrecipitationPointFollowsColumnUnits() {
-        val xs = listOf(0.5, 1.0, 3.5, 4.5)
-        assertEquals(0, nearestPointIndexAt(25f, 56f, xs))
-        assertEquals(1, nearestPointIndexAt(60f, 56f, xs))
-        assertEquals(2, nearestPointIndexAt(190f, 56f, xs))
-        assertEquals(3, nearestPointIndexAt(260f, 56f, xs))
-        assertNull(nearestPointIndexAt(10f, 56f, emptyList()))
     }
 }

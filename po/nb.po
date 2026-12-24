@@ -227,9 +227,6 @@ msgstr "Dårlig"
 msgid "Peak precipitation {peak}"
 msgstr "Høyeste nedbør {peak}"
 
-msgid "Peak rain probability {peak}"
-msgstr "Høyeste regnsannsynlighet {peak}"
-
 msgid "temperature {min} to {max}"
 msgstr "temperatur {min} til {max}"
 
