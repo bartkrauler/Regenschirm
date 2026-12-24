@@ -784,16 +784,8 @@ fn draw(
             for (i, r) in data.iter().enumerate() {
                 if let Some(t) = r.temperature {
                     if i % 3 == 0 {
-                        text_center(cr, &units.temperature_value(t), cx(i), temp_y(t) - 8.0);
+                        text_center(cr, &units.temperature(t), cx(i), PROB_Y);
                     }
-                }
-            }
-
-            // probability row
-            for (i, r) in data.iter().enumerate() {
-                if let Some(p) = r.precipitation_probability {
-                    cr.set_source_rgb(prob.0, prob.1, prob.2);
-                    text_center(cr, &units.percent(p), cx(i), PROB_Y);
                 }
             }
 
@@ -1016,10 +1008,15 @@ fn draw_precipitation(
         let _ = cr.show_text(&tick.label);
     }
 
+    cr.set_font_size(11.0);
+    cr.set_source_rgb(blue.0, blue.1, blue.2);
+    for probability in &chart.probabilities {
+        text_center(cr, &probability.text, probability.x * COL_W, PROB_Y);
+    }
+
     // Time labels: every 30 minutes in the radar lead-in, every third hour later.
     let mut last_label_x = f64::NEG_INFINITY;
     let mut hourly_index = 0usize;
-    cr.set_font_size(11.0);
     for point in points {
         let ts = api::parse_ts(&point.timestamp);
         let show = if point.high_res {

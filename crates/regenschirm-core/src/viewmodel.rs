@@ -1199,10 +1199,18 @@ pub struct PrecipAxisTick {
     pub label: String,
 }
 
+/// Hourly precipitation probability label at a chart column position.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrecipProbability {
+    pub x: f64,
+    pub text: String,
+}
+
 /// Full precipitation chart model shared by GTK4 and Compose.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrecipChart {
     pub points: Vec<PrecipPoint>,
+    pub probabilities: Vec<PrecipProbability>,
     pub bands: Vec<PrecipBand>,
     pub ticks: Vec<PrecipAxisTick>,
     pub summary: String,
@@ -1232,12 +1240,14 @@ pub fn precip_chart(
     struct RawPoint {
         ts: DateTime<FixedOffset>,
         mm_per_hour: f64,
+        probability: Option<f64>,
         kind: PrecipKind,
         high_res: bool,
         x: f64,
     }
     let mut raw: Vec<RawPoint> = Vec::new();
     let mut now_x;
+    let hourly_x: Box<dyn Fn(&DateTime<FixedOffset>) -> f64>;
     let build_hourly = |x_for: &dyn Fn(&DateTime<FixedOffset>) -> Option<f64>| -> Vec<RawPoint> {
         hourly.iter().filter_map(|r| {
             let mm_per_hour = r.precipitation?;
@@ -1246,6 +1256,7 @@ pub fn precip_chart(
             Some(RawPoint {
                 ts,
                 mm_per_hour,
+                probability: r.precipitation_probability,
                 kind: PrecipKind::from_record(r.condition.as_deref(), r.icon.as_deref()),
                 high_res: false,
                 x,
@@ -1263,6 +1274,7 @@ pub fn precip_chart(
             raw.push(RawPoint {
                 ts: *ts,
                 mm_per_hour: *mm_per_hour,
+                probability: None,
                 kind: PrecipKind::Rain,
                 high_res: true,
                 x: 0.5 + frac * PRECIP_LEAD_IN_TRAVEL_COLUMNS,
@@ -1272,20 +1284,27 @@ pub fn precip_chart(
         let now_frac = ((now.timestamp_millis() - first.timestamp_millis()) as f64 / span_ms)
             .clamp(0.0, 1.0);
         now_x = 0.5 + now_frac * PRECIP_LEAD_IN_TRAVEL_COLUMNS;
+        hourly_x = Box::new(move |ts| {
+            PRECIP_LEAD_IN_COLUMNS
+                + (ts.timestamp_millis() - lead_end.timestamp_millis()) as f64 / 3_600_000.0
+        });
         raw.extend(build_hourly(&|ts| {
-            if *ts <= lead_end { return None; }
-            let gap_hours = (ts.timestamp_millis() - lead_end.timestamp_millis()) as f64
-                / 3_600_000.0;
-            Some(PRECIP_LEAD_IN_COLUMNS + gap_hours)
+            (ts.timestamp_millis() > lead_end.timestamp_millis()).then(|| hourly_x(ts))
         }));
     } else {
         let origin = hourly.first().and_then(|r| api::parse_ts(&r.timestamp)).unwrap_or(now);
         now_x = 0.5 + (now.timestamp_millis() - origin.timestamp_millis()) as f64 / 3_600_000.0;
-        raw.extend(build_hourly(&|ts| {
-            Some(0.5 + (ts.timestamp_millis() - origin.timestamp_millis()) as f64 / 3_600_000.0)
-        }));
+        hourly_x = Box::new(move |ts| {
+            0.5 + (ts.timestamp_millis() - origin.timestamp_millis()) as f64 / 3_600_000.0
+        });
+        raw.extend(build_hourly(&|ts| Some(hourly_x(ts))));
     }
     raw.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let probabilities: Vec<PrecipProbability> = hourly.iter().filter_map(|r| {
+        let probability = r.precipitation_probability?;
+        let ts = api::parse_ts(&r.timestamp)?;
+        Some(PrecipProbability { x: hourly_x(&ts), text: units.percent(probability) })
+    }).collect();
 
     let limits = crate::tone::PRECIPITATION_LIMITS;
     let max_rate = raw.iter().map(|p| p.mm_per_hour).fold(0.0_f64, f64::max);
@@ -1301,13 +1320,23 @@ pub fn precip_chart(
         };
         let rate_text = units.precip_rate(p.mm_per_hour);
         let kind_label = p.kind.label();
-        let scrub_text = format!(
-            "{} {} · {} · {}",
-            weekday_short(p.ts.weekday()),
-            clock,
-            rate_text,
-            kind_label,
-        );
+        let scrub_text = match p.probability {
+            Some(probability) => format!(
+                "{} {} · {} · {} · {}",
+                weekday_short(p.ts.weekday()),
+                clock,
+                rate_text,
+                units.percent(probability),
+                kind_label,
+            ),
+            None => format!(
+                "{} {} · {} · {}",
+                weekday_short(p.ts.weekday()),
+                clock,
+                rate_text,
+                kind_label,
+            ),
+        };
         PrecipPoint {
             timestamp: p.ts.to_rfc3339(),
             axis_text,
@@ -1370,6 +1399,7 @@ pub fn precip_chart(
 
     PrecipChart {
         points,
+        probabilities,
         bands,
         ticks,
         summary,
@@ -2038,6 +2068,10 @@ mod tests {
         assert!(hourly[0].timestamp.starts_with("2026-12-23T17:00:00+01:00"));
         assert!(hourly[0].x > PRECIP_LEAD_IN_COLUMNS);
         assert!(hourly.windows(2).all(|w| w[1].x - w[0].x > 0.99));
+        assert!(hourly[0].scrub_text.contains("50 %"), "{}", hourly[0].scrub_text);
+        assert_eq!(chart.probabilities.len(), 48);
+        assert!(chart.probabilities.iter().all(|p| p.text == "50 %"));
+        assert!(chart.probabilities[0].x < PRECIP_LEAD_IN_COLUMNS);
         assert_eq!(chart.bands.len(), 3);
         assert_eq!(chart.ticks.len(), 3, "extra top tick for > 2 mm/h peak");
         assert!((chart.bands[0].upper_y - (0.5_f64 / 6.0).sqrt()).abs() < 1e-9);
@@ -2064,6 +2098,8 @@ mod tests {
         assert!(chart.points.iter().all(|p| !p.high_res));
         assert!((chart.points[0].x - 0.5).abs() < 1e-9);
         assert!((chart.points[1].x - 1.5).abs() < 1e-9);
+        assert_eq!(chart.probabilities.len(), 48);
+        assert!((chart.probabilities[0].x - 0.5).abs() < 1e-9);
         assert_eq!(chart.columns, 48.0);
         assert!((chart.now_x - 1.0).abs() < 1e-9);
         assert_eq!(chart.ticks.len(), 2);

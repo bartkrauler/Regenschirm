@@ -195,6 +195,12 @@ pub struct FfiPrecipPoint {
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiPrecipProbability {
+    pub x: f64,
+    pub text: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiPrecipBand {
     pub label: String,
     pub lower_y: f64,
@@ -210,6 +216,7 @@ pub struct FfiPrecipTick {
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiPrecipChart {
     pub points: Vec<FfiPrecipPoint>,
+    pub probabilities: Vec<FfiPrecipProbability>,
     pub bands: Vec<FfiPrecipBand>,
     pub ticks: Vec<FfiPrecipTick>,
     pub summary: String,
@@ -232,6 +239,10 @@ impl From<viewmodel::PrecipChart> for FfiPrecipChart {
                 x: p.x,
                 y: p.y,
                 scrub_text: p.scrub_text,
+            }).collect(),
+            probabilities: chart.probabilities.into_iter().map(|p| FfiPrecipProbability {
+                x: p.x,
+                text: p.text,
             }).collect(),
             bands: chart.bands.into_iter().map(|b| FfiPrecipBand {
                 label: b.label,

@@ -75,7 +75,6 @@ import uniffi.regenschirm_ffi.FfiPrecipPoint
 import java.time.DayOfWeek
 import java.time.OffsetDateTime
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 private val HourWidth = 56.dp
 
@@ -513,7 +512,6 @@ private fun DrawScope.drawHourlyChart(
     val labelStyle = TextStyle(color = fg.copy(alpha = 0.88f), fontSize = 10.sp)
     val dimStyle = TextStyle(color = fg.copy(alpha = 0.65f), fontSize = 10.sp)
     val dayStyle = TextStyle(color = fg.copy(alpha = 0.92f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
-    val probStyle = TextStyle(color = blueSeries, fontSize = 10.sp)
 
     fun drawCentered(text: String, x: Float, topY: Float, style: TextStyle) {
         if (text.isBlank()) return
@@ -697,15 +695,8 @@ private fun DrawScope.drawHourlyChart(
         }
         records.forEachIndexed { i, record ->
             if (i % 3 == 0) {
-                val value = record.tempC ?: return@forEachIndexed
-                val label = record.tempText?.substringBefore(" ") ?: return@forEachIndexed
-                drawCentered(label, centerX(i), yFor(value) - 16.dp.toPx(), labelStyle)
-            }
-        }
-        // Precipitation probability for every hour.
-        records.forEachIndexed { i, record ->
-            record.precipProb?.let { prob ->
-                drawCentered("${prob.roundToInt()} %", centerX(i), probY, probStyle)
+                val label = record.tempText ?: return@forEachIndexed
+                drawCentered(label, centerX(i), probY, labelStyle)
             }
         }
         selected?.let { idx ->
@@ -777,11 +768,18 @@ private fun DrawScope.drawPrecipitationChart(
     if (points.isEmpty()) return
     val top = 34.dp.toPx()
     val bottom = 166.dp.toPx()
+    val probY = 172.dp.toPx()
     val timeY = 192.dp.toPx()
     val xFor = { x: Double -> (x * hourPx).toFloat() }
     val yFor = { y: Double -> (bottom - y.coerceIn(0.0, 1.0).toFloat() * (bottom - top)) }
     val dimStyle = TextStyle(color = fg.copy(alpha = 0.65f), fontSize = 10.sp)
     val dayStyle = TextStyle(color = fg.copy(alpha = 0.92f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    val probStyle = TextStyle(color = blueSeries, fontSize = 10.sp)
+
+    chart.probabilities.forEach { probability ->
+        val layout = textMeasurer.measure(probability.text, probStyle)
+        drawText(layout, topLeft = Offset(xFor(probability.x) - layout.size.width / 2f, probY))
+    }
 
     chart.bands.forEachIndexed { index, band ->
         val yTop = yFor(band.upperY)
