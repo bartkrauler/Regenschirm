@@ -823,7 +823,7 @@ private fun DrawScope.drawPrecipitationChart(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
         )
         val midLayout = textMeasurer.measure("50 %", dimStyle)
-        drawText(midLayout, topLeft = Offset(4.dp.toPx(), midY - midLayout.size.height / 2f))
+        drawText(midLayout, topLeft = Offset(clipBounds.left + 4.dp.toPx(), midY - midLayout.size.height / 2f))
         if (probabilities.size >= 2) {
             val fill = Path().apply {
                 moveTo(xFor(probabilities.first().x), pctY(probabilities.first().probability))
@@ -931,9 +931,10 @@ private fun DrawScope.drawPrecipitationChart(
         }
 
         // Preformatted y-axis ticks from the core, above the curve (like GNOME).
+        // Pinned to the viewport edge: the chart scrolls, the scale must not.
         chart.ticks.forEach { tick ->
             val layout = textMeasurer.measure(tick.label, dimStyle)
-            drawText(layout, topLeft = Offset(4.dp.toPx(), yFor(tick.y) - layout.size.height / 2f))
+            drawText(layout, topLeft = Offset(clipBounds.left + 4.dp.toPx(), yFor(tick.y) - layout.size.height / 2f))
         }
     }
 

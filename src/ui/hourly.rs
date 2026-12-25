@@ -176,6 +176,7 @@ impl HourlySection {
             let selected = selected.clone();
             let hover = hover.clone();
             let mode = mode.clone();
+            let hadj = scrolled.hadjustment();
             area.set_draw_func(move |area, cr, _w, _h| {
                 draw(
                     area,
@@ -188,6 +189,7 @@ impl HourlySection {
                     selected.get(),
                     hover.get(),
                     mode.get(),
+                    hadj.value(),
                 );
             });
         }
@@ -412,7 +414,6 @@ impl HourlySection {
             .set_visible(mode == HourlyMode::Precipitation && !chart.points.is_empty());
         self.range_key
             .set_visible(mode == HourlyMode::Temperature && !confidence.is_empty());
-        drop(chart);
 
         *self.data.borrow_mut() = records;
         self.area.queue_draw();
@@ -666,10 +667,11 @@ fn draw(
     selected: Option<usize>,
     hover: Option<usize>,
     mode: HourlyMode,
+    scroll_x: f64,
 ) {
     if mode == HourlyMode::Precipitation {
         if !precip.points.is_empty() || !precip.probabilities.is_empty() {
-            draw_precipitation(cr, area, precip, selected, hover);
+            draw_precipitation(cr, area, precip, selected, hover, scroll_x);
         }
         return;
     }
@@ -976,6 +978,7 @@ fn draw_precipitation(
     chart: &PrecipChart,
     selected: Option<usize>,
     hover: Option<usize>,
+    scroll_x: f64,
 ) {
     let fg = area.color();
     let (fr, fg_g, fb) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
@@ -1010,7 +1013,7 @@ fn draw_precipitation(
         cr.set_dash(&[], 0.0);
         cr.set_font_size(10.0);
         cr.set_source_rgba(fr, fg_g, fb, 0.55);
-        cr.move_to(6.0, mid_y - 2.0);
+        cr.move_to(scroll_x + 6.0, mid_y - 2.0);
         let _ = cr.show_text("50 %");
 
         let probabilities = &chart.probabilities;
@@ -1118,7 +1121,8 @@ fn draw_precipitation(
         for tick in &chart.ticks {
             let y = bottom - tick.y.clamp(0.0, 1.0) * (bottom - top);
             cr.set_source_rgba(fr, fg_g, fb, 0.55);
-            cr.move_to(6.0, y - 2.0);
+            // Pinned to the viewport edge: the chart scrolls, the scale must not.
+            cr.move_to(scroll_x + 6.0, y - 2.0);
             let _ = cr.show_text(&tick.label);
         }
     }
