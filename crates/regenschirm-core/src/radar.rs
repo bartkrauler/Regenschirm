@@ -131,17 +131,6 @@ pub fn samples_from_frames(
     Some(samples)
 }
 
-/// The rain episode at a coordinate, from 5-minute radar frames. `None` when
-/// the coordinate is outside the radar grid.
-pub fn nowcast(
-    frames: &[(String, RadarGrid)],
-    lat: f64,
-    lon: f64,
-    now: DateTime<Utc>,
-) -> Option<Nowcast> {
-    nowcast_from_samples(samples_from_frames(frames, lat, lon)?, now)
-}
-
 /// Radar sample unit (`0.01 mm / 5 min`) expressed in mm/h.
 pub const RADAR_SAMPLE_MM_PER_HOUR: f64 = 0.12;
 
@@ -714,13 +703,23 @@ mod tests {
         (at(min).to_rfc3339(), grid)
     }
 
+    /// The production path without the HTTP fetch: frames → samples → episode.
+    fn nowcast_of(
+        frames: &[(String, RadarGrid)],
+        lat: f64,
+        lon: f64,
+        now: DateTime<Utc>,
+    ) -> Option<Nowcast> {
+        nowcast_from_samples(samples_from_frames(frames, lat, lon)?, now)
+    }
+
     #[test]
     fn nowcast_starts_and_ends() {
         let frames = vec![
             test_frame(20, 0), test_frame(25, 0), test_frame(30, 0),
             test_frame(35, 2), test_frame(40, 9), test_frame(45, 1),
         ];
-        let nc = nowcast(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
+        let nc = nowcast_of(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
         assert_eq!(nc, Some(Nowcast::Starting {
             starts_in_min: 5,
             ends_at: Some(at(45)),
@@ -733,38 +732,38 @@ mod tests {
             test_frame(20, 4), test_frame(25, 3), test_frame(30, 2),
             test_frame(35, 1), test_frame(40, 0),
         ];
-        let nc = nowcast(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
+        let nc = nowcast_of(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
         assert_eq!(nc, Some(Nowcast::Raining { ends_at: Some(at(35)) }));
     }
 
     #[test]
     fn nowcast_dry_and_coverage() {        let short = vec![test_frame(25, 0), test_frame(30, 1), test_frame(35, 0)];
-        assert_eq!(nowcast(&short, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&short, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
 
         let covered: Vec<_> = (30..=145).step_by(5).map(|min| test_frame(min, 0)).collect();
-        let nc = nowcast(&covered, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
+        let nc = nowcast_of(&covered, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
         assert_eq!(nc, Some(Nowcast::Dry));
         let mut gapped = covered.clone();
         gapped.remove(12);
-        assert_eq!(nowcast(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
 
         // Real Bright Sky answers end at "newest run + 2 h", and the run is
         // 4-9 minutes old: 9 minutes after minute 25 the last frame is 145.
         let live: Vec<_> = (25..=145).step_by(5).map(|min| test_frame(min, 0)).collect();
         let late = at(34).with_timezone(&Utc);
-        assert_eq!(nowcast(&live, TEST_LAT, TEST_LON, late), Some(Nowcast::Dry));
+        assert_eq!(nowcast_of(&live, TEST_LAT, TEST_LON, late), Some(Nowcast::Dry));
         // Too little forecast is still not "dry for two hours".
         let short_run: Vec<_> = (25..=125).step_by(5).map(|min| test_frame(min, 0)).collect();
-        assert_eq!(nowcast(&short_run, TEST_LAT, TEST_LON, late), None);
+        assert_eq!(nowcast_of(&short_run, TEST_LAT, TEST_LON, late), None);
 
         // A wet frame older than 15 minutes is not current weather.
         let stale = vec![test_frame(0, 4), test_frame(150, 4)];
-        assert_eq!(nowcast(&stale, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&stale, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
 
         // Test grid is around Berlin; the origin is outside it.
-        assert_eq!(nowcast(&covered, 0.0, 0.0, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&covered, 0.0, 0.0, at(30).with_timezone(&Utc)), None);
         // No frame at or before "now".
-        assert_eq!(nowcast(&covered[2..], TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&covered[2..], TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
         // Out-of-coverage 404 yields an empty RadarResponse without bbox.
         let empty = crate::api::RadarResponse { radar: Vec::new(), bbox: None };
         assert!(decode_all(&empty).unwrap().is_empty());
@@ -773,10 +772,10 @@ mod tests {
     #[test]
     fn nowcast_accepts_quarter_hour_steps() {
         let quarter: Vec<_> = (30..=150).step_by(15).map(|min| test_frame(min, 0)).collect();
-        assert_eq!(nowcast(&quarter, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), Some(Nowcast::Dry));
+        assert_eq!(nowcast_of(&quarter, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), Some(Nowcast::Dry));
         let mut gapped = quarter.clone();
         gapped.remove(4);
-        assert_eq!(nowcast(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
     }
 
     #[test]
