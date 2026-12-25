@@ -236,7 +236,10 @@ fun HourlyCard(
             ChartKey(mode, orangeSeries, blueSeries, precip, tr)
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (records.isEmpty()) {
+            // The Precipitation tab can draw from radar samples without a forecast.
+            val noData = records.isEmpty() && !(mode == HourlyMode.Precipitation &&
+                (precip.points.isNotEmpty() || precip.probabilities.isNotEmpty()))
+            if (noData) {
                 Text(
                     text = tr("Could not load the forecast"),
                     style = MaterialTheme.typography.bodyMedium,
@@ -877,12 +880,6 @@ private fun DrawScope.drawPrecipitationChart(
         }
         drawLine(fg.copy(alpha = 0.16f), Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
 
-        // Preformatted y-axis ticks from the core.
-        chart.ticks.forEach { tick ->
-            val layout = textMeasurer.measure(tick.label, dimStyle)
-            drawText(layout, topLeft = Offset(4.dp.toPx(), yFor(tick.y) - layout.size.height / 2f))
-        }
-
         if (points.size >= 2) {
             val fill = Path().apply {
                 moveTo(xFor(points.first().x), yFor(points.first().y))
@@ -931,6 +928,12 @@ private fun DrawScope.drawPrecipitationChart(
                     }
                 }
             }
+        }
+
+        // Preformatted y-axis ticks from the core, above the curve (like GNOME).
+        chart.ticks.forEach { tick ->
+            val layout = textMeasurer.measure(tick.label, dimStyle)
+            drawText(layout, topLeft = Offset(4.dp.toPx(), yFor(tick.y) - layout.size.height / 2f))
         }
     }
 
