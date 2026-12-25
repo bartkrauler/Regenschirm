@@ -441,15 +441,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
 
     let rain_id = {
         let c = ctx.clone();
-        rain_btn.connect_clicked(move |_| {
-            // Without a forecast the hourly card is in its error state; the
-            // working radar is the only rain view then.
-            if c.state.borrow().weather.is_none() {
-                c.show_radar();
-            } else {
-                c.show_precipitation();
-            }
-        })
+        rain_btn.connect_clicked(move |_| c.show_precipitation())
     };
     let history_id = {
         let c = ctx.clone();
@@ -836,7 +828,13 @@ impl Ctx {
     }
 
     /// Scrolls to "Next 48 hours" and opens its Precipitation tab.
+    /// Without a forecast the hourly card is in its error state, so the
+    /// working radar is the rain view instead.
     fn show_precipitation(&self) {
+        if self.state.borrow().weather.is_none() {
+            self.show_radar();
+            return;
+        }
         self.scroll_to_section(&self.hourly.section.root);
         self.hourly.show_precipitation();
     }
