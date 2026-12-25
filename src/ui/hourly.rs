@@ -224,8 +224,7 @@ impl HourlySection {
                 icons.set_visible(next != HourlyMode::Precipitation);
                 temp_key.set_visible(next == HourlyMode::Temperature);
                 precip_key.set_visible(
-                    next == HourlyMode::Precipitation
-                        && !(chart.points.is_empty() && !chart.probabilities.is_empty()),
+                    next == HourlyMode::Precipitation && !chart.points.is_empty(),
                 );
                 wind_key.set_visible(next == HourlyMode::Wind);
                 kind_legend.set_visible(
@@ -396,8 +395,7 @@ impl HourlySection {
                 && chart.points.iter().any(|p| p.mm_per_hour > 0.0 && p.kind != PrecipKind::Rain),
         );
         self.precip_key.set_visible(
-            mode == HourlyMode::Precipitation
-                && !(chart.points.is_empty() && !chart.probabilities.is_empty()),
+            mode == HourlyMode::Precipitation && !chart.points.is_empty(),
         );
         self.range_key
             .set_visible(mode == HourlyMode::Temperature && !confidence.is_empty());

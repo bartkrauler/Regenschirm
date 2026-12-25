@@ -400,8 +400,9 @@ private fun ChartKey(
                 KeyEntry(orange, tr("Gusts"), dashed = true)
             }
             HourlyMode.Precipitation -> {
-                // Probability-only forecasts are a 0–100 % curve, not intensity bands.
-                if (precip.points.isNotEmpty() || precip.probabilities.isEmpty()) {
+                // Intensity-band key needs intensity points; probability-only and
+                // empty charts show no bands.
+                if (precip.points.isNotEmpty()) {
                     precip.bands.forEachIndexed { index, band ->
                         KeyEntry(blue.copy(alpha = 0.30f + 0.25f * index), band.label, pill = true)
                     }
