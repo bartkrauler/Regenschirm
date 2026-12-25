@@ -819,6 +819,22 @@ mod tests {
     }
 
     #[test]
+    fn probability_only_citypage_builds_precip_probability_chart() {
+        // ECCC publishes hourly rain probability (`lop`) but never amounts;
+        // Toronto's chart must still carry all 24 hours as a probability curve.
+        let v: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_citypage.json")).unwrap();
+        let records = weather_from_feature(&v["features"][0], 43.65, -79.38);
+        let now = crate::api::parse_ts("2026-12-13T14:00:00Z").unwrap();
+        let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let chart = crate::viewmodel::precip_chart(&records, None, now, &units);
+        assert!(chart.points.is_empty(), "ECCC has no hourly precipitation amounts");
+        assert_eq!(chart.probabilities.len(), 24);
+        assert_eq!(chart.probabilities[0].probability, 60.0);
+        assert_eq!(chart.probabilities[23].probability, 80.0);
+        assert_eq!(chart.summary, "Peak rain probability 80 %");
+    }
+
+    #[test]
     fn nearest_site_prefers_observed_sites() {
         let site = |lon: f64, lat: f64, temp: Option<f64>| serde_json::json!({
             "geometry": { "type": "Point", "coordinates": [lon, lat] },

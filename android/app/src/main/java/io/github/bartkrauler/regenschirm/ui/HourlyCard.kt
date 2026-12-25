@@ -68,7 +68,6 @@ import androidx.compose.ui.unit.sp
 import io.github.bartkrauler.regenschirm.core.weatherIconRes
 import uniffi.regenschirm_ffi.FfiDashboardSnapshot
 import uniffi.regenschirm_ffi.FfiHourlyRecord
-import uniffi.regenschirm_ffi.FfiPrecipBand
 import uniffi.regenschirm_ffi.FfiPrecipChart
 import uniffi.regenschirm_ffi.FfiPrecipKind
 import uniffi.regenschirm_ffi.FfiPrecipPoint
@@ -234,7 +233,7 @@ fun HourlyCard(
             }
 
             Spacer(modifier = Modifier.height(6.dp))
-            ChartKey(mode, orangeSeries, blueSeries, precip.bands, tr)
+            ChartKey(mode, orangeSeries, blueSeries, precip, tr)
             Spacer(modifier = Modifier.height(8.dp))
 
             if (records.isEmpty()) {
@@ -388,7 +387,7 @@ private fun ChartKey(
     mode: HourlyMode,
     orange: Color,
     blue: Color,
-    bands: List<FfiPrecipBand>,
+    precip: FfiPrecipChart,
     tr: (String) -> String,
 ) {
     Row(
@@ -401,8 +400,11 @@ private fun ChartKey(
                 KeyEntry(orange, tr("Gusts"), dashed = true)
             }
             HourlyMode.Precipitation -> {
-                bands.forEachIndexed { index, band ->
-                    KeyEntry(blue.copy(alpha = 0.30f + 0.25f * index), band.label, pill = true)
+                // Probability-only forecasts are a 0–100 % curve, not intensity bands.
+                if (precip.points.isNotEmpty() || precip.probabilities.isEmpty()) {
+                    precip.bands.forEachIndexed { index, band ->
+                        KeyEntry(blue.copy(alpha = 0.30f + 0.25f * index), band.label, pill = true)
+                    }
                 }
             }
             HourlyMode.Temperature -> {
@@ -672,17 +674,36 @@ private fun DrawScope.drawHourlyChart(
             records[it].tempP10C != null && records[it].tempP90C != null
         }
         if (bandPoints.size >= 2) {
-            val bandPath = Path()
-            val first = bandPoints.first()
-            bandPath.moveTo(centerX(first), yFor(records[first].tempP90C!!))
-            bandPoints.drop(1).forEach { i ->
-                bandPath.lineTo(centerX(i), yFor(records[i].tempP90C!!))
+            val hiPath = Path()
+            val loPath = Path()
+            bandPoints.forEachIndexed { position, i ->
+                val x = centerX(i)
+                val hiY = yFor(records[i].tempP90C!!)
+                val loY = yFor(records[i].tempP10C!!)
+                if (position == 0) {
+                    hiPath.moveTo(x, hiY)
+                    loPath.moveTo(x, loY)
+                } else {
+                    hiPath.lineTo(x, hiY)
+                    loPath.lineTo(x, loY)
+                }
             }
-            bandPoints.asReversed().forEach { i ->
-                bandPath.lineTo(centerX(i), yFor(records[i].tempP10C!!))
+            val bandPath = Path().apply {
+                addPath(hiPath)
+                bandPoints.asReversed().forEach { i ->
+                    lineTo(centerX(i), yFor(records[i].tempP10C!!))
+                }
+                close()
             }
-            bandPath.close()
-            drawPath(bandPath, color = orangeSeries.copy(alpha = 0.16f))
+            // Blue keeps the band distinct from the orange data line and its fill.
+            drawPath(bandPath, color = blueSeries.copy(alpha = 0.22f))
+            val edge = Stroke(
+                width = 1.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+            )
+            val edgeColor = blueSeries.copy(alpha = 0.55f)
+            drawPath(hiPath, color = edgeColor, style = edge)
+            drawPath(loPath, color = edgeColor, style = edge)
         }
         val (tempPath, bounds) = smoothCurve(temps, yFor, (tempBot - tempTop) / (hi - lo), useTangents = true)
         if (bounds != null) {
@@ -767,88 +788,146 @@ private fun DrawScope.drawPrecipitationChart(
     textMeasurer: TextMeasurer,
 ) {
     val points = chart.points
-    if (points.isEmpty() && chart.probabilities.isEmpty()) return
+    val probabilities = chart.probabilities
+    if (points.isEmpty() && probabilities.isEmpty()) return
+    val probabilityOnly = points.isEmpty()
     val top = 34.dp.toPx()
     val bottom = 166.dp.toPx()
     val probY = 172.dp.toPx()
     val timeY = 192.dp.toPx()
     val xFor = { x: Double -> (x * hourPx).toFloat() }
     val yFor = { y: Double -> (bottom - y.coerceIn(0.0, 1.0).toFloat() * (bottom - top)) }
+    val pctY = { p: Double -> yFor((p / 100.0).coerceIn(0.0, 1.0)) }
     val dimStyle = TextStyle(color = fg.copy(alpha = 0.65f), fontSize = 10.sp)
     val dayStyle = TextStyle(color = fg.copy(alpha = 0.92f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
     val probStyle = TextStyle(color = blueSeries, fontSize = 10.sp)
 
-    chart.probabilities.forEach { probability ->
+    probabilities.forEach { probability ->
         val layout = textMeasurer.measure(probability.text, probStyle)
         drawText(layout, topLeft = Offset(xFor(probability.x) - layout.size.width / 2f, probY))
     }
 
-    chart.bands.forEachIndexed { index, band ->
-        val yTop = yFor(band.upperY)
-        val yBottom = yFor(band.lowerY)
-        drawRect(
-            color = blueSeries.copy(alpha = 0.05f + 0.035f * index),
-            topLeft = Offset(0f, yTop),
-            size = Size(size.width, max(yBottom - yTop, 1f)),
-        )
-    }
-    chart.bands.dropLast(1).forEach { band ->
-        val y = yFor(band.upperY)
-        drawLine(fg.copy(alpha = 0.08f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-    }
-    drawLine(fg.copy(alpha = 0.16f), Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
-
-    // Preformatted y-axis ticks from the core.
-    chart.ticks.forEach { tick ->
-        val layout = textMeasurer.measure(tick.label, dimStyle)
-        drawText(layout, topLeft = Offset(4.dp.toPx(), yFor(tick.y) - layout.size.height / 2f))
-    }
-
-    if (points.size >= 2) {
-        val fill = Path().apply {
-            moveTo(xFor(points.first().x), yFor(points.first().y))
-            points.drop(1).forEach { point -> lineTo(xFor(point.x), yFor(point.y)) }
-            lineTo(xFor(points.last().x), bottom)
-            lineTo(xFor(points.first().x), bottom)
-            close()
-        }
-        drawPath(fill, color = blueSeries.copy(alpha = 0.10f))
-    }
-    for (index in 1 until points.size) {
-        val previous = points[index - 1]
-        val point = points[index]
-        val color = if (point.highRes) blueSeries else precipKindColor(point.kind, blueSeries)
+    if (probabilityOnly) {
+        // Probability-only forecasts (e.g. ECCC) get a 0-100 % curve.
+        drawLine(fg.copy(alpha = 0.16f), Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
+        val midY = pctY(50.0)
         drawLine(
-            color = color,
-            start = Offset(xFor(previous.x), yFor(previous.y)),
-            end = Offset(xFor(point.x), yFor(point.y)),
-            strokeWidth = (if (point.highRes) 2.dp else 2.5.dp).toPx(),
+            color = fg.copy(alpha = 0.25f),
+            start = Offset(0f, midY),
+            end = Offset(size.width, midY),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
         )
-    }
-    points.filter { !it.highRes && it.mmPerHour > 0.0 }.forEach { point ->
-        drawCircle(
-            color = precipKindColor(point.kind, blueSeries),
-            radius = 2.5.dp.toPx(),
-            center = Offset(xFor(point.x), yFor(point.y)),
-        )
-    }
-
-    selected?.let { index ->
-        chart.selections.getOrNull(index)?.let { selection ->
-            val x = xFor(selection.x)
-            drawLine(
-                color = fg.copy(alpha = 0.35f),
-                start = Offset(x, top - 4.dp.toPx()),
-                end = Offset(x, bottom),
-                strokeWidth = 1.dp.toPx(),
-            )
-            selection.pointIndex?.let { pointIndex ->
-                points.getOrNull(pointIndex)?.let { point ->
+        val midLayout = textMeasurer.measure("50 %", dimStyle)
+        drawText(midLayout, topLeft = Offset(4.dp.toPx(), midY - midLayout.size.height / 2f))
+        if (probabilities.size >= 2) {
+            val fill = Path().apply {
+                moveTo(xFor(probabilities.first().x), pctY(probabilities.first().probability))
+                probabilities.drop(1).forEach { p -> lineTo(xFor(p.x), pctY(p.probability)) }
+                lineTo(xFor(probabilities.last().x), bottom)
+                lineTo(xFor(probabilities.first().x), bottom)
+                close()
+            }
+            drawPath(fill, color = blueSeries.copy(alpha = 0.12f))
+            for (index in 1 until probabilities.size) {
+                val previous = probabilities[index - 1]
+                val point = probabilities[index]
+                drawLine(
+                    color = blueSeries,
+                    start = Offset(xFor(previous.x), pctY(previous.probability)),
+                    end = Offset(xFor(point.x), pctY(point.probability)),
+                    strokeWidth = 2.5.dp.toPx(),
+                )
+            }
+        }
+        selected?.let { index ->
+            chart.selections.getOrNull(index)?.let { selection ->
+                val x = xFor(selection.x)
+                drawLine(
+                    color = fg.copy(alpha = 0.35f),
+                    start = Offset(x, top - 4.dp.toPx()),
+                    end = Offset(x, bottom),
+                    strokeWidth = 1.dp.toPx(),
+                )
+                probabilities.firstOrNull {
+                    kotlin.math.abs(it.x - selection.x) < 1e-6
+                }?.let { probability ->
                     drawCircle(
-                        color = if (point.highRes) blueSeries else precipKindColor(point.kind, blueSeries),
+                        color = blueSeries,
                         radius = 4.dp.toPx(),
-                        center = Offset(x, yFor(point.y)),
+                        center = Offset(x, pctY(probability.probability)),
                     )
+                }
+            }
+        }
+    } else {
+        chart.bands.forEachIndexed { index, band ->
+            val yTop = yFor(band.upperY)
+            val yBottom = yFor(band.lowerY)
+            drawRect(
+                color = blueSeries.copy(alpha = 0.05f + 0.035f * index),
+                topLeft = Offset(0f, yTop),
+                size = Size(size.width, max(yBottom - yTop, 1f)),
+            )
+        }
+        chart.bands.dropLast(1).forEach { band ->
+            val y = yFor(band.upperY)
+            drawLine(fg.copy(alpha = 0.08f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+        }
+        drawLine(fg.copy(alpha = 0.16f), Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
+
+        // Preformatted y-axis ticks from the core.
+        chart.ticks.forEach { tick ->
+            val layout = textMeasurer.measure(tick.label, dimStyle)
+            drawText(layout, topLeft = Offset(4.dp.toPx(), yFor(tick.y) - layout.size.height / 2f))
+        }
+
+        if (points.size >= 2) {
+            val fill = Path().apply {
+                moveTo(xFor(points.first().x), yFor(points.first().y))
+                points.drop(1).forEach { point -> lineTo(xFor(point.x), yFor(point.y)) }
+                lineTo(xFor(points.last().x), bottom)
+                lineTo(xFor(points.first().x), bottom)
+                close()
+            }
+            drawPath(fill, color = blueSeries.copy(alpha = 0.10f))
+        }
+        for (index in 1 until points.size) {
+            val previous = points[index - 1]
+            val point = points[index]
+            val color = if (point.highRes) blueSeries else precipKindColor(point.kind, blueSeries)
+            drawLine(
+                color = color,
+                start = Offset(xFor(previous.x), yFor(previous.y)),
+                end = Offset(xFor(point.x), yFor(point.y)),
+                strokeWidth = (if (point.highRes) 2.dp else 2.5.dp).toPx(),
+            )
+        }
+        points.filter { !it.highRes && it.mmPerHour > 0.0 }.forEach { point ->
+            drawCircle(
+                color = precipKindColor(point.kind, blueSeries),
+                radius = 2.5.dp.toPx(),
+                center = Offset(xFor(point.x), yFor(point.y)),
+            )
+        }
+
+        selected?.let { index ->
+            chart.selections.getOrNull(index)?.let { selection ->
+                val x = xFor(selection.x)
+                drawLine(
+                    color = fg.copy(alpha = 0.35f),
+                    start = Offset(x, top - 4.dp.toPx()),
+                    end = Offset(x, bottom),
+                    strokeWidth = 1.dp.toPx(),
+                )
+                selection.pointIndex?.let { pointIndex ->
+                    points.getOrNull(pointIndex)?.let { point ->
+                        drawCircle(
+                            color = if (point.highRes) blueSeries else precipKindColor(point.kind, blueSeries),
+                            radius = 4.dp.toPx(),
+                            center = Offset(x, yFor(point.y)),
+                        )
+                    }
                 }
             }
         }

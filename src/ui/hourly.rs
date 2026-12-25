@@ -44,6 +44,7 @@ pub struct HourlySection {
     kind_legend: gtk::Box,
     range_key: gtk::Label,
     precip_tab: gtk::ToggleButton,
+    precip_key: gtk::Box,
     data: Rc<RefCell<Vec<WeatherRecord>>>,
     confidence: Rc<RefCell<Vec<ConfidencePoint>>>,
     precip: Rc<RefCell<PrecipChart>>,
@@ -222,7 +223,10 @@ impl HourlySection {
                 fill_icons(&icons, &records, next);
                 icons.set_visible(next != HourlyMode::Precipitation);
                 temp_key.set_visible(next == HourlyMode::Temperature);
-                precip_key.set_visible(next == HourlyMode::Precipitation);
+                precip_key.set_visible(
+                    next == HourlyMode::Precipitation
+                        && !(chart.points.is_empty() && !chart.probabilities.is_empty()),
+                );
                 wind_key.set_visible(next == HourlyMode::Wind);
                 kind_legend.set_visible(
                     next == HourlyMode::Precipitation
@@ -340,7 +344,7 @@ impl HourlySection {
         }
 
         Self {
-            section, area, icons, summary, kind_legend, range_key, precip_tab,
+            section, area, icons, summary, kind_legend, range_key, precip_tab, precip_key,
             data, confidence, precip, units, now_x, selected, mode,
         }
     }
@@ -390,6 +394,10 @@ impl HourlySection {
         self.kind_legend.set_visible(
             mode == HourlyMode::Precipitation
                 && chart.points.iter().any(|p| p.mm_per_hour > 0.0 && p.kind != PrecipKind::Rain),
+        );
+        self.precip_key.set_visible(
+            mode == HourlyMode::Precipitation
+                && !(chart.points.is_empty() && !chart.probabilities.is_empty()),
         );
         self.range_key
             .set_visible(mode == HourlyMode::Temperature && !confidence.is_empty());
@@ -767,8 +775,32 @@ fn draw(
                     cr.line_to(*x, *lo);
                 }
                 cr.close_path();
-                cr.set_source_rgba(line.0, line.1, line.2, 0.16);
+                // Blue keeps the band distinct from the orange data line and its fill.
+                cr.set_source_rgba(prob.0, prob.1, prob.2, 0.22);
                 cr.fill().ok();
+
+                cr.set_source_rgba(prob.0, prob.1, prob.2, 0.55);
+                cr.set_line_width(1.0);
+                cr.set_dash(&[4.0, 3.0], 0.0);
+                cr.new_path();
+                for (index, (x, _, hi)) in band.iter().enumerate() {
+                    if index == 0 {
+                        cr.move_to(*x, *hi);
+                    } else {
+                        cr.line_to(*x, *hi);
+                    }
+                }
+                cr.stroke().ok();
+                cr.new_path();
+                for (index, (x, lo, _)) in band.iter().enumerate() {
+                    if index == 0 {
+                        cr.move_to(*x, *lo);
+                    } else {
+                        cr.line_to(*x, *lo);
+                    }
+                }
+                cr.stroke().ok();
+                cr.set_dash(&[], 0.0);
             }
 
             // Temperature curve: flat subtle tint below + crisp line.
@@ -942,52 +974,97 @@ fn draw_precipitation(
     cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
     cr.set_line_width(2.0);
 
-    // Intensity bands from PRECIPITATION_LIMITS, already y-scaled by the core.
-    for (index, band) in chart.bands.iter().enumerate() {
-        let y_top = bottom - band.upper_y.clamp(0.0, 1.0) * (bottom - top);
-        let y_bottom = bottom - band.lower_y.clamp(0.0, 1.0) * (bottom - top);
-        cr.set_source_rgba(blue.0, blue.1, blue.2, 0.05 + 0.035 * index as f64);
-        cr.rectangle(0.0, y_top, width, (y_bottom - y_top).max(1.0));
-        cr.fill().ok();
-    }
-    cr.set_source_rgba(fr, fg_g, fb, 0.08);
-    cr.set_line_width(1.0);
-    for band in &chart.bands[..chart.bands.len().saturating_sub(1)] {
-        let y = bottom - band.upper_y.clamp(0.0, 1.0) * (bottom - top);
-        cr.move_to(0.0, y);
-        cr.line_to(width, y);
-        cr.stroke().ok();
-    }
-    cr.set_source_rgba(fr, fg_g, fb, 0.16);
-    cr.move_to(0.0, bottom + 0.5);
-    cr.line_to(width, bottom + 0.5);
-    cr.stroke().ok();
-
     let points = &chart.points;
-    if points.len() >= 2 {
-        cr.move_to(x_for(&points[0]), y_for(&points[0]));
-        for point in &points[1..] {
-            cr.line_to(x_for(point), y_for(point));
-        }
-        cr.line_to(x_for(points.last().unwrap()), bottom);
-        cr.line_to(x_for(&points[0]), bottom);
-        cr.close_path();
-        cr.set_source_rgba(blue.0, blue.1, blue.2, 0.10);
-        cr.fill().ok();
-    }
-    for pair in points.windows(2) {
-        let (r, g, b, a) = precip_point_color(&pair[1], blue);
-        cr.set_source_rgba(r, g, b, a);
-        cr.set_line_width(if pair[1].high_res { 2.0 } else { 2.5 });
-        cr.move_to(x_for(&pair[0]), y_for(&pair[0]));
-        cr.line_to(x_for(&pair[1]), y_for(&pair[1]));
+    let probability_only = points.is_empty();
+    let pct_y = |p: f64| bottom - (p / 100.0).clamp(0.0, 1.0) * (bottom - top);
+
+    if probability_only {
+        // Probability-only forecasts (e.g. ECCC) get a 0–100 % curve.
+        cr.set_source_rgba(fr, fg_g, fb, 0.16);
+        cr.set_line_width(1.0);
+        cr.move_to(0.0, bottom + 0.5);
+        cr.line_to(width, bottom + 0.5);
         cr.stroke().ok();
-    }
-    for point in points.iter().filter(|p| !p.high_res && p.mm_per_hour > 0.0) {
-        let (r, g, b, a) = precip_point_color(point, blue);
-        cr.set_source_rgba(r, g, b, a);
-        cr.arc(x_for(point), y_for(point), 2.5, 0.0, std::f64::consts::TAU);
-        cr.fill().ok();
+
+        let mid_y = pct_y(50.0);
+        cr.set_source_rgba(fr, fg_g, fb, 0.25);
+        cr.set_dash(&[4.0, 4.0], 0.0);
+        cr.move_to(0.0, mid_y);
+        cr.line_to(width, mid_y);
+        cr.stroke().ok();
+        cr.set_dash(&[], 0.0);
+        cr.set_font_size(10.0);
+        cr.set_source_rgba(fr, fg_g, fb, 0.55);
+        cr.move_to(6.0, mid_y - 2.0);
+        let _ = cr.show_text("50 %");
+
+        let probabilities = &chart.probabilities;
+        if probabilities.len() >= 2 {
+            cr.move_to(probabilities[0].x * COL_W, pct_y(probabilities[0].probability));
+            for probability in &probabilities[1..] {
+                cr.line_to(probability.x * COL_W, pct_y(probability.probability));
+            }
+            cr.line_to(probabilities.last().unwrap().x * COL_W, bottom);
+            cr.line_to(probabilities[0].x * COL_W, bottom);
+            cr.close_path();
+            cr.set_source_rgba(blue.0, blue.1, blue.2, 0.12);
+            cr.fill().ok();
+
+            for pair in probabilities.windows(2) {
+                cr.set_source_rgb(blue.0, blue.1, blue.2);
+                cr.set_line_width(2.5);
+                cr.move_to(pair[0].x * COL_W, pct_y(pair[0].probability));
+                cr.line_to(pair[1].x * COL_W, pct_y(pair[1].probability));
+                cr.stroke().ok();
+            }
+        }
+    } else {
+        // Intensity bands from PRECIPITATION_LIMITS, already y-scaled by the core.
+        for (index, band) in chart.bands.iter().enumerate() {
+            let y_top = bottom - band.upper_y.clamp(0.0, 1.0) * (bottom - top);
+            let y_bottom = bottom - band.lower_y.clamp(0.0, 1.0) * (bottom - top);
+            cr.set_source_rgba(blue.0, blue.1, blue.2, 0.05 + 0.035 * index as f64);
+            cr.rectangle(0.0, y_top, width, (y_bottom - y_top).max(1.0));
+            cr.fill().ok();
+        }
+        cr.set_source_rgba(fr, fg_g, fb, 0.08);
+        cr.set_line_width(1.0);
+        for band in &chart.bands[..chart.bands.len().saturating_sub(1)] {
+            let y = bottom - band.upper_y.clamp(0.0, 1.0) * (bottom - top);
+            cr.move_to(0.0, y);
+            cr.line_to(width, y);
+            cr.stroke().ok();
+        }
+        cr.set_source_rgba(fr, fg_g, fb, 0.16);
+        cr.move_to(0.0, bottom + 0.5);
+        cr.line_to(width, bottom + 0.5);
+        cr.stroke().ok();
+
+        if points.len() >= 2 {
+            cr.move_to(x_for(&points[0]), y_for(&points[0]));
+            for point in &points[1..] {
+                cr.line_to(x_for(point), y_for(point));
+            }
+            cr.line_to(x_for(points.last().unwrap()), bottom);
+            cr.line_to(x_for(&points[0]), bottom);
+            cr.close_path();
+            cr.set_source_rgba(blue.0, blue.1, blue.2, 0.10);
+            cr.fill().ok();
+        }
+        for pair in points.windows(2) {
+            let (r, g, b, a) = precip_point_color(&pair[1], blue);
+            cr.set_source_rgba(r, g, b, a);
+            cr.set_line_width(if pair[1].high_res { 2.0 } else { 2.5 });
+            cr.move_to(x_for(&pair[0]), y_for(&pair[0]));
+            cr.line_to(x_for(&pair[1]), y_for(&pair[1]));
+            cr.stroke().ok();
+        }
+        for point in points.iter().filter(|p| !p.high_res && p.mm_per_hour > 0.0) {
+            let (r, g, b, a) = precip_point_color(point, blue);
+            cr.set_source_rgba(r, g, b, a);
+            cr.arc(x_for(point), y_for(point), 2.5, 0.0, std::f64::consts::TAU);
+            cr.fill().ok();
+        }
     }
 
     if let Some(selection) = hover.and_then(|index| chart.selections.get(index)) {
@@ -1003,7 +1080,17 @@ fn draw_precipitation(
         cr.move_to(x, top - 4.0);
         cr.line_to(x, bottom);
         cr.stroke().ok();
-        if let Some(point) = selection.point_index.and_then(|index| points.get(index)) {
+        if probability_only {
+            if let Some(probability) = chart
+                .probabilities
+                .iter()
+                .find(|p| (p.x - selection.x).abs() < 1e-6)
+            {
+                cr.set_source_rgb(blue.0, blue.1, blue.2);
+                cr.arc(x, pct_y(probability.probability), 4.0, 0.0, std::f64::consts::TAU);
+                cr.fill().ok();
+            }
+        } else if let Some(point) = selection.point_index.and_then(|index| points.get(index)) {
             let (r, g, b, a) = precip_point_color(point, blue);
             cr.set_source_rgba(r, g, b, a);
             cr.arc(x, y_for(point), 4.0, 0.0, std::f64::consts::TAU);
@@ -1012,11 +1099,13 @@ fn draw_precipitation(
     }
 
     cr.set_font_size(10.0);
-    for tick in &chart.ticks {
-        let y = bottom - tick.y.clamp(0.0, 1.0) * (bottom - top);
-        cr.set_source_rgba(fr, fg_g, fb, 0.55);
-        cr.move_to(6.0, y - 2.0);
-        let _ = cr.show_text(&tick.label);
+    if !probability_only {
+        for tick in &chart.ticks {
+            let y = bottom - tick.y.clamp(0.0, 1.0) * (bottom - top);
+            cr.set_source_rgba(fr, fg_g, fb, 0.55);
+            cr.move_to(6.0, y - 2.0);
+            let _ = cr.show_text(&tick.label);
+        }
     }
 
     cr.set_font_size(11.0);

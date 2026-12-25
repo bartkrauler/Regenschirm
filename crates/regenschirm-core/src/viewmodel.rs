@@ -1203,6 +1203,8 @@ pub struct PrecipAxisTick {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrecipProbability {
     pub x: f64,
+    /// Probability in percent (0–100), used to draw the probability-only curve.
+    pub probability: f64,
     pub text: String,
     pub timestamp: String,
     /// Clock time (or weekday at midnight) for the x axis, used when the
@@ -1338,6 +1340,7 @@ pub fn precip_chart(
         );
         Some(PrecipProbability {
             x: hourly_x(&ts),
+            probability,
             text,
             timestamp: ts.to_rfc3339(),
             axis_text,
@@ -2178,6 +2181,7 @@ mod tests {
         let chart = precip_chart(&records, None, now, &u);
         assert!(chart.points.is_empty());
         assert_eq!(chart.probabilities.len(), 48);
+        assert_eq!(chart.probabilities[0].probability, 50.0);
         assert_eq!(chart.probabilities[0].timestamp, "2026-12-23T14:00:00+01:00");
         assert_eq!(chart.probabilities[0].axis_text, "14:00");
         assert!(chart.probabilities[0].scrub_text.contains("50 %"), "{}", chart.probabilities[0].scrub_text);
