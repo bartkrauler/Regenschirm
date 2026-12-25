@@ -361,15 +361,23 @@ impl HourlySection {
         *self.units.borrow_mut() = *units;
         let mode = self.mode.get();
         // A weather refresh changes the pinned columns; a radar-only refresh
-        // keeps the pin unless the precipitation timeline it indexes moved.
+        // slides the lead-in but keeps the pinned hour, so re-resolve the pin
+        // by its scrub text in the replacement chart.
         let records_unchanged = same_hours(&self.data.borrow(), &records);
-        let keep_pin = records_unchanged
-            && (mode != HourlyMode::Precipitation
-                || self.precip.borrow().selections == chart.selections);
+        let old_selected = self.selected.get();
+        let kept = if !records_unchanged {
+            None
+        } else if mode == HourlyMode::Precipitation {
+            old_selected.and_then(|index| {
+                let old = self.precip.borrow();
+                let scrub = old.selections.get(index)?.scrub_text.clone();
+                chart.selections.iter().position(|s| s.scrub_text == scrub)
+            })
+        } else {
+            old_selected
+        };
         *self.precip.borrow_mut() = chart;
-        if !keep_pin {
-            self.selected.set(None);
-        }
+        self.selected.set(kept);
 
         // "now" marker position from the first timestamp.
         let nx = records.first()
@@ -392,7 +400,7 @@ impl HourlySection {
         fill_icons(&self.icons, &records, mode);
         self.icons.set_visible(mode != HourlyMode::Precipitation);
 
-        let summary_text = summary_line(&records, None, mode, units, &chart);
+        let summary_text = summary_line(&records, self.selected.get(), mode, units, &chart);
         self.summary.set_text(&summary_text);
         self.area.update_property(&[gtk::accessible::Property::Label(&summary_text)]);
 

@@ -1323,7 +1323,9 @@ pub fn precip_chart(
     let probabilities: Vec<PrecipProbability> = hourly.iter().filter_map(|r| {
         let probability = r.precipitation_probability?;
         let ts = api::parse_ts(&r.timestamp)?;
-        if probability_cutoff.is_some_and(|cutoff| ts.timestamp_millis() <= cutoff) {
+        // Strict cutoff: the hour at the lead-in end is drawn by the radar
+        // lead-in (no point of its own), so it must keep its probability.
+        if probability_cutoff.is_some_and(|cutoff| ts.timestamp_millis() < cutoff) {
             return None;
         }
         let axis_text = if ts.hour() == 0 && ts.minute() == 0 {
@@ -2143,6 +2145,40 @@ mod tests {
         assert!(chart.summary.contains("6.0 mm/h"), "{}", chart.summary);
         assert!(chart.columns > 48.0);
         assert!(chart.now_x > 0.5 && chart.now_x < 3.5);
+    }
+
+    #[test]
+    fn precip_chart_keeps_forecast_hour_at_radar_lead_in_end() {
+        let u = test_units();
+        let now = DateTime::parse_from_rfc3339("2026-12-23T14:12:00+01:00").unwrap();
+        let start = DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap();
+        let records = hourly_precip_records(start, 0.2);
+        // The last fresh sample lands exactly on the 16:00 forecast hour.
+        let samples: Vec<(DateTime<FixedOffset>, i16)> = (0..25)
+            .map(|i| (
+                DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap()
+                    + chrono::Duration::minutes(i * 5),
+                0,
+            ))
+            .collect();
+        let chart = precip_chart(&records, Some(&samples), now, &u);
+        assert!(chart.has_high_res);
+        // The boundary hour belongs to the radar lead-in, so no hourly point.
+        assert!(!chart
+            .points
+            .iter()
+            .any(|p| !p.high_res && p.timestamp.starts_with("2026-12-23T16:00:00+01:00")));
+        // ...but it must not vanish from the chart either.
+        let boundary = chart
+            .probabilities
+            .iter()
+            .find(|p| p.timestamp == "2026-12-23T16:00:00+01:00")
+            .expect("hour at the lead-in end keeps its probability column");
+        assert!((boundary.x - PRECIP_LEAD_IN_COLUMNS).abs() < 1e-9);
+        assert!(chart
+            .selections
+            .iter()
+            .any(|s| (s.x - PRECIP_LEAD_IN_COLUMNS).abs() < 1e-9 && s.point_index.is_none()));
     }
 
     #[test]
