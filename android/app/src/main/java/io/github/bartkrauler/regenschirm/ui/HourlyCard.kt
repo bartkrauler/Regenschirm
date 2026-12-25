@@ -953,10 +953,16 @@ private fun DrawScope.drawPrecipitationChart(
             }
         }
     } else {
+        // Union of intensity points and probability-only hours: every hour
+        // with data gets exactly one time-axis column, so sparse providers
+        // keep the every-third-hour cadence and their midnight weekday mark.
+        val axis = points.map { AxisColumn(it.x, it.timestamp, it.axisText, it.highRes) } +
+            probabilities.filter { p -> points.none { kotlin.math.abs(it.x - p.x) < 1e-6 } }
+                .map { AxisColumn(it.x, it.timestamp, it.axisText, false) }
         var hourlyIndex = 0
-        points.forEach { point ->
-            val ts = runCatching { OffsetDateTime.parse(point.timestamp) }.getOrNull()
-            val show = if (point.highRes) {
+        axis.sortedBy { it.x }.forEach { column ->
+            val ts = runCatching { OffsetDateTime.parse(column.timestamp) }.getOrNull()
+            val show = if (column.highRes) {
                 ts != null && ts.minute % 30 == 0
             } else {
                 val midnight = ts != null && ts.hour == 0 && ts.minute == 0
@@ -964,10 +970,10 @@ private fun DrawScope.drawPrecipitationChart(
                 hourlyIndex++
                 everyThird || midnight
             }
-            val x = xFor(point.x)
+            val x = xFor(column.x)
             if (show && x - lastLabelX >= 32.dp.toPx()) {
-                val style = if (!point.highRes && ts != null && ts.hour == 0) dayStyle else dimStyle
-                val layout = textMeasurer.measure(point.axisText, style)
+                val style = if (!column.highRes && ts != null && ts.hour == 0) dayStyle else dimStyle
+                val layout = textMeasurer.measure(column.axisText, style)
                 drawText(layout, topLeft = Offset(x - layout.size.width / 2f, timeY))
                 lastLabelX = x
             }
@@ -1015,3 +1021,6 @@ private fun weekdayShort(timestamp: String, tr: (String) -> String): String =
             DayOfWeek.SUNDAY -> tr("Sun")
         }
     }.getOrDefault("")
+
+/** One time-axis column of the precipitation chart: an intensity point or a probability-only hour. */
+private data class AxisColumn(val x: Double, val timestamp: String, val axisText: String, val highRes: Boolean)

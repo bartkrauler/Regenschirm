@@ -223,9 +223,8 @@ impl HourlySection {
                 fill_icons(&icons, &records, next);
                 icons.set_visible(next != HourlyMode::Precipitation);
                 temp_key.set_visible(next == HourlyMode::Temperature);
-                precip_key.set_visible(
-                    next == HourlyMode::Precipitation && !chart.points.is_empty(),
-                );
+                precip_key
+                    .set_visible(next == HourlyMode::Precipitation && !chart.points.is_empty());
                 wind_key.set_visible(next == HourlyMode::Wind);
                 kind_legend.set_visible(
                     next == HourlyMode::Precipitation
@@ -360,10 +359,17 @@ impl HourlySection {
         let records = next_48(records, now);
         *self.confidence.borrow_mut() = confidence.to_vec();
         *self.units.borrow_mut() = *units;
-        *self.precip.borrow_mut() = chart;
-        // A new forecast invalidates the pinned hour index.
-        self.selected.set(None);
         let mode = self.mode.get();
+        // A weather refresh changes the pinned columns; a radar-only refresh
+        // keeps the pin unless the precipitation timeline it indexes moved.
+        let records_unchanged = same_hours(&self.data.borrow(), &records);
+        let keep_pin = records_unchanged
+            && (mode != HourlyMode::Precipitation
+                || self.precip.borrow().selections == chart.selections);
+        *self.precip.borrow_mut() = chart;
+        if !keep_pin {
+            self.selected.set(None);
+        }
 
         // "now" marker position from the first timestamp.
         let nx = records.first()
@@ -394,9 +400,8 @@ impl HourlySection {
             mode == HourlyMode::Precipitation
                 && chart.points.iter().any(|p| p.mm_per_hour > 0.0 && p.kind != PrecipKind::Rain),
         );
-        self.precip_key.set_visible(
-            mode == HourlyMode::Precipitation && !chart.points.is_empty(),
-        );
+        self.precip_key
+            .set_visible(mode == HourlyMode::Precipitation && !chart.points.is_empty());
         self.range_key
             .set_visible(mode == HourlyMode::Temperature && !confidence.is_empty());
         drop(chart);
@@ -418,6 +423,10 @@ impl HourlySection {
             self.precip_tab.remove_css_class("rain-cue");
         }
     }
+}
+
+fn same_hours(a: &[WeatherRecord], b: &[WeatherRecord]) -> bool {
+    a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.timestamp == y.timestamp)
 }
 
 fn precip_index_at(x: f64, chart: &PrecipChart) -> Option<usize> {
@@ -1128,21 +1137,33 @@ fn draw_precipitation(
             }
         }
     } else {
+        // Union of intensity points and probability-only hours: every hour
+        // with data gets exactly one time-axis column, so sparse providers
+        // keep the every-third-hour cadence and their midnight weekday mark.
+        let mut axis: Vec<(f64, &str, &str, bool)> = points.iter()
+            .map(|p| (p.x, p.timestamp.as_str(), p.axis_text.as_str(), p.high_res))
+            .collect();
+        axis.extend(
+            chart.probabilities.iter()
+                .filter(|p| !points.iter().any(|q| (q.x - p.x).abs() < 1e-6))
+                .map(|p| (p.x, p.timestamp.as_str(), p.axis_text.as_str(), false)),
+        );
+        axis.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut hourly_index = 0usize;
-        for point in points {
-            let ts = api::parse_ts(&point.timestamp);
-            let show = if point.high_res {
+        for (x, timestamp, axis_text, high_res) in axis {
+            let ts = api::parse_ts(timestamp);
+            let show = if high_res {
                 ts.is_some_and(|t| t.minute() % 30 == 0)
             } else {
                 let show = hourly_index % 3 == 0 || ts.is_some_and(|t| t.hour() == 0 && t.minute() == 0);
                 hourly_index += 1;
                 show
             };
-            let x = x_for(point);
+            let x = x * COL_W;
             if show && x - last_label_x >= 32.0 {
-                let strong = !point.high_res && ts.is_some_and(|t| t.hour() == 0);
+                let strong = !high_res && ts.is_some_and(|t| t.hour() == 0);
                 cr.set_source_rgba(fr, fg_g, fb, if strong { 0.9 } else { 0.7 });
-                text_center(cr, &point.axis_text, x, TIME_Y);
+                text_center(cr, axis_text, x, TIME_Y);
                 last_label_x = x;
             }
         }

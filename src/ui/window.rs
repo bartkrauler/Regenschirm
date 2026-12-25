@@ -441,7 +441,15 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
 
     let rain_id = {
         let c = ctx.clone();
-        rain_btn.connect_clicked(move |_| c.show_precipitation())
+        rain_btn.connect_clicked(move |_| {
+            // Without a forecast the hourly card is in its error state; the
+            // working radar is the only rain view then.
+            if c.state.borrow().weather.is_none() {
+                c.show_radar();
+            } else {
+                c.show_precipitation();
+            }
+        })
     };
     let history_id = {
         let c = ctx.clone();

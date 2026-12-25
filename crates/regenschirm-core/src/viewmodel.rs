@@ -1387,7 +1387,9 @@ pub fn precip_chart(
         .chain(probabilities.iter().map(|p| p.x))
         .reduce(f64::max);
     let base_columns = if has_high_res { PRECIP_LEAD_IN_COLUMNS } else { PRECIP_FALLBACK_COLUMNS };
-    let columns = max_x.map_or(base_columns, |max_x| (max_x + 0.5).max(base_columns));
+    // Shorter forecasts (e.g. ECCC's 24 hours) end at their last column
+    // instead of scrolling through an empty remainder.
+    let columns = max_x.map_or(base_columns, |max_x| max_x + 0.5);
     now_x = now_x.clamp(0.0, columns);
 
     let limit_light = y_of(limits[0]);

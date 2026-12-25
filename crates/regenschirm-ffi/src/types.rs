@@ -155,15 +155,14 @@ pub struct FfiHourlyRecord {
     pub temp_text: Option<String>,
     /// Preformatted one-line summary shown when this hour is selected.
     pub summary: String,
-    pub temp_c: Option<f64>, pub precip_mm: Option<f64>, pub precip_prob: Option<f64>,
+    pub temp_c: Option<f64>, pub precip_prob: Option<f64>,
     pub humidity: Option<f64>, pub wind_kmh: Option<f64>, pub wind_dir: Option<f64>,
-    pub gust_kmh: Option<f64>, pub icon: Option<String>, pub condition: Option<String>,
+    pub gust_kmh: Option<f64>, pub icon: Option<String>,
     pub solar: Option<f64>, pub sunshine_min: Option<f64>,
     /// Opt-in 10–90 % ensemble temperature band for this hour.
     pub temp_p10_c: Option<f64>, pub temp_p90_c: Option<f64>,
-    /// Preformatted chart labels ("0,6 mm", "18,0 km/h", "N").
-    pub precip_text: Option<String>, pub wind_text: Option<String>,
-    pub wind_dir_text: Option<String>,
+    /// Preformatted chart labels ("18,0 km/h", "N").
+    pub wind_text: Option<String>, pub wind_dir_text: Option<String>,
 }
 
 #[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]

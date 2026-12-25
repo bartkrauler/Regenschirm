@@ -831,6 +831,7 @@ mod tests {
         assert_eq!(chart.probabilities.len(), 24);
         assert_eq!(chart.probabilities[0].probability, 60.0);
         assert_eq!(chart.probabilities[23].probability, 80.0);
+        assert_eq!(chart.columns, 24.0, "24 published hours, no empty padding");
         assert_eq!(chart.summary, "Peak rain probability 80 %");
     }
 
