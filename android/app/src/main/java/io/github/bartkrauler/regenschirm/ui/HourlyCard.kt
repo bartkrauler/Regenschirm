@@ -253,7 +253,8 @@ fun HourlyCard(
                 }
                 val chartWidth = HourWidth * widthColumns
                 val nowLabel = tr("Now")
-                Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                val chartScroll = rememberScrollState()
+                Box(modifier = Modifier.horizontalScroll(chartScroll)) {
                     Column {
                         // Top icon strip: weather icons or wind arrows; the
                         // precipitation chart uses its own lead-in timeline.
@@ -328,6 +329,7 @@ fun HourlyCard(
                                     blueSeries = blueSeries,
                                     nowLabel = nowLabel,
                                     textMeasurer = textMeasurer,
+                                    scrollOffset = chartScroll.value.toFloat(),
                                 )
                             } else {
                                 drawHourlyChart(
@@ -790,6 +792,7 @@ private fun DrawScope.drawPrecipitationChart(
     blueSeries: Color,
     nowLabel: String,
     textMeasurer: TextMeasurer,
+    scrollOffset: Float,
 ) {
     val points = chart.points
     val probabilities = chart.probabilities
@@ -823,7 +826,7 @@ private fun DrawScope.drawPrecipitationChart(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
         )
         val midLayout = textMeasurer.measure("50 %", dimStyle)
-        drawText(midLayout, topLeft = Offset(drawContext.clipBounds.left + 4.dp.toPx(), midY - midLayout.size.height / 2f))
+        drawText(midLayout, topLeft = Offset(scrollOffset + 4.dp.toPx(), midY - midLayout.size.height / 2f))
         if (probabilities.size >= 2) {
             val fill = Path().apply {
                 moveTo(xFor(probabilities.first().x), pctY(probabilities.first().probability))
@@ -934,7 +937,7 @@ private fun DrawScope.drawPrecipitationChart(
         // Pinned to the viewport edge: the chart scrolls, the scale must not.
         chart.ticks.forEach { tick ->
             val layout = textMeasurer.measure(tick.label, dimStyle)
-            drawText(layout, topLeft = Offset(drawContext.clipBounds.left + 4.dp.toPx(), yFor(tick.y) - layout.size.height / 2f))
+            drawText(layout, topLeft = Offset(scrollOffset + 4.dp.toPx(), yFor(tick.y) - layout.size.height / 2f))
         }
     }
 
