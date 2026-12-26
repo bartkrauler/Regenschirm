@@ -224,6 +224,9 @@ msgstr "Schlecht"
 msgid "Peak precipitation {peak}"
 msgstr "Höchster Niederschlag {peak}"
 
+msgid "Peak rain probability {peak}"
+msgstr "Höchste Regenwahrscheinlichkeit {peak}"
+
 msgid "temperature {min} to {max}"
 msgstr "Temperatur {min} bis {max}"
 

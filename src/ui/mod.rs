@@ -81,6 +81,7 @@ const TINTS: &str = "
 .hourly-tabs { background-color: alpha(@window_fg_color, 0.06); border-radius: 999px; padding: 2px; }
 .hourly-tabs togglebutton { border-radius: 999px; padding: 3px 10px; min-height: 0; }
 .hourly-tabs togglebutton:checked { background-color: alpha(@window_fg_color, 0.14); font-weight: 600; }
+.hourly-tabs togglebutton.rain-cue:not(:checked) { background-color: alpha(@accent_bg_color, 0.16); }
 .map-layer-row { border-radius: 8px; padding: 6px 10px; min-height: 0; }
 .map-layer-row:checked { background-color: alpha(@window_fg_color, 0.12); }
 .map-playbar { padding: 6px 10px; }

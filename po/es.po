@@ -228,6 +228,9 @@ msgstr "Mala"
 msgid "Peak precipitation {peak}"
 msgstr "Precipitación máxima {peak}"
 
+msgid "Peak rain probability {peak}"
+msgstr "Probabilidad máxima de lluvia {peak}"
+
 msgid "temperature {min} to {max}"
 msgstr "temperatura {min} a {max}"
 

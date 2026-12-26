@@ -227,6 +227,9 @@ msgstr "Huono"
 msgid "Peak precipitation {peak}"
 msgstr "Suurin sademäärä {peak}"
 
+msgid "Peak rain probability {peak}"
+msgstr "Suurin sateen todennäköisyys {peak}"
+
 msgid "temperature {min} to {max}"
 msgstr "lämpötila {min} – {max}"
 

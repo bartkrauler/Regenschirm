@@ -549,7 +549,7 @@ impl Ctx {
             s.pollen = None; s.biowetter = None; s.fire_danger = None; s.flood = None;
             s.aurora = None; s.climate = None;
             s.report = None; s.report_state = None;
-            s.rain_nowcast = None; s.storm_nowcast = None;
+            s.rain_nowcast = None; s.rain_samples = None; s.storm_nowcast = None;
             s.t_current = None; s.t_weather = None; s.t_alerts = None; s.t_radar = None;
             s.t_alerts_ok = None; s.alerts_failed = false;
             s.t_radar_ok = None; s.t_storms = None; s.t_storms_ok = None;

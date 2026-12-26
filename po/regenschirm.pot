@@ -224,6 +224,9 @@ msgstr ""
 msgid "Peak precipitation {peak}"
 msgstr ""
 
+msgid "Peak rain probability {peak}"
+msgstr ""
+
 msgid "temperature {min} to {max}"
 msgstr ""
 
