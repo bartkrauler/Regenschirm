@@ -1022,6 +1022,9 @@ msgstr ""
 msgid "Mean global solar irradiance (1 h)"
 msgstr ""
 
+msgid "Min"
+msgstr ""
+
 msgid "Minimum warning level"
 msgstr ""
 

@@ -1040,6 +1040,9 @@ msgstr "Maks."
 msgid "Mean global solar irradiance (1 h)"
 msgstr "Keskimääräinen globaali auringon säteilyvoimakkuus (1 h)"
 
+msgid "Min"
+msgstr "Min."
+
 msgid "Minimum warning level"
 msgstr "Vähimmäisvaroitustaso"
 

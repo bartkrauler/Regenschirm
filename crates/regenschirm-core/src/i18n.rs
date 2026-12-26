@@ -177,6 +177,25 @@ mod tests {
     }
 
     #[test]
+    fn column_headings_are_localized_in_every_language() {
+        let expected = [
+            (Lang::De, "Regen", "Min", "Max"),
+            (Lang::Es, "Lluvia", "Mín.", "Máx."),
+            (Lang::Fr, "Pluie", "Min", "Max"),
+            (Lang::Sv, "Regn", "Min", "Max"),
+            (Lang::Nb, "Regn", "Min", "Maks"),
+            (Lang::Da, "Regn", "Min.", "Maks."),
+            (Lang::Fi, "Sade", "Min.", "Maks."),
+            (Lang::Pl, "Deszcz", "Min.", "Maks."),
+        ];
+        for (lang, rain, min, max) in expected {
+            assert_eq!(tr_lang(lang, "Rain"), rain, "Rain in {lang:?}");
+            assert_eq!(tr_lang(lang, "Min"), min, "Min in {lang:?}");
+            assert_eq!(tr_lang(lang, "Max"), max, "Max in {lang:?}");
+        }
+    }
+
+    #[test]
     fn language_code_resolution() {
         assert_eq!(Lang::from_code("de"), Lang::De);
         assert_eq!(Lang::from_code("de_DE.UTF-8"), Lang::De);
