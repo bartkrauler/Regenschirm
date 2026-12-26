@@ -1,8 +1,9 @@
 /**
- * 48-hour chart card with Weather/Wind toggle, tap or long-press scrubbing
- * to pin an hour and show its core-generated summary. The canvas mirrors the
- * GNOME hourly graph (day/night wash, temperature curve, wind arrows,
- * precipitation bars, "now" marker); summaries/tangents come from the core.
+ * 48-hour chart card with Temperature/Precipitation/Wind toggle, tap or
+ * long-press scrubbing to pin a point and show its core-generated summary.
+ * The canvas mirrors the GNOME hourly graph (day/night wash, temperature curve,
+ * wind arrows and the precipitation intensity chart); summaries, scaling and
+ * tangents come from the core.
  */
 package io.github.bartkrauler.regenschirm.ui
 
@@ -32,6 +33,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,15 +62,18 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.bartkrauler.regenschirm.core.weatherIconRes
 import uniffi.regenschirm_ffi.FfiDashboardSnapshot
 import uniffi.regenschirm_ffi.FfiHourlyRecord
+import uniffi.regenschirm_ffi.FfiPrecipChart
+import uniffi.regenschirm_ffi.FfiPrecipKind
+import uniffi.regenschirm_ffi.FfiPrecipPoint
 import java.time.DayOfWeek
 import java.time.OffsetDateTime
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 private val HourWidth = 56.dp
 
@@ -101,7 +106,22 @@ internal fun nowMarkerX(
     return ((minutes / 60.0) * hourPx + hourPx / 2f).toFloat().coerceIn(0f, width)
 }
 
-private enum class HourlyMode { Weather, Wind }
+/** Index of the nearest precipitation point in hourly-column units, or null when empty. */
+internal fun nearestPointIndexAt(xPx: Float, hourPx: Float, pointXs: List<Double>): Int? {
+    if (pointXs.isEmpty()) return null
+    var best = 0
+    var bestDistance = Float.MAX_VALUE
+    for (index in pointXs.indices) {
+        val distance = kotlin.math.abs(xPx - (pointXs[index] * hourPx).toFloat())
+        if (distance < bestDistance) {
+            bestDistance = distance
+            best = index
+        }
+    }
+    return best
+}
+
+private enum class HourlyMode { Temperature, Precipitation, Wind }
 
 @Composable
 fun HourlyCard(
@@ -112,9 +132,12 @@ fun HourlyCard(
     hourSummaries: List<String>,
     tr: (String) -> String,
     modifier: Modifier = Modifier,
+    precipitationFocusToken: Int = 0,
 ) {
     val records = snapshot.hourly
-    var mode by remember { mutableStateOf(HourlyMode.Weather) }
+    val precip = snapshot.precipChart
+    val precipXs = remember(precip) { precip.selections.map { it.x } }
+    var mode by remember { mutableStateOf(HourlyMode.Temperature) }
     var selected by remember(records) { mutableStateOf<Int?>(null) }
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -124,6 +147,19 @@ fun HourlyCard(
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val orangeSeries = if (isDark) Color(0xFFF5821F) else Color(0xFFD96B00)
     val blueSeries = if (isDark) Color(0xFF4A9AF5) else Color(0xFF1C71D8)
+    val rainCue = snapshot.rainKind == "raining" || snapshot.rainKind == "starting"
+
+    LaunchedEffect(precipitationFocusToken) {
+        if (precipitationFocusToken > 0) {
+            mode = HourlyMode.Precipitation
+            selected = null
+        }
+    }
+    LaunchedEffect(precip.hasHighRes, precip.points.size, precip.points.firstOrNull()?.timestamp) {
+        if (mode == HourlyMode.Precipitation) {
+            selected = null
+        }
+    }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -135,20 +171,57 @@ fun HourlyCard(
         Column(modifier = Modifier.padding(16.dp)) {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
-                    selected = mode == HourlyMode.Weather,
-                    onClick = { mode = HourlyMode.Weather },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2),
-                ) { Text(tr("Weather")) }
+                    selected = mode == HourlyMode.Temperature,
+                    onClick = { mode = HourlyMode.Temperature; selected = null },
+                    shape = SegmentedButtonDefaults.itemShape(0, 3),
+                    icon = {},
+                ) {
+                    Text(
+                        tr("Temperature"),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                SegmentedButton(
+                    selected = mode == HourlyMode.Precipitation,
+                    onClick = { mode = HourlyMode.Precipitation; selected = null },
+                    shape = SegmentedButtonDefaults.itemShape(1, 3),
+                    icon = {},
+                    colors = SegmentedButtonDefaults.colors(
+                        inactiveContainerColor = if (rainCue) blueSeries.copy(alpha = 0.16f) else Color.Transparent,
+                    ),
+                ) {
+                    Text(
+                        tr("Precipitation"),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 SegmentedButton(
                     selected = mode == HourlyMode.Wind,
-                    onClick = { mode = HourlyMode.Wind },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2),
-                ) { Text(tr("Wind")) }
+                    onClick = { mode = HourlyMode.Wind; selected = null },
+                    shape = SegmentedButtonDefaults.itemShape(2, 3),
+                    icon = {},
+                ) {
+                    Text(
+                        tr("Wind"),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            val summary = selected?.let { hourSummaries.getOrNull(it) }
-                ?: if (mode == HourlyMode.Wind) overviewWind else overviewWeather
+            val summary = if (mode == HourlyMode.Precipitation) {
+                selected?.let { index -> precip.selections.getOrNull(index)?.scrubText }
+                    ?: precip.summary
+            } else {
+                selected?.let { hourSummaries.getOrNull(it) }
+                    ?: if (mode == HourlyMode.Wind) overviewWind else overviewWeather
+            }
             if (summary.isNotBlank()) {
                 Text(
                     text = summary,
@@ -160,43 +233,54 @@ fun HourlyCard(
             }
 
             Spacer(modifier = Modifier.height(6.dp))
-            ChartKey(mode, orangeSeries, blueSeries, tr)
+            ChartKey(mode, orangeSeries, blueSeries, precip, tr)
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (records.isEmpty()) {
+            // The Precipitation tab can draw from radar samples without a forecast.
+            val noData = records.isEmpty() && !(mode == HourlyMode.Precipitation &&
+                (precip.points.isNotEmpty() || precip.probabilities.isNotEmpty()))
+            if (noData) {
                 Text(
                     text = tr("Could not load the forecast"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                val chartWidth = HourWidth * records.size
+                val widthColumns = if (mode == HourlyMode.Precipitation) {
+                    precip.columns.toFloat()
+                } else {
+                    records.size.toFloat()
+                }
+                val chartWidth = HourWidth * widthColumns
                 val nowLabel = tr("Now")
-                Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                val chartScroll = rememberScrollState()
+                Box(modifier = Modifier.horizontalScroll(chartScroll)) {
                     Column {
-                        // Top icon strip: weather icons in Weather mode, rotated
-                        // speed-coloured wind arrows in Wind mode (mirrors GNOME).
-                        Row(modifier = Modifier.width(chartWidth)) {
-                            records.forEach { record ->
-                                Box(
-                                    modifier = Modifier
-                                        .width(HourWidth)
-                                        .height(26.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (mode == HourlyMode.Wind) {
-                                        WindArrowCell(
-                                            directionDeg = record.windDir,
-                                            speedKmh = record.windKmh,
-                                            fallbackColor = onSurface.copy(alpha = 0.35f),
-                                        )
-                                    } else {
-                                        Icon(
-                                            painter = painterResource(weatherIconRes(record.icon)),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(22.dp),
-                                            tint = Color.Unspecified,
-                                        )
+                        // Top icon strip: weather icons or wind arrows; the
+                        // precipitation chart uses its own lead-in timeline.
+                        if (mode != HourlyMode.Precipitation) {
+                            Row(modifier = Modifier.width(chartWidth)) {
+                                records.forEach { record ->
+                                    Box(
+                                        modifier = Modifier
+                                            .width(HourWidth)
+                                            .height(26.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (mode == HourlyMode.Wind) {
+                                            WindArrowCell(
+                                                directionDeg = record.windDir,
+                                                speedKmh = record.windKmh,
+                                                fallbackColor = onSurface.copy(alpha = 0.35f),
+                                            )
+                                        } else {
+                                            Icon(
+                                                painter = painterResource(weatherIconRes(record.icon)),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(22.dp),
+                                                tint = Color.Unspecified,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -207,43 +291,65 @@ fun HourlyCard(
                                 .semantics { contentDescription = summary }
                                 .width(chartWidth)
                                 .height(216.dp)
-                                // Keyed by the records: new data also creates a new
-                                // `selected` state, which old handlers would miss.
-                                .pointerInput(records) {
+                                // New data resets `selected`, so old handlers must be replaced too.
+                                .pointerInput(records, mode, precip) {
                                     detectTapGestures { offset ->
-                                        val idx = hourIndexAt(offset.x, hourPx, records.lastIndex)
-                                        selected = toggleHourSelection(selected, idx)
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val idx = if (mode == HourlyMode.Precipitation) {
+                                            nearestPointIndexAt(offset.x, hourPx, precipXs)
+                                        } else {
+                                            hourIndexAt(offset.x, hourPx, records.lastIndex)
+                                        }
+                                        if (idx != null) {
+                                            selected = toggleHourSelection(selected, idx)
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
                                     }
                                 }
-                                .pointerInput(records) {
+                                .pointerInput(records, mode, precip) {
                                     // Long-press drag scrubs; plain horizontal drags still scroll.
                                     detectDragGesturesAfterLongPress { change, _ ->
-                                        val idx = hourIndexAt(change.position.x, hourPx, records.lastIndex)
-                                        if (idx != selected) {
+                                        val idx = if (mode == HourlyMode.Precipitation) {
+                                            nearestPointIndexAt(change.position.x, hourPx, precipXs)
+                                        } else {
+                                            hourIndexAt(change.position.x, hourPx, records.lastIndex)
+                                        }
+                                        if (idx != null && idx != selected) {
                                             selected = idx
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                     }
                                 },
                         ) {
-                            drawHourlyChart(
-                                records = records,
-                                tangents = tangents,
-                                windMode = mode == HourlyMode.Wind,
-                                selected = selected,
-                                hourPx = hourPx,
-                                fg = onSurface,
-                                orangeSeries = orangeSeries,
-                                blueSeries = blueSeries,
-                                nowLabel = nowLabel,
-                                textMeasurer = textMeasurer,
-                                tr = tr,
-                            )
+                            if (mode == HourlyMode.Precipitation) {
+                                drawPrecipitationChart(
+                                    chart = precip,
+                                    selected = selected,
+                                    hourPx = hourPx,
+                                    fg = onSurface,
+                                    blueSeries = blueSeries,
+                                    nowLabel = nowLabel,
+                                    textMeasurer = textMeasurer,
+                                    scrollOffset = chartScroll.value.toFloat(),
+                                )
+                            } else {
+                                drawHourlyChart(
+                                    records = records,
+                                    tangents = tangents,
+                                    mode = mode,
+                                    selected = selected,
+                                    hourPx = hourPx,
+                                    fg = onSurface,
+                                    orangeSeries = orangeSeries,
+                                    blueSeries = blueSeries,
+                                    nowLabel = nowLabel,
+                                    textMeasurer = textMeasurer,
+                                    tr = tr,
+                                )
+                            }
                         }
                     }
                 }
-                if (mode == HourlyMode.Weather) {
+                if (mode == HourlyMode.Temperature) {
                     if (records.any { it.tempP10C != null && it.tempP90C != null }) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
@@ -252,7 +358,8 @@ fun HourlyCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    PrecipLegend(records, tr)
+                } else if (mode == HourlyMode.Precipitation) {
+                    PrecipLegend(precip.points, blueSeries, tr)
                 }
             }
         }
@@ -285,15 +392,30 @@ private fun ChartKey(
     mode: HourlyMode,
     orange: Color,
     blue: Color,
+    precip: FfiPrecipChart,
     tr: (String) -> String,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (mode == HourlyMode.Wind) {
-            KeyEntry(blue, tr("Wind"))
-            KeyEntry(orange, tr("Gusts"), dashed = true)
-        } else {
-            KeyEntry(orange, tr("Temperature"))
-            KeyEntry(blue, tr("Rain"), pill = true)
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        when (mode) {
+            HourlyMode.Wind -> {
+                KeyEntry(blue, tr("Wind"))
+                KeyEntry(orange, tr("Gusts"), dashed = true)
+            }
+            HourlyMode.Precipitation -> {
+                // Intensity-band key needs intensity points; probability-only and
+                // empty charts show no bands.
+                if (precip.points.isNotEmpty()) {
+                    precip.bands.forEachIndexed { index, band ->
+                        KeyEntry(blue.copy(alpha = 0.30f + 0.25f * index), band.label, pill = true)
+                    }
+                }
+            }
+            HourlyMode.Temperature -> {
+                KeyEntry(orange, tr("Temperature"))
+            }
         }
     }
 }
@@ -336,39 +458,39 @@ private fun KeyEntry(
     }
 }
 
+private fun precipKindColor(kind: FfiPrecipKind, blue: Color): Color = when (kind) {
+    FfiPrecipKind.RAIN -> blue
+    FfiPrecipKind.SLEET -> Color(0xFF62D0F0)
+    FfiPrecipKind.SNOW -> Color(0xFFBFE3FF)
+    FfiPrecipKind.HAIL -> Color(0xFF9141AC)
+}
+
 @Composable
 private fun PrecipLegend(
-    records: List<FfiHourlyRecord>,
+    points: List<FfiPrecipPoint>,
+    blueSeries: Color,
     tr: (String) -> String,
 ) {
-    val kinds = records.filter { (it.precipMm ?: 0.0) > 0.0 }.mapNotNull { r ->
-        val key = r.condition ?: r.icon ?: return@mapNotNull null
-        when (key) {
-            "hail" -> "Hail"
-            "snow" -> "Snow"
-            "sleet" -> "Sleet"
-            "rain", "clear-day", "clear-night", "fog", "wind", "cloudy",
-            "partly-cloudy-day", "partly-cloudy-night", "thunderstorm" -> "Rain"
-            else -> null
-        }
-    }.distinct()
-    if (kinds.none { it != "Rain" }) return
+    if (points.none { it.mmPerHour > 0.0 && it.kind != FfiPrecipKind.RAIN }) return
     Spacer(modifier = Modifier.height(6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         listOf(
-            "Rain" to Color(0xFF3584E4),
-            "Sleet" to Color(0xFF62D0F0),
-            "Snow" to Color(0xFFBFE3FF),
-            "Hail" to Color(0xFF9141AC),
-        ).forEach { (kind, color) ->
+            FfiPrecipKind.RAIN to "Rain",
+            FfiPrecipKind.SLEET to "Sleet",
+            FfiPrecipKind.SNOW to "Snow",
+            FfiPrecipKind.HAIL to "Hail",
+        ).forEach { (kind, label) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(10.dp)
-                        .background(color, RoundedCornerShape(3.dp)),
+                        .background(precipKindColor(kind, blueSeries), RoundedCornerShape(3.dp)),
                 )
                 Spacer(modifier = Modifier.width(4.dp))
-                Text(text = tr(kind), style = MaterialTheme.typography.labelSmall)
+                Text(text = tr(label), style = MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -377,7 +499,7 @@ private fun PrecipLegend(
 private fun DrawScope.drawHourlyChart(
     records: List<FfiHourlyRecord>,
     tangents: List<Double>,
-    windMode: Boolean,
+    mode: HourlyMode,
     selected: Int?,
     hourPx: Float,
     fg: Color,
@@ -388,11 +510,11 @@ private fun DrawScope.drawHourlyChart(
     tr: (String) -> String,
 ) {
     if (records.isEmpty()) return
+    val windMode = mode == HourlyMode.Wind
 
     val tempTop = 34.dp.toPx()
-    val tempBot = 110.dp.toPx()
-    val precipTop = 124.dp.toPx()
     val precipBot = 166.dp.toPx()
+    val tempBot = precipBot - 6.dp.toPx()
     val probY = 172.dp.toPx()
     val timeY = 192.dp.toPx()
     val centerX = { i: Int -> (i + 0.5f) * hourPx }
@@ -400,7 +522,6 @@ private fun DrawScope.drawHourlyChart(
     val labelStyle = TextStyle(color = fg.copy(alpha = 0.88f), fontSize = 10.sp)
     val dimStyle = TextStyle(color = fg.copy(alpha = 0.65f), fontSize = 10.sp)
     val dayStyle = TextStyle(color = fg.copy(alpha = 0.92f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
-    val probStyle = TextStyle(color = blueSeries, fontSize = 10.sp)
 
     fun drawCentered(text: String, x: Float, topY: Float, style: TextStyle) {
         if (text.isBlank()) return
@@ -445,7 +566,7 @@ private fun DrawScope.drawHourlyChart(
     }
 
     // 2. Three faint horizontal guides + baseline above secondary row.
-    val guideBot = if (windMode) precipBot else tempBot
+    val guideBot = precipBot
     for (step in 0..2) {
         val y = tempTop + step / 2f * (guideBot - tempTop)
         drawLine(fg.copy(alpha = 0.08f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
@@ -548,46 +669,7 @@ private fun DrawScope.drawHourlyChart(
             windValues.getOrNull(idx)?.let { v -> selectedPoint = yFor(v) to blueSeries }
         }
     } else {
-        // Precipitation bars in dedicated bottom strip.
-        val maxPrecip = max(records.mapNotNull { it.precipMm }.maxOrNull() ?: 0.0, 1.0)
-        val barWidth = 18.dp.toPx()
-        val barCorner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-        records.forEachIndexed { i, record ->
-            val amount = record.precipMm ?: return@forEachIndexed
-            if (amount <= 0.0) return@forEachIndexed
-            val key = record.condition ?: record.icon
-            val barColor = when (key) {
-                "hail" -> Color(0xFF9141AC)
-                "snow" -> Color(0xFFBFE3FF)
-                "sleet" -> Color(0xFF62D0F0)
-                else -> blueSeries
-            }
-            val barH = max(((amount / maxPrecip) * (precipBot - precipTop)).toFloat(), 2.dp.toPx())
-            val left = centerX(i) - barWidth / 2f
-            val top = precipBot - barH
-            drawRoundRect(
-                color = barColor,
-                topLeft = Offset(left, top),
-                size = Size(barWidth, barH),
-                cornerRadius = barCorner,
-            )
-            if (key == "snow") {
-                drawRoundRect(
-                    color = Color(0xFF598CCC),
-                    topLeft = Offset(left, top),
-                    size = Size(barWidth, barH),
-                    cornerRadius = barCorner,
-                    style = Stroke(1.dp.toPx()),
-                )
-            }
-            if (i % 3 == 0) {
-                record.precipText?.let { text ->
-                    drawCentered(text, centerX(i), top - 14.dp.toPx(), labelStyle)
-                }
-            }
-        }
-
-        // Temperature curve + warm translucent fill.
+        // Temperature curve + warm translucent fill (full plot height).
         val temps = records.map { it.tempC }
         val bandValues = records.flatMap { listOfNotNull(it.tempP10C, it.tempP90C) }
         val (lo, hi) = seriesRange(temps + bandValues)
@@ -598,17 +680,36 @@ private fun DrawScope.drawHourlyChart(
             records[it].tempP10C != null && records[it].tempP90C != null
         }
         if (bandPoints.size >= 2) {
-            val bandPath = Path()
-            val first = bandPoints.first()
-            bandPath.moveTo(centerX(first), yFor(records[first].tempP90C!!))
-            bandPoints.drop(1).forEach { i ->
-                bandPath.lineTo(centerX(i), yFor(records[i].tempP90C!!))
+            val hiPath = Path()
+            val loPath = Path()
+            bandPoints.forEachIndexed { position, i ->
+                val x = centerX(i)
+                val hiY = yFor(records[i].tempP90C!!)
+                val loY = yFor(records[i].tempP10C!!)
+                if (position == 0) {
+                    hiPath.moveTo(x, hiY)
+                    loPath.moveTo(x, loY)
+                } else {
+                    hiPath.lineTo(x, hiY)
+                    loPath.lineTo(x, loY)
+                }
             }
-            bandPoints.asReversed().forEach { i ->
-                bandPath.lineTo(centerX(i), yFor(records[i].tempP10C!!))
+            val bandPath = Path().apply {
+                addPath(hiPath)
+                bandPoints.asReversed().forEach { i ->
+                    lineTo(centerX(i), yFor(records[i].tempP10C!!))
+                }
+                close()
             }
-            bandPath.close()
-            drawPath(bandPath, color = orangeSeries.copy(alpha = 0.16f))
+            // Blue keeps the band distinct from the orange data line and its fill.
+            drawPath(bandPath, color = blueSeries.copy(alpha = 0.22f))
+            val edge = Stroke(
+                width = 1.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+            )
+            val edgeColor = blueSeries.copy(alpha = 0.55f)
+            drawPath(hiPath, color = edgeColor, style = edge)
+            drawPath(loPath, color = edgeColor, style = edge)
         }
         val (tempPath, bounds) = smoothCurve(temps, yFor, (tempBot - tempTop) / (hi - lo), useTangents = true)
         if (bounds != null) {
@@ -623,15 +724,8 @@ private fun DrawScope.drawHourlyChart(
         }
         records.forEachIndexed { i, record ->
             if (i % 3 == 0) {
-                val value = record.tempC ?: return@forEachIndexed
-                val label = record.tempText?.substringBefore(" ") ?: return@forEachIndexed
-                drawCentered(label, centerX(i), yFor(value) - 16.dp.toPx(), labelStyle)
-            }
-        }
-        // Precipitation probability for every hour.
-        records.forEachIndexed { i, record ->
-            record.precipProb?.let { prob ->
-                drawCentered("${prob.roundToInt()} %", centerX(i), probY, probStyle)
+                val label = record.tempText ?: return@forEachIndexed
+                drawCentered(label, centerX(i), probY, labelStyle)
             }
         }
         selected?.let { idx ->
@@ -690,6 +784,235 @@ private fun DrawScope.drawHourlyChart(
     )
 }
 
+private fun DrawScope.drawPrecipitationChart(
+    chart: FfiPrecipChart,
+    selected: Int?,
+    hourPx: Float,
+    fg: Color,
+    blueSeries: Color,
+    nowLabel: String,
+    textMeasurer: TextMeasurer,
+    scrollOffset: Float,
+) {
+    val points = chart.points
+    val probabilities = chart.probabilities
+    if (points.isEmpty() && probabilities.isEmpty()) return
+    val probabilityOnly = points.isEmpty()
+    val top = 34.dp.toPx()
+    val bottom = 166.dp.toPx()
+    val probY = 172.dp.toPx()
+    val timeY = 192.dp.toPx()
+    val xFor = { x: Double -> (x * hourPx).toFloat() }
+    val yFor = { y: Double -> (bottom - y.coerceIn(0.0, 1.0).toFloat() * (bottom - top)) }
+    val pctY = { p: Double -> yFor((p / 100.0).coerceIn(0.0, 1.0)) }
+    val dimStyle = TextStyle(color = fg.copy(alpha = 0.65f), fontSize = 10.sp)
+    val dayStyle = TextStyle(color = fg.copy(alpha = 0.92f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    val probStyle = TextStyle(color = blueSeries, fontSize = 10.sp)
+
+    probabilities.forEach { probability ->
+        val layout = textMeasurer.measure(probability.text, probStyle)
+        drawText(layout, topLeft = Offset(xFor(probability.x) - layout.size.width / 2f, probY))
+    }
+
+    if (probabilityOnly) {
+        // Probability-only forecasts (e.g. ECCC) get a 0-100 % curve.
+        drawLine(fg.copy(alpha = 0.16f), Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
+        val midY = pctY(50.0)
+        drawLine(
+            color = fg.copy(alpha = 0.25f),
+            start = Offset(0f, midY),
+            end = Offset(size.width, midY),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+        )
+        val midLayout = textMeasurer.measure("50 %", dimStyle)
+        drawText(midLayout, topLeft = Offset(scrollOffset + 4.dp.toPx(), midY - midLayout.size.height / 2f))
+        if (probabilities.size >= 2) {
+            val fill = Path().apply {
+                moveTo(xFor(probabilities.first().x), pctY(probabilities.first().probability))
+                probabilities.drop(1).forEach { p -> lineTo(xFor(p.x), pctY(p.probability)) }
+                lineTo(xFor(probabilities.last().x), bottom)
+                lineTo(xFor(probabilities.first().x), bottom)
+                close()
+            }
+            drawPath(fill, color = blueSeries.copy(alpha = 0.12f))
+            for (index in 1 until probabilities.size) {
+                val previous = probabilities[index - 1]
+                val point = probabilities[index]
+                drawLine(
+                    color = blueSeries,
+                    start = Offset(xFor(previous.x), pctY(previous.probability)),
+                    end = Offset(xFor(point.x), pctY(point.probability)),
+                    strokeWidth = 2.5.dp.toPx(),
+                )
+            }
+        }
+        selected?.let { index ->
+            chart.selections.getOrNull(index)?.let { selection ->
+                val x = xFor(selection.x)
+                drawLine(
+                    color = fg.copy(alpha = 0.35f),
+                    start = Offset(x, top - 4.dp.toPx()),
+                    end = Offset(x, bottom),
+                    strokeWidth = 1.dp.toPx(),
+                )
+                probabilities.firstOrNull {
+                    kotlin.math.abs(it.x - selection.x) < 1e-6
+                }?.let { probability ->
+                    drawCircle(
+                        color = blueSeries,
+                        radius = 4.dp.toPx(),
+                        center = Offset(x, pctY(probability.probability)),
+                    )
+                }
+            }
+        }
+    } else {
+        chart.bands.forEachIndexed { index, band ->
+            val yTop = yFor(band.upperY)
+            val yBottom = yFor(band.lowerY)
+            drawRect(
+                color = blueSeries.copy(alpha = 0.05f + 0.035f * index),
+                topLeft = Offset(0f, yTop),
+                size = Size(size.width, max(yBottom - yTop, 1f)),
+            )
+        }
+        chart.bands.dropLast(1).forEach { band ->
+            val y = yFor(band.upperY)
+            drawLine(fg.copy(alpha = 0.08f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+        }
+        drawLine(fg.copy(alpha = 0.16f), Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
+
+        if (points.size >= 2) {
+            val fill = Path().apply {
+                moveTo(xFor(points.first().x), yFor(points.first().y))
+                points.drop(1).forEach { point -> lineTo(xFor(point.x), yFor(point.y)) }
+                lineTo(xFor(points.last().x), bottom)
+                lineTo(xFor(points.first().x), bottom)
+                close()
+            }
+            drawPath(fill, color = blueSeries.copy(alpha = 0.10f))
+        }
+        for (index in 1 until points.size) {
+            val previous = points[index - 1]
+            val point = points[index]
+            val color = if (point.highRes) blueSeries else precipKindColor(point.kind, blueSeries)
+            drawLine(
+                color = color,
+                start = Offset(xFor(previous.x), yFor(previous.y)),
+                end = Offset(xFor(point.x), yFor(point.y)),
+                strokeWidth = (if (point.highRes) 2.dp else 2.5.dp).toPx(),
+            )
+        }
+        points.filter { !it.highRes && it.mmPerHour > 0.0 }.forEach { point ->
+            drawCircle(
+                color = precipKindColor(point.kind, blueSeries),
+                radius = 2.5.dp.toPx(),
+                center = Offset(xFor(point.x), yFor(point.y)),
+            )
+        }
+
+        selected?.let { index ->
+            chart.selections.getOrNull(index)?.let { selection ->
+                val x = xFor(selection.x)
+                drawLine(
+                    color = fg.copy(alpha = 0.35f),
+                    start = Offset(x, top - 4.dp.toPx()),
+                    end = Offset(x, bottom),
+                    strokeWidth = 1.dp.toPx(),
+                )
+                selection.pointIndex?.let { pointIndex ->
+                    points.getOrNull(pointIndex)?.let { point ->
+                        drawCircle(
+                            color = if (point.highRes) blueSeries else precipKindColor(point.kind, blueSeries),
+                            radius = 4.dp.toPx(),
+                            center = Offset(x, yFor(point.y)),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Preformatted y-axis ticks from the core, above the curve (like GNOME).
+        // Pinned to the viewport edge: the chart scrolls, the scale must not.
+        chart.ticks.forEach { tick ->
+            val layout = textMeasurer.measure(tick.label, dimStyle)
+            drawText(layout, topLeft = Offset(scrollOffset + 4.dp.toPx(), yFor(tick.y) - layout.size.height / 2f))
+        }
+    }
+
+    var lastLabelX = -Float.MAX_VALUE
+    if (points.isEmpty()) {
+        chart.probabilities.forEachIndexed { index, probability ->
+            val ts = runCatching { OffsetDateTime.parse(probability.timestamp) }.getOrNull()
+            val midnight = ts != null && ts.hour == 0 && ts.minute == 0
+            if (index % 3 == 0 || midnight) {
+                val x = xFor(probability.x)
+                if (x - lastLabelX >= 32.dp.toPx()) {
+                    val style = if (midnight) dayStyle else dimStyle
+                    val layout = textMeasurer.measure(probability.axisText, style)
+                    drawText(layout, topLeft = Offset(x - layout.size.width / 2f, timeY))
+                    lastLabelX = x
+                }
+            }
+        }
+    } else {
+        // Union of intensity points and probability-only hours: every hour
+        // with data gets exactly one time-axis column, so sparse providers
+        // keep the every-third-hour cadence and their midnight weekday mark.
+        val axis = points.map { AxisColumn(it.x, it.timestamp, it.axisText, it.highRes) } +
+            probabilities.filter { p -> points.none { kotlin.math.abs(it.x - p.x) < 1e-6 } }
+                .map { AxisColumn(it.x, it.timestamp, it.axisText, false) }
+        var hourlyIndex = 0
+        axis.sortedBy { it.x }.forEach { column ->
+            val ts = runCatching { OffsetDateTime.parse(column.timestamp) }.getOrNull()
+            val show = if (column.highRes) {
+                ts != null && ts.minute % 30 == 0
+            } else {
+                val midnight = ts != null && ts.hour == 0 && ts.minute == 0
+                val everyThird = hourlyIndex % 3 == 0
+                hourlyIndex++
+                everyThird || midnight
+            }
+            val x = xFor(column.x)
+            if (show && x - lastLabelX >= 32.dp.toPx()) {
+                val style = if (!column.highRes && ts != null && ts.hour == 0) dayStyle else dimStyle
+                val layout = textMeasurer.measure(column.axisText, style)
+                drawText(layout, topLeft = Offset(x - layout.size.width / 2f, timeY))
+                lastLabelX = x
+            }
+        }
+    }
+
+    // "Now" pill positioned from the core's column-unit timeline.
+    val nowX = xFor(chart.nowX)
+    val pillH = 16.dp.toPx()
+    drawLine(
+        color = fg.copy(alpha = 0.35f),
+        start = Offset(nowX, pillH),
+        end = Offset(nowX, bottom),
+        strokeWidth = 1.2.dp.toPx(),
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
+    )
+    val nowStyle = TextStyle(color = blueSeries, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    val nowLayout = textMeasurer.measure(nowLabel, nowStyle)
+    val pillW = nowLayout.size.width + 12.dp.toPx()
+    val pillX = nowPillX(nowX, pillW, size.width, margin = 1.dp.toPx())
+    drawRoundRect(
+        color = blueSeries.copy(alpha = 0.18f),
+        topLeft = Offset(pillX, 0f),
+        size = Size(pillW, pillH),
+        cornerRadius = CornerRadius(pillH / 2f, pillH / 2f),
+    )
+    drawText(
+        nowLayout,
+        topLeft = Offset(
+            pillX + (pillW - nowLayout.size.width) / 2f,
+            (pillH - nowLayout.size.height) / 2f,
+        ),
+    )
+}
+
 private fun weekdayShort(timestamp: String, tr: (String) -> String): String =
     runCatching {
         when (OffsetDateTime.parse(timestamp).dayOfWeek) {
@@ -702,3 +1025,6 @@ private fun weekdayShort(timestamp: String, tr: (String) -> String): String =
             DayOfWeek.SUNDAY -> tr("Sun")
         }
     }.getOrDefault("")
+
+/** One time-axis column of the precipitation chart: an intensity point or a probability-only hour. */
+private data class AxisColumn(val x: Double, val timestamp: String, val axisText: String, val highRes: Boolean)

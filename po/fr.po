@@ -227,6 +227,9 @@ msgstr "Mauvaise"
 msgid "Peak precipitation {peak}"
 msgstr "Précipitations maximales {peak}"
 
+msgid "Peak rain probability {peak}"
+msgstr "Probabilité de pluie maximale {peak}"
+
 msgid "temperature {min} to {max}"
 msgstr "température {min} à {max}"
 

@@ -116,21 +116,50 @@ pub enum Nowcast {
     Starting { starts_in_min: i64, ends_at: Option<DateTime<FixedOffset>> },
 }
 
-/// The rain episode at a coordinate, from 5-minute radar frames. `None` when
-/// the coordinate is outside the radar grid.
-pub fn nowcast(
+/// Point samples at one coordinate from decoded radar frames, oldest first.
+/// `None` when no frame covers the coordinate.
+pub fn samples_from_frames(
     frames: &[(String, RadarGrid)],
     lat: f64,
     lon: f64,
-    now: DateTime<Utc>,
-) -> Option<Nowcast> {
+) -> Option<Vec<(DateTime<FixedOffset>, i16)>> {
     let mut samples: Vec<(DateTime<FixedOffset>, i16)> = frames.iter()
         .filter_map(|(ts, grid)| Some((crate::api::parse_ts(ts)?, grid.sample(lat, lon)?)))
         .collect();
     if samples.is_empty() { return None; }
     samples.sort_by_key(|(ts, _)| *ts);
+    Some(samples)
+}
 
-    nowcast_from_samples(samples, now)
+/// Radar sample unit (`0.01 mm / 5 min`) expressed in mm/h.
+pub const RADAR_SAMPLE_MM_PER_HOUR: f64 = 0.12;
+
+/// Convert point samples into mm/h for the precipitation chart. Samples
+/// older than 15 minutes mean the radar feed is stale and yield an empty
+/// series so the chart falls back to the hourly forecast.
+pub fn rain_rates_from_samples(
+    samples: &[(DateTime<FixedOffset>, i16)],
+    now: DateTime<Utc>,
+) -> Vec<(DateTime<FixedOffset>, f64)> {
+    let mut sorted = samples.to_vec();
+    sorted.sort_by_key(|(ts, _)| *ts);
+    let Some(current) = sorted.iter().rposition(|(ts, _)| ts.with_timezone(&Utc) <= now) else {
+        return Vec::new();
+    };
+    if now.signed_duration_since(sorted[current].0.with_timezone(&Utc)) > Duration::minutes(15) {
+        return Vec::new();
+    }
+    let horizon = now + Duration::minutes(125);
+    let rates: Vec<_> = sorted.into_iter().skip(current)
+        .filter(|(ts, _)| ts.with_timezone(&Utc) <= horizon)
+        .map(|(ts, value)| (ts, value.max(0) as f64 * RADAR_SAMPLE_MM_PER_HOUR))
+        .collect();
+    if rates.len() < 2
+        || rates.first().zip(rates.last()).is_none_or(|(first, last)| first.0 >= last.0)
+    {
+        return Vec::new();
+    }
+    rates
 }
 
 /// Default nowcast wrapper for DWD/GeoSphere: requires a complete dry horizon
@@ -202,7 +231,7 @@ pub fn tile_pixel_latlon(z: u32, x: u32, y: u32, px: f64, py: f64, size: f64) ->
 /// Straight (non-premultiplied) RGBA colour for a radar value; transparent when dry.
 pub fn color_rgba_for(value: i16) -> [u8; 4] {
     if value <= 0 { return [0, 0, 0, 0]; }
-    let mmh = value as f64 * 0.12;
+    let mmh = value as f64 * RADAR_SAMPLE_MM_PER_HOUR;
     let (r, g, b) = if mmh < 0.5 { (0x99, 0xc1, 0xf1) }
         else if mmh < 2.0 { (0x35, 0x84, 0xe4) }
         else if mmh < 5.0 { (0x33, 0xd1, 0x7a) }
@@ -674,13 +703,23 @@ mod tests {
         (at(min).to_rfc3339(), grid)
     }
 
+    /// The production path without the HTTP fetch: frames → samples → episode.
+    fn nowcast_of(
+        frames: &[(String, RadarGrid)],
+        lat: f64,
+        lon: f64,
+        now: DateTime<Utc>,
+    ) -> Option<Nowcast> {
+        nowcast_from_samples(samples_from_frames(frames, lat, lon)?, now)
+    }
+
     #[test]
     fn nowcast_starts_and_ends() {
         let frames = vec![
             test_frame(20, 0), test_frame(25, 0), test_frame(30, 0),
             test_frame(35, 2), test_frame(40, 9), test_frame(45, 1),
         ];
-        let nc = nowcast(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
+        let nc = nowcast_of(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
         assert_eq!(nc, Some(Nowcast::Starting {
             starts_in_min: 5,
             ends_at: Some(at(45)),
@@ -693,38 +732,38 @@ mod tests {
             test_frame(20, 4), test_frame(25, 3), test_frame(30, 2),
             test_frame(35, 1), test_frame(40, 0),
         ];
-        let nc = nowcast(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
+        let nc = nowcast_of(&frames, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
         assert_eq!(nc, Some(Nowcast::Raining { ends_at: Some(at(35)) }));
     }
 
     #[test]
     fn nowcast_dry_and_coverage() {        let short = vec![test_frame(25, 0), test_frame(30, 1), test_frame(35, 0)];
-        assert_eq!(nowcast(&short, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&short, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
 
         let covered: Vec<_> = (30..=145).step_by(5).map(|min| test_frame(min, 0)).collect();
-        let nc = nowcast(&covered, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
+        let nc = nowcast_of(&covered, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc));
         assert_eq!(nc, Some(Nowcast::Dry));
         let mut gapped = covered.clone();
         gapped.remove(12);
-        assert_eq!(nowcast(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
 
         // Real Bright Sky answers end at "newest run + 2 h", and the run is
         // 4-9 minutes old: 9 minutes after minute 25 the last frame is 145.
         let live: Vec<_> = (25..=145).step_by(5).map(|min| test_frame(min, 0)).collect();
         let late = at(34).with_timezone(&Utc);
-        assert_eq!(nowcast(&live, TEST_LAT, TEST_LON, late), Some(Nowcast::Dry));
+        assert_eq!(nowcast_of(&live, TEST_LAT, TEST_LON, late), Some(Nowcast::Dry));
         // Too little forecast is still not "dry for two hours".
         let short_run: Vec<_> = (25..=125).step_by(5).map(|min| test_frame(min, 0)).collect();
-        assert_eq!(nowcast(&short_run, TEST_LAT, TEST_LON, late), None);
+        assert_eq!(nowcast_of(&short_run, TEST_LAT, TEST_LON, late), None);
 
         // A wet frame older than 15 minutes is not current weather.
         let stale = vec![test_frame(0, 4), test_frame(150, 4)];
-        assert_eq!(nowcast(&stale, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&stale, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
 
         // Test grid is around Berlin; the origin is outside it.
-        assert_eq!(nowcast(&covered, 0.0, 0.0, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&covered, 0.0, 0.0, at(30).with_timezone(&Utc)), None);
         // No frame at or before "now".
-        assert_eq!(nowcast(&covered[2..], TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&covered[2..], TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
         // Out-of-coverage 404 yields an empty RadarResponse without bbox.
         let empty = crate::api::RadarResponse { radar: Vec::new(), bbox: None };
         assert!(decode_all(&empty).unwrap().is_empty());
@@ -733,10 +772,10 @@ mod tests {
     #[test]
     fn nowcast_accepts_quarter_hour_steps() {
         let quarter: Vec<_> = (30..=150).step_by(15).map(|min| test_frame(min, 0)).collect();
-        assert_eq!(nowcast(&quarter, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), Some(Nowcast::Dry));
+        assert_eq!(nowcast_of(&quarter, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), Some(Nowcast::Dry));
         let mut gapped = quarter.clone();
         gapped.remove(4);
-        assert_eq!(nowcast(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
+        assert_eq!(nowcast_of(&gapped, TEST_LAT, TEST_LON, at(30).with_timezone(&Utc)), None);
     }
 
     #[test]
@@ -767,6 +806,54 @@ mod tests {
             bbox: Some(bbox.to_vec()),
         };
         assert!(matches!(decode_all(&too_large), Err(error) if error.contains("too large")));
+    }
+
+    #[test]
+    fn rain_rates_convert_units_and_drop_stale_samples() {
+        let now = at(30).with_timezone(&Utc);
+        let samples = vec![
+            test_frame(25, 0), test_frame(30, 10), test_frame(35, 20), test_frame(40, 3),
+        ].into_iter().map(|(ts, grid)| {
+            let t = crate::api::parse_ts(&ts).unwrap();
+            (t, grid.sample(TEST_LAT, TEST_LON).unwrap())
+        }).collect::<Vec<_>>();
+        let rates = rain_rates_from_samples(&samples, now);
+        assert_eq!(rates.len(), 3, "current and future samples only");
+        assert!((rates[0].1 - 1.2).abs() < 1e-9);
+        assert!((rates[1].1 - 2.4).abs() < 1e-9);
+        assert_eq!(rates[0].0, at(30));
+
+        // Older than 15 minutes: stale feed yields no high-resolution series.
+        let later = at(60).with_timezone(&Utc);
+        assert!(rain_rates_from_samples(&samples, later).is_empty());
+        // Exactly 15 minutes is still fresh; one second beyond is stale.
+        let boundary = vec![(at(30), 10), (at(50), 20)];
+        let now15 = at(45).with_timezone(&Utc);
+        assert_eq!(rain_rates_from_samples(&boundary, now15).len(), 2);
+        assert!(rain_rates_from_samples(&boundary, now15 + Duration::seconds(1)).is_empty());
+        // No sample at or before now yet.
+        assert!(rain_rates_from_samples(&samples[1..], at(20).with_timezone(&Utc)).is_empty());
+        assert!(rain_rates_from_samples(&[], now).is_empty());
+        // A single sample (or one beyond the lead-in horizon) cannot form a series.
+        assert!(rain_rates_from_samples(&[(at(30), 10)], at(30).with_timezone(&Utc)).is_empty());
+        let far_future = vec![(at(30), 10), (at(30) + Duration::minutes(126), 20)];
+        assert!(rain_rates_from_samples(&far_future, at(30).with_timezone(&Utc)).is_empty());
+        // Two fresh samples entirely in the past cannot form a forecast series.
+        let past_only = vec![(at(25), 5), (at(30), 10)];
+        assert!(rain_rates_from_samples(&past_only, at(32).with_timezone(&Utc)).is_empty());
+        // Duplicate timestamps would make the lead-in span collapse to one millisecond.
+        let duplicate = vec![(at(30), 10), (at(30), 20)];
+        assert!(rain_rates_from_samples(&duplicate, at(30).with_timezone(&Utc)).is_empty());
+    }
+
+    #[test]
+    fn frames_samples_cover_the_coordinate() {
+        let frames = vec![test_frame(30, 4), test_frame(25, 2)];
+        let samples = samples_from_frames(&frames, TEST_LAT, TEST_LON).expect("samples");
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].1, 2, "sorted oldest first");
+        assert_eq!(samples[1].1, 4);
+        assert!(samples_from_frames(&frames, 0.0, 0.0).is_none());
     }
 
     #[test]

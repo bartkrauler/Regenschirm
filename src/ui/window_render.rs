@@ -82,6 +82,7 @@ impl Ctx {
     pub(super) fn set_rain(&self, nc: Option<&Nowcast>, units: &Units) {
         let Some(nc) = nc else {
             self.rain_btn.set_visible(false);
+            self.hourly.set_rain_active(false);
             return;
         };
         let tooltip = super::current::nowcast_text(Some(nc), units)
@@ -89,6 +90,7 @@ impl Ctx {
         self.rain_btn.set_tooltip_text(Some(&tooltip));
         self.rain_btn.update_property(&[gtk::accessible::Property::Label(&tooltip)]);
         let rain = matches!(nc, Nowcast::Raining { .. } | Nowcast::Starting { .. });
+        self.hourly.set_rain_active(rain);
         if rain {
             self.rain_btn.add_css_class("accent");
             self.rain_btn.remove_css_class("dim-label");
@@ -203,6 +205,19 @@ impl Ctx {
         self.footer.set_visible(true);
     }
 
+    /// Refresh the hourly/precipitation chart after new radar point samples
+    /// arrive without re-rendering the rest of the dashboard.
+    pub(super) fn refresh_hourly(&self) {
+        let s = self.state.borrow();
+        let Some(w) = &s.weather else { return; };
+        let confidence = if self.settings.boolean("confidence-band") {
+            w.confidence.as_slice()
+        } else {
+            &[]
+        };
+        self.hourly.update(&w.weather, confidence, &s.units, s.rain_samples.as_deref());
+    }
+
     /// Full render pass after location/cache changes or settings that alter
     /// units or tile composition. Borrows `State` synchronously; no awaits here.
     pub(super) fn render_all(&self) {
@@ -240,7 +255,7 @@ impl Ctx {
             } else {
                 &[]
             };
-            self.hourly.update(&w.weather, confidence, &units);
+            self.hourly.update(&w.weather, confidence, &units, s.rain_samples.as_deref());
             self.daily.update(&w, w.days4_10_open_meteo, &units);
         }
         let alerts_note = regenschirm_core::alerts::status_note(

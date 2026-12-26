@@ -593,17 +593,22 @@ impl ClientState {
                     temp_text: r.temperature.map(|t| u.temperature(t)),
                     summary: viewmodel::hour_summary(r, u),
                     temp_c: r.temperature,
-                    precip_mm: r.precipitation, precip_prob: r.precipitation_probability,
+                    precip_prob: r.precipitation_probability,
                     humidity: r.relative_humidity, wind_kmh: r.wind_speed, wind_dir: r.wind_direction,
-                    gust_kmh: r.wind_gust_speed, icon: r.icon.clone(), condition: r.condition.clone(),
+                    gust_kmh: r.wind_gust_speed, icon: r.icon.clone(),
                     solar: r.solar, sunshine_min: r.sunshine,
                     temp_p10_c: band.map(|b| b.0), temp_p90_c: band.map(|b| b.1),
-                    precip_text: r.precipitation.map(|v| u.precip(v)),
                     wind_text: r.wind_speed.map(|v| u.wind(v)),
                     wind_dir_text: r.wind_direction.map(units::direction),
                 }
             }).collect()
         }).unwrap_or_default();
+        let precip_chart = viewmodel::precip_chart(
+            self.weather.as_ref().map(|resp| resp.weather.as_slice()).unwrap_or(&[]),
+            self.rain_samples.as_deref(),
+            now_fixed,
+            u,
+        ).into();
         let daily_rows = self.weather.as_ref().map(|resp| {
             daily::days_for(resp).iter().map(|d| FfiDailyRow {
                 date: d.date.to_string(), weekday: viewmodel::weekday_short(d.date.weekday()),
@@ -758,7 +763,7 @@ impl ClientState {
             }),
             report_headline: report_ref.map(|r| r.headline.clone()),
             report_issued: report_ref.map(|r| r.issued.clone()),
-            alerts, hourly, daily: daily_rows, tiles, pinned,
+            alerts, hourly, precip_chart, daily: daily_rows, tiles, pinned,
             has_active_civil_alert,
             alerts_note,
             capabilities,
