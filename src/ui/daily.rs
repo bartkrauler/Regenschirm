@@ -13,6 +13,22 @@ use gtk::prelude::*;
 
 pub use regenschirm_core::daily::{Day, days_for};
 
+/// Column widths shared between the heading row and every day row.
+struct ColumnGroups {
+    day: gtk::SizeGroup,
+    prob: gtk::SizeGroup,
+    precip: gtk::SizeGroup,
+    tmin: gtk::SizeGroup,
+    tmax: gtk::SizeGroup,
+}
+
+impl ColumnGroups {
+    fn new() -> Self {
+        let group = || gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        Self { day: group(), prob: group(), precip: group(), tmin: group(), tmax: group() }
+    }
+}
+
 #[derive(Clone)]
 pub struct DailySection {
     pub section: Section,
@@ -36,14 +52,17 @@ impl DailySection {
         // fairly; a flat forecast still gets a usable span.
         let span = if gmax - gmin < 0.1 { 1.0 } else { gmax - gmin };
         let today = chrono::Local::now().date_naive();
+        let groups = ColumnGroups::new();
         let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
         card.add_css_class("card");
+        card.append(&header(&groups));
+        card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
         for (index, d) in days.iter().take(10).enumerate() {
             if index > 0 {
                 card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             }
-            card.append(&row(d, units, gmin, span, today));
+            card.append(&row(d, units, gmin, span, today, &groups));
         }
         content.append(&card);
         if extended {
@@ -58,8 +77,73 @@ impl DailySection {
     }
 }
 
-fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -> gtk::Widget {
-    let b = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+fn header(groups: &ColumnGroups) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    b.set_margin_top(4);
+    b.set_margin_bottom(4);
+    b.set_margin_start(12);
+    b.set_margin_end(12);
+    b.set_hexpand(true);
+
+    // Match the expander arrow that precedes each row's label box.
+    let arrow = gtk::Label::new(None);
+    arrow.set_width_request(16);
+    b.append(&arrow);
+
+    let day = gtk::Label::new(None);
+    day.set_width_chars(6);
+    day.set_xalign(0.0);
+    groups.day.add_widget(&day);
+    b.append(&day);
+
+    let icon = gtk::Label::new(None);
+    icon.set_width_request(22);
+    b.append(&icon);
+
+    let prob = gtk::Label::new(None);
+    prob.add_css_class("caption");
+    prob.add_css_class("numeric");
+    prob.set_width_chars(5);
+    prob.set_xalign(1.0);
+    groups.prob.add_widget(&prob);
+    b.append(&prob);
+
+    let rain = gtk::Label::new(Some(&tr("Rain")));
+    rain.add_css_class("caption");
+    rain.add_css_class("dim-label");
+    rain.add_css_class("numeric");
+    rain.set_width_chars(7);
+    rain.set_xalign(1.0);
+    groups.precip.add_widget(&rain);
+    b.append(&rain);
+
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    bar.set_hexpand(true);
+    bar.set_width_request(40);
+    b.append(&bar);
+
+    for (title, group) in [("Min", &groups.tmin), ("Max", &groups.tmax)] {
+        let label = gtk::Label::new(Some(&tr(title)));
+        label.add_css_class("caption");
+        label.add_css_class("dim-label");
+        label.add_css_class("numeric");
+        label.set_width_chars(8);
+        label.set_xalign(1.0);
+        group.add_widget(&label);
+        b.append(&label);
+    }
+    b
+}
+
+fn row(
+    d: &Day,
+    units: &Units,
+    gmin: f64,
+    span: f64,
+    today: chrono::NaiveDate,
+    groups: &ColumnGroups,
+) -> gtk::Widget {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     b.set_margin_top(6);
     b.set_margin_bottom(6);
     b.set_margin_start(12);
@@ -70,6 +154,7 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
     let day = gtk::Label::new(Some(&name));
     day.set_width_chars(6);
     day.set_xalign(0.0);
+    groups.day.add_widget(&day);
     if d.date == today {
         day.add_css_class("daily-today");
     }
@@ -88,6 +173,7 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
     }
     prob.set_width_chars(5);
     prob.set_xalign(1.0);
+    groups.prob.add_widget(&prob);
     b.append(&prob);
 
     let precip_text = if d.precip_known {
@@ -101,29 +187,34 @@ fn row(d: &Day, units: &Units, gmin: f64, span: f64, today: chrono::NaiveDate) -
     precip.add_css_class("numeric");
     precip.set_width_chars(7);
     precip.set_xalign(1.0);
+    groups.precip.add_widget(&precip);
     b.append(&precip);
 
     b.append(&temp_bar(d.tmin, d.tmax, gmin, span));
 
-    let tmin = gtk::Label::new(Some(&d.tmin.map(|t| units.temperature_value(t)).unwrap_or_else(|| "–".into())));
+    let tmin = gtk::Label::new(Some(&d.tmin.map(|t| units.temperature(t)).unwrap_or_else(|| "–".into())));
     tmin.add_css_class("dim-label");
     tmin.add_css_class("numeric");
-    tmin.set_width_chars(5);
+    tmin.set_width_chars(8);
     tmin.set_xalign(1.0);
+    groups.tmin.add_widget(&tmin);
     b.append(&tmin);
 
-    let tmax = gtk::Label::new(Some(&d.tmax.map(|t| units.temperature_value(t)).unwrap_or_else(|| "–".into())));
+    let tmax = gtk::Label::new(Some(&d.tmax.map(|t| units.temperature(t)).unwrap_or_else(|| "–".into())));
     tmax.add_css_class("numeric");
-    tmax.set_width_chars(5);
+    tmax.set_width_chars(8);
     tmax.set_xalign(1.0);
+    groups.tmax.add_widget(&tmax);
     b.append(&tmax);
 
-    let Some(details) = day_details(d, units, false) else {
-        return b.upcast();
-    };
     let expander = gtk::Expander::new(None);
     expander.set_label_widget(Some(&b));
-    expander.set_child(Some(&details));
+    if let Some(details) = day_details(d, units, false) {
+        expander.set_child(Some(&details));
+    } else {
+        // Keep the arrow space so detail-less rows still align with the headings.
+        expander.set_sensitive(false);
+    }
     expander.upcast()
 }
 
@@ -137,6 +228,7 @@ pub(crate) fn temp_bar(
     let bar = gtk::DrawingArea::new();
     bar.set_content_height(12);
     bar.set_hexpand(true);
+    bar.set_width_request(40);
     bar.set_valign(gtk::Align::Center);
     if let (Some(tmin), Some(tmax)) = (tmin, tmax) {
         bar.set_draw_func(move |area, cr, w, h| {

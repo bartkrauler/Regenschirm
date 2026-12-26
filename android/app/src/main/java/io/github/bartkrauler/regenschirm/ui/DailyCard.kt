@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
@@ -43,12 +44,18 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.bartkrauler.regenschirm.core.weatherIconRes
 import uniffi.regenschirm_ffi.FfiDailyRow
 
 // Day-period labels in order: morning (6-11), afternoon (12-17), evening (18-23).
 internal val periodLabels = listOf("Morning", "Afternoon", "Evening")
+
+// Shared column weights keep the header aligned with every daily row.
+private const val RAIN_WEIGHT = 1.0f
+private const val BAR_WEIGHT = 0.9f
+private const val TEMP_WEIGHT = 1.7f
 
 @Composable
 fun DailyCard(
@@ -70,6 +77,10 @@ fun DailyCard(
         ),
     ) {
         Column {
+            DailyHeader(tr)
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
             daily.take(10).forEachIndexed { index, day ->
                 if (index > 0) {
                     HorizontalDivider(
@@ -93,6 +104,42 @@ fun DailyCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DailyHeading(text: String, modifier: Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.End,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun DailyHeader(tr: (String) -> String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(50.dp))
+        Spacer(modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        DailyHeading(tr("Rain"), Modifier.weight(RAIN_WEIGHT))
+        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.weight(BAR_WEIGHT).widthIn(min = 32.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        DailyHeading(tr("Min"), Modifier.weight(TEMP_WEIGHT))
+        Spacer(modifier = Modifier.width(6.dp))
+        DailyHeading(tr("Max"), Modifier.weight(TEMP_WEIGHT))
     }
 }
 
@@ -131,6 +178,9 @@ private fun DailyRow(
                 text = if (isToday) tr("Today") else day.weekday,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.width(50.dp),
             )
             Icon(
@@ -141,43 +191,56 @@ private fun DailyRow(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Column(
-                modifier = Modifier.width(52.dp),
+                modifier = Modifier.weight(RAIN_WEIGHT),
                 horizontalAlignment = Alignment.End,
             ) {
                 Text(
                     text = day.probText,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = if (day.probMax > 0.0) {
                         MaterialTheme.colorScheme.onSurface
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    maxLines = 1,
+                    softWrap = false,
                 )
                 if (day.precipSum > 0.0) {
                     Text(
                         text = day.precipText,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
             Spacer(modifier = Modifier.width(10.dp))
-            TempBar(day, globalMin, globalSpan, Modifier.weight(1f))
+            TempBar(
+                day,
+                globalMin,
+                globalSpan,
+                Modifier.weight(BAR_WEIGHT).widthIn(min = 32.dp),
+            )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = day.tminText?.substringBefore(" ") ?: "–",
-                style = MaterialTheme.typography.bodyMedium,
+                text = day.tminText ?: "–",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
-                modifier = Modifier.width(34.dp),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.weight(TEMP_WEIGHT),
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = day.tmaxText?.substringBefore(" ") ?: "–",
-                style = MaterialTheme.typography.bodyMedium,
+                text = day.tmaxText ?: "–",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.End,
-                modifier = Modifier.width(34.dp),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.weight(TEMP_WEIGHT),
             )
         }
         AnimatedVisibility(visible = expanded && hasDetails) {

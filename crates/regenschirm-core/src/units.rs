@@ -224,6 +224,20 @@ mod tests {
     }
 
     #[test]
+    fn temperature_includes_configured_unit() {
+        let mut u = units();
+        assert_eq!(u.temperature(-12.0), "-12.0 °C");
+        u.temp = TempUnit::F;
+        assert_eq!(u.temperature(-12.0), "10.4 °F");
+        u.temp = TempUnit::K;
+        assert_eq!(u.temperature(12.25), "285.4 K");
+        u.comma = true;
+        assert_eq!(u.temperature(12.25), "285,4 K");
+        u.temp = TempUnit::C;
+        assert_eq!(u.temperature(-12.26), "-12,3 °C");
+    }
+
+    #[test]
     fn wind_conversions() {
         let mut u = units();
         u.wind = WindUnit::Ms;
