@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
@@ -116,6 +115,7 @@ private fun DailyHeading(text: String, modifier: Modifier) {
         textAlign = TextAlign.End,
         maxLines = 1,
         softWrap = false,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier,
     )
 }
@@ -135,7 +135,7 @@ private fun DailyHeader(tr: (String) -> String) {
         Spacer(modifier = Modifier.width(8.dp))
         DailyHeading(tr("Rain"), Modifier.weight(RAIN_WEIGHT))
         Spacer(modifier = Modifier.width(10.dp))
-        Spacer(modifier = Modifier.weight(BAR_WEIGHT).widthIn(min = 32.dp))
+        Spacer(modifier = Modifier.weight(BAR_WEIGHT))
         Spacer(modifier = Modifier.width(8.dp))
         DailyHeading(tr("Min"), Modifier.weight(TEMP_WEIGHT))
         Spacer(modifier = Modifier.width(6.dp))
@@ -204,6 +204,7 @@ private fun DailyRow(
                     },
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (day.precipSum > 0.0) {
                     Text(
@@ -212,16 +213,12 @@ private fun DailyRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
             Spacer(modifier = Modifier.width(10.dp))
-            TempBar(
-                day,
-                globalMin,
-                globalSpan,
-                Modifier.weight(BAR_WEIGHT).widthIn(min = 32.dp),
-            )
+            TempBar(day, globalMin, globalSpan, Modifier.weight(BAR_WEIGHT))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = day.tminText ?: "–",
@@ -230,6 +227,7 @@ private fun DailyRow(
                 textAlign = TextAlign.End,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(TEMP_WEIGHT),
             )
             Spacer(modifier = Modifier.width(6.dp))
@@ -240,6 +238,7 @@ private fun DailyRow(
                 textAlign = TextAlign.End,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(TEMP_WEIGHT),
             )
         }

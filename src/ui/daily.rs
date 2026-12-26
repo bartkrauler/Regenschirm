@@ -13,6 +13,9 @@ use gtk::prelude::*;
 
 pub use regenschirm_core::daily::{Day, days_for};
 
+/// Left offset of a day row's content: 12 px row margin + 16 px Expander arrow.
+const DAY_CONTENT_OFFSET: i32 = 28;
+
 /// Column widths shared between the heading row and every day row.
 struct ColumnGroups {
     day: gtk::SizeGroup,
@@ -81,14 +84,9 @@ fn header(groups: &ColumnGroups) -> gtk::Box {
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     b.set_margin_top(4);
     b.set_margin_bottom(4);
-    b.set_margin_start(12);
+    b.set_margin_start(DAY_CONTENT_OFFSET);
     b.set_margin_end(12);
     b.set_hexpand(true);
-
-    // Match the expander arrow that precedes each row's label box.
-    let arrow = gtk::Label::new(None);
-    arrow.set_width_request(16);
-    b.append(&arrow);
 
     let day = gtk::Label::new(None);
     day.set_width_chars(6);
@@ -207,14 +205,14 @@ fn row(
     groups.tmax.add_widget(&tmax);
     b.append(&tmax);
 
+    let Some(details) = day_details(d, units, false) else {
+        // Reserve the expander arrow space so detail-less rows align with the headings.
+        b.set_margin_start(DAY_CONTENT_OFFSET);
+        return b.upcast();
+    };
     let expander = gtk::Expander::new(None);
     expander.set_label_widget(Some(&b));
-    if let Some(details) = day_details(d, units, false) {
-        expander.set_child(Some(&details));
-    } else {
-        // Keep the arrow space so detail-less rows still align with the headings.
-        expander.set_sensitive(false);
-    }
+    expander.set_child(Some(&details));
     expander.upcast()
 }
 
