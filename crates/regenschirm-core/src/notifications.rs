@@ -143,7 +143,9 @@ pub fn active_alert_filter<'a>(
     notify_saved_places: bool,
     cache: Option<&crate::cache::Cache>,
 ) -> Option<&'a BTreeMap<String, String>> {
-    if let Some(exact) = crate::location::find_saved(saved, active_lat, active_lon) {
+    if let Some(exact) = crate::location::find_saved(saved, active_lat, active_lon)
+        .filter(|p| !crate::provider::warning_region_changed(active_lat, active_lon, p.lat, p.lon))
+    {
         return exact.alert_filter.as_ref();
     }
     if !notify_saved_places {
@@ -1280,6 +1282,22 @@ mod tests {
         );
         assert_eq!(
             active_alert_filter(&nearby, 41.9028, 12.4964, false, Some(&emma_cache)),
+            None,
+        );
+        // A saved place across a warning-region border must not filter the active
+        // location even when inside find_saved's ~1 km box.
+        let border = vec![crate::location::SavedLocation {
+            name: "Across border".into(),
+            lat: 42.87029,
+            lon: 12.98042,
+            alert_filter: Some(filter.clone()),
+        }];
+        assert_eq!(
+            active_alert_filter(&border, 42.86909, 12.98042, true, Some(&emma_cache)),
+            None,
+        );
+        assert_eq!(
+            active_alert_filter(&border, 42.86909, 12.98042, false, Some(&emma_cache)),
             None,
         );
         let _ = std::fs::remove_dir_all(&base);

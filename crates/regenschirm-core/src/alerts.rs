@@ -461,12 +461,14 @@ impl AlertCategory {
         } else if has(&["coastal", "marine", "küst", "surge"]) {
             Self::FloodCoastal
         } else if has(&["schnee", "snow", "glätte", "glatteis", "sleet", "neige", "nieve", "snö", "halka"])
-            || has_word(&["ice", "icy"])
+            || has_word(&["ice", "icy", "icing"])
         {
             Self::SnowIce
         } else if has(&["frost", "freeze", "helada", "kyla"]) || has_word(&["gel"]) {
             Self::Frost
-        } else if has(&["hitze", "heat", "canicule", "calor", "värme", "high temperature"]) {
+        } else if has(&["hitze", "heat", "canicule", "calor", "värme", "high temperature"])
+            || has_word(&["hot"])
+        {
             Self::Heat
         } else if has(&["nebel", "fog", "brouillard", "niebla", "dimma"]) {
             Self::Fog
@@ -989,6 +991,8 @@ mod tests {
         assert_eq!(AlertCategory::classify(&with_event(Some("Risque de gel"), None)), AlertCategory::Frost);
         assert_eq!(AlertCategory::classify(&with_event(Some("Vent violent"), None)), AlertCategory::Wind);
         assert_eq!(AlertCategory::classify(&with_event(Some("Black Ice"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("icing"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Very Hot Weather Warning"), None)), AlertCategory::Heat);
         assert_eq!(AlertCategory::classify(&with_event(Some("Coastal Gale"), None)), AlertCategory::Wind);
         assert_eq!(severity_color(Some(" Severe ")), (1.0, 0.47, 0.0));
         assert_eq!(severity_color(Some("EXTREME")), (0.878, 0.106, 0.141));
