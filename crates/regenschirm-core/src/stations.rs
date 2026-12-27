@@ -22,8 +22,20 @@ const MAX_CLUSTERS: usize = 200;
 const MAX_RADIUS_M: f64 = 250_000.0;
 const MIN_RADIUS_M: f64 = 20_000.0;
 const TILE_DEG: f64 = 2.0;
+/// Cap for the tile cache and for provider-sampling grid points. Bright Sky
+/// tiles themselves only ever cover the DE box below (~30 tiles at 2°).
 const MAX_TILES: usize = 144;
 const SOURCES_TTL: Duration = Duration::from_secs(3600);
+/// DWD station area (same bounds as `pollen::nearest_region`); Bright Sky
+/// tiles are intersected with it instead of tiling a whole Europe-size bbox,
+/// most of whose discs could never contain a DWD station.
+/// `shortcut:` foreign synop rows far from Germany inside the bbox are then
+/// not fetched — no adapter owns them yet; revisit when one plugs in.
+const DE_LAT: (f64, f64) = (47.2, 55.1);
+const DE_LON: (f64, f64) = (5.8, 15.1);
+/// Live `/sources` rows for one physical station often differ by metres in
+/// the 4th decimal; anything within this distance is the same station.
+const NEAR_DUP_KM: f64 = 0.1;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StationMarker {
@@ -84,7 +96,11 @@ pub fn cell_size_deg(zoom: f64) -> f64 {
     if !zoom.is_finite() {
         return 0.5;
     }
-    if zoom >= 11.0 {
+    if zoom >= 15.0 {
+        0.0006
+    } else if zoom >= 13.0 {
+        0.0025
+    } else if zoom >= 11.0 {
         0.01
     } else if zoom >= 9.0 {
         0.08
@@ -175,9 +191,44 @@ pub fn parse_brightsky_sources(resp: &str) -> ApiResult<Vec<StationMarker>> {
     Ok(filter_brightsky_sources(parsed.sources))
 }
 
+/// Dedup by station id and by proximity: live rows for one station differ
+/// by metres in the 4th decimal, so an exact rounded-coordinate key keeps
+/// near-identical duplicates. Kept markers are bucketed by 0.01-degree cell
+/// and only neighbouring buckets are distance-checked (0.01° > NEAR_DUP_KM,
+/// so anything within the radius lies in the same or an adjacent cell).
+#[derive(Default)]
+struct ProximityDedup {
+    seen_ids: HashSet<String>,
+    buckets: HashMap<(i64, i64), Vec<(f64, f64)>>,
+}
+
+impl ProximityDedup {
+    /// True when `m` duplicates an already-kept marker; otherwise records it.
+    fn is_duplicate(&mut self, m: &StationMarker) -> bool {
+        if self.seen_ids.contains(&m.id) {
+            return true;
+        }
+        let cell = ((m.lat / 0.01).floor() as i64, (m.lon / 0.01).floor() as i64);
+        for d_lat in -1..=1 {
+            for d_lon in -1..=1 {
+                if let Some(coords) = self.buckets.get(&(cell.0 + d_lat, cell.1 + d_lon)) {
+                    if coords
+                        .iter()
+                        .any(|&(lat, lon)| distance_km(m.lat, m.lon, lat, lon) <= NEAR_DUP_KM)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        self.seen_ids.insert(m.id.clone());
+        self.buckets.entry(cell).or_default().push((m.lat, m.lon));
+        false
+    }
+}
+
 fn filter_brightsky_sources(sources: Vec<BrightSkySource>) -> Vec<StationMarker> {
-    let mut seen_ids = HashSet::new();
-    let mut seen_coords = HashSet::new();
+    let mut dedup = ProximityDedup::default();
     let mut out = Vec::new();
     for s in sources {
         let obs_type = s.observation_type.to_ascii_lowercase();
@@ -198,25 +249,23 @@ fn filter_brightsky_sources(sources: Vec<BrightSkySource>) -> Vec<StationMarker>
         }
         // Rows without `dwd_station_id` (common via live `/sources`) carry a
         // per-row numeric id, so falling back to it would keep duplicates.
-        // Key those by rounded coordinates instead, and dedup by coordinates
-        // for every row so mixed rows for one place still collapse.
+        // Key those by rounded coordinates instead; proximity dedup (below)
+        // then collapses rows metres apart for every row, mixed or not.
         let coord_key = format!("{:.4},{:.4}", s.lat, s.lon);
         let id = s
             .dwd_station_id
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| coord_key.clone());
-        if seen_ids.contains(&id) || seen_coords.contains(&coord_key) {
-            continue;
-        }
-        seen_ids.insert(id.clone());
-        seen_coords.insert(coord_key);
-        out.push(StationMarker {
+        let marker = StationMarker {
             id,
             name: name.to_string(),
             lat: s.lat,
             lon: s.lon,
             elevation_m: s.height.filter(|h| h.is_finite()),
-        });
+        };
+        if !dedup.is_duplicate(&marker) {
+            out.push(marker);
+        }
     }
     out
 }
@@ -237,63 +286,63 @@ fn bbox_centre(north: f64, south: f64, west: f64, east: f64) -> (f64, f64) {
     (lat, lon)
 }
 
-/// Bright Sky queries covering a bbox: `(lat, lon, radius_m)` per tile, each
-/// radius reaching the tile's farthest corner (capped at `MAX_RADIUS_M`).
-/// Tiles are aligned to a global grid so panning reuses cached neighbours;
-/// the grid coarsens only beyond `MAX_TILES` tiles, which keeps ordinary
-/// country/Europe viewports at 2° tiles whose corners stay within the cap.
-/// `shortcut:` a viewport needing >`MAX_TILES` tiles is coarsened and its
-/// radii clamped, which can leave corner pockets uncovered at that zoom-out.
+/// Bright Sky queries covering the German part of a bbox: `(lat, lon,
+/// radius_m)` per tile, each radius reaching the tile's farthest corner
+/// (capped at `MAX_RADIUS_M`). Tiling only the DE box intersected with the
+/// bbox (~30 tiles at 2°) avoids the corner pockets and dead off-Germany
+/// discs a whole-Europe tiling produced; border-cell discs still return
+/// near-border synop rows inside the bbox.
+/// Tiles are aligned to a global grid so panning reuses cached neighbours.
 fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, u32)> {
     if ![north, south, west, east].iter().all(|v| v.is_finite()) {
         return Vec::new();
     }
-    let lat_lo = south.min(north).clamp(-90.0, 90.0);
-    let lat_hi = south.max(north).clamp(-90.0, 90.0);
-    let lon_lo = west;
-    let lon_hi = if west <= east { east } else { east + 360.0 };
-    let span = |lo: f64, hi: f64, tile: f64| -> (i64, i64) {
+    let lat_lo = south.min(north).clamp(-90.0, 90.0).max(DE_LAT.0);
+    let lat_hi = south.max(north).clamp(-90.0, 90.0).min(DE_LAT.1);
+    let lon_raw_lo = west;
+    let lon_raw_hi = if west <= east { east } else { east + 360.0 };
+    let lon_lo = lon_raw_lo.max(DE_LON.0);
+    let lon_hi = lon_raw_hi.min(DE_LON.1);
+    if lat_hi < lat_lo || lon_hi < lon_lo {
+        return Vec::new();
+    }
+    let tile = TILE_DEG;
+    let span = |lo: f64, hi: f64| -> (i64, i64) {
         let first = (lo / tile).floor() as i64;
         let last = (((hi - 1e-9) / tile).floor() as i64).max(first);
         (first, last)
     };
-    let mut tile = TILE_DEG;
-    loop {
-        let (la0, la1) = span(lat_lo, lat_hi, tile);
-        let (lo0, lo1) = span(lon_lo, lon_hi, tile);
-        if (la1 - la0 + 1) * (lo1 - lo0 + 1) <= MAX_TILES as i64 || tile > 720.0 {
-            let mut out = Vec::new();
-            for la in la0..=la1 {
-                // Centre/radius from the *unclipped* grid cell, so the cache
-                // key in `brightsky_tile` is stable per cell while panning
-                // (a bbox-clipped centre would change on every edge move).
-                // The disc then also covers the clipped part of the cell.
-                let cell_lat_lo = la as f64 * tile;
-                let cell_lat_hi = (la + 1) as f64 * tile;
-                for lo in lo0..=lo1 {
-                    let cell_lon_lo = lo as f64 * tile;
-                    let cell_lon_hi = (lo + 1) as f64 * tile;
-                    let c_lat = (cell_lat_lo + cell_lat_hi) * 0.5;
-                    let c_lon = (cell_lon_lo + cell_lon_hi) * 0.5;
-                    let radius_km = [
-                        (cell_lat_lo, cell_lon_lo),
-                        (cell_lat_lo, cell_lon_hi),
-                        (cell_lat_hi, cell_lon_lo),
-                        (cell_lat_hi, cell_lon_hi),
-                    ]
-                    .iter()
-                    .map(|&(la_c, lo_c)| distance_km(c_lat, c_lon, la_c, lo_c))
-                    .fold(0.0_f64, f64::max);
-                    let radius_m = (radius_km * 1000.0)
-                        .clamp(MIN_RADIUS_M, MAX_RADIUS_M)
-                        .round() as u32;
-                    out.push((c_lat, normalize_lon(c_lon), radius_m));
-                }
-            }
-            return out;
+    let (la0, la1) = span(lat_lo, lat_hi);
+    let (lo0, lo1) = span(lon_lo, lon_hi);
+    let mut out = Vec::new();
+    for la in la0..=la1 {
+        // Centre/radius from the *unclipped* grid cell, so the cache key in
+        // `brightsky_tile` is stable per cell while panning (a bbox-clipped
+        // centre would change on every edge move). The disc then also
+        // covers the clipped part of the cell.
+        let cell_lat_lo = la as f64 * tile;
+        let cell_lat_hi = (la + 1) as f64 * tile;
+        for lo in lo0..=lo1 {
+            let cell_lon_lo = lo as f64 * tile;
+            let cell_lon_hi = (lo + 1) as f64 * tile;
+            let c_lat = (cell_lat_lo + cell_lat_hi) * 0.5;
+            let c_lon = (cell_lon_lo + cell_lon_hi) * 0.5;
+            let radius_km = [
+                (cell_lat_lo, cell_lon_lo),
+                (cell_lat_lo, cell_lon_hi),
+                (cell_lat_hi, cell_lon_lo),
+                (cell_lat_hi, cell_lon_hi),
+            ]
+            .iter()
+            .map(|&(la_c, lo_c)| distance_km(c_lat, c_lon, la_c, lo_c))
+            .fold(0.0_f64, f64::max);
+            let radius_m = (radius_km * 1000.0)
+                .clamp(MIN_RADIUS_M, MAX_RADIUS_M)
+                .round() as u32;
+            out.push((c_lat, normalize_lon(c_lon), radius_m));
         }
-        tile *= 2.0;
     }
+    out
 }
 
 /// Per-tile Bright Sky `/sources` markers, cached for an hour so panning
@@ -346,13 +395,12 @@ fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMar
 /// Merge per-tile/per-provider fetch results. A failed batch (e.g. breaker
 /// open) must not discard the others; only when every batch failed does the
 /// first error surface. `dedup` collapses overlapping Bright Sky tiles by
-/// station id and rounded coordinates.
+/// station id and proximity (see `ProximityDedup`).
 fn merge_results(
     results: Vec<ApiResult<Vec<StationMarker>>>,
     dedup: bool,
 ) -> ApiResult<Vec<StationMarker>> {
-    let mut seen_ids = HashSet::new();
-    let mut seen_coords = HashSet::new();
+    let mut seen = ProximityDedup::default();
     let mut out = Vec::new();
     let mut first_err: Option<String> = None;
     let mut any_ok = false;
@@ -361,13 +409,8 @@ fn merge_results(
             Ok(markers) => {
                 any_ok = true;
                 for m in markers {
-                    if dedup {
-                        let coord_key = format!("{:.4},{:.4}", m.lat, m.lon);
-                        if seen_ids.contains(&m.id) || seen_coords.contains(&coord_key) {
-                            continue;
-                        }
-                        seen_ids.insert(m.id.clone());
-                        seen_coords.insert(coord_key);
+                    if dedup && seen.is_duplicate(&m) {
+                        continue;
                     }
                     out.push(m);
                 }
@@ -394,18 +437,35 @@ fn fetch_brightsky(north: f64, south: f64, west: f64, east: f64) -> ApiResult<Ve
     let results = crate::provider::map_ordered(&tiles, 6, |&(lat, lon, radius_m)| {
         brightsky_tile(lat, lon, radius_m)
     });
-    merge_results(results, true)
+    let markers = merge_results(results, true)?;
+    Ok(drop_smhi_fmi_owned(markers))
 }
 
-/// Wired providers covering a bbox, sampled on the tile grid (step at most
-/// 2 degrees for ordinary viewports, capped like the tiles) plus the centre,
-/// corners and edge midpoints. Resolving only the centre misses border/
-/// sea-centred viewports, and a fixed 3x3 can still miss a whole wired
-/// country in a large viewport whose samples all land elsewhere.
+/// Bright Sky also lists Swedish/Finnish stations near the border; the
+/// SMHI/FMI adapters own those (SMHI also carries elevation), so drop
+/// Bright Sky rows resolving there to avoid duplicate pins. Rows resolving
+/// elsewhere stay as near-border synop markers.
+fn drop_smhi_fmi_owned(mut markers: Vec<StationMarker>) -> Vec<StationMarker> {
+    markers.retain(|m| {
+        !matches!(
+            crate::provider::resolve(m.lat, m.lon),
+            ProviderId::Smhi | ProviderId::Fmi
+        )
+    });
+    markers
+}
+
+/// Wired providers covering a bbox, sampled on a grid over the whole box
+/// (step at most 2 degrees, coarsened to at most `MAX_TILES` points for huge
+/// viewports) plus the centre, corners and edge midpoints. Resolving only
+/// the centre misses border/sea-centred viewports, and a fixed 3x3 can
+/// still miss a whole wired country in a large viewport.
 fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<ProviderId> {
     let (centre_lat, centre_lon) = bbox_centre(north, south, west, east);
     let lat_lo = south.min(north).clamp(-90.0, 90.0);
     let lat_hi = south.max(north).clamp(-90.0, 90.0);
+    let lon_lo = west;
+    let lon_hi = if west <= east { east } else { east + 360.0 };
     let mut out: Vec<ProviderId> = Vec::new();
     let consider = |lat: f64, lon: f64, out: &mut Vec<ProviderId>| {
         let provider = crate::provider::resolve(lat, lon);
@@ -420,8 +480,23 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
             consider(lat, lon, &mut out);
         }
     }
-    for (lat, lon, _) in tile_queries(north, south, west, east) {
-        consider(lat, lon, &mut out);
+    let mut step = TILE_DEG;
+    loop {
+        let rows = ((lat_hi - lat_lo) / step).ceil() as i64 + 1;
+        let cols = ((lon_hi - lon_lo) / step).ceil() as i64 + 1;
+        if rows * cols <= MAX_TILES as i64 || step > 720.0 {
+            let mut lat = lat_lo;
+            while lat <= lat_hi + 1e-9 {
+                let mut lon = lon_lo;
+                while lon <= lon_hi + 1e-9 {
+                    consider(lat.min(lat_hi), normalize_lon(lon), &mut out);
+                    lon += step;
+                }
+                lat += step;
+            }
+            break;
+        }
+        step *= 2.0;
     }
     out
 }
@@ -584,6 +659,87 @@ mod tests {
     }
 
     #[test]
+    fn brightsky_near_identical_rows_collapse_by_proximity() {
+        // Live Ronneburg-style rows: same station, coords metres apart in
+        // the 4th decimal, no `dwd_station_id` -> one marker, not three.
+        let json = r#"{
+            "sources": [
+                {"id": 1, "observation_type": "synop", "station_name": "Ronneburg-Huettenges", "lat": 50.2092, "lon": 9.0378},
+                {"id": 2, "observation_type": "synop", "station_name": "Ronneburg-Huettenges", "lat": 50.2090, "lon": 9.03819},
+                {"id": 3, "observation_type": "current", "station_name": "Ronneburg-Huettenges", "lat": 50.2091, "lon": 9.03821},
+                {"id": 4, "observation_type": "synop", "station_name": "Far Away", "lat": 50.30, "lon": 9.04}
+            ]
+        }"#;
+        let stations = parse_brightsky_sources(json).unwrap();
+        assert_eq!(stations.len(), 2);
+    }
+
+    #[test]
+    fn brightsky_tiles_cover_europe_bbox_german_stations_without_pockets() {
+        // Europe-size viewport: tiles cover only DE intersect bbox (~30),
+        // and German stations near former coarsened-tile corners are inside
+        // some disc.
+        let tiles = tile_queries(70.0, 35.0, -10.0, 40.0);
+        assert!(!tiles.is_empty() && tiles.len() <= 40);
+        for &(lat, lon) in &[(52.0087, 7.85195), (47.9625, 7.99834)] {
+            assert!(
+                tiles.iter().any(|&(c_lat, c_lon, r)| {
+                    distance_km(lat, lon, c_lat, c_lon) * 1000.0 <= r as f64 + 1.0
+                }),
+                "station {lat},{lon} uncovered"
+            );
+        }
+        // No tiles at all when the bbox misses Germany.
+        assert!(tile_queries(59.0, 56.0, 8.0, 20.0).is_empty());
+    }
+
+    #[test]
+    fn tile_cache_keys_are_stable_across_pans() {
+        // The unclipped-cell centre (53, 9) with the same radius appears in
+        // both viewports; bbox-clipped centres would differ after the pan.
+        let shared = |tiles: &[(f64, f64, u32)]| {
+            tiles
+                .iter()
+                .find(|&&(lat, lon, _)| lat == 53.0 && lon == 9.0)
+                .copied()
+        };
+        let a = tile_queries(55.0, 47.0, 6.0, 15.0);
+        let b = tile_queries(55.5, 47.5, 6.5, 15.5);
+        assert!(shared(&a).is_some());
+        assert_eq!(shared(&a), shared(&b));
+    }
+
+    #[test]
+    fn smhi_fmi_owned_brightsky_rows_are_dropped() {
+        let marker = |id: &str, lat: f64, lon: f64| StationMarker {
+            id: id.into(),
+            name: id.into(),
+            lat,
+            lon,
+            elevation_m: None,
+        };
+        let kept = drop_smhi_fmi_owned(vec![
+            marker("berlin", 52.52, 13.405),
+            marker("visby", 57.67, 18.35),    // SMHI-owned
+            marker("helsinki", 60.32, 24.97), // FMI-owned
+        ]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id, "berlin");
+    }
+
+    #[test]
+    fn high_zoom_tiers_split_close_stations() {
+        // ~800 m apart: merged at the old zoom>=11 cell, split by zoom 16.
+        let stations = vec![
+            StationMarker { id: "a".into(), name: "A".into(), lat: 52.0, lon: 13.0, elevation_m: None },
+            StationMarker { id: "b".into(), name: "B".into(), lat: 52.0072, lon: 13.0, elevation_m: None },
+        ];
+        let split = cluster(&stations, cell_size_deg(16.0), 10);
+        assert_eq!(split.len(), 2);
+        assert!(split.iter().all(|c| c.count == 1 && c.station.is_some()));
+    }
+
+    #[test]
     fn providers_sampled_across_bbox_cover_border_viewports() {
         // Centre (52.5, 6.0) is in the Netherlands (KNMI, unwired), but the
         // eastern half is Germany: DWD must still be sampled via the corners.
@@ -592,8 +748,8 @@ mod tests {
         // samples still reach DWD.
         assert!(providers_in_bbox(55.0, 53.0, 13.0, 19.0).contains(&ProviderId::Dwd));
         // Large northern-Europe viewport: the fixed 3x3 samples never land
-        // in Germany, but grid (tile-centre) sampling must find DWD
-        // (Dresden/Görlitz are inside this box).
+        // in Germany, but grid sampling must find DWD (Dresden/Görlitz are
+        // inside this box).
         assert!(providers_in_bbox(58.2, 50.2, 13.55, 25.55).contains(&ProviderId::Dwd));
     }
 
@@ -613,7 +769,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(merged.len(), 2);
-        // With dedup, overlapping tiles collapse by id/coords.
+        // With dedup, overlapping tiles collapse by id/proximity.
         let merged = merge_results(
             vec![Ok(vec![marker("a")]), Err("tile down".into()), Ok(vec![marker("a")])],
             true,
