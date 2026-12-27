@@ -554,13 +554,10 @@ pub fn set_saved_alert_filter(
     category_key: &str,
     min_severity: Option<&str>,
 ) -> bool {
-    let target = SavedLocation {
-        name: String::new(),
-        lat,
-        lon,
-        alert_filter: None,
-    };
-    let Some(place) = list.iter_mut().find(|saved| same_place(saved, &target)) else {
+    let Some(place) = list
+        .iter_mut()
+        .find(|saved| is_same_coords(saved.lat, saved.lon, lat, lon))
+    else {
         return false;
     };
     let normalized = min_severity

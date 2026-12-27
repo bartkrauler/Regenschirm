@@ -901,7 +901,12 @@ where
                 for key in &skipped_saved {
                     let filter = all_saved
                         .iter()
-                        .find(|p| notifications::place_id(p.lat, p.lon) == *key)
+                        .find(|p| {
+                            notifications::place_id(p.lat, p.lon) == *key
+                                && !regenschirm_core::provider::warning_region_changed(
+                                    lat, lon, p.lat, p.lon,
+                                )
+                        })
                         .and_then(|p| p.alert_filter.as_ref());
                     ids.extend(notifications::active_alert_ids_filtered(
                         resp, &settings, filter, now_utc, Some(key),
