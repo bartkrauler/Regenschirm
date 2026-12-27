@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,10 +41,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.bartkrauler.regenschirm.core.weatherIconRes
 import uniffi.regenschirm_ffi.FfiDailyRow
@@ -51,10 +56,42 @@ import uniffi.regenschirm_ffi.FfiDailyRow
 // Day-period labels in order: morning (6-11), afternoon (12-17), evening (18-23).
 internal val periodLabels = listOf("Morning", "Afternoon", "Evening")
 
-// Shared column weights keep the header aligned with every daily row.
-private const val RAIN_WEIGHT = 1.0f
-private const val BAR_WEIGHT = 0.9f
-private const val TEMP_WEIGHT = 1.7f
+private val ROW_HORIZONTAL_PADDING = 12.dp
+private val EXPAND_ICON_SIZE = 16.dp
+private val EXPAND_SPACER = 4.dp
+private val WEEKDAY_WIDTH = 50.dp
+private val WEATHER_ICON_SIZE = 22.dp
+private val ICON_SPACER = 8.dp
+private val RAIN_BAR_SPACER = 8.dp
+private val BAR_MIN_SPACER = 8.dp
+private val MIN_MAX_SPACER = 6.dp
+private val MIN_BAR_WIDTH = 40.dp
+private val COLUMN_WIDTH_BUFFER = 2.dp
+private val FIXED_ROW_WIDTH = ROW_HORIZONTAL_PADDING * 2 +
+    EXPAND_ICON_SIZE + EXPAND_SPACER +
+    WEEKDAY_WIDTH + WEATHER_ICON_SIZE + ICON_SPACER +
+    RAIN_BAR_SPACER + BAR_MIN_SPACER + MIN_MAX_SPACER
+
+internal data class DailyColumnWidths(
+    val rain: Dp,
+    val min: Dp,
+    val max: Dp,
+)
+
+/** Scales numeric columns down proportionally so the temperature bar keeps [minBarWidth]. */
+internal fun fitDailyColumnWidths(
+    rain: Float,
+    min: Float,
+    max: Float,
+    available: Float,
+    minBarWidth: Float,
+): Triple<Float, Float, Float> {
+    val total = rain + min + max
+    val maxCols = (available - minBarWidth).coerceAtLeast(0f)
+    if (total <= 0f || total <= maxCols) return Triple(rain, min, max)
+    val scale = maxCols / total
+    return Triple(rain * scale, min * scale, max * scale)
+}
 
 @Composable
 fun DailyCard(
@@ -64,9 +101,50 @@ fun DailyCard(
     modifier: Modifier = Modifier,
 ) {
     if (daily.isEmpty()) return
-    val globalMin = daily.mapNotNull { it.tmin }.minOrNull() ?: 0.0
-    val globalMax = daily.mapNotNull { it.tmax }.maxOrNull() ?: 1.0
+    val days = remember(daily) { daily.take(10) }
+    val globalMin = days.mapNotNull { it.tmin }.minOrNull() ?: 0.0
+    val globalMax = days.mapNotNull { it.tmax }.maxOrNull() ?: 1.0
     val span = if (globalMax - globalMin < 0.1) 1.0 else globalMax - globalMin
+
+    val headingStyle = MaterialTheme.typography.labelSmall
+    val valueStyle = headingStyle.copy(fontFeatureSettings = "tnum")
+    val maxValueStyle = valueStyle.copy(fontWeight = FontWeight.Medium)
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val rainHeading = tr("Rain")
+    val minHeading = tr("Min")
+    val maxHeading = tr("Max")
+    val measuredWidths = remember(
+        measurer,
+        days,
+        rainHeading,
+        minHeading,
+        maxHeading,
+        headingStyle,
+        valueStyle,
+        maxValueStyle,
+        density,
+    ) {
+        fun measureMaxDp(header: String, values: List<String>, style: TextStyle): Dp {
+            val headerPx = measurer.measure(header, style = headingStyle, maxLines = 1, softWrap = false).size.width
+            val maxValuePx = values.maxOfOrNull {
+                measurer.measure(it, style = style, maxLines = 1, softWrap = false).size.width
+            } ?: 0
+            return with(density) { maxOf(headerPx, maxValuePx).toDp() } + COLUMN_WIDTH_BUFFER
+        }
+
+        val rainTexts = buildList {
+            days.forEach { day ->
+                add(day.probText)
+                if (day.precipSum > 0.0) add(day.precipText)
+            }
+        }
+        DailyColumnWidths(
+            rain = measureMaxDp(rainHeading, rainTexts, valueStyle),
+            min = measureMaxDp(minHeading, days.map { it.tminText ?: "–" }, valueStyle),
+            max = measureMaxDp(maxHeading, days.map { it.tmaxText ?: "–" }, maxValueStyle),
+        )
+    }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -75,32 +153,43 @@ fun DailyCard(
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
     ) {
-        Column {
-            DailyHeader(tr)
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val (rainWidth, minWidth, maxTempWidth) = fitDailyColumnWidths(
+                rain = measuredWidths.rain.value,
+                min = measuredWidths.min.value,
+                max = measuredWidths.max.value,
+                available = (maxWidth - FIXED_ROW_WIDTH).value,
+                minBarWidth = MIN_BAR_WIDTH.value,
             )
-            daily.take(10).forEachIndexed { index, day ->
-                if (index > 0) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            val columns = DailyColumnWidths(rainWidth.dp, minWidth.dp, maxTempWidth.dp)
+            Column {
+                DailyHeader(rainHeading, minHeading, maxHeading, columns)
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+                days.forEachIndexed { index, day ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                    }
+                    DailyRow(
+                        day = day,
+                        isToday = index == 0,
+                        globalMin = globalMin,
+                        globalSpan = span,
+                        columns = columns,
+                        tr = tr,
                     )
                 }
-                DailyRow(
-                    day = day,
-                    isToday = index == 0,
-                    globalMin = globalMin,
-                    globalSpan = span,
-                    tr = tr,
-                )
-            }
-            if (extended) {
-                Text(
-                    text = tr("Days 4–10 · Open-Meteo/ECMWF"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
+                if (extended) {
+                    Text(
+                        text = tr("Days 4–10 · Open-Meteo/ECMWF"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }
@@ -121,25 +210,30 @@ private fun DailyHeading(text: String, modifier: Modifier) {
 }
 
 @Composable
-private fun DailyHeader(tr: (String) -> String) {
+private fun DailyHeader(
+    rainHeading: String,
+    minHeading: String,
+    maxHeading: String,
+    columns: DailyColumnWidths,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = ROW_HORIZONTAL_PADDING, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Spacer(modifier = Modifier.size(16.dp))
-        Spacer(modifier = Modifier.width(4.dp))
-        Spacer(modifier = Modifier.width(50.dp))
-        Spacer(modifier = Modifier.size(22.dp))
-        Spacer(modifier = Modifier.width(8.dp))
-        DailyHeading(tr("Rain"), Modifier.weight(RAIN_WEIGHT))
-        Spacer(modifier = Modifier.width(10.dp))
-        Spacer(modifier = Modifier.weight(BAR_WEIGHT))
-        Spacer(modifier = Modifier.width(8.dp))
-        DailyHeading(tr("Min"), Modifier.weight(TEMP_WEIGHT))
-        Spacer(modifier = Modifier.width(6.dp))
-        DailyHeading(tr("Max"), Modifier.weight(TEMP_WEIGHT))
+        Spacer(modifier = Modifier.size(EXPAND_ICON_SIZE))
+        Spacer(modifier = Modifier.width(EXPAND_SPACER))
+        Spacer(modifier = Modifier.width(WEEKDAY_WIDTH))
+        Spacer(modifier = Modifier.size(WEATHER_ICON_SIZE))
+        Spacer(modifier = Modifier.width(ICON_SPACER))
+        DailyHeading(rainHeading, Modifier.width(columns.rain))
+        Spacer(modifier = Modifier.width(RAIN_BAR_SPACER))
+        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.width(BAR_MIN_SPACER))
+        DailyHeading(minHeading, Modifier.width(columns.min))
+        Spacer(modifier = Modifier.width(MIN_MAX_SPACER))
+        DailyHeading(maxHeading, Modifier.width(columns.max))
     }
 }
 
@@ -149,6 +243,7 @@ private fun DailyRow(
     isToday: Boolean,
     globalMin: Double,
     globalSpan: Double,
+    columns: DailyColumnWidths,
     tr: (String) -> String,
 ) {
     var expanded by remember(day.date) { mutableStateOf(false) }
@@ -160,20 +255,20 @@ private fun DailyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (hasDetails) Modifier.clickable { expanded = !expanded } else Modifier)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = ROW_HORIZONTAL_PADDING, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = if (expanded) Icons.Filled.ExpandMore else Icons.Filled.ChevronRight,
                 contentDescription = null,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(EXPAND_ICON_SIZE),
                 tint = if (hasDetails) {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 } else {
                     Color.Transparent
                 },
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(EXPAND_SPACER))
             Text(
                 text = if (isToday) tr("Today") else day.weekday,
                 style = MaterialTheme.typography.bodyMedium,
@@ -181,17 +276,17 @@ private fun DailyRow(
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(50.dp),
+                modifier = Modifier.width(WEEKDAY_WIDTH),
             )
             Icon(
                 painter = painterResource(weatherIconRes(day.icon)),
                 contentDescription = null,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(WEATHER_ICON_SIZE),
                 tint = Color.Unspecified,
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(ICON_SPACER))
             Column(
-                modifier = Modifier.weight(RAIN_WEIGHT),
+                modifier = Modifier.width(columns.rain),
                 horizontalAlignment = Alignment.End,
             ) {
                 Text(
@@ -217,9 +312,9 @@ private fun DailyRow(
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            TempBar(day, globalMin, globalSpan, Modifier.weight(BAR_WEIGHT))
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(RAIN_BAR_SPACER))
+            TempBar(day, globalMin, globalSpan, Modifier.weight(1f))
+            Spacer(modifier = Modifier.width(BAR_MIN_SPACER))
             Text(
                 text = day.tminText ?: "–",
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -228,9 +323,9 @@ private fun DailyRow(
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(TEMP_WEIGHT),
+                modifier = Modifier.width(columns.min),
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(MIN_MAX_SPACER))
             Text(
                 text = day.tmaxText ?: "–",
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -239,7 +334,7 @@ private fun DailyRow(
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(TEMP_WEIGHT),
+                modifier = Modifier.width(columns.max),
             )
         }
         AnimatedVisibility(visible = expanded && hasDetails) {
