@@ -100,6 +100,17 @@ fn brightsky_json<T: DeserializeOwned>(
     serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
 }
 
+/// GET a Bright Sky document through the breaker with the fast timeout,
+/// capped at `limit` bytes (station `/sources` tiles stay under 2 MiB).
+pub(crate) fn brightsky_get(
+    path: &str,
+    params: &[(&str, String)],
+    limit: u64,
+) -> ApiResult<String> {
+    brightsky_call(path, params, limit, BRIGHTSKY_TIMEOUT)
+        .map_err(|e| format!("request failed: {e}"))
+}
+
 pub type ApiResult<T> = Result<T, String>;
 
 /// User agent sent to weather, tile and geocoding APIs.

@@ -6,15 +6,24 @@
 //! Tapping a marker reuses the existing `provider::current_weather` /
 //! `provider::weather` facade at the station's coordinates.
 
-use crate::api::{get_json_url_limited, ApiResult};
+use crate::api::ApiResult;
 use crate::pollen::distance_km;
 use crate::provider::ProviderId;
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
-const BRIGHTSKY_SOURCES_URL: &str = "https://api.brightsky.dev/sources";
 const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CLUSTERS: usize = 200;
+/// Bright Sky caps `max_dist` well below a country-sized viewport and a
+/// 250 km answer is already ~1.5 MB, so large viewports are tiled into
+/// requests whose radius never exceeds this.
+const MAX_RADIUS_M: f64 = 250_000.0;
+const MIN_RADIUS_M: f64 = 20_000.0;
+const TILE_DEG: f64 = 2.0;
+const MAX_TILES: usize = 36;
+const SOURCES_TTL: Duration = Duration::from_secs(3600);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StationMarker {
@@ -139,32 +148,6 @@ pub fn cluster(
     out
 }
 
-/// GeoJSON FeatureCollection of station markers/clusters (`[lon, lat]` order).
-pub fn to_geojson(clusters: &[StationCluster]) -> String {
-    let features: Vec<serde_json::Value> = clusters
-        .iter()
-        .map(|c| {
-            let mut props = serde_json::json!({ "count": c.count });
-            if let Some(s) = &c.station {
-                props["id"] = serde_json::json!(s.id);
-                props["name"] = serde_json::json!(s.name);
-                if let Some(el) = s.elevation_m {
-                    props["elevation_m"] = serde_json::json!(el);
-                }
-                if let Some(t) = s.temp_c {
-                    props["temp_c"] = serde_json::json!(t);
-                }
-            }
-            serde_json::json!({
-                "type": "Feature",
-                "geometry": { "type": "Point", "coordinates": [c.lon, c.lat] },
-                "properties": props,
-            })
-        })
-        .collect();
-    serde_json::json!({ "type": "FeatureCollection", "features": features }).to_string()
-}
-
 #[derive(Deserialize)]
 struct BrightSkySources {
     #[serde(default)]
@@ -173,7 +156,6 @@ struct BrightSkySources {
 
 #[derive(Deserialize)]
 struct BrightSkySource {
-    id: i64,
     #[serde(default)]
     dwd_station_id: Option<String>,
     #[serde(default)]
@@ -195,7 +177,8 @@ pub fn parse_brightsky_sources(resp: &str) -> ApiResult<Vec<StationMarker>> {
 }
 
 fn filter_brightsky_sources(sources: Vec<BrightSkySource>) -> Vec<StationMarker> {
-    let mut seen = HashSet::new();
+    let mut seen_ids = HashSet::new();
+    let mut seen_coords = HashSet::new();
     let mut out = Vec::new();
     for s in sources {
         let obs_type = s.observation_type.to_ascii_lowercase();
@@ -208,17 +191,26 @@ fn filter_brightsky_sources(sources: Vec<BrightSkySource>) -> Vec<StationMarker>
         {
             continue;
         }
-        let id = s
-            .dwd_station_id
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| s.id.to_string());
-        if !seen.insert(id.clone()) {
-            continue;
-        }
+        // Before the dedup inserts: a blank-name row must not claim the
+        // station and shadow a later named row for the same station.
         let name = s.station_name.trim();
         if name.is_empty() {
             continue;
         }
+        // Rows without `dwd_station_id` (common via live `/sources`) carry a
+        // per-row numeric id, so falling back to it would keep duplicates.
+        // Key those by rounded coordinates instead, and dedup by coordinates
+        // for every row so mixed rows for one place still collapse.
+        let coord_key = format!("{:.4},{:.4}", s.lat, s.lon);
+        let id = s
+            .dwd_station_id
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| coord_key.clone());
+        if seen_ids.contains(&id) || seen_coords.contains(&coord_key) {
+            continue;
+        }
+        seen_ids.insert(id.clone());
+        seen_coords.insert(coord_key);
         out.push(StationMarker {
             id,
             name: name.to_string(),
@@ -231,33 +223,166 @@ fn filter_brightsky_sources(sources: Vec<BrightSkySource>) -> Vec<StationMarker>
     out
 }
 
-/// Fetch station markers inside a viewport bounding box for the provider at `(lat, lon)`.
+fn normalize_lon(lon: f64) -> f64 {
+    (lon + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// Centre of a bbox, resolving the provider from the viewport itself (not
+/// from the user's home place) and handling dateline-wrapping bounds.
+fn bbox_centre(north: f64, south: f64, west: f64, east: f64) -> (f64, f64) {
+    let lat = (north + south) * 0.5;
+    let lon = if west <= east {
+        (west + east) * 0.5
+    } else {
+        normalize_lon(west + (east + 360.0 - west) * 0.5)
+    };
+    (lat, lon)
+}
+
+/// Bright Sky queries covering a bbox: `(lat, lon, radius_m)` per tile, each
+/// radius reaching the tile's farthest corner (capped at `MAX_RADIUS_M`).
+/// Tiles are aligned to a global grid so panning reuses cached neighbours;
+/// the grid coarsens for huge viewports instead of issuing unbounded tiles.
+/// `shortcut:` a world-size viewport still only queries `MAX_TILES` capped
+/// discs, so some corners can miss stations at that zoom-out.
+fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, u32)> {
+    if ![north, south, west, east].iter().all(|v| v.is_finite()) {
+        return Vec::new();
+    }
+    let lat_lo = south.min(north).clamp(-90.0, 90.0);
+    let lat_hi = south.max(north).clamp(-90.0, 90.0);
+    let lon_lo = west;
+    let lon_hi = if west <= east { east } else { east + 360.0 };
+    let span = |lo: f64, hi: f64, tile: f64| -> (i64, i64) {
+        let first = (lo / tile).floor() as i64;
+        let last = (((hi - 1e-9) / tile).floor() as i64).max(first);
+        (first, last)
+    };
+    let mut tile = TILE_DEG;
+    loop {
+        let (la0, la1) = span(lat_lo, lat_hi, tile);
+        let (lo0, lo1) = span(lon_lo, lon_hi, tile);
+        if (la1 - la0 + 1) * (lo1 - lo0 + 1) <= MAX_TILES as i64 || tile > 720.0 {
+            let mut out = Vec::new();
+            for la in la0..=la1 {
+                let t_lat_lo = (la as f64 * tile).max(lat_lo);
+                let t_lat_hi = ((la + 1) as f64 * tile).min(lat_hi);
+                for lo in lo0..=lo1 {
+                    let t_lon_lo = (lo as f64 * tile).max(lon_lo);
+                    let t_lon_hi = ((lo + 1) as f64 * tile).min(lon_hi);
+                    let c_lat = (t_lat_lo + t_lat_hi) * 0.5;
+                    let c_lon = (t_lon_lo + t_lon_hi) * 0.5;
+                    let radius_km = [
+                        (t_lat_lo, t_lon_lo),
+                        (t_lat_lo, t_lon_hi),
+                        (t_lat_hi, t_lon_lo),
+                        (t_lat_hi, t_lon_hi),
+                    ]
+                    .iter()
+                    .map(|&(la_c, lo_c)| distance_km(c_lat, c_lon, la_c, lo_c))
+                    .fold(0.0_f64, f64::max);
+                    let radius_m = (radius_km * 1000.0)
+                        .clamp(MIN_RADIUS_M, MAX_RADIUS_M)
+                        .round() as u32;
+                    out.push((c_lat, normalize_lon(c_lon), radius_m));
+                }
+            }
+            return out;
+        }
+        tile *= 2.0;
+    }
+}
+
+/// Per-tile Bright Sky `/sources` markers, cached for an hour so panning
+/// reuses tiles instead of re-downloading ~1 MB per move. Fetches go through
+/// the Bright Sky breaker (10 s timeout) in `api::brightsky_get`.
+static SOURCES_CACHE: LazyLock<Mutex<HashMap<(i64, i64, u32), (Instant, Vec<StationMarker>)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMarker>> {
+    let key = (
+        (lat * 1000.0).round() as i64,
+        (lon * 1000.0).round() as i64,
+        radius_m,
+    );
+    if let Ok(cache) = SOURCES_CACHE.lock() {
+        if let Some((at, markers)) = cache.get(&key) {
+            if at.elapsed() < SOURCES_TTL {
+                return Ok(markers.clone());
+            }
+        }
+    }
+    let body = crate::api::brightsky_get(
+        "/sources",
+        &[
+            ("lat", format!("{lat:.3}")),
+            ("lon", format!("{lon:.3}")),
+            ("max_dist", radius_m.to_string()),
+        ],
+        MAX_SOURCE_BYTES,
+    )?;
+    let parsed: BrightSkySources =
+        serde_json::from_str(&body).map_err(|e| format!("brightsky sources parse: {e}"))?;
+    let markers = filter_brightsky_sources(parsed.sources);
+    if let Ok(mut cache) = SOURCES_CACHE.lock() {
+        cache.retain(|_, (at, _)| at.elapsed() < SOURCES_TTL);
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(key, (Instant::now(), markers.clone()));
+    }
+    Ok(markers)
+}
+
+fn fetch_brightsky(north: f64, south: f64, west: f64, east: f64) -> ApiResult<Vec<StationMarker>> {
+    let mut seen_ids = HashSet::new();
+    let mut seen_coords = HashSet::new();
+    let mut out = Vec::new();
+    let mut first_err: Option<String> = None;
+    for (lat, lon, radius_m) in tile_queries(north, south, west, east) {
+        match brightsky_tile(lat, lon, radius_m) {
+            Ok(markers) => {
+                for m in markers {
+                    let coord_key = format!("{:.4},{:.4}", m.lat, m.lon);
+                    if seen_ids.contains(&m.id) || seen_coords.contains(&coord_key) {
+                        continue;
+                    }
+                    seen_ids.insert(m.id.clone());
+                    seen_coords.insert(coord_key);
+                    out.push(m);
+                }
+            }
+            // A failed tile (e.g. breaker open) must not discard the rest.
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+    }
+    Ok(out)
+}
+
+/// Fetch station markers inside a viewport bounding box. The provider is
+/// resolved from the bbox centre, so panning outside the home-place region
+/// still queries the provider that owns the viewport.
 pub fn fetch_in_bbox(
-    lat: f64,
-    lon: f64,
     north: f64,
     south: f64,
     west: f64,
     east: f64,
 ) -> ApiResult<Vec<StationMarker>> {
-    let raw = match crate::provider::resolve(lat, lon) {
-        ProviderId::Dwd => {
-            let center_lat = (north + south) * 0.5;
-            let center_lon = (west + east) * 0.5;
-            let radius_m = (distance_km(center_lat, center_lon, north, east) * 1000.0)
-                .clamp(20_000.0, 250_000.0)
-                .round() as u32;
-            let body: BrightSkySources = get_json_url_limited(
-                BRIGHTSKY_SOURCES_URL,
-                &[
-                    ("lat", format!("{center_lat:.3}")),
-                    ("lon", format!("{center_lon:.3}")),
-                    ("max_dist", radius_m.to_string()),
-                ],
-                MAX_SOURCE_BYTES,
-            )?;
-            filter_brightsky_sources(body.sources)
-        }
+    if ![north, south, west, east].iter().all(|v| v.is_finite()) {
+        return Ok(Vec::new());
+    }
+    let (centre_lat, centre_lon) = bbox_centre(north, south, west, east);
+    let raw = match crate::provider::resolve(centre_lat, centre_lon) {
+        ProviderId::Dwd => fetch_brightsky(north, south, west, east)?,
         ProviderId::Smhi => crate::provider::smhi::station_markers()?,
         ProviderId::Fmi => crate::provider::fmi::station_markers(),
         _ => Vec::new(),
@@ -267,15 +392,13 @@ pub fn fetch_in_bbox(
 
 /// Convenience helper combining viewport fetch and zoom-aware clustering.
 pub fn fetch_clusters(
-    lat: f64,
-    lon: f64,
     north: f64,
     south: f64,
     west: f64,
     east: f64,
     zoom: f64,
 ) -> ApiResult<Vec<StationCluster>> {
-    let markers = fetch_in_bbox(lat, lon, north, south, west, east)?;
+    let markers = fetch_in_bbox(north, south, west, east)?;
     Ok(cluster(&markers, cell_size_deg(zoom), MAX_CLUSTERS))
 }
 
@@ -303,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn filters_clusters_and_emits_geojson() {
+    fn filters_clusters() {
         let stations = vec![
             StationMarker { id: "a".into(), name: "A".into(), lat: 52.51, lon: 13.41, elevation_m: Some(34.0), temp_c: Some(8.2) },
             StationMarker { id: "b".into(), name: "B".into(), lat: 52.53, lon: 13.43, elevation_m: None, temp_c: None },
@@ -323,10 +446,69 @@ mod tests {
 
         let capped = cluster(&stations, 0.01, 1);
         assert_eq!(capped.len(), 1);
+    }
 
-        let geojson: serde_json::Value = serde_json::from_str(&to_geojson(&split)).unwrap();
-        let coords = &geojson["features"][0]["geometry"]["coordinates"];
-        assert_eq!(coords, &serde_json::json!([13.41, 52.51]));
+    #[test]
+    fn bbox_handles_dateline_inverted_lat_and_nan() {
+        let stations = vec![
+            StationMarker { id: "e".into(), name: "E".into(), lat: 0.0, lon: 175.0, elevation_m: None, temp_c: None },
+            StationMarker { id: "w".into(), name: "W".into(), lat: 0.0, lon: -175.0, elevation_m: None, temp_c: None },
+            StationMarker { id: "m".into(), name: "M".into(), lat: 0.0, lon: 0.0, elevation_m: None, temp_c: None },
+            StationMarker { id: "n".into(), name: "N".into(), lat: 20.0, lon: 175.0, elevation_m: None, temp_c: None },
+        ];
+        // Dateline wrap: +/-175 kept, lon 0 dropped.
+        let wrapped = filter_bbox(&stations, 10.0, -10.0, 170.0, -170.0);
+        assert_eq!(wrapped.len(), 2);
+        // Inverted lat bounds are swapped, not emptied.
+        let inverted = filter_bbox(&stations, -10.0, 10.0, -180.0, 180.0);
+        assert_eq!(inverted.len(), 3);
+        // NaN bound -> empty.
+        assert!(filter_bbox(&stations, f64::NAN, -10.0, -180.0, 180.0).is_empty());
+    }
+
+    #[test]
+    fn brightsky_dedup_without_dwd_id_and_blank_name_first() {
+        // Two synop rows without `dwd_station_id` at the same coordinates are
+        // one station; their per-row numeric ids must not keep both.
+        let json = r#"{
+            "sources": [
+                {"id": 14499, "observation_type": "synop", "station_name": "Kleinmachnow", "lat": 52.4045, "lon": 13.2134},
+                {"id": 173895, "observation_type": "current", "station_name": "Kleinmachnow", "lat": 52.4045, "lon": 13.2134}
+            ]
+        }"#;
+        let stations = parse_brightsky_sources(json).unwrap();
+        assert_eq!(stations.len(), 1);
+        assert_eq!(stations[0].id, "52.4045,13.2134");
+
+        // A blank-name row must not claim the id ahead of a named row.
+        let json = r#"{
+            "sources": [
+                {"id": 9, "dwd_station_id": "00399", "observation_type": "synop", "station_name": "", "lat": 52.5205, "lon": 13.4101},
+                {"id": 10, "dwd_station_id": "00399", "observation_type": "current", "station_name": "Berlin-Alexanderplatz", "lat": 52.5205, "lon": 13.4101}
+            ]
+        }"#;
+        let stations = parse_brightsky_sources(json).unwrap();
+        assert_eq!(stations.len(), 1);
+        assert_eq!(stations[0].name, "Berlin-Alexanderplatz");
+    }
+
+    #[test]
+    fn brightsky_tiles_cover_large_bbox_within_radius_cap() {
+        // Germany-sized viewport: tiled (not one capped disc), every corner
+        // within some tile's radius, no radius over the cap.
+        let tiles = tile_queries(55.0, 47.0, 6.0, 15.0);
+        assert!(tiles.len() > 1 && tiles.len() <= MAX_TILES);
+        assert!(tiles.iter().all(|&(_, _, r)| r <= MAX_RADIUS_M as u32));
+        for &(lat, lon) in &[(55.0, 6.0), (55.0, 15.0), (47.0, 6.0), (47.0, 15.0)] {
+            assert!(
+                tiles.iter().any(|&(c_lat, c_lon, r)| {
+                    distance_km(lat, lon, c_lat, c_lon) * 1000.0 <= r as f64 + 1.0
+                }),
+                "corner {lat},{lon} uncovered"
+            );
+        }
+        // Small viewport stays a single query.
+        assert_eq!(tile_queries(52.53, 52.51, 13.40, 13.41).len(), 1);
     }
 
     #[test]

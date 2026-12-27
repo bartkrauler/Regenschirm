@@ -1403,9 +1403,10 @@ impl RegenschirmClient {
         east: f64,
         zoom: f64,
     ) -> Result<Vec<FfiStationCluster>, FfiError> {
-        let (lat, lon, _) = self.loc()?;
+        // Provider resolves from the viewport centre in core, so panning
+        // away from the active place still shows that region's stations.
         let clusters = regenschirm_core::stations::fetch_clusters(
-            lat, lon, north, south, west, east, zoom,
+            north, south, west, east, zoom,
         ).map_err(err)?;
         Ok(clusters
             .into_iter()
