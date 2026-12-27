@@ -29,8 +29,12 @@ pub struct MapLayer {
     pub supports_time: bool,
     /// Forecast step interval in hours (0 for static layers).
     pub step_hours: u32,
-    /// Maximum forecast horizon in hours (0 for static layers).
+    /// Maximum guaranteed forecast horizon from `now` in hours (accounts for
+    /// run lag and shorter intermediate runs; 0 for static layers).
     pub max_hours: u32,
+    /// After this many hours from `now`, switch to `coarse_step_hours` (0 = fixed step).
+    coarse_after_hours: u32,
+    coarse_step_hours: u32,
 }
 
 const DWD_BASE: &str = "https://maps.dwd.de/geoserver/dwd/wms";
@@ -47,8 +51,13 @@ pub const SATELLITE: MapLayer = MapLayer {
     supports_time: false,
     step_hours: 0,
     max_hours: 0,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
 };
 
+// DWD ICON-global 06Z/18Z runs stop at +120 h (00Z/12Z reach +180 h) and
+// switch from 1 h to 3 h steps after +78 h; subtract one 6 h run cycle so
+// generated slots stay valid without fetching GetCapabilities.
 pub const DWD_TEMP: MapLayer = MapLayer {
     id: "model-temp",
     title_key: "Temperature (ICON)",
@@ -58,7 +67,9 @@ pub const DWD_TEMP: MapLayer = MapLayer {
     style: "icon_reg025_fd_sl_t2m_wmc_isoarea",
     supports_time: true,
     step_hours: 1,
-    max_hours: 168,
+    max_hours: 114,
+    coarse_after_hours: 72,
+    coarse_step_hours: 3,
 };
 
 pub const DWD_WIND: MapLayer = MapLayer {
@@ -70,7 +81,9 @@ pub const DWD_WIND: MapLayer = MapLayer {
     style: "icon_reg025_fd_sl_uv10m_wmc_windbarbs",
     supports_time: true,
     step_hours: 1,
-    max_hours: 168,
+    max_hours: 114,
+    coarse_after_hours: 72,
+    coarse_step_hours: 3,
 };
 
 pub const DWD_PRECIP: MapLayer = MapLayer {
@@ -82,9 +95,12 @@ pub const DWD_PRECIP: MapLayer = MapLayer {
     style: "icon_reg025_fd_sl_totprec03h_lawa",
     supports_time: true,
     step_hours: 3,
-    max_hours: 168,
+    max_hours: 114,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
 };
 
+// ECCC HRDPS runs reach +48 h; subtract one 6 h run cycle for run lag.
 pub const ECCC_TEMP: MapLayer = MapLayer {
     id: "model-temp",
     title_key: "Temperature (HRDPS)",
@@ -94,7 +110,9 @@ pub const ECCC_TEMP: MapLayer = MapLayer {
     style: "",
     supports_time: true,
     step_hours: 1,
-    max_hours: 48,
+    max_hours: 42,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
 };
 
 pub const ECCC_WIND: MapLayer = MapLayer {
@@ -106,7 +124,9 @@ pub const ECCC_WIND: MapLayer = MapLayer {
     style: "",
     supports_time: true,
     step_hours: 1,
-    max_hours: 48,
+    max_hours: 42,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
 };
 
 pub const ECCC_PRECIP: MapLayer = MapLayer {
@@ -118,7 +138,9 @@ pub const ECCC_PRECIP: MapLayer = MapLayer {
     style: "",
     supports_time: true,
     step_hours: 1,
-    max_hours: 48,
+    max_hours: 42,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
 };
 
 const DWD_LAYERS: [MapLayer; 4] = [SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP];
@@ -172,19 +194,31 @@ pub fn unified_timeline(
         .and_then(|t| t.with_nanosecond(0))
         .unwrap_or(now);
     let end = base_hour + Duration::hours(layer.max_hours as i64);
+    // shortcut: static run-lag margin and step coarsening instead of parsing GetCapabilities;
+    // switch to cached Capabilities TIME parsing when the timeline UI exposes full 00Z/12Z +180 h runs.
+    let coarse_from = (layer.coarse_after_hours > 0 && layer.coarse_step_hours > layer.step_hours)
+        .then(|| base_hour + Duration::hours(layer.coarse_after_hours as i64));
 
     let mut cursor = base_hour;
     while cursor.hour() as i64 % step != 0 {
         cursor += Duration::hours(1);
     }
     while cursor <= end {
+        let active_step = match coarse_from {
+            Some(threshold) if cursor >= threshold => layer.coarse_step_hours as i64,
+            _ => step,
+        };
+        if cursor.hour() as i64 % active_step != 0 {
+            cursor += Duration::hours(1);
+            continue;
+        }
         if cursor > last_radar {
             slots.push(TimelineSlot {
                 timestamp: cursor.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
                 is_model: true,
             });
         }
-        cursor += Duration::hours(step);
+        cursor += Duration::hours(active_step);
     }
     slots
 }
@@ -257,14 +291,14 @@ mod tests {
     fn layers_match_verified_wms_providers() {
         let dwd = layers(52.52, 13.405);
         assert!(dwd.iter().any(|l| l.id == "satellite"));
-        assert!(dwd.iter().any(|l| l.id == "model-temp" && l.max_hours == 168));
-        assert!(dwd.iter().any(|l| l.id == "model-wind"));
-        assert!(dwd.iter().any(|l| l.id == "model-precip" && l.step_hours == 3));
+        assert!(dwd.iter().any(|l| l.id == "model-temp" && l.max_hours == 114));
+        assert!(dwd.iter().any(|l| l.id == "model-wind" && l.max_hours == 114));
+        assert!(dwd.iter().any(|l| l.id == "model-precip" && l.step_hours == 3 && l.max_hours == 114));
 
         let eccc = layers(43.65, -79.38);
-        assert!(eccc.iter().any(|l| l.id == "model-temp" && l.max_hours == 48));
-        assert!(eccc.iter().any(|l| l.id == "model-wind"));
-        assert!(eccc.iter().any(|l| l.id == "model-precip"));
+        assert!(eccc.iter().any(|l| l.id == "model-temp" && l.max_hours == 42));
+        assert!(eccc.iter().any(|l| l.id == "model-wind" && l.max_hours == 42));
+        assert!(eccc.iter().any(|l| l.id == "model-precip" && l.max_hours == 42));
 
         assert!(layers(48.2, 16.37).is_empty());
         assert!(layers(40.71, -74.0).is_empty());
@@ -300,7 +334,28 @@ mod tests {
         assert_eq!(slots[1], TimelineSlot { timestamp: radar[1].clone(), is_model: false });
         assert!(slots[2].is_model);
         assert_eq!(slots[2].timestamp, "2026-12-27T15:00:00Z");
-        assert_eq!(slots.last().unwrap().timestamp, "2027-01-03T09:00:00Z");
+        assert_eq!(slots.last().unwrap().timestamp, "2027-01-01T03:00:00Z");
+
+        // DWD T2M/UV10M switch from 1 h to 3 h UTC-aligned steps past +72 h
+        // and stop at the 06Z/18Z +120 h horizon minus one 6 h run cycle.
+        let noon = parse_ts("2026-12-27T12:00:00Z").unwrap().with_timezone(&Utc);
+        let dwd_t2m = unified_timeline(&[], &DWD_TEMP, noon);
+        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T11:00:00Z"));
+        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T12:00:00Z"));
+        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T13:00:00Z"));
+        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T14:00:00Z"));
+        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T15:00:00Z"));
+        assert_eq!(dwd_t2m.last().unwrap().timestamp, "2027-01-01T06:00:00Z");
+        for slot in &dwd_t2m {
+            let ts = parse_ts(&slot.timestamp).unwrap().with_timezone(&Utc);
+            if ts >= parse_ts("2026-12-30T12:00:00Z").unwrap().with_timezone(&Utc) {
+                assert_eq!(ts.hour() % 3, 0, "expected 3 h step at {}", slot.timestamp);
+            }
+        }
+
+        // ECCC HRDPS stops at +48 h minus one 6 h run cycle.
+        let eccc = unified_timeline(&[], &ECCC_TEMP, noon);
+        assert_eq!(eccc.last().unwrap().timestamp, "2026-12-29T06:00:00Z");
 
         // Static satellite layer does not append model slots.
         let static_slots = unified_timeline(&radar, &SATELLITE, now);

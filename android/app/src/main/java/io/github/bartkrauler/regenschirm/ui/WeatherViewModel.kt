@@ -758,6 +758,9 @@ class WeatherViewModel internal constructor(
     fun renderRadarFrame(index: Int, maxDim: Int): uniffi.regenschirm_ffi.FfiRadarOverlayImage? =
         runCatching { client.renderRadarFrame(index.toUInt(), maxDim.toUInt()) }.getOrNull()
 
+    fun mapLayers(): List<uniffi.regenschirm_ffi.FfiMapLayerInfo> =
+        runCatching { client.listMapLayers() }.getOrDefault(emptyList())
+
     fun loadMapLayer(id: String): uniffi.regenschirm_ffi.FfiMapLayerImage? =
         runCatching { client.fetchMapLayer(id) }.getOrNull()
 

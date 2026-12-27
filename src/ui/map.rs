@@ -11,8 +11,8 @@
 //! disconnected by `dispose` on window destroy to break reference cycles.
 
 use super::map_draw::{
-    draw_compass, draw_storms, draw_warnings, layer_toggle, legend, now_frame_index,
-    schedule_warning_expiry, warning_popover,
+    draw_compass, draw_storms, draw_warnings, layer_toggle, layer_toggle_with_label, legend,
+    now_frame_index, schedule_warning_expiry, warning_popover,
 };
 use super::map_tiles::{
     load_style, placeholder_renderer, LutKey, MapLayerCache, RadarRenderCache, VectorTileSource,
@@ -49,6 +49,7 @@ pub struct MapSection {
     map_layer_gen: Rc<Cell<u64>>,
     map_layer_cache: Rc<RefCell<MapLayerCache>>,
     map_layer_toggle: gtk::ToggleButton,
+    map_layer_label: gtk::Label,
     layer_btn: gtk::MenuButton,
     map_layer_credit: gtk::Label,
     settings: Settings,
@@ -382,7 +383,8 @@ impl MapSection {
             }
         });
 
-        let map_layer_toggle = layer_toggle("weather-clear-symbolic", &tr("Satellite"), false);
+        let (map_layer_toggle, map_layer_label) =
+            layer_toggle_with_label("weather-clear-symbolic", &tr("Satellite"), false);
         map_layer_toggle.set_visible(false);
         let map_layer_tip = tr("Satellite imagery from DWD GeoServer");
         map_layer_toggle.set_tooltip_text(Some(&map_layer_tip));
@@ -663,6 +665,7 @@ impl MapSection {
                 map_layer: map_layer.clone(), map_layer_gen: map_layer_gen.clone(),
                 map_layer_cache: map_layer_cache.clone(),
                 map_layer_toggle: map_layer_toggle.clone(),
+                map_layer_label: map_layer_label.clone(),
                 layer_btn: layer_btn.clone(),
                 map_layer_credit: map_layer_credit.clone(),
                 settings: settings.clone(),
@@ -741,7 +744,7 @@ impl MapSection {
             section, map, viewport, tile_source, base_layer,
             radar_area, radar_cache, current_frame, data_gen,
             map_layer_area, map_layer, map_layer_gen, map_layer_cache,
-            map_layer_toggle, layer_btn, map_layer_credit, settings: settings.clone(),
+            map_layer_toggle, map_layer_label, layer_btn, map_layer_credit, settings: settings.clone(),
             warnings_area, storm_area, rain_toggle, storm_toggle, warn_toggle,
             playbar: playbar_wrap.clone().upcast(),
             legend_intensity, legend_storm, legend_area,
@@ -794,6 +797,22 @@ impl MapSection {
         }
     }
 
+    /// Sync the overlay toggle label, tooltip, accessible label, and credit
+    /// to the active provider's primary WMS layer.
+    fn update_map_layer_label(&self, lat: f64, lon: f64) -> &'static str {
+        let (layer_id, layer_title, layer_attr) = regenschirm_core::map_layers::layers(lat, lon)
+            .first()
+            .map(|l| (l.id, l.title_key, l.attribution))
+            .unwrap_or(("satellite", "Satellite", regenschirm_core::map_layers::SATELLITE.attribution));
+        let title = tr(layer_title);
+        let credit = format!("{title} · {layer_attr}");
+        self.map_layer_label.set_text(&title);
+        self.map_layer_toggle.set_tooltip_text(Some(&credit));
+        self.map_layer_toggle.update_property(&[gtk::accessible::Property::Label(&credit)]);
+        self.map_layer_credit.set_text(&credit);
+        layer_id
+    }
+
     /// Fetch the provider raster layer on a worker thread; a generation guard
     /// drops stale answers when the location changes mid-fetch.
     fn fetch_map_layer(&self) {
@@ -801,11 +820,7 @@ impl MapSection {
         let radius = regenschirm_core::settings::radar_radius_m(
             &self.settings.string("radar-coverage"),
         ) as f64;
-        let (layer_id, layer_title, layer_attr) = regenschirm_core::map_layers::layers(lat, lon)
-            .first()
-            .map(|l| (l.id, l.title_key, l.attribution))
-            .unwrap_or(("satellite", "Satellite", regenschirm_core::map_layers::SATELLITE.attribution));
-        self.map_layer_credit.set_text(&format!("{} · {layer_attr}", tr(layer_title)));
+        let layer_id = self.update_map_layer_label(lat, lon);
         let generation = self.map_layer_gen.get().wrapping_add(1);
         self.map_layer_gen.set(generation);
         let image = self.map_layer.clone();
@@ -992,6 +1007,7 @@ impl MapSection {
     /// satellite layer for the previous location.
     pub fn set_location(&self, lat: f64, lon: f64) {
         self.location.set(Some((lat, lon)));
+        self.update_map_layer_label(lat, lon);
         self.map_layer_gen.set(self.map_layer_gen.get().wrapping_add(1));
         self.map_layer.borrow_mut().take();
         self.map_layer_cache.borrow_mut().clear();

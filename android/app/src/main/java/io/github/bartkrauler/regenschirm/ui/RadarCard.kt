@@ -321,15 +321,28 @@ fun RadarCard(
         mutableStateOf(mapShowWarnings && hasWarnings)
     }
     var showSatellite by remember(hasSatellite) { mutableStateOf(false) }
+    var mapLayer by remember(lat, lon, hasSatellite) {
+        mutableStateOf<uniffi.regenschirm_ffi.FfiMapLayerInfo?>(null)
+    }
     var satelliteImage by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
+    LaunchedEffect(lat, lon, hasSatellite) {
+        val first = if (hasSatellite) {
+            withContext(Dispatchers.IO) { viewModel.mapLayers().firstOrNull() }
+        } else {
+            null
+        }
+        mapLayer = first
+        if (first == null) showSatellite = false
+    }
     // Not keyed on visibility: wait here instead, so scrolling away does not
     // cancel a blocking FFI download and start a duplicate on return.
-    LaunchedEffect(showSatellite, lat, lon) {
+    LaunchedEffect(showSatellite, lat, lon, mapLayer?.id) {
         if (!showSatellite) { satelliteImage = null; return@LaunchedEffect }
+        val layerId = mapLayer?.id ?: return@LaunchedEffect
         if (satelliteImage != null) return@LaunchedEffect
         snapshotFlow { mapVisibility.visible }.first { it }
         val image = withContext(Dispatchers.IO) {
-            val loaded = viewModel.loadMapLayer("satellite") ?: return@withContext null
+            val loaded = viewModel.loadMapLayer(layerId) ?: return@withContext null
             val bitmap = decodeSatelliteBitmap(loaded.png) ?: return@withContext null
             RadarFrameImage(bitmap, loaded.north, loaded.east, loaded.south, loaded.west)
         }
@@ -451,7 +464,8 @@ fun RadarCard(
                         hasRadar = hasRadar,
                         hasStorms = hasStorms,
                         hasWarnings = hasWarnings,
-                        hasSatellite = hasSatellite,
+                        hasSatellite = hasSatellite && mapLayer != null,
+                        satelliteLabel = mapLayer?.title ?: tr("Satellite"),
                         showSatellite = showSatellite,
                         satellite = satelliteImage,
                         onToggleRain = { showRain = !showRain },
@@ -586,9 +600,10 @@ fun RadarCard(
                 }
             }
 
-            if (showSatellite) {
+            val activeLayer = mapLayer
+            if (showSatellite && activeLayer != null) {
                 Text(
-                    text = "${tr("Satellite")} · DWD GeoServer",
+                    text = "${activeLayer.title} · ${activeLayer.attribution}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
@@ -841,6 +856,7 @@ private fun RadarMap(
     hasStorms: Boolean,
     hasWarnings: Boolean,
     hasSatellite: Boolean,
+    satelliteLabel: String,
     showSatellite: Boolean,
     satellite: RadarFrameImage?,
     onToggleRain: () -> Unit,
@@ -1046,7 +1062,7 @@ private fun RadarMap(
                             MapLayerOption(
                                 selected = showSatellite,
                                 icon = Icons.Filled.Cloud,
-                                label = tr("Satellite"),
+                                label = satelliteLabel,
                                 onClick = onToggleSatellite,
                             )
                         }
