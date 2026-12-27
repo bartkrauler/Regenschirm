@@ -873,7 +873,7 @@ where
             lat,
             lon,
             settings.notify_saved_places,
-            if active_alerts_failed { None } else { Some(&cache) },
+            Some(&cache),
         );
         if !active_alerts_failed {
             if let (Some(resp), Some(ids)) = (alerts.as_ref(), active_alert_ids.as_mut()) {

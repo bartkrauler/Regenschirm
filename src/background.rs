@@ -225,14 +225,14 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
             // is available for the nearby-place comparison. A failed active
             // check cannot cover nearby saved places.
             let active_complete = alerts.as_ref().is_some_and(|a| !a.civil_failed);
-            let filter_cache = if active_complete { Some(crate::cache::instance()) } else { None };
             let active_filter = regenschirm_core::notifications::active_alert_filter(
-                &saved, lat, lon, want_saved, filter_cache,
+                &saved, lat, lon, want_saved, Some(crate::cache::instance()),
             )
             .cloned();
             let saved_places = if want_saved {
                 regenschirm_core::notifications::saved_places_to_watch(
-                    &saved, lat, lon, filter_cache,
+                    &saved, lat, lon,
+                    if active_complete { Some(crate::cache::instance()) } else { None },
                 )
             } else {
                 Vec::new()

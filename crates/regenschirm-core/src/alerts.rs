@@ -452,6 +452,8 @@ impl AlertCategory {
             Self::FloodCoastal
         } else if has(&["schneesturm", "snowstorm", "snöstorm", "isstorm", "ice storm", "blizzard", "freezing rain", "eisregen"]) {
             Self::SnowIce
+        } else if has(&["rainstorm", "rain storm"]) {
+            Self::Rain
         } else if has(&["sturm", "wind", "orkan", "gale", "böe", "gust", "hurricane", "typhoon", "storm", "kuling", "viento"])
             || has_word(&["vent"])
         {
@@ -977,6 +979,7 @@ mod tests {
         assert_eq!(AlertCategory::classify(&with_event(Some("Snöstorm"), None)), AlertCategory::SnowIce);
         assert_eq!(AlertCategory::classify(&with_event(Some("Isstorm"), None)), AlertCategory::SnowIce);
         assert_eq!(AlertCategory::classify(&with_event(Some("Ice Storm"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Red Rainstorm Warning Signal"), None)), AlertCategory::Rain);
         assert_eq!(AlertCategory::classify(&with_event(Some("Heat Event"), None)), AlertCategory::Heat);
         assert_eq!(AlertCategory::classify(&with_event(Some("Flood Event"), None)), AlertCategory::FloodCoastal);
         assert_eq!(AlertCategory::classify(&with_event(Some("Weather Notice"), None)), AlertCategory::Other);
