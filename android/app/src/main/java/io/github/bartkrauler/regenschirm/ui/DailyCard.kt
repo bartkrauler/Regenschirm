@@ -61,12 +61,12 @@ private val EXPAND_ICON_SIZE = 16.dp
 private val EXPAND_SPACER = 4.dp
 private val WEEKDAY_WIDTH = 50.dp
 private val WEATHER_ICON_SIZE = 22.dp
-private val ICON_SPACER = 8.dp
-private val RAIN_BAR_SPACER = 8.dp
-private val BAR_MIN_SPACER = 8.dp
+private val ICON_SPACER = 6.dp
+private val RAIN_BAR_SPACER = 6.dp
+private val BAR_MIN_SPACER = 6.dp
 private val MIN_MAX_SPACER = 6.dp
-private val MIN_BAR_WIDTH = 40.dp
-private val COLUMN_WIDTH_BUFFER = 2.dp
+private val MIN_BAR_WIDTH = 10.dp
+private val COLUMN_WIDTH_BUFFER = 1.dp
 private val FIXED_ROW_WIDTH = ROW_HORIZONTAL_PADDING * 2 +
     EXPAND_ICON_SIZE + EXPAND_SPACER +
     WEEKDAY_WIDTH + WEATHER_ICON_SIZE + ICON_SPACER +

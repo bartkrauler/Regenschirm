@@ -6,13 +6,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.bartkrauler.regenschirm.ui.DailyCard
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -63,7 +67,25 @@ class DailyCardLayoutTest {
         precipRangeText = null,
     )
 
-    private fun measureBarWidthAndCheckAlignment(cardWidth: Dp, fontScale: Float): Float {
+    private fun assertTextNotTruncated(text: String) {
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            it(results)
+        }
+        assertTrue("No TextLayoutResult for '$text'", results.isNotEmpty())
+        val layout = results.first()
+        assertFalse("Text '$text' was ellipsized", layout.isLineEllipsized(0))
+        assertTrue(
+            "Text '$text' intrinsic width ${layout.multiParagraph.maxIntrinsicWidth} exceeds ${layout.layoutInput.constraints.maxWidth}",
+            layout.multiParagraph.maxIntrinsicWidth <= layout.layoutInput.constraints.maxWidth,
+        )
+    }
+
+    private fun measureBarWidthAndCheckAlignment(
+        cardWidth: Dp,
+        fontScale: Float,
+        checkNoTruncation: Boolean = true,
+    ): Float {
         var density = 1f
         compose.setContent {
             val current = LocalDensity.current
@@ -76,13 +98,13 @@ class DailyCardLayoutTest {
                                 sampleDay(
                                     date = "2026-12-27",
                                     weekday = "Sun",
-                                    tmin = -2.4,
-                                    tmax = 5.8,
-                                    tminText = "-2,4 °C",
-                                    tmaxText = "5,8 °C",
+                                    tmin = -12.4,
+                                    tmax = 15.8,
+                                    tminText = "-12,4 °C",
+                                    tmaxText = "15,8 °C",
                                     probText = "80 %",
-                                    precipSum = 4.2,
-                                    precipText = "4,2 mm",
+                                    precipSum = 12.4,
+                                    precipText = "12,4 mm",
                                 ),
                                 sampleDay(
                                     date = "2026-12-28",
@@ -105,16 +127,20 @@ class DailyCardLayoutTest {
         val rainHeader = compose.onNodeWithText("Rain").fetchSemanticsNode().boundsInRoot
         val minHeader = compose.onNodeWithText("Min").fetchSemanticsNode().boundsInRoot
         val maxHeader = compose.onNodeWithText("Max").fetchSemanticsNode().boundsInRoot
-        val minValue = compose.onNodeWithText("-2,4 °C").fetchSemanticsNode().boundsInRoot
-        val maxValue = compose.onNodeWithText("5,8 °C").fetchSemanticsNode().boundsInRoot
+        val minValue = compose.onNodeWithText("-12,4 °C").fetchSemanticsNode().boundsInRoot
+        val maxValue = compose.onNodeWithText("15,8 °C").fetchSemanticsNode().boundsInRoot
 
         // Headings and row values share the exact same dynamic column edges.
         assertEquals(minHeader.right, minValue.right, 1f)
         assertEquals(maxHeader.right, maxValue.right, 1f)
         assertTrue("Max column must stay inside card", maxHeader.right <= cardWidth.value * density + 1f)
 
-        // Spacers around the bar: 8.dp (Rain->Bar) + 8.dp (Bar->Min).
-        return (minHeader.left - rainHeader.right) / density - 16f
+        if (checkNoTruncation) {
+            listOf("Rain", "Min", "Max", "12,4 mm", "-12,4 °C", "15,8 °C").forEach(::assertTextNotTruncated)
+        }
+
+        // Spacers around the bar: 6.dp (Rain->Bar) + 6.dp (Bar->Min).
+        return (minHeader.left - rainHeader.right) / density - 12f
     }
 
     @Test
@@ -124,8 +150,19 @@ class DailyCardLayoutTest {
     }
 
     @Test
+    fun twoColumnBreakpointFitsNumericColumnsWithoutTruncation() {
+        // MainActivity switches to two columns at 600.dp, leaving 282.dp per card.
+        val barWidthDp = measureBarWidthAndCheckAlignment(cardWidth = 282.dp, fontScale = 1.0f)
+        assertTrue("Expected bar >= 10dp at 282dp card width, got ${barWidthDp}dp", barWidthDp >= 9.5f)
+    }
+
+    @Test
     fun barKeepsMinimumWidthAtLargeFontScale() {
-        val barWidthDp = measureBarWidthAndCheckAlignment(cardWidth = 336.dp, fontScale = 2.0f)
-        assertTrue("Expected bar >= 40dp at 2x fontScale, got ${barWidthDp}dp", barWidthDp >= 39f)
+        val barWidthDp = measureBarWidthAndCheckAlignment(
+            cardWidth = 336.dp,
+            fontScale = 2.0f,
+            checkNoTruncation = false,
+        )
+        assertTrue("Expected bar >= 10dp at 2x fontScale, got ${barWidthDp}dp", barWidthDp >= 9.5f)
     }
 }
