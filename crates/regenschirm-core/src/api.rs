@@ -69,21 +69,23 @@ fn should_trip_breaker(error: &ureq::Error) -> bool {
 }
 
 fn brightsky_call(
+    base: &str,
     path: &str,
     params: &[(&str, String)],
     limit: u64,
     timeout: Duration,
+    trip_on_failure: bool,
 ) -> Result<String, ureq::Error> {
     if brightsky_is_down() {
         return Err(ureq::Error::StatusCode(503));
     }
-    match get_body_timeout(&format!("{BASE}{path}"), params, limit, Some(timeout)) {
+    match get_body_timeout(&format!("{base}{path}"), params, limit, Some(timeout)) {
         Ok(body) => {
             reset_brightsky_backoff();
             Ok(body)
         }
         Err(error) => {
-            if should_trip_breaker(&error) {
+            if trip_on_failure && should_trip_breaker(&error) {
                 trip_brightsky_backoff();
             }
             Err(error)
@@ -95,19 +97,21 @@ fn brightsky_json<T: DeserializeOwned>(
     path: &str,
     params: &[(&str, String)],
 ) -> ApiResult<T> {
-    let body = brightsky_call(path, params, BODY_LIMIT, BRIGHTSKY_TIMEOUT)
+    let body = brightsky_call(BASE, path, params, BODY_LIMIT, BRIGHTSKY_TIMEOUT, true)
         .map_err(|e| format!("request failed: {e}"))?;
     serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
 }
 
 /// GET a Bright Sky document through the breaker with the fast timeout,
 /// capped at `limit` bytes (station `/sources` tiles stay under 2 MiB).
+/// A tile failure must not open the breaker: one slow station request must
+/// not knock DWD weather/alerts onto Open-Meteo for a minute.
 pub(crate) fn brightsky_get(
     path: &str,
     params: &[(&str, String)],
     limit: u64,
 ) -> ApiResult<String> {
-    brightsky_call(path, params, limit, BRIGHTSKY_TIMEOUT)
+    brightsky_call(BASE, path, params, limit, BRIGHTSKY_TIMEOUT, false)
         .map_err(|e| format!("request failed: {e}"))
 }
 
@@ -302,7 +306,7 @@ pub(crate) fn brightsky_weather_optional(
     let mut p = loc_params(lat, lon, tz);
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
-    match brightsky_call("/weather", &p, BODY_LIMIT, BRIGHTSKY_TIMEOUT) {
+    match brightsky_call(BASE, "/weather", &p, BODY_LIMIT, BRIGHTSKY_TIMEOUT, true) {
         Ok(body) => serde_json::from_str(&body)
             .map(Some)
             .map_err(|e| format!("parse failed: {e}")),
@@ -649,8 +653,19 @@ mod tests {
         assert!(brightsky_is_down());
         // While down, calls fail immediately.
         let started = Instant::now();
-        assert!(brightsky_call("/current_weather", &[], 1024, Duration::from_secs(2)).is_err());
+        assert!(brightsky_call(BASE, "/current_weather", &[], 1024, Duration::from_secs(2), true).is_err());
         assert!(started.elapsed() < Duration::from_secs(1));
+        reset_brightsky_backoff();
+        assert!(!brightsky_is_down());
+        // A station tile failure (connection refused on a dead local port, a
+        // transport error that trips on weather/alerts paths) must NOT open
+        // the breaker; the same failure on a tripping path does.
+        let dead = "http://127.0.0.1:1";
+        let err = brightsky_call(dead, "/sources", &[], 1024, Duration::from_secs(2), false).unwrap_err();
+        assert!(should_trip_breaker(&err) && !brightsky_is_down());
+        let _ = brightsky_call(dead, "/weather", &[], 1024, Duration::from_secs(2), true).unwrap_err();
+        assert!(brightsky_is_down());
+        assert!(brightsky_call(dead, "/sources", &[], 1024, Duration::from_secs(2), false).is_err());
         reset_brightsky_backoff();
         assert!(!brightsky_is_down());
     }

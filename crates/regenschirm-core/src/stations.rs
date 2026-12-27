@@ -55,14 +55,6 @@ pub struct StationCluster {
     pub station: Option<StationMarker>,
 }
 
-/// True when the active provider has a station-marker adapter wired up.
-pub fn available(lat: f64, lon: f64) -> bool {
-    matches!(
-        crate::provider::resolve(lat, lon),
-        ProviderId::Dwd | ProviderId::Smhi | ProviderId::Fmi
-    )
-}
-
 /// True when at least one wired provider owns part of the viewport. Uses
 /// the same bbox sampling as `fetch_in_bbox`, so the availability check and
 /// the fetch agree (a home place outside DE/SE/FI does not matter).
@@ -361,8 +353,9 @@ fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, 
 }
 
 /// Per-tile Bright Sky `/sources` markers, cached for an hour so panning
-/// reuses tiles instead of re-downloading ~1 MB per move. Fetches go through
-/// the Bright Sky breaker (10 s timeout) in `api::brightsky_get`.
+/// reuses tiles instead of re-downloading ~1 MB per move. Fetches check the
+/// Bright Sky breaker (10 s timeout) in `api::brightsky_get` but do not open
+/// it: one slow tile must not knock DWD weather/alerts onto Open-Meteo.
 static SOURCES_CACHE: LazyLock<Mutex<HashMap<(i64, i64, u32), (Instant, Vec<StationMarker>)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -807,14 +800,6 @@ mod tests {
         );
         // No batches at all -> empty success.
         assert!(merge_results(vec![], true).unwrap().is_empty());
-    }
-
-    #[test]
-    fn availability_matches_wired_providers() {
-        assert!(available(52.52, 13.405)); // DWD
-        assert!(available(59.33, 18.07));  // SMHI
-        assert!(available(60.17, 24.94));  // FMI
-        assert!(!available(52.37, 4.90));  // KNMI (no station API in core)
     }
 
     #[test]
