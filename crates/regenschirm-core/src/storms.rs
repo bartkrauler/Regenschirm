@@ -639,7 +639,8 @@ mod tests {
 
         let (end_lat, end_lon) = cells[1].motion_endpoint(30.0).unwrap();
         assert!((end_lat - 53.92).abs() < 1e-6);
-        assert!(end_lon > 6.48);
+        let exp_lon = 6.48 + 20.0 / (111.32 * 53.92_f64.to_radians().cos());
+        assert!((end_lon - exp_lon).abs() < 1e-6);
 
         let data = StormData::from_parts(parse_cells(json).unwrap(), BTreeMap::new());
         let (_, points) = to_geojson(&data, Some(b));
