@@ -655,7 +655,7 @@ fn saved_place_filters_group(
     warnings: &adw::SwitchRow,
     saved_places: &adw::SwitchRow,
 ) -> Option<adw::PreferencesGroup> {
-    let places = crate::location::saved(settings);
+    let places = crate::location::parse_saved(&settings.string("saved-locations"));
     if places.is_empty() {
         return None;
     }
@@ -705,7 +705,7 @@ fn saved_place_filters_group(
             let key = cat.as_key();
             row.connect_selected_notify(move |r| {
                 let selected = CHOICES.get(r.selected() as usize).and_then(|(_, v)| *v);
-                let mut list = crate::location::saved(&s);
+                let mut list = crate::location::parse_saved(&s.string("saved-locations"));
                 if regenschirm_core::location::set_saved_alert_filter(&mut list, lat, lon, key, selected) {
                     s.set_string(
                         "saved-locations",
