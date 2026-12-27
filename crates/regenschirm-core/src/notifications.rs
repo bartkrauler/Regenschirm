@@ -318,8 +318,7 @@ fn alert_events(
                 id: alert_event_id(a, id_place),
                 title,
                 body,
-                high_priority: civil
-                    || matches!(a.severity.as_deref(), Some("severe") | Some("extreme")),
+                high_priority: civil || severity_rank(a.severity.as_deref()) >= 2,
             }
         })
         .collect()
@@ -449,6 +448,26 @@ pub fn check_notifications_scoped(
     place: &str,
     seen_scope: &str,
 ) -> NotificationCheckResult {
+    check_notifications_filtered(
+        alerts, rain, storm, pollen, aurora, settings, None, units, now, today, hour, place, seen_scope,
+    )
+}
+
+pub fn check_notifications_filtered(
+    alerts: Option<&AlertsResponse>,
+    rain: Option<Nowcast>,
+    storm: Option<StormNowcast>,
+    pollen: Option<&PollenReport>,
+    aurora: Option<&crate::aurora::AuroraReport>,
+    settings: &AppSettings,
+    place_filter: Option<&BTreeMap<String, String>>,
+    units: &Units,
+    now: DateTime<Utc>,
+    today: &str,
+    hour: u32,
+    place: &str,
+    seen_scope: &str,
+) -> NotificationCheckResult {
     let now_ts = now.timestamp();
     let de = crate::i18n::lang().is_german();
     let mut result = NotificationCheckResult {
@@ -463,7 +482,7 @@ pub fn check_notifications_scoped(
     if settings.notify_warnings {
         if let Some(resp) = alerts {
             // A missing alert answer leaves persisted seen keys untouched.
-            let active = filter_alerts(resp, &settings.notify_warning_min_severity, None, now);
+            let active = filter_alerts(resp, &settings.notify_warning_min_severity, place_filter, now);
             let new = alert_diff(active, &settings.notified_alerts, seen_scope);
             result.notified_alerts = updated_seen_keys(resp, &settings.notified_alerts, now, seen_scope);
             result.events.extend(alert_events(new, units, now, de, None, Some(place)));
@@ -1148,6 +1167,16 @@ mod tests {
         rain.event_en = Some("Heavy Rain".into());
         rain.expires = Some("2099-01-01T00:00:00+01:00".into());
 
+        let mut civil = alert(4, "minor");
+        civil.source = crate::api::AlertSource::Nina;
+        civil.event_de = Some("FROST".into());
+        civil.expires = Some("2099-01-01T00:00:00+01:00".into());
+
+        let mut cancel = alert(5, "extreme");
+        cancel.event_en = Some("Heavy Rain".into());
+        cancel.is_cancel = true;
+        cancel.expires = Some("2099-01-01T00:00:00+01:00".into());
+
         assert_eq!(AlertCategory::classify(&frost), AlertCategory::Frost);
         assert_eq!(AlertCategory::classify(&wind), AlertCategory::Wind);
         assert_eq!(AlertCategory::classify(&rain), AlertCategory::Rain);
@@ -1160,17 +1189,38 @@ mod tests {
         assert!(!alert_matches_filter(&frost, "minor", Some(&filter)));
         assert!(!alert_matches_filter(&wind, "minor", Some(&filter)));
         assert!(alert_matches_filter(&rain, "minor", Some(&filter)));
+        // Civil alerts bypass category overrides; cancellations stay suppressed.
+        assert!(alert_matches_filter(&civil, "extreme", Some(&filter)));
+        assert!(!alert_matches_filter(&cancel, "minor", Some(&filter)));
 
         let resp = AlertsResponse {
-            alerts: vec![frost, wind, rain],
+            alerts: vec![frost, wind, rain, civil, cancel],
             location: None,
             civil_failed: false,
             civil_fetched_at: None,
         };
+        let now = Utc::now();
         let ids = active_alert_ids_filtered(
-            &resp, &settings_with_saved(), Some(&filter), Utc::now(), Some("52.52,13.41"),
+            &resp, &settings_with_saved(), Some(&filter), now, Some("52.52,13.41"),
         );
-        assert_eq!(ids.len(), 1);
-        assert!(ids[0].contains("3:Severe"));
+        assert_eq!(ids.len(), 2);
+        assert!(ids.iter().any(|id| id.contains("3:Severe")));
+        assert!(ids.iter().any(|id| id.contains("4:minor")));
+
+        let (saved_events, _) = check_saved_place_alerts_filtered(
+            &resp, &settings_with_saved(), Some(&filter), &units(), now,
+            "52.52,13.41", "52.52,13.41", "Berlin", &[],
+        );
+        assert_eq!(saved_events.len(), 2);
+        assert!(saved_events.iter().any(|e| e.id.contains("3:Severe") && e.high_priority));
+        assert!(saved_events.iter().any(|e| e.channel == NotificationChannel::CivilAlerts));
+
+        let active_res = check_notifications_filtered(
+            Some(&resp), None, None, None, None, &settings_with_saved(), Some(&filter),
+            &units(), now, "2026-12-01", 12, "52.52,13.41", "52.52,13.41",
+        );
+        assert_eq!(active_res.events.len(), 2);
+        assert!(active_res.events.iter().any(|e| e.id.contains("3:Severe") && e.high_priority));
+        assert!(active_res.events.iter().any(|e| e.channel == NotificationChannel::CivilAlerts));
     }
 }

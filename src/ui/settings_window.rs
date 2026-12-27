@@ -369,7 +369,7 @@ pub fn build(
     notifications.add(&status_row);
     notify_page.add(&notifications);
 
-    let saved_filters = saved_place_filters_group(settings, &warnings, &saved_places);
+    let saved_filters = saved_place_filters_group(settings, &warnings);
     if let Some(group) = saved_filters {
         notify_page.add(&group);
     }
@@ -653,7 +653,6 @@ fn notify_switch(
 fn saved_place_filters_group(
     settings: &Settings,
     warnings: &adw::SwitchRow,
-    saved_places: &adw::SwitchRow,
 ) -> Option<adw::PreferencesGroup> {
     let places = crate::location::parse_saved(&settings.string("saved-locations"));
     if places.is_empty() {
@@ -670,9 +669,9 @@ fn saved_place_filters_group(
     const CHOICES: [(&str, Option<&str>); 6] = [
         ("Default", None),
         ("Off", Some("off")),
-        ("All (Minor+)", Some("minor")),
-        ("Moderate+", Some("moderate")),
-        ("Severe+", Some("severe")),
+        ("All (Minor and above)", Some("minor")),
+        ("Moderate and above", Some("moderate")),
+        ("Severe and above", Some("severe")),
         ("Extreme only", Some("extreme")),
     ];
 
@@ -718,16 +717,9 @@ fn saved_place_filters_group(
         group.add(&expander);
     }
 
-    let sync_sensitive = {
-        let g = group.clone();
-        let w = warnings.clone();
-        let sp = saved_places.clone();
-        move || g.set_sensitive(w.is_active() && sp.is_active())
-    };
-    sync_sensitive();
-    let s1 = sync_sensitive.clone();
-    warnings.connect_active_notify(move |_| s1());
-    saved_places.connect_active_notify(move |_| sync_sensitive());
+    group.set_sensitive(warnings.is_active());
+    let g = group.clone();
+    warnings.connect_active_notify(move |r| g.set_sensitive(r.is_active()));
     Some(group)
 }
 

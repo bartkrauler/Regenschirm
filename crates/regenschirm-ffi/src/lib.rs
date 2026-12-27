@@ -1061,6 +1061,14 @@ mod tests {
         let json = remove_saved_place(json, 52.52, 13.405);
         let list: Vec<SavedLocation> = location::parse_saved(&json);
         assert_eq!(list, vec![SavedLocation { name: "Hamburg".into(), lat: 53.55, lon: 9.99, alert_filter: None }]);
+        let json = set_saved_alert_filter(json, 53.55, 9.99, "frost".into(), Some("off".into()));
+        let list = location::parse_saved(&json);
+        assert_eq!(
+            list[0].alert_filter.as_ref().and_then(|m| m.get("frost")).map(String::as_str),
+            Some("off"),
+        );
+        let json = set_saved_alert_filter(json, 53.55, 9.99, "frost".into(), Some("   ".into()));
+        assert_eq!(location::parse_saved(&json)[0].alert_filter, None);
     }
 
     #[test]

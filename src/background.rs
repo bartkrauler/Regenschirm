@@ -201,11 +201,13 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
     };
     let tz_offset = *now.offset();
     let radar_coverage = settings.string("radar-coverage");
-    let saved = if want_saved {
+    let saved = if want_alerts {
         location::parse_saved(&settings.string("saved-locations"))
     } else {
         Vec::new()
     };
+    let active_filter = regenschirm_core::location::find_saved(&saved, lat, lon)
+        .and_then(|p| p.alert_filter.clone());
 
     glib::MainContext::default().spawn_local(async move {
         let (alerts, saved_alerts, nowcast, storm_nc, pollen_rep, aurora_rep) = gio::spawn_blocking(move || {
@@ -322,10 +324,10 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
         // the portal fix, not the stored city setting).
         let place = regenschirm_core::notifications::place_id(lat, lon);
         let scope = regenschirm_core::notifications::seen_scope(lat, lon);
-        let result = regenschirm_core::notifications::check_notifications_scoped(
+        let result = regenschirm_core::notifications::check_notifications_filtered(
             alerts.as_ref(), nowcast, storm_nc, pollen_rep.as_ref(), aurora_rep.as_ref(),
-            &app_settings, &units, chrono::Utc::now(), &today_str, chrono::Local::now().hour(),
-            &place, &scope,
+            &app_settings, active_filter.as_ref(), &units, chrono::Utc::now(), &today_str,
+            chrono::Local::now().hour(), &place, &scope,
         );
         let mut result = result;
         for (saved_place, saved_resp) in saved_alerts {

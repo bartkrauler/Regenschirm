@@ -546,6 +546,21 @@ pub fn add_saved(list: &mut Vec<SavedLocation>, mut place: SavedLocation) {
     list.truncate(MAX_SAVED);
 }
 
+/// Look up the saved location matching `lat`/`lon` (~1 km tolerance).
+pub fn find_saved<'a>(
+    list: &'a [SavedLocation],
+    lat: f64,
+    lon: f64,
+) -> Option<&'a SavedLocation> {
+    let target = SavedLocation {
+        name: String::new(),
+        lat,
+        lon,
+        alert_filter: None,
+    };
+    list.iter().find(|saved| same_place(saved, &target))
+}
+
 /// Update one category override for a saved place; `None` restores the global default.
 pub fn set_saved_alert_filter(
     list: &mut [SavedLocation],
@@ -564,7 +579,7 @@ pub fn set_saved_alert_filter(
         return false;
     };
     let map = place.alert_filter.get_or_insert_with(BTreeMap::new);
-    match min_severity.filter(|s| !s.is_empty()) {
+    match min_severity.map(str::trim).filter(|s| !s.is_empty()) {
         Some(value) => { map.insert(category_key.to_string(), value.to_string()); }
         None => { map.remove(category_key); }
     }
@@ -651,8 +666,9 @@ mod tests {
             updated[0].alert_filter.as_ref().and_then(|m| m.get("wind")).map(String::as_str),
             Some("severe")
         );
-        // Clearing every entry removes the map cleanly.
-        set_saved_alert_filter(&mut updated, 52.52, 13.405, "frost", None);
+        // Clearing every entry removes the map cleanly, including whitespace-only values.
+        assert!(set_saved_alert_filter(&mut updated, 52.52, 13.405, "frost", Some("   ")));
+        assert!(updated[0].alert_filter.as_ref().is_some_and(|m| !m.contains_key("frost")));
         set_saved_alert_filter(&mut updated, 52.52, 13.405, "wind", None);
         assert_eq!(updated[0].alert_filter, None);
     }
