@@ -323,7 +323,7 @@ fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMar
     let markers = parse_brightsky_sources(&body)?;
     if let Ok(mut cache) = SOURCES_CACHE.lock() {
         cache.retain(|_, (at, _)| at.elapsed() < SOURCES_TTL);
-        if cache.len() >= 64 {
+        if cache.len() >= MAX_TILES {
             // Evict the oldest entry only; flushing all would discard hot
             // interior tiles a touring session keeps reusing.
             if let Some(oldest) = cache
@@ -379,9 +379,32 @@ fn fetch_brightsky(north: f64, south: f64, west: f64, east: f64) -> ApiResult<Ve
     Ok(out)
 }
 
-/// Fetch station markers inside a viewport bounding box. The provider is
-/// resolved from the bbox centre, so panning outside the home-place region
-/// still queries the provider that owns the viewport.
+/// Wired providers covering a bbox, sampled at the centre, corners and edge
+/// midpoints. Resolving only the centre misses border/sea-centred viewports
+/// whose centre lands in an unwired provider (or at sea) while stations of a
+/// wired provider are inside the box.
+fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<ProviderId> {
+    let (centre_lat, centre_lon) = bbox_centre(north, south, west, east);
+    let lat_lo = south.min(north).clamp(-90.0, 90.0);
+    let lat_hi = south.max(north).clamp(-90.0, 90.0);
+    let mut out: Vec<ProviderId> = Vec::new();
+    for lat in [lat_lo, centre_lat, lat_hi] {
+        for lon in [west, centre_lon, east] {
+            let provider = crate::provider::resolve(lat, lon);
+            if matches!(provider, ProviderId::Dwd | ProviderId::Smhi | ProviderId::Fmi)
+                && !out.contains(&provider)
+            {
+                out.push(provider);
+            }
+        }
+    }
+    out
+}
+
+/// Fetch station markers inside a viewport bounding box. Providers are
+/// resolved from the viewport itself (sampled across the box), so panning
+/// outside the home-place region still queries every wired provider that
+/// owns part of the view.
 pub fn fetch_in_bbox(
     north: f64,
     south: f64,
@@ -391,13 +414,34 @@ pub fn fetch_in_bbox(
     if ![north, south, west, east].iter().all(|v| v.is_finite()) {
         return Ok(Vec::new());
     }
-    let (centre_lat, centre_lon) = bbox_centre(north, south, west, east);
-    let raw = match crate::provider::resolve(centre_lat, centre_lon) {
-        ProviderId::Dwd => fetch_brightsky(north, south, west, east)?,
-        ProviderId::Smhi => crate::provider::smhi::station_markers()?,
-        ProviderId::Fmi => crate::provider::fmi::station_markers()?,
-        _ => Vec::new(),
-    };
+    let mut raw = Vec::new();
+    let mut first_err: Option<String> = None;
+    let mut any_ok = false;
+    for provider in providers_in_bbox(north, south, west, east) {
+        let result = match provider {
+            ProviderId::Dwd => fetch_brightsky(north, south, west, east),
+            ProviderId::Smhi => crate::provider::smhi::station_markers(),
+            ProviderId::Fmi => crate::provider::fmi::station_markers(),
+            _ => Ok(Vec::new()),
+        };
+        match result {
+            Ok(markers) => {
+                any_ok = true;
+                raw.extend(markers);
+            }
+            // One provider's outage must not blank the others in view.
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+        }
+    }
+    if !any_ok {
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+    }
     Ok(filter_bbox(&raw, north, south, west, east))
 }
 
@@ -529,6 +573,16 @@ mod tests {
         assert!(tiles.iter().any(|&(c_lat, c_lon, r)| {
             distance_km(52.0, 8.0, c_lat, c_lon) * 1000.0 <= r as f64 + 1.0
         }));
+    }
+
+    #[test]
+    fn providers_sampled_across_bbox_cover_border_viewports() {
+        // Centre (52.5, 6.0) is in the Netherlands (KNMI, unwired), but the
+        // eastern half is Germany: DWD must still be sampled via the corners.
+        assert!(providers_in_bbox(54.0, 51.0, 3.0, 9.0).contains(&ProviderId::Dwd));
+        // Centre (54, 16) is open Baltic Sea; the south-west corner/coast
+        // samples still reach DWD.
+        assert!(providers_in_bbox(55.0, 53.0, 13.0, 19.0).contains(&ProviderId::Dwd));
     }
 
     #[test]
