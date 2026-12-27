@@ -888,6 +888,180 @@ mod tests {
     }
 
     #[test]
+    fn check_notifications_applies_saved_place_alert_filters() {
+        let _guard = lock();
+        use std::collections::BTreeMap;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-filtered-tags-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        let italy = include_str!("../../../tests/fixtures/meteoalarm_italy.xml")
+            .replace("2026-", "2099-");
+        cache.save_named("meteoalarm_feed_IT", &italy);
+        let france = include_str!("../../../tests/fixtures/meteoalarm_france.xml")
+            .replace("2026-", "2099-");
+        cache.save_named("meteoalarm_feed_FR", &france);
+
+        let (active_lat, active_lon) = (41.9028, 12.4964);
+        let age = regenschirm_core::cache::MAX_AGE_SECS;
+        let active_resp = regenschirm_core::provider::cached_alerts(
+            &cache, active_lat, active_lon, age,
+        ).expect("cached Italy warnings").0;
+        let active_cat = regenschirm_core::alerts::AlertCategory::classify(&active_resp.alerts[0])
+            .as_key()
+            .to_string();
+        let mut mute_active = BTreeMap::new();
+        mute_active.insert(active_cat, "off".into());
+
+        let (far_lat, far_lon) = (45.1885, 5.7245);
+        let far_resp = regenschirm_core::provider::cached_alerts(
+            &cache, far_lat, far_lon, age,
+        ).expect("cached France warnings").0;
+        let far_cat = regenschirm_core::alerts::AlertCategory::classify(&far_resp.alerts[0])
+            .as_key()
+            .to_string();
+        let mut mute_far = BTreeMap::new();
+        mute_far.insert(far_cat, "off".into());
+
+        // Covered saved place mutes its category; far saved place mutes its own.
+        let near = SavedLocation {
+            name: "Nearby".into(),
+            lat: 41.906,
+            lon: 12.4964,
+            alert_filter: Some(mute_active.clone()),
+        };
+        let far = SavedLocation {
+            name: "Grenoble".into(),
+            lat: far_lat,
+            lon: far_lon,
+            alert_filter: Some(mute_far.clone()),
+        };
+        let mut settings = FfiAppSettings::from(&AppSettings::default());
+        settings.notify_warnings = true;
+        settings.notify_saved_places = true;
+        settings.notify_rain = false;
+        settings.notify_storms = false;
+        settings.notify_pollen = false;
+        settings.notify_aurora = false;
+        settings.notify_warning_min_severity = "minor".into();
+        settings.saved_locations = location::serialize_saved(&[near.clone(), far.clone()]);
+
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        let result = client.check_notifications(
+            active_lat, active_lon, "Europe/Rome".into(),
+            settings.clone(), "en".into(), false,
+        );
+        let ids = result.active_alert_ids.expect("complete check returns active tags");
+        let app_settings: AppSettings = settings.into();
+        let now_utc = Utc::now();
+        let near_key = regenschirm_core::notifications::place_id(near.lat, near.lon);
+        let far_key = regenschirm_core::notifications::place_id(far.lat, far.lon);
+
+        let all_near = regenschirm_core::notifications::active_alert_ids(
+            &active_resp, &app_settings, now_utc, Some(&near_key),
+        );
+        let filtered_near = regenschirm_core::notifications::active_alert_ids_filtered(
+            &active_resp, &app_settings, Some(&mute_active), now_utc, Some(&near_key),
+        );
+        for dropped in all_near.iter().filter(|id| !filtered_near.contains(id)) {
+            assert!(!ids.contains(dropped), "muted skipped tag leaked: {dropped}");
+        }
+        assert!(filtered_near.len() < all_near.len(), "expected near filter to mute at least one alert");
+
+        let all_far_scoped = regenschirm_core::notifications::active_alert_ids(
+            &far_resp, &app_settings, now_utc, Some(&far_key),
+        );
+        let filtered_far_scoped = regenschirm_core::notifications::active_alert_ids_filtered(
+            &far_resp, &app_settings, Some(&mute_far), now_utc, Some(&far_key),
+        );
+        for dropped in all_far_scoped.iter().filter(|id| !filtered_far_scoped.contains(id)) {
+            assert!(!ids.contains(dropped), "muted far tag leaked: {dropped}");
+        }
+        let all_far_legacy = regenschirm_core::notifications::active_alert_ids(
+            &far_resp, &app_settings, now_utc, None,
+        );
+        let filtered_far_legacy = regenschirm_core::notifications::active_alert_ids_filtered(
+            &far_resp, &app_settings, Some(&mute_far), now_utc, None,
+        );
+        for dropped in all_far_legacy.iter().filter(|id| !filtered_far_legacy.contains(id)) {
+            assert!(!ids.contains(dropped), "muted legacy tag leaked: {dropped}");
+        }
+        assert!(filtered_far_scoped.len() < all_far_scoped.len(), "expected far filter to mute at least one alert");
+
+        // Cross-border entry with the same rounded place_id must not shadow the
+        // same-region saved place's filter when mirroring skipped_saved tags.
+        let (b_lat, b_lon) = (42.864, 12.98042);
+        let border_other = SavedLocation {
+            name: "Other region".into(),
+            lat: 42.87029,
+            lon: b_lon,
+            alert_filter: None,
+        };
+        let border_same = SavedLocation {
+            name: "Same region".into(),
+            lat: 42.868,
+            lon: b_lon,
+            alert_filter: Some(mute_active.clone()),
+        };
+        let border_key = regenschirm_core::notifications::place_id(border_other.lat, b_lon);
+        assert_eq!(
+            regenschirm_core::notifications::place_id(border_same.lat, b_lon),
+            border_key,
+        );
+        assert_ne!(regenschirm_core::notifications::place_id(b_lat, b_lon), border_key);
+        assert!(!regenschirm_core::provider::warning_region_changed(
+            b_lat, b_lon, border_same.lat, b_lon,
+        ));
+        assert!(regenschirm_core::provider::warning_region_changed(
+            b_lat, b_lon, border_other.lat, b_lon,
+        ));
+        let border_resp = active_resp;
+        let mut border_settings = FfiAppSettings::from(&AppSettings::default());
+        border_settings.notify_warnings = true;
+        border_settings.notify_saved_places = true;
+        border_settings.notify_rain = false;
+        border_settings.notify_storms = false;
+        border_settings.notify_pollen = false;
+        border_settings.notify_aurora = false;
+        border_settings.notify_warning_min_severity = "minor".into();
+        border_settings.saved_locations = location::serialize_saved(&[border_other, border_same]);
+        let border_app: AppSettings = border_settings.clone().into();
+        let border_res = crate::client::check_notifications_inner(
+            &client, b_lat, b_lon, "Europe/Rome".into(),
+            border_settings, "en".into(), false,
+            |_, lat, _, _| {
+                if (lat - 42.87029).abs() < 1e-6 {
+                    Ok(AlertsResponse {
+                        alerts: Vec::new(),
+                        location: None,
+                        civil_failed: false,
+                        civil_fetched_at: None,
+                    })
+                } else {
+                    Ok(border_resp.clone())
+                }
+            },
+        );
+        let border_ids = border_res.active_alert_ids.expect("complete border check");
+        let border_all = regenschirm_core::notifications::active_alert_ids(
+            &border_resp, &border_app, now_utc, Some(&border_key),
+        );
+        let border_filtered = regenschirm_core::notifications::active_alert_ids_filtered(
+            &border_resp, &border_app, Some(&mute_active), now_utc, Some(&border_key),
+        );
+        for dropped in border_all.iter().filter(|id| !border_filtered.contains(id)) {
+            assert!(!border_ids.contains(dropped), "cross-border entry shadowed muted skipped tag: {dropped}");
+        }
+        assert!(border_filtered.len() < border_all.len(), "expected border filter to mute at least one alert");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn failed_active_check_still_checks_nearby_saved_place() {
         let _guard = lock();
         use std::sync::atomic::{AtomicU64, Ordering};
