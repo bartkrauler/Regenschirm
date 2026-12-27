@@ -31,6 +31,7 @@ pub mod pressure;
 pub mod provider;
 pub mod radar;
 pub mod report;
+pub mod stations;
 pub mod storms;
 pub mod sun;
 pub mod units;

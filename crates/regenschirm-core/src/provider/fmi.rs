@@ -332,6 +332,22 @@ fn station_list() -> Option<Vec<FmiStation>> {
     Some(stations)
 }
 
+/// Cached FMI AWS station markers for the map overlay.
+pub fn station_markers() -> Vec<crate::stations::StationMarker> {
+    station_list()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("fmi:{:.3},{:.3}", s.lat, s.lon),
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: None,
+            temp_c: None,
+        })
+        .collect()
+}
+
 /// Real station name for the observation coordinates; falls back to the
 /// coordinate label only when the metadata does not match.
 fn station_name(lat: f64, lon: f64) -> String {

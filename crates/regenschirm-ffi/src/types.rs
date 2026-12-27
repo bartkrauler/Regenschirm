@@ -473,6 +473,17 @@ pub struct FfiWarningPopup {
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiStationCluster {
+    pub lat: f64,
+    pub lon: f64,
+    pub count: u32,
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub elevation_m: Option<f64>,
+    pub temp_c: Option<f64>,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiStormGeoJson {
     pub polygons: String,
     pub points: String,

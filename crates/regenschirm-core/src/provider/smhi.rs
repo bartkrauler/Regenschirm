@@ -246,6 +246,21 @@ fn metobs_stations() -> ApiResult<Vec<MetobsStation>> {
     Ok(stations)
 }
 
+/// Cached SMHI METOBS station markers for the map overlay.
+pub fn station_markers() -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(metobs_stations()?
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: s.key,
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: None,
+            temp_c: None,
+        })
+        .collect())
+}
+
 #[derive(Debug, Deserialize)]
 struct MetobsValue {
     #[serde(default)]

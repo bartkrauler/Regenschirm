@@ -1387,6 +1387,46 @@ impl RegenschirmClient {
         Ok(keep)
     }
 
+    /// True when the active provider exposes weather-station markers.
+    pub fn station_markers_available(&self) -> bool {
+        self.loc()
+            .map(|(lat, lon, _)| regenschirm_core::stations::available(lat, lon))
+            .unwrap_or(false)
+    }
+
+    /// Fetch and cluster weather-station markers inside a viewport bounding box.
+    pub fn fetch_station_clusters(
+        &self,
+        north: f64,
+        south: f64,
+        west: f64,
+        east: f64,
+        zoom: f64,
+    ) -> Result<Vec<FfiStationCluster>, FfiError> {
+        let (lat, lon, _) = self.loc()?;
+        let clusters = regenschirm_core::stations::fetch_clusters(
+            lat, lon, north, south, west, east, zoom,
+        ).map_err(err)?;
+        Ok(clusters
+            .into_iter()
+            .map(|c| {
+                let (id, name, elevation_m, temp_c) = match c.station {
+                    Some(s) => (Some(s.id), Some(s.name), s.elevation_m, s.temp_c),
+                    None => (None, None, None, None),
+                };
+                FfiStationCluster {
+                    lat: c.lat,
+                    lon: c.lon,
+                    count: c.count as u32,
+                    id,
+                    name,
+                    elevation_m,
+                    temp_c,
+                }
+            })
+            .collect())
+    }
+
     /// Fetch one raster layer as a PNG plus its geographic bounds. The
     /// frontends decode it exactly like a radar overlay image.
     pub fn fetch_map_layer(&self, id: String) -> Result<FfiMapLayerImage, FfiError> {
