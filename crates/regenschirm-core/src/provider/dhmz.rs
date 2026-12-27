@@ -624,6 +624,7 @@ fn parse_fire_xml(xml: &str, lat: f64, lon: f64, obs: &[Station]) -> Option<Fire
         distance_km: distance,
         issued_date: issued.clone(),
         days: vec![FireDangerDay { date: issued, level }],
+        grassland: None,
     })
 }
 

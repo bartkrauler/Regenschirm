@@ -821,6 +821,7 @@ pub fn fire_danger(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
         distance_km,
         issued_date: resp.series.first().and_then(|s| s.valid_time.get(..10)).unwrap_or("").to_string(),
         days,
+        grassland: None,
     }))
 }
 

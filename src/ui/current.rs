@@ -663,7 +663,7 @@ impl CurrentSection {
                 (0.13, 0.77, 0.37), (0.52, 0.80, 0.09),
                 (0.98, 0.75, 0.14), (0.98, 0.45, 0.09), (0.94, 0.27, 0.27),
             ];
-            if let Some(level) = fire_rep.today(today_local).filter(|&l| l >= 3) {
+            if let Some(level) = fire_rep.peak_today(today_local).filter(|&l| l >= 3) {
                 let text = format!("{level} · {}", fire_danger::level_label(level));
                 let detail = make_detail(MetricKind::FireDanger, text.clone(), Some(level as f64));
                 pin_or_place(MetricKind::FireDanger, &text, detail, &|parent, detail, units| {

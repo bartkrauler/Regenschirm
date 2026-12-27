@@ -792,8 +792,15 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
     }
     if kind == MetricKind::FireDanger {
         if let Some(report) = input.fire_danger {
-            m.fire_danger_days = report.days.iter().filter(|d| d.level >= 3)
+            let mut rows: Vec<(String, String)> = report.days.iter().filter(|d| d.level >= 3)
                 .map(|d| (d.date.clone(), crate::fire_danger::level_label(d.level))).collect();
+            if let Some(grass) = &report.grassland {
+                rows.extend(
+                    grass.days.iter().filter(|d| d.level >= 3)
+                        .map(|d| (format!("{} · GLFI", d.date), crate::fire_danger::level_label(d.level))),
+                );
+            }
+            m.fire_danger_days = rows;
         }
     }
     if kind == MetricKind::Flood {
