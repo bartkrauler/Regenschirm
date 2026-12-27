@@ -114,6 +114,23 @@ pub fn skipped_saved_place_ids(
     ids
 }
 
+/// Filter for a skipped saved place matching `place_key` that is covered by
+/// the active check (same warning region and within `SAVED_PLACE_MIN_DISTANCE_KM`).
+pub fn skipped_saved_place_filter<'a>(
+    saved: &'a [crate::location::SavedLocation],
+    active_lat: f64,
+    active_lon: f64,
+    place_key: &str,
+) -> Option<&'a BTreeMap<String, String>> {
+    saved
+        .iter()
+        .find(|p| {
+            place_id(p.lat, p.lon) == place_key
+                && covered_by_active_check(active_lat, active_lon, p.lat, p.lon, true)
+        })
+        .and_then(|p| p.alert_filter.as_ref())
+}
+
 /// Saved places that are far enough from the active location, or use a
 /// different warning region/provider, to need their own warning check.
 pub fn saved_places_to_watch(
@@ -202,14 +219,17 @@ pub fn alert_matches_filter(
     if is_civil(a) {
         return true;
     }
-    let effective = place_filter
+    let min_rank = match place_filter
         .and_then(|map| map.get(AlertCategory::classify(a).as_key()))
-        .map(String::as_str)
-        .unwrap_or(min_severity);
-    if effective.eq_ignore_ascii_case("off") {
-        return false;
-    }
-    let min_rank = severity_rank(Some(effective));
+        .map(|s| s.trim())
+    {
+        Some(v) if v.eq_ignore_ascii_case("off") => return false,
+        Some(v) => {
+            let r = severity_rank(Some(v));
+            if r >= 0 { r } else { severity_rank(Some(min_severity)) }
+        }
+        None => severity_rank(Some(min_severity)),
+    };
     min_rank <= 0 || severity_rank(a.severity.as_deref()) >= min_rank
 }
 
@@ -1226,6 +1246,10 @@ mod tests {
         // Civil alerts bypass category overrides; cancellations stay suppressed.
         assert!(alert_matches_filter(&civil, "extreme", Some(&filter)));
         assert!(!alert_matches_filter(&cancel, "minor", Some(&filter)));
+        // Unknown override strings fall back to the global minimum instead of widening.
+        let mut unknown = BTreeMap::new();
+        unknown.insert("wind".into(), "high".into());
+        assert!(!alert_matches_filter(&wind, "severe", Some(&unknown)));
 
         let resp = AlertsResponse {
             alerts: vec![frost, wind, rain, civil, cancel],

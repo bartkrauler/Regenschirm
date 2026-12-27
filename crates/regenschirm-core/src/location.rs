@@ -568,6 +568,13 @@ pub fn set_saved_alert_filter(
             return false;
         }
     }
+    if normalized.is_some()
+        && !crate::alerts::AlertCategory::ALL
+            .iter()
+            .any(|c| c.as_key() == category_key)
+    {
+        return false;
+    }
     let map = place.alert_filter.get_or_insert_with(BTreeMap::new);
     match normalized {
         Some(value) => { map.insert(category_key.to_string(), value); }
@@ -674,6 +681,10 @@ mod tests {
             updated[0].alert_filter.as_ref().and_then(|m| m.get("wind")).map(String::as_str),
             Some("severe")
         );
+        // Unknown category keys are rejected on write, while None can still clear stale keys.
+        assert!(!set_saved_alert_filter(&mut updated, 52.52, 13.405, "snow-ice", Some("off")));
+        assert!(updated[0].alert_filter.as_ref().is_some_and(|m| !m.contains_key("snow-ice")));
+        assert!(set_saved_alert_filter(&mut updated, 52.52, 13.405, "snow-ice", None));
         set_saved_alert_filter(&mut updated, 52.52, 13.405, "wind", None);
         assert_eq!(updated[0].alert_filter, None);
     }

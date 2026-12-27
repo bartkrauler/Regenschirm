@@ -899,15 +899,9 @@ where
         if !skipped_saved.is_empty() && !active_alerts_failed {
             if let (Some(resp), Some(ids)) = (alerts.as_ref(), active_alert_ids.as_mut()) {
                 for key in &skipped_saved {
-                    let filter = all_saved
-                        .iter()
-                        .find(|p| {
-                            notifications::place_id(p.lat, p.lon) == *key
-                                && !regenschirm_core::provider::warning_region_changed(
-                                    lat, lon, p.lat, p.lon,
-                                )
-                        })
-                        .and_then(|p| p.alert_filter.as_ref());
+                    let filter = notifications::skipped_saved_place_filter(
+                        &all_saved, lat, lon, key,
+                    );
                     ids.extend(notifications::active_alert_ids_filtered(
                         resp, &settings, filter, now_utc, Some(key),
                     ));

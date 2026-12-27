@@ -445,12 +445,14 @@ impl AlertCategory {
                 .any(|tok| words.contains(&tok))
         };
 
-        if has(&["gewitter", "thunderstorm", "tornado", "squall", "lightning", "orage", "tormenta", "åska"]) {
+        if has(&["snow squall"]) {
+            Self::SnowIce
+        } else if has(&["gewitter", "thunderstorm", "tornado", "squall", "lightning", "orage", "tormenta", "åska"]) {
             Self::Thunderstorm
         } else if has(&["sturmflut", "storm surge", "hochwasser", "flood", "avalanche", "lawin", "inond", "översväm"]) {
             // Check compound flood/storm-surge terms before generic "sturm"/"storm".
             Self::FloodCoastal
-        } else if has(&["schneesturm", "snowstorm", "snöstorm", "isstorm", "ice storm", "winter storm", "blizzard", "freezing rain", "eisregen"]) {
+        } else if has(&["schneesturm", "snowstorm", "snöstorm", "isstorm", "ice storm", "winter storm", "blizzard", "freezing rain", "freezing drizzle", "eisregen"]) {
             Self::SnowIce
         } else if has(&["rainstorm", "rain storm"]) {
             Self::Rain
@@ -984,6 +986,8 @@ mod tests {
         assert_eq!(AlertCategory::classify(&with_event(Some("Isstorm"), None)), AlertCategory::SnowIce);
         assert_eq!(AlertCategory::classify(&with_event(Some("Ice Storm"), None)), AlertCategory::SnowIce);
         assert_eq!(AlertCategory::classify(&with_event(Some("Winter Storm Warning"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Snow Squall Warning"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Freezing Drizzle Advisory"), None)), AlertCategory::SnowIce);
         assert_eq!(AlertCategory::classify(&with_event(Some("Red Rainstorm Warning Signal"), None)), AlertCategory::Rain);
         assert_eq!(AlertCategory::classify(&with_event(Some("Heat Event"), None)), AlertCategory::Heat);
         assert_eq!(AlertCategory::classify(&with_event(Some("Flood Event"), None)), AlertCategory::FloodCoastal);
