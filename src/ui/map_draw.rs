@@ -272,8 +272,50 @@ pub(super) fn draw_storms(
         if !x.is_finite() || !y.is_finite() || x < -16.0 || x > wf + 16.0 || y < -16.0 || y > hf + 16.0 {
             continue;
         }
+        if let Some((elat, elon)) = cell.motion_endpoint(30.0) {
+            let (ex, ey) = viewport.location_to_widget_coords(area, elat, elon);
+            if ex.is_finite() && ey.is_finite() {
+                draw_motion_arrow(cr, x, y, ex, ey);
+            }
+        }
         draw_bolt(cr, x, y, 1.0);
     }
+}
+
+/// Draw a motion vector arrow representing the 30-minute cell displacement,
+/// clamped to readable screen lengths.
+fn draw_motion_arrow(cr: &gtk::cairo::Context, x1: f64, y1: f64, x2: f64, y2: f64) {
+    let (dx, dy) = (x2 - x1, y2 - y1);
+    let len = dx.hypot(dy);
+    if len < 2.0 {
+        return;
+    }
+    let scale = len.clamp(14.0, 64.0) / len;
+    let (ux, uy) = (dx / len, dy / len);
+    let (tx, ty) = (x1 + dx * scale, y1 + dy * scale);
+    let head = 6.0;
+    let wing = 3.5;
+
+    cr.set_line_cap(gtk::cairo::LineCap::Round);
+    cr.set_line_join(gtk::cairo::LineJoin::Round);
+    // Dark outline for legibility over radar/map tiles.
+    cr.set_source_rgba(0.10, 0.08, 0.14, 0.72);
+    cr.set_line_width(3.6);
+    cr.move_to(x1, y1);
+    cr.line_to(tx, ty);
+    let _ = cr.stroke();
+
+    cr.set_source_rgba(1.0, 0.85, 0.25, 0.95);
+    cr.set_line_width(1.8);
+    cr.move_to(x1, y1);
+    cr.line_to(tx, ty);
+    let _ = cr.stroke();
+
+    cr.move_to(tx, ty);
+    cr.line_to(tx - ux * head + uy * wing, ty - uy * head - ux * wing);
+    cr.line_to(tx - ux * head - uy * wing, ty - uy * head + ux * wing);
+    cr.close_path();
+    let _ = cr.fill();
 }
 fn draw_bolt(cr: &gtk::cairo::Context, cx: f64, cy: f64, scale: f64) {
     const PTS: [(f64, f64); 6] = [
