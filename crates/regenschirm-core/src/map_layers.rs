@@ -56,8 +56,8 @@ pub const SATELLITE: MapLayer = MapLayer {
 };
 
 // DWD ICON-global 06Z/18Z runs stop at +120 h (00Z/12Z reach +180 h) and
-// switch from 1 h to 3 h steps after +78 h; subtract one 6 h run cycle so
-// generated slots stay valid without fetching GetCapabilities.
+// switch from 1 h to 3 h steps after +78 h; subtract 10 h (6 h cycle + 4 h
+// publish lag) so generated slots stay valid without fetching GetCapabilities.
 pub const DWD_TEMP: MapLayer = MapLayer {
     id: "model-temp",
     title_key: "Temperature (ICON)",
@@ -67,8 +67,8 @@ pub const DWD_TEMP: MapLayer = MapLayer {
     style: "icon_reg025_fd_sl_t2m_wmc_isoarea",
     supports_time: true,
     step_hours: 1,
-    max_hours: 114,
-    coarse_after_hours: 72,
+    max_hours: 110,
+    coarse_after_hours: 68,
     coarse_step_hours: 3,
 };
 
@@ -81,8 +81,8 @@ pub const DWD_WIND: MapLayer = MapLayer {
     style: "icon_reg025_fd_sl_uv10m_wmc_windbarbs",
     supports_time: true,
     step_hours: 1,
-    max_hours: 114,
-    coarse_after_hours: 72,
+    max_hours: 110,
+    coarse_after_hours: 68,
     coarse_step_hours: 3,
 };
 
@@ -95,12 +95,12 @@ pub const DWD_PRECIP: MapLayer = MapLayer {
     style: "icon_reg025_fd_sl_totprec03h_lawa",
     supports_time: true,
     step_hours: 3,
-    max_hours: 114,
+    max_hours: 110,
     coarse_after_hours: 0,
     coarse_step_hours: 0,
 };
 
-// ECCC HRDPS runs reach +48 h; subtract one 6 h run cycle for run lag.
+// ECCC HRDPS runs reach +48 h; subtract 10 h (6 h cycle + 4 h publish lag).
 pub const ECCC_TEMP: MapLayer = MapLayer {
     id: "model-temp",
     title_key: "Temperature (HRDPS)",
@@ -110,7 +110,7 @@ pub const ECCC_TEMP: MapLayer = MapLayer {
     style: "",
     supports_time: true,
     step_hours: 1,
-    max_hours: 42,
+    max_hours: 38,
     coarse_after_hours: 0,
     coarse_step_hours: 0,
 };
@@ -124,7 +124,7 @@ pub const ECCC_WIND: MapLayer = MapLayer {
     style: "",
     supports_time: true,
     step_hours: 1,
-    max_hours: 42,
+    max_hours: 38,
     coarse_after_hours: 0,
     coarse_step_hours: 0,
 };
@@ -138,7 +138,7 @@ pub const ECCC_PRECIP: MapLayer = MapLayer {
     style: "",
     supports_time: true,
     step_hours: 1,
-    max_hours: 42,
+    max_hours: 38,
     coarse_after_hours: 0,
     coarse_step_hours: 0,
 };
@@ -291,14 +291,14 @@ mod tests {
     fn layers_match_verified_wms_providers() {
         let dwd = layers(52.52, 13.405);
         assert!(dwd.iter().any(|l| l.id == "satellite"));
-        assert!(dwd.iter().any(|l| l.id == "model-temp" && l.max_hours == 114));
-        assert!(dwd.iter().any(|l| l.id == "model-wind" && l.max_hours == 114));
-        assert!(dwd.iter().any(|l| l.id == "model-precip" && l.step_hours == 3 && l.max_hours == 114));
+        assert!(dwd.iter().any(|l| l.id == "model-temp" && l.max_hours == 110));
+        assert!(dwd.iter().any(|l| l.id == "model-wind" && l.max_hours == 110));
+        assert!(dwd.iter().any(|l| l.id == "model-precip" && l.step_hours == 3 && l.max_hours == 110));
 
         let eccc = layers(43.65, -79.38);
-        assert!(eccc.iter().any(|l| l.id == "model-temp" && l.max_hours == 42));
-        assert!(eccc.iter().any(|l| l.id == "model-wind" && l.max_hours == 42));
-        assert!(eccc.iter().any(|l| l.id == "model-precip" && l.max_hours == 42));
+        assert!(eccc.iter().any(|l| l.id == "model-temp" && l.max_hours == 38));
+        assert!(eccc.iter().any(|l| l.id == "model-wind" && l.max_hours == 38));
+        assert!(eccc.iter().any(|l| l.id == "model-precip" && l.max_hours == 38));
 
         assert!(layers(48.2, 16.37).is_empty());
         assert!(layers(40.71, -74.0).is_empty());
@@ -334,18 +334,20 @@ mod tests {
         assert_eq!(slots[1], TimelineSlot { timestamp: radar[1].clone(), is_model: false });
         assert!(slots[2].is_model);
         assert_eq!(slots[2].timestamp, "2026-12-27T15:00:00Z");
-        assert_eq!(slots.last().unwrap().timestamp, "2027-01-01T03:00:00Z");
+        assert_eq!(slots.last().unwrap().timestamp, "2027-01-01T00:00:00Z");
 
-        // DWD T2M/UV10M switch from 1 h to 3 h UTC-aligned steps past +72 h
-        // and stop at the 06Z/18Z +120 h horizon minus one 6 h run cycle.
-        let noon = parse_ts("2026-12-27T12:00:00Z").unwrap().with_timezone(&Utc);
-        let dwd_t2m = unified_timeline(&[], &DWD_TEMP, noon);
-        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T11:00:00Z"));
+        // Just before a new run publishes (~10 h after 06Z), DWD T2M/UV10M
+        // switch from 1 h to UTC-aligned 3 h steps by +78 h and stop at +120 h.
+        let pre_publish = parse_ts("2026-12-27T15:00:00Z").unwrap().with_timezone(&Utc);
+        let dwd_t2m = unified_timeline(&[], &DWD_TEMP, pre_publish);
+        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T10:00:00Z"));
+        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T11:00:00Z"));
         assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T12:00:00Z"));
         assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T13:00:00Z"));
         assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T14:00:00Z"));
         assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T15:00:00Z"));
-        assert_eq!(dwd_t2m.last().unwrap().timestamp, "2027-01-01T06:00:00Z");
+        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2027-01-01T09:00:00Z"));
+        assert_eq!(dwd_t2m.last().unwrap().timestamp, "2027-01-01T03:00:00Z");
         for slot in &dwd_t2m {
             let ts = parse_ts(&slot.timestamp).unwrap().with_timezone(&Utc);
             if ts >= parse_ts("2026-12-30T12:00:00Z").unwrap().with_timezone(&Utc) {
@@ -353,9 +355,22 @@ mod tests {
             }
         }
 
-        // ECCC HRDPS stops at +48 h minus one 6 h run cycle.
-        let eccc = unified_timeline(&[], &ECCC_TEMP, noon);
-        assert_eq!(eccc.last().unwrap().timestamp, "2026-12-29T06:00:00Z");
+        // Exact 10 h lag boundary stays inside the 06Z run's +78 h/+120 h limits.
+        let ten_h_lag = parse_ts("2026-12-27T16:00:00Z").unwrap().with_timezone(&Utc);
+        let dwd_boundary = unified_timeline(&[], &DWD_TEMP, ten_h_lag);
+        assert!(dwd_boundary.iter().any(|s| s.timestamp == "2026-12-30T11:00:00Z"));
+        assert!(dwd_boundary.iter().any(|s| s.timestamp == "2026-12-30T12:00:00Z"));
+        assert!(!dwd_boundary.iter().any(|s| s.timestamp == "2026-12-30T13:00:00Z"));
+        assert_eq!(dwd_boundary.last().unwrap().timestamp, "2027-01-01T06:00:00Z");
+
+        // ECCC HRDPS stops before +48 h of the 06Z run during publish lag.
+        let eccc = unified_timeline(&[], &ECCC_TEMP, pre_publish);
+        assert!(!eccc.iter().any(|s| s.timestamp == "2026-12-29T07:00:00Z"));
+        assert_eq!(eccc.last().unwrap().timestamp, "2026-12-29T05:00:00Z");
+        assert_eq!(
+            unified_timeline(&[], &ECCC_TEMP, ten_h_lag).last().unwrap().timestamp,
+            "2026-12-29T06:00:00Z",
+        );
 
         // Static satellite layer does not append model slots.
         let static_slots = unified_timeline(&radar, &SATELLITE, now);
