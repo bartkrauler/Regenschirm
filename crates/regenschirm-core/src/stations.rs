@@ -96,7 +96,11 @@ pub fn cell_size_deg(zoom: f64) -> f64 {
     if !zoom.is_finite() {
         return 0.5;
     }
-    if zoom >= 15.0 {
+    if zoom >= 20.0 {
+        0.00004
+    } else if zoom >= 18.0 {
+        0.00015
+    } else if zoom >= 15.0 {
         0.0006
     } else if zoom >= 13.0 {
         0.0025
@@ -184,7 +188,8 @@ struct BrightSkySource {
 }
 
 /// Parse Bright Sky `/sources`, keeping active observation stations only
-/// (skipping `"historical"` and `"forecast"` entries) and deduplicating by station ID.
+/// (skipping `"historical"` and `"forecast"` entries) and deduplicating by
+/// station ID and proximity (rows within 0.1 km are one station).
 pub fn parse_brightsky_sources(resp: &str) -> ApiResult<Vec<StationMarker>> {
     let parsed: BrightSkySources =
         serde_json::from_str(resp).map_err(|e| format!("brightsky sources parse: {e}"))?;
@@ -514,16 +519,18 @@ pub fn fetch_in_bbox(
     if ![north, south, west, east].iter().all(|v| v.is_finite()) {
         return Ok(Vec::new());
     }
-    // One provider's outage must not blank the others in view (merge_results).
-    let results: Vec<ApiResult<Vec<StationMarker>>> = providers_in_bbox(north, south, west, east)
-        .iter()
-        .map(|&provider| match provider {
+    // Providers fetch concurrently: on a cold cache an SMHI/FMI outage must
+    // not delay markers another provider already returned (merge_results
+    // keeps whatever succeeded).
+    let providers = providers_in_bbox(north, south, west, east);
+    let results = crate::provider::map_ordered(&providers, providers.len(), |&provider| {
+        match provider {
             ProviderId::Dwd => fetch_brightsky(north, south, west, east),
             ProviderId::Smhi => crate::provider::smhi::station_markers(),
             ProviderId::Fmi => crate::provider::fmi::station_markers(),
             _ => Ok(Vec::new()),
-        })
-        .collect();
+        }
+    });
     let raw = merge_results(results, false)?;
     Ok(filter_bbox(&raw, north, south, west, east))
 }
@@ -737,6 +744,13 @@ mod tests {
         let split = cluster(&stations, cell_size_deg(16.0), 10);
         assert_eq!(split.len(), 2);
         assert!(split.iter().all(|c| c.count == 1 && c.station.is_some()));
+
+        // ~30 m apart: still split at zoom 20 (tiers continue past 15).
+        let close = vec![
+            StationMarker { id: "a".into(), name: "A".into(), lat: 52.0, lon: 13.0, elevation_m: None },
+            StationMarker { id: "b".into(), name: "B".into(), lat: 52.00027, lon: 13.0, elevation_m: None },
+        ];
+        assert_eq!(cluster(&close, cell_size_deg(20.0), 10).len(), 2);
     }
 
     #[test]
