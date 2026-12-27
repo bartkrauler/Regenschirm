@@ -1387,9 +1387,49 @@ impl RegenschirmClient {
         Ok(keep)
     }
 
+    /// List optional WMS raster layers available for the active location.
+    pub fn list_map_layers(&self) -> Vec<FfiMapLayerInfo> {
+        let Ok((lat, lon, _)) = self.loc() else { return Vec::new(); };
+        regenschirm_core::map_layers::layers(lat, lon)
+            .iter()
+            .map(|l| FfiMapLayerInfo {
+                id: l.id.to_string(),
+                title: tr(l.title_key),
+                attribution: l.attribution.to_string(),
+                supports_time: l.supports_time,
+                step_hours: l.step_hours,
+                max_hours: l.max_hours,
+            })
+            .collect()
+    }
+
+    /// Unified past (radar) -> future (WMS forecast model) timeline for one layer.
+    pub fn map_layer_timeline(&self, id: String, radar_timestamps: Vec<String>) -> Vec<FfiTimelineSlot> {
+        let Ok((lat, lon, _)) = self.loc() else { return Vec::new(); };
+        let Some(layer) = regenschirm_core::map_layers::layers(lat, lon)
+            .iter()
+            .find(|l| l.id == id)
+        else {
+            return Vec::new();
+        };
+        regenschirm_core::map_layers::unified_timeline(&radar_timestamps, layer, Utc::now())
+            .into_iter()
+            .map(|s| FfiTimelineSlot { timestamp: s.timestamp, is_model: s.is_model })
+            .collect()
+    }
+
     /// Fetch one raster layer as a PNG plus its geographic bounds. The
     /// frontends decode it exactly like a radar overlay image.
     pub fn fetch_map_layer(&self, id: String) -> Result<FfiMapLayerImage, FfiError> {
+        self.fetch_map_layer_at(id, None)
+    }
+
+    /// Fetch one raster layer for an optional ISO-8601 UTC `TIME` slot.
+    pub fn fetch_map_layer_at(
+        &self,
+        id: String,
+        time_iso: Option<String>,
+    ) -> Result<FfiMapLayerImage, FfiError> {
         let (lat, lon, _) = self.loc()?;
         let radius = self.with_state(|s| {
             regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64
@@ -1399,7 +1439,9 @@ impl RegenschirmClient {
             .find(|layer| layer.id == id)
             .map(|layer| layer.attribution.to_string())
             .unwrap_or_default();
-        let image = regenschirm_core::map_layers::fetch(&id, lat, lon, radius).map_err(err)?;
+        let image = regenschirm_core::map_layers::fetch_at(
+            &id, lat, lon, radius, time_iso.as_deref(),
+        ).map_err(err)?;
         Ok(FfiMapLayerImage {
             png: image.png, north: image.north, south: image.south,
             west: image.west, east: image.east, attribution,

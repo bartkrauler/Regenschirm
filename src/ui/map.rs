@@ -801,6 +801,11 @@ impl MapSection {
         let radius = regenschirm_core::settings::radar_radius_m(
             &self.settings.string("radar-coverage"),
         ) as f64;
+        let (layer_id, layer_title, layer_attr) = regenschirm_core::map_layers::layers(lat, lon)
+            .first()
+            .map(|l| (l.id, l.title_key, l.attribution))
+            .unwrap_or(("satellite", "Satellite", regenschirm_core::map_layers::SATELLITE.attribution));
+        self.map_layer_credit.set_text(&format!("{} · {layer_attr}", tr(layer_title)));
         let generation = self.map_layer_gen.get().wrapping_add(1);
         self.map_layer_gen.set(generation);
         let image = self.map_layer.clone();
@@ -810,7 +815,7 @@ impl MapSection {
         let toggle = self.map_layer_toggle.clone();
         glib::MainContext::default().spawn_local(async move {
             let result = gio::spawn_blocking(move || {
-                regenschirm_core::map_layers::fetch("satellite", lat, lon, radius)
+                regenschirm_core::map_layers::fetch(layer_id, lat, lon, radius)
             }).await;
             if layer_gen.get() != generation {
                 return;

@@ -178,7 +178,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: true, flood: false, horizon_extend: false,
         },
         ProviderId::MetNo => Capabilities {
             station: false, forecast_days: 9, radar: false,
