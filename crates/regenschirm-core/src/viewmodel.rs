@@ -2320,4 +2320,66 @@ mod tests {
         assert_eq!(AqiLevel::from_aqi(100.0), AqiLevel::VeryPoor);
         assert_eq!(AqiLevel::from_aqi(100.1), AqiLevel::ExtremelyPoor);
     }
+
+    #[test]
+    fn fire_danger_detail_rows_filter_and_label_glfi() {
+        use crate::fire_danger::{FireDangerDay, FireDangerReport};
+        let grass = FireDangerReport {
+            station_name: "Berlin".into(),
+            distance_km: 3.0,
+            issued_date: "2026-07-10".into(),
+            days: vec![
+                FireDangerDay { date: "2026-07-10".into(), level: 4 },
+                FireDangerDay { date: "2026-07-11".into(), level: 2 },
+            ],
+            grassland: None,
+        };
+        let mixed = FireDangerReport {
+            station_name: "Berlin".into(),
+            distance_km: 5.0,
+            issued_date: "2026-07-10".into(),
+            days: vec![
+                FireDangerDay { date: "2026-07-10".into(), level: 2 },
+                FireDangerDay { date: "2026-07-11".into(), level: 3 },
+            ],
+            grassland: Some(Box::new(grass.clone())),
+        };
+        let grass_only = FireDangerReport {
+            station_name: "Berlin".into(),
+            distance_km: 3.0,
+            issued_date: "2026-07-10".into(),
+            days: vec![],
+            grassland: Some(Box::new(grass)),
+        };
+        let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        let u = test_units();
+        let settings = AppSettings::default();
+        let make_input = |fire_danger| MetricInputs {
+            value: String::new(),
+            aurora: None,
+            gusts: None,
+            dew_point: None,
+            sun: None,
+            air: None,
+            air_source: None,
+            pressure: None,
+            pollen: None,
+            solar_wm2: None,
+            dwd_uv: None,
+            uv_peak_time: None,
+            biowetter: None,
+            fire_danger,
+            flood: None,
+            provider: None,
+        };
+        let m = metric_detail_model(MetricKind::FireDanger, &make_input(Some(&mixed)), &u, &settings, today, 12);
+        assert_eq!(m.fire_danger_days, vec![
+            ("2026-07-11".to_string(), crate::fire_danger::level_label(3)),
+            ("2026-07-10 · GLFI".to_string(), crate::fire_danger::level_label(4)),
+        ]);
+        let g = metric_detail_model(MetricKind::FireDanger, &make_input(Some(&grass_only)), &u, &settings, today, 12);
+        assert_eq!(g.fire_danger_days, vec![
+            ("2026-07-10 · GLFI".to_string(), crate::fire_danger::level_label(4)),
+        ]);
+    }
 }

@@ -1741,3 +1741,9 @@ msgstr ""
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr ""
+
+msgid "Woodland (WBI)"
+msgstr ""
+
+msgid "Grassland (GLFI)"
+msgstr ""

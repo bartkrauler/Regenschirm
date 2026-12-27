@@ -496,6 +496,12 @@ impl ClientState {
                     None => "–".into(),
                 }
             }),
+            MetricKind::FireDanger => {
+                let today = chrono::Local::now().date_naive();
+                self.fire_danger.as_ref().and_then(|o| o.as_ref())
+                    .filter(|r| r.grassland_leads_today(today))
+                    .map(|_| tr("Grassland (GLFI)"))
+            },
             MetricKind::Aurora => self.aurora.as_ref().filter(|r| r.relevant()).and_then(|r| {
                 r.kp_now
                     .map(|k| format!("Kp {:.1}", k))

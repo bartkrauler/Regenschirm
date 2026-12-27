@@ -664,11 +664,23 @@ impl CurrentSection {
                 (0.98, 0.75, 0.14), (0.98, 0.45, 0.09), (0.94, 0.27, 0.27),
             ];
             if let Some(level) = fire_rep.peak_today(today_local).filter(|&l| l >= 3) {
+                let grass = fire_rep.grassland_leads_today(today_local);
                 let text = format!("{level} · {}", fire_danger::level_label(level));
-                let detail = make_detail(MetricKind::FireDanger, text.clone(), Some(level as f64));
-                pin_or_place(MetricKind::FireDanger, &text, detail, &|parent, detail, units| {
+                let chip_text = if grass {
+                    format!("{text} · {}", tr("Grassland (GLFI)"))
+                } else {
+                    text.clone()
+                };
+                let detail = make_detail(MetricKind::FireDanger, text, Some(level as f64));
+                pin_or_place(MetricKind::FireDanger, &chip_text, detail, &move |parent, detail, units| {
                     let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
                     body.append(&value_column(&detail.value, None));
+                    if grass {
+                        let caption = gtk::Label::new(Some(&tr("Grassland (GLFI)")));
+                        caption.add_css_class("caption");
+                        caption.add_css_class("dim-label");
+                        body.append(&caption);
+                    }
                     body.append(&gauges::step_scale(level as usize, &STEPS));
                     bento_card(MetricKind::FireDanger, tint::fire_danger(level), &body, parent, detail, units)
                 });

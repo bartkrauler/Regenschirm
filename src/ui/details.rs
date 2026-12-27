@@ -235,13 +235,17 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
 
     if detail.kind == MetricKind::FireDanger {
         if let Some(report) = &detail.fire_danger {
+            let grass = report.grassland.as_deref().filter(|g| !g.days.is_empty());
             if !report.days.is_empty() {
-                page.add(&fire_danger_group(report, &tr("5-day forecast"), units));
+                let title = if grass.is_some() {
+                    tr("Woodland (WBI)")
+                } else {
+                    tr("5-day forecast")
+                };
+                page.add(&fire_danger_group(report, &title, units));
             }
-            if let Some(grass) = &report.grassland {
-                if !grass.days.is_empty() {
-                    page.add(&fire_danger_group(grass, "GLFI", units));
-                }
+            if let Some(grass) = grass {
+                page.add(&fire_danger_group(grass, &tr("Grassland (GLFI)"), units));
             }
         }
     }

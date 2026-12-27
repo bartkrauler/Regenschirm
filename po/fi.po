@@ -1744,3 +1744,9 @@ msgstr "Varoituksia ei voitu päivittää"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Varoituksia ei voitu päivittää — näytetään tila ajalta {time}"
+
+msgid "Woodland (WBI)"
+msgstr "Metsä (WBI)"
+
+msgid "Grassland (GLFI)"
+msgstr "Ruohikko (GLFI)"

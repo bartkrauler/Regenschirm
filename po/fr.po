@@ -1744,3 +1744,9 @@ msgstr "Les avertissements n'ont pas pu être actualisés"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Les avertissements n'ont pas pu être actualisés — état au {time}"
+
+msgid "Woodland (WBI)"
+msgstr "Forêt (WBI)"
+
+msgid "Grassland (GLFI)"
+msgstr "Prairie (GLFI)"

@@ -64,6 +64,12 @@ impl FireDangerReport {
             (None, None) => None,
         }
     }
+
+    /// Whether today's peak comes solely from grassland (WBI absent or strictly lower).
+    pub fn grassland_leads_today(&self, date: NaiveDate) -> bool {
+        self.grassland_today(date)
+            .is_some_and(|g| self.today(date).is_none_or(|w| g > w))
+    }
 }
 
 pub fn level_label(level: u8) -> String {
@@ -236,33 +242,19 @@ fn merge_reports(
     wbi: ApiResult<Option<FireDangerReport>>,
     glfi: ApiResult<Option<FireDangerReport>>,
 ) -> ApiResult<Option<FireDangerReport>> {
-    match (wbi, glfi) {
-        (Ok(Some(mut woodland)), glfi_res) => {
-            if let Err(err) = &glfi_res {
-                eprintln!("regenschirm: GLFI fetch failed: {err}");
-            }
-            woodland.grassland = glfi_res.ok().flatten().map(Box::new);
+    match (wbi?, glfi?) {
+        (Some(mut woodland), grass) => {
+            woodland.grassland = grass.map(Box::new);
             Ok(Some(woodland))
         }
-        (Ok(None), Ok(Some(grass))) => Ok(Some(FireDangerReport {
+        (None, Some(grass)) => Ok(Some(FireDangerReport {
             station_name: grass.station_name.clone(),
             distance_km: grass.distance_km,
             issued_date: grass.issued_date.clone(),
             days: Vec::new(),
             grassland: Some(Box::new(grass)),
         })),
-        (Ok(None), Ok(None)) => Ok(None),
-        (Err(e), Ok(Some(grass))) => {
-            eprintln!("regenschirm: WBI fetch failed: {e}");
-            Ok(Some(FireDangerReport {
-                station_name: grass.station_name.clone(),
-                distance_km: grass.distance_km,
-                issued_date: grass.issued_date.clone(),
-                days: Vec::new(),
-                grassland: Some(Box::new(grass)),
-            }))
-        }
-        (Ok(None), Err(e)) | (Err(e), Ok(None)) | (Err(e), Err(_)) => Err(e),
+        (None, None) => Ok(None),
     }
 }
 
@@ -365,20 +357,33 @@ mod tests {
             days: vec![FireDangerDay { date: "2026-07-10".into(), level: 2 }],
             grassland: None,
         };
-        let merged = merge_reports(Ok(Some(wbi)), Ok(Some(glfi.clone()))).unwrap().unwrap();
+        let merged = merge_reports(Ok(Some(wbi.clone())), Ok(Some(glfi.clone()))).unwrap().unwrap();
         assert_eq!(merged.today(today), Some(2));
         assert_eq!(merged.grassland_today(today), Some(4));
         assert_eq!(merged.peak_today(today), Some(4));
+        assert!(merged.grassland_leads_today(today));
+        assert!(!wbi.grassland_leads_today(today));
+
+        // Tie keeps woodland label (not grassland-only).
+        let tie = FireDangerReport {
+            days: vec![FireDangerDay { date: "2026-07-10".into(), level: 4 }],
+            grassland: Some(Box::new(glfi.clone())),
+            ..wbi.clone()
+        };
+        assert!(!tie.grassland_leads_today(today));
 
         // Grassland-only survives when woodland is absent.
         let grass_only = merge_reports(Ok(None), Ok(Some(glfi.clone()))).unwrap().unwrap();
         assert_eq!(grass_only.today(today), None);
         assert_eq!(grass_only.grassland_today(today), Some(4));
         assert_eq!(grass_only.peak_today(today), Some(4));
+        assert!(grass_only.grassland_leads_today(today));
 
-        // Errors are not masked as Ok(None).
+        // Errors are not masked as Ok(None) or partial reports.
         assert!(merge_reports(Ok(None), Err("network".into())).is_err());
         assert!(merge_reports(Err("wbi".into()), Ok(None)).is_err());
+        assert!(merge_reports(Ok(Some(wbi)), Err("network".into())).is_err());
+        assert!(merge_reports(Err("wbi".into()), Ok(Some(glfi))).is_err());
 
         // Cached JSON without `grassland` still deserializes.
         let legacy = r#"{"station_name":"Berlin","distance_km":5.0,"issued_date":"2026-07-10","days":[]}"#;
