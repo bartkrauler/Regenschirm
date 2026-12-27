@@ -264,18 +264,22 @@ fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, 
         if (la1 - la0 + 1) * (lo1 - lo0 + 1) <= MAX_TILES as i64 || tile > 720.0 {
             let mut out = Vec::new();
             for la in la0..=la1 {
-                let t_lat_lo = (la as f64 * tile).max(lat_lo);
-                let t_lat_hi = ((la + 1) as f64 * tile).min(lat_hi);
+                // Centre/radius from the *unclipped* grid cell, so the cache
+                // key in `brightsky_tile` is stable per cell while panning
+                // (a bbox-clipped centre would change on every edge move).
+                // The disc then also covers the clipped part of the cell.
+                let cell_lat_lo = la as f64 * tile;
+                let cell_lat_hi = (la + 1) as f64 * tile;
                 for lo in lo0..=lo1 {
-                    let t_lon_lo = (lo as f64 * tile).max(lon_lo);
-                    let t_lon_hi = ((lo + 1) as f64 * tile).min(lon_hi);
-                    let c_lat = (t_lat_lo + t_lat_hi) * 0.5;
-                    let c_lon = (t_lon_lo + t_lon_hi) * 0.5;
+                    let cell_lon_lo = lo as f64 * tile;
+                    let cell_lon_hi = (lo + 1) as f64 * tile;
+                    let c_lat = (cell_lat_lo + cell_lat_hi) * 0.5;
+                    let c_lon = (cell_lon_lo + cell_lon_hi) * 0.5;
                     let radius_km = [
-                        (t_lat_lo, t_lon_lo),
-                        (t_lat_lo, t_lon_hi),
-                        (t_lat_hi, t_lon_lo),
-                        (t_lat_hi, t_lon_hi),
+                        (cell_lat_lo, cell_lon_lo),
+                        (cell_lat_lo, cell_lon_hi),
+                        (cell_lat_hi, cell_lon_lo),
+                        (cell_lat_hi, cell_lon_hi),
                     ]
                     .iter()
                     .map(|&(la_c, lo_c)| distance_km(c_lat, c_lon, la_c, lo_c))
@@ -339,31 +343,35 @@ fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMar
     Ok(markers)
 }
 
-fn fetch_brightsky(north: f64, south: f64, west: f64, east: f64) -> ApiResult<Vec<StationMarker>> {
+/// Merge per-tile/per-provider fetch results. A failed batch (e.g. breaker
+/// open) must not discard the others; only when every batch failed does the
+/// first error surface. `dedup` collapses overlapping Bright Sky tiles by
+/// station id and rounded coordinates.
+fn merge_results(
+    results: Vec<ApiResult<Vec<StationMarker>>>,
+    dedup: bool,
+) -> ApiResult<Vec<StationMarker>> {
     let mut seen_ids = HashSet::new();
     let mut seen_coords = HashSet::new();
     let mut out = Vec::new();
     let mut first_err: Option<String> = None;
-    // Tiles download concurrently (6 workers, like the radar providers);
-    // a Germany-sized viewport is ~25 tiles, far too slow one by one.
-    let tiles = tile_queries(north, south, west, east);
-    let results = crate::provider::map_ordered(&tiles, 6, |&(lat, lon, radius_m)| {
-        brightsky_tile(lat, lon, radius_m)
-    });
+    let mut any_ok = false;
     for result in results {
         match result {
             Ok(markers) => {
+                any_ok = true;
                 for m in markers {
-                    let coord_key = format!("{:.4},{:.4}", m.lat, m.lon);
-                    if seen_ids.contains(&m.id) || seen_coords.contains(&coord_key) {
-                        continue;
+                    if dedup {
+                        let coord_key = format!("{:.4},{:.4}", m.lat, m.lon);
+                        if seen_ids.contains(&m.id) || seen_coords.contains(&coord_key) {
+                            continue;
+                        }
+                        seen_ids.insert(m.id.clone());
+                        seen_coords.insert(coord_key);
                     }
-                    seen_ids.insert(m.id.clone());
-                    seen_coords.insert(coord_key);
                     out.push(m);
                 }
             }
-            // A failed tile (e.g. breaker open) must not discard the rest.
             Err(e) => {
                 if first_err.is_none() {
                     first_err = Some(e);
@@ -371,7 +379,7 @@ fn fetch_brightsky(north: f64, south: f64, west: f64, east: f64) -> ApiResult<Ve
             }
         }
     }
-    if out.is_empty() {
+    if !any_ok {
         if let Some(e) = first_err {
             return Err(e);
         }
@@ -379,24 +387,41 @@ fn fetch_brightsky(north: f64, south: f64, west: f64, east: f64) -> ApiResult<Ve
     Ok(out)
 }
 
-/// Wired providers covering a bbox, sampled at the centre, corners and edge
-/// midpoints. Resolving only the centre misses border/sea-centred viewports
-/// whose centre lands in an unwired provider (or at sea) while stations of a
-/// wired provider are inside the box.
+fn fetch_brightsky(north: f64, south: f64, west: f64, east: f64) -> ApiResult<Vec<StationMarker>> {
+    // Tiles download concurrently (6 workers, like the radar providers);
+    // a Germany-sized viewport is ~25 tiles, far too slow one by one.
+    let tiles = tile_queries(north, south, west, east);
+    let results = crate::provider::map_ordered(&tiles, 6, |&(lat, lon, radius_m)| {
+        brightsky_tile(lat, lon, radius_m)
+    });
+    merge_results(results, true)
+}
+
+/// Wired providers covering a bbox, sampled on the tile grid (step at most
+/// 2 degrees for ordinary viewports, capped like the tiles) plus the centre,
+/// corners and edge midpoints. Resolving only the centre misses border/
+/// sea-centred viewports, and a fixed 3x3 can still miss a whole wired
+/// country in a large viewport whose samples all land elsewhere.
 fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<ProviderId> {
     let (centre_lat, centre_lon) = bbox_centre(north, south, west, east);
     let lat_lo = south.min(north).clamp(-90.0, 90.0);
     let lat_hi = south.max(north).clamp(-90.0, 90.0);
     let mut out: Vec<ProviderId> = Vec::new();
+    let consider = |lat: f64, lon: f64, out: &mut Vec<ProviderId>| {
+        let provider = crate::provider::resolve(lat, lon);
+        if matches!(provider, ProviderId::Dwd | ProviderId::Smhi | ProviderId::Fmi)
+            && !out.contains(&provider)
+        {
+            out.push(provider);
+        }
+    };
     for lat in [lat_lo, centre_lat, lat_hi] {
         for lon in [west, centre_lon, east] {
-            let provider = crate::provider::resolve(lat, lon);
-            if matches!(provider, ProviderId::Dwd | ProviderId::Smhi | ProviderId::Fmi)
-                && !out.contains(&provider)
-            {
-                out.push(provider);
-            }
+            consider(lat, lon, &mut out);
         }
+    }
+    for (lat, lon, _) in tile_queries(north, south, west, east) {
+        consider(lat, lon, &mut out);
     }
     out
 }
@@ -414,34 +439,17 @@ pub fn fetch_in_bbox(
     if ![north, south, west, east].iter().all(|v| v.is_finite()) {
         return Ok(Vec::new());
     }
-    let mut raw = Vec::new();
-    let mut first_err: Option<String> = None;
-    let mut any_ok = false;
-    for provider in providers_in_bbox(north, south, west, east) {
-        let result = match provider {
+    // One provider's outage must not blank the others in view (merge_results).
+    let results: Vec<ApiResult<Vec<StationMarker>>> = providers_in_bbox(north, south, west, east)
+        .iter()
+        .map(|&provider| match provider {
             ProviderId::Dwd => fetch_brightsky(north, south, west, east),
             ProviderId::Smhi => crate::provider::smhi::station_markers(),
             ProviderId::Fmi => crate::provider::fmi::station_markers(),
             _ => Ok(Vec::new()),
-        };
-        match result {
-            Ok(markers) => {
-                any_ok = true;
-                raw.extend(markers);
-            }
-            // One provider's outage must not blank the others in view.
-            Err(e) => {
-                if first_err.is_none() {
-                    first_err = Some(e);
-                }
-            }
-        }
-    }
-    if !any_ok {
-        if let Some(e) = first_err {
-            return Err(e);
-        }
-    }
+        })
+        .collect();
+    let raw = merge_results(results, false)?;
     Ok(filter_bbox(&raw, north, south, west, east))
 }
 
@@ -583,6 +591,42 @@ mod tests {
         // Centre (54, 16) is open Baltic Sea; the south-west corner/coast
         // samples still reach DWD.
         assert!(providers_in_bbox(55.0, 53.0, 13.0, 19.0).contains(&ProviderId::Dwd));
+        // Large northern-Europe viewport: the fixed 3x3 samples never land
+        // in Germany, but grid (tile-centre) sampling must find DWD
+        // (Dresden/Görlitz are inside this box).
+        assert!(providers_in_bbox(58.2, 50.2, 13.55, 25.55).contains(&ProviderId::Dwd));
+    }
+
+    #[test]
+    fn merge_results_keeps_successes_and_surfaces_first_error_on_all_fail() {
+        let marker = |id: &str| StationMarker {
+            id: id.into(),
+            name: id.into(),
+            lat: 52.0,
+            lon: 13.0,
+            elevation_m: None,
+        };
+        // Partial failure keeps the successes (no dedup requested here).
+        let merged = merge_results(
+            vec![Err("tile down".into()), Ok(vec![marker("a")]), Ok(vec![marker("a")])],
+            false,
+        )
+        .unwrap();
+        assert_eq!(merged.len(), 2);
+        // With dedup, overlapping tiles collapse by id/coords.
+        let merged = merge_results(
+            vec![Ok(vec![marker("a")]), Err("tile down".into()), Ok(vec![marker("a")])],
+            true,
+        )
+        .unwrap();
+        assert_eq!(merged.len(), 1);
+        // All failed -> the first error, not an empty success.
+        assert_eq!(
+            merge_results(vec![Err("first".into()), Err("second".into())], true).unwrap_err(),
+            "first"
+        );
+        // No batches at all -> empty success.
+        assert!(merge_results(vec![], true).unwrap().is_empty());
     }
 
     #[test]
