@@ -63,6 +63,16 @@ pub fn available(lat: f64, lon: f64) -> bool {
     )
 }
 
+/// True when at least one wired provider owns part of the viewport. Uses
+/// the same bbox sampling as `fetch_in_bbox`, so the availability check and
+/// the fetch agree (a home place outside DE/SE/FI does not matter).
+pub fn available_in_bbox(north: f64, south: f64, west: f64, east: f64) -> bool {
+    if ![north, south, west, east].iter().all(|v| v.is_finite()) {
+        return false;
+    }
+    !providers_in_bbox(north, south, west, east).is_empty()
+}
+
 /// Filter stations to a WGS84 bounding box (handling invalid bounds safely).
 pub fn filter_bbox(
     stations: &[StationMarker],
@@ -805,5 +815,17 @@ mod tests {
         assert!(available(59.33, 18.07));  // SMHI
         assert!(available(60.17, 24.94));  // FMI
         assert!(!available(52.37, 4.90));  // KNMI (no station API in core)
+    }
+
+    #[test]
+    fn availability_in_bbox_uses_the_same_sampling_as_the_fetch() {
+        // Full DE viewport: available regardless of the home place.
+        assert!(available_in_bbox(55.1, 47.2, 5.8, 15.1));
+        // Fully KNMI viewport: not available.
+        assert!(!available_in_bbox(53.5, 51.5, 3.0, 5.5));
+        // DE/NL border viewport: available for the DWD part.
+        assert!(available_in_bbox(54.0, 52.0, 4.0, 8.0));
+        // Non-finite bounds: same as fetch_in_bbox returning empty.
+        assert!(!available_in_bbox(f64::NAN, 52.0, 4.0, 8.0));
     }
 }
