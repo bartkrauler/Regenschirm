@@ -851,8 +851,6 @@ where
         let mut active_alerts_failed = false;
         let cache = client.with_state(|s| s.cache.clone());
         let all_saved = location::parse_saved(&settings.saved_locations);
-        let active_filter = location::find_saved(&all_saved, lat, lon)
-            .and_then(|p| p.alert_filter.as_ref());
         let place = notifications::place_id(lat, lon);
         let alerts = if settings.notify_warnings && caps.warnings {
             match fetch(&cache, lat, lon, &tz) {
@@ -860,16 +858,6 @@ where
                     if resp.civil_failed {
                         should_retry = true;
                         active_alerts_failed = true;
-                    } else if let Some(ids) = active_alert_ids.as_mut() {
-                        let scoped = notifications::active_alert_ids_filtered(
-                            &resp, &settings, active_filter, now_utc, Some(&place),
-                        );
-                        // Keep legacy unscoped notifications from older versions active.
-                        let legacy = notifications::active_alert_ids_filtered(
-                            &resp, &settings, active_filter, now_utc, None,
-                        );
-                        ids.extend(scoped);
-                        ids.extend(legacy);
                     }
                     Some(resp)
                 }
@@ -880,6 +868,26 @@ where
                 }
             }
         } else { None };
+        let active_filter = notifications::active_alert_filter(
+            &all_saved,
+            lat,
+            lon,
+            settings.notify_saved_places,
+            if active_alerts_failed { None } else { Some(&cache) },
+        );
+        if !active_alerts_failed {
+            if let (Some(resp), Some(ids)) = (alerts.as_ref(), active_alert_ids.as_mut()) {
+                let scoped = notifications::active_alert_ids_filtered(
+                    resp, &settings, active_filter, now_utc, Some(&place),
+                );
+                // Keep legacy unscoped notifications from older versions active.
+                let legacy = notifications::active_alert_ids_filtered(
+                    resp, &settings, active_filter, now_utc, None,
+                );
+                ids.extend(scoped);
+                ids.extend(legacy);
+            }
+        }
         // Saved places covered by the active check still have their own
         // notification tags; mirror the active tags so cleanup keeps them.
         // With saved-place notifications off, no tags are kept.

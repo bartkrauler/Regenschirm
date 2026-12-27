@@ -578,9 +578,17 @@ pub fn set_saved_alert_filter(
     let Some(place) = list.iter_mut().find(|saved| same_place(saved, &target)) else {
         return false;
     };
+    let normalized = min_severity
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    if let Some(value) = normalized.as_deref() {
+        if value != "off" && crate::alerts::severity_rank(Some(value)) < 0 {
+            return false;
+        }
+    }
     let map = place.alert_filter.get_or_insert_with(BTreeMap::new);
-    match min_severity.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(value) => { map.insert(category_key.to_string(), value.to_string()); }
+    match normalized {
+        Some(value) => { map.insert(category_key.to_string(), value); }
         None => { map.remove(category_key); }
     }
     if map.is_empty() {
@@ -669,6 +677,17 @@ mod tests {
         // Clearing every entry removes the map cleanly, including whitespace-only values.
         assert!(set_saved_alert_filter(&mut updated, 52.52, 13.405, "frost", Some("   ")));
         assert!(updated[0].alert_filter.as_ref().is_some_and(|m| !m.contains_key("frost")));
+        // Mixed-case valid overrides normalize to lowercase; unknown strings are rejected.
+        assert!(set_saved_alert_filter(&mut updated, 52.52, 13.405, "wind", Some(" SEVERE ")));
+        assert_eq!(
+            updated[0].alert_filter.as_ref().and_then(|m| m.get("wind")).map(String::as_str),
+            Some("severe")
+        );
+        assert!(!set_saved_alert_filter(&mut updated, 52.52, 13.405, "wind", Some("high")));
+        assert_eq!(
+            updated[0].alert_filter.as_ref().and_then(|m| m.get("wind")).map(String::as_str),
+            Some("severe")
+        );
         set_saved_alert_filter(&mut updated, 52.52, 13.405, "wind", None);
         assert_eq!(updated[0].alert_filter, None);
     }

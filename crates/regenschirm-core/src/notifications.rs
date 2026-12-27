@@ -133,6 +133,37 @@ pub fn saved_places_to_watch(
         .collect()
 }
 
+/// Filter to apply to the active location: prefer an exact saved match (~1 km),
+/// else fall back to the nearest saved place covered by the active check when
+/// saved-place notifications are enabled.
+pub fn active_alert_filter<'a>(
+    saved: &'a [crate::location::SavedLocation],
+    active_lat: f64,
+    active_lon: f64,
+    notify_saved_places: bool,
+    cache: Option<&crate::cache::Cache>,
+) -> Option<&'a BTreeMap<String, String>> {
+    if let Some(exact) = crate::location::find_saved(saved, active_lat, active_lon) {
+        return exact.alert_filter.as_ref();
+    }
+    if !notify_saved_places {
+        return None;
+    }
+    let comparable =
+        crate::provider::warning_regions_comparable(cache, active_lat, active_lon);
+    saved
+        .iter()
+        .filter(|p| {
+            covered_by_active_check(active_lat, active_lon, p.lat, p.lon, comparable)
+        })
+        .min_by(|a, b| {
+            let da = crate::pollen::distance_km(active_lat, active_lon, a.lat, a.lon);
+            let db = crate::pollen::distance_km(active_lat, active_lon, b.lat, b.lon);
+            da.total_cmp(&db)
+        })
+        .and_then(|p| p.alert_filter.as_ref())
+}
+
 /// Dedup key for one alert; severity is included so a severity upgrade notifies
 /// again. The `nina:` prefix marks keys that `updated_seen_keys` must keep
 /// when the civil endpoint failed.
@@ -1222,5 +1253,35 @@ mod tests {
         assert_eq!(active_res.events.len(), 2);
         assert!(active_res.events.iter().any(|e| e.id.contains("3:Severe") && e.high_priority));
         assert!(active_res.events.iter().any(|e| e.channel == NotificationChannel::CivilAlerts));
+
+        // A saved place ~1.45 km away (outside find_saved's ~1 km box, inside
+        // SAVED_PLACE_MIN_DISTANCE_KM) still applies when covered by the active
+        // check and saved-place notifications are on.
+        let base = std::env::temp_dir().join(format!(
+            "regenschirm-filter-near-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let emma_cache = crate::cache::Cache::new(base.clone());
+        emma_cache.save_named(
+            "meteoalarm_feed_IT",
+            &include_str!("../../../tests/fixtures/meteoalarm_italy.xml").to_string(),
+        );
+        let nearby = vec![crate::location::SavedLocation {
+            name: "Rome Home".into(),
+            lat: 41.9158,
+            lon: 12.4964,
+            alert_filter: Some(filter.clone()),
+        }];
+        assert!(saved_places_to_watch(&nearby, 41.9028, 12.4964, Some(&emma_cache)).is_empty());
+        assert_eq!(
+            active_alert_filter(&nearby, 41.9028, 12.4964, true, Some(&emma_cache)),
+            Some(&filter),
+        );
+        assert_eq!(
+            active_alert_filter(&nearby, 41.9028, 12.4964, false, Some(&emma_cache)),
+            None,
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

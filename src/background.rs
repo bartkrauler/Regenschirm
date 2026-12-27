@@ -206,11 +206,9 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
     } else {
         Vec::new()
     };
-    let active_filter = regenschirm_core::location::find_saved(&saved, lat, lon)
-        .and_then(|p| p.alert_filter.clone());
 
     glib::MainContext::default().spawn_local(async move {
-        let (alerts, saved_alerts, nowcast, storm_nc, pollen_rep, aurora_rep) = gio::spawn_blocking(move || {
+        let (alerts, active_filter, saved_alerts, nowcast, storm_nc, pollen_rep, aurora_rep) = gio::spawn_blocking(move || {
             let utc_now = chrono::Utc::now();
             let alerts = if want_alerts {
                 match regenschirm_core::provider::alerts_cached(
@@ -227,10 +225,14 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
             // is available for the nearby-place comparison. A failed active
             // check cannot cover nearby saved places.
             let active_complete = alerts.as_ref().is_some_and(|a| !a.civil_failed);
+            let filter_cache = if active_complete { Some(crate::cache::instance()) } else { None };
+            let active_filter = regenschirm_core::notifications::active_alert_filter(
+                &saved, lat, lon, want_saved, filter_cache,
+            )
+            .cloned();
             let saved_places = if want_saved {
                 regenschirm_core::notifications::saved_places_to_watch(
-                    &saved, lat, lon,
-                    if active_complete { Some(crate::cache::instance()) } else { None },
+                    &saved, lat, lon, filter_cache,
                 )
             } else {
                 Vec::new()
@@ -297,8 +299,8 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
                     }
                 }
             } else { None };
-            (alerts, saved_alerts, nowcast, storm_nc, pollen_rep, aurora_rep)
-        }).await.unwrap_or((None, Vec::new(), None, None, None, None));
+            (alerts, active_filter, saved_alerts, nowcast, storm_nc, pollen_rep, aurora_rep)
+        }).await.unwrap_or((None, None, Vec::new(), None, None, None, None));
         busy.set(false);
 
         // The user may have changed the location while the request ran; the

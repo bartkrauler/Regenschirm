@@ -281,7 +281,9 @@ where
             ));
             // An unscoped active-place tag may exist from when this place was
             // the active location; keep it while its warning is still active.
-            active_ids.extend(notifications::active_alert_ids(&resp, settings, now, None));
+            active_ids.extend(notifications::active_alert_ids_filtered(
+                &resp, settings, place.alert_filter.as_ref(), now, None,
+            ));
         }
     }
     (events, seen, failed, active_ids)

@@ -438,7 +438,7 @@ impl AlertCategory {
                 }
             }
         }
-        let text = raw.to_lowercase();
+        let text = raw.to_lowercase().replace('-', " ");
         let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
         let has_word = |words: &[&str]| {
             text.split(|c: char| !c.is_alphanumeric())
@@ -450,7 +450,7 @@ impl AlertCategory {
         } else if has(&["sturmflut", "storm surge", "hochwasser", "flood", "avalanche", "lawin", "inond", "översväm"]) {
             // Check compound flood/storm-surge terms before generic "sturm"/"storm".
             Self::FloodCoastal
-        } else if has(&["schneesturm", "snowstorm", "ice storm", "blizzard", "freezing rain", "eisregen"]) {
+        } else if has(&["schneesturm", "snowstorm", "snöstorm", "isstorm", "ice storm", "blizzard", "freezing rain", "eisregen"]) {
             Self::SnowIce
         } else if has(&["sturm", "wind", "orkan", "gale", "böe", "gust", "hurricane", "typhoon", "storm", "kuling", "viento"])
             || has_word(&["vent"])
@@ -971,8 +971,11 @@ mod tests {
         };
         assert_eq!(AlertCategory::classify(&with_event(None, Some("Sturmflut"))), AlertCategory::FloodCoastal);
         assert_eq!(AlertCategory::classify(&with_event(Some("Storm Surge"), None)), AlertCategory::FloodCoastal);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Storm-surge"), None)), AlertCategory::FloodCoastal);
         assert_eq!(AlertCategory::classify(&with_event(None, Some("Schneesturm"))), AlertCategory::SnowIce);
         assert_eq!(AlertCategory::classify(&with_event(Some("Snowstorm"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Snöstorm"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Isstorm"), None)), AlertCategory::SnowIce);
         assert_eq!(AlertCategory::classify(&with_event(Some("Ice Storm"), None)), AlertCategory::SnowIce);
         assert_eq!(AlertCategory::classify(&with_event(Some("Heat Event"), None)), AlertCategory::Heat);
         assert_eq!(AlertCategory::classify(&with_event(Some("Flood Event"), None)), AlertCategory::FloodCoastal);

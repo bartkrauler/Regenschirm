@@ -1067,6 +1067,11 @@ mod tests {
             list[0].alert_filter.as_ref().and_then(|m| m.get("frost")).map(String::as_str),
             Some("off"),
         );
+        let json = set_saved_alert_filter(json, 53.55, 9.99, "frost".into(), Some("high".into()));
+        assert_eq!(
+            location::parse_saved(&json)[0].alert_filter.as_ref().and_then(|m| m.get("frost")).map(String::as_str),
+            Some("off"),
+        );
         let json = set_saved_alert_filter(json, 53.55, 9.99, "frost".into(), Some("   ".into()));
         assert_eq!(location::parse_saved(&json)[0].alert_filter, None);
     }
