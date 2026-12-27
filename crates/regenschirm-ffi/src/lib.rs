@@ -672,7 +672,7 @@ mod tests {
         let active_key = regenschirm_core::notifications::place_id(active_lat, active_lon);
         let near_active = (41.9028, 12.4964);
         let near_saved = SavedLocation {
-            name: "Nearby".into(), lat: 41.906, lon: 12.4964,
+            name: "Nearby".into(), lat: 41.906, lon: 12.4964, alert_filter: None,
         };
         let near_key = regenschirm_core::notifications::place_id(near_saved.lat, near_saved.lon);
         assert_ne!(
@@ -812,8 +812,8 @@ mod tests {
             .replace("2026-", "2099-");
         cache.save_named("meteoalarm_feed_FR", &france);
         let (active_lat, active_lon) = (41.9028, 12.4964);
-        let near = SavedLocation { name: "Nearby".into(), lat: 41.906, lon: 12.4964 };
-        let far = SavedLocation { name: "Grenoble".into(), lat: 45.1885, lon: 5.7245 };
+        let near = SavedLocation { name: "Nearby".into(), lat: 41.906, lon: 12.4964, alert_filter: None };
+        let far = SavedLocation { name: "Grenoble".into(), lat: 45.1885, lon: 5.7245, alert_filter: None };
         let age = regenschirm_core::cache::MAX_AGE_SECS;
         let active_resp = regenschirm_core::provider::cached_alerts(
             &cache, active_lat, active_lon, age,
@@ -903,7 +903,7 @@ mod tests {
             .replace("2026-", "2099-");
         cache.save_named("meteoalarm_feed_IT", &italy);
         let (active_lat, active_lon) = (41.9028, 12.4964);
-        let near = SavedLocation { name: "Nearby".into(), lat: 41.906, lon: 12.4964 };
+        let near = SavedLocation { name: "Nearby".into(), lat: 41.906, lon: 12.4964, alert_filter: None };
         let near_key = regenschirm_core::notifications::place_id(near.lat, near.lon);
         let mut settings = FfiAppSettings::from(&AppSettings::default());
         settings.notify_warnings = true;
@@ -1060,7 +1060,7 @@ mod tests {
         assert_eq!(list[0].name, "Hamburg");
         let json = remove_saved_place(json, 52.52, 13.405);
         let list: Vec<SavedLocation> = location::parse_saved(&json);
-        assert_eq!(list, vec![SavedLocation { name: "Hamburg".into(), lat: 53.55, lon: 9.99 }]);
+        assert_eq!(list, vec![SavedLocation { name: "Hamburg".into(), lat: 53.55, lon: 9.99, alert_filter: None }]);
     }
 
     #[test]
@@ -1329,7 +1329,7 @@ mod tests {
         // Switched off, a saved place must not cause a request or a retry.
         settings.notify_saved_places = false;
         settings.saved_locations = location::serialize_saved(&[SavedLocation {
-            name: "Berlin".into(), lat: 52.52, lon: 13.405,
+            name: "Berlin".into(), lat: 52.52, lon: 13.405, alert_filter: None,
         }]);
         let result = client.check_saved_place_notifications(
             "Europe/Berlin".into(), settings.clone(), "en".into(), false,

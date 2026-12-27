@@ -112,6 +112,7 @@ pub(super) fn location_popover(
                     name: p.name.clone(),
                     lat: p.lat,
                     lon: p.lon,
+                    alert_filter: None,
                 });
                 s.set_string("city-name", &p.name);
                 s.set_double("city-lat", p.lat);

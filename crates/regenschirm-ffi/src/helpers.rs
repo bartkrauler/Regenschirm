@@ -270,13 +270,15 @@ where
         let Some(resp) = resp else { continue };
         failed |= resp.civil_failed;
         let scope = notifications::seen_scope(place.lat, place.lon);
-        let (new, updated) = notifications::check_saved_place_alerts_scoped(
-            &resp, settings, units, now, &key, &scope, &place.name, &seen,
+        let (new, updated) = notifications::check_saved_place_alerts_filtered(
+            &resp, settings, place.alert_filter.as_ref(), units, now, &key, &scope, &place.name, &seen,
         );
         events.extend(new);
         seen = updated;
         if !resp.civil_failed {
-            active_ids.extend(notifications::active_alert_ids(&resp, settings, now, Some(&key)));
+            active_ids.extend(notifications::active_alert_ids_filtered(
+                &resp, settings, place.alert_filter.as_ref(), now, Some(&key),
+            ));
             // An unscoped active-place tag may exist from when this place was
             // the active location; keep it while its warning is still active.
             active_ids.extend(notifications::active_alert_ids(&resp, settings, now, None));

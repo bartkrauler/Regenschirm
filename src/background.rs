@@ -332,8 +332,8 @@ fn fetch(app: adw::Application, settings: Settings, busy: Rc<Cell<bool>>, lat: f
             let Some(response) = saved_resp else { continue; };
             let saved_key = regenschirm_core::notifications::place_id(saved_place.lat, saved_place.lon);
             let saved_scope = regenschirm_core::notifications::seen_scope(saved_place.lat, saved_place.lon);
-            let (events, seen) = regenschirm_core::notifications::check_saved_place_alerts_scoped(
-                &response, &app_settings, &units, chrono::Utc::now(),
+            let (events, seen) = regenschirm_core::notifications::check_saved_place_alerts_filtered(
+                &response, &app_settings, saved_place.alert_filter.as_ref(), &units, chrono::Utc::now(),
                 &saved_key, &saved_scope, &saved_place.name, &result.notified_alerts,
             );
             result.events.extend(events);

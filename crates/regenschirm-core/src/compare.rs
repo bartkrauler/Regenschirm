@@ -236,8 +236,8 @@ mod tests {
         let dir = scratch("snapshot");
         let cache = Cache::new(dir);
         let places = vec![
-            SavedLocation { name: "Berlin".into(), lat: 52.52, lon: 13.405 },
-            SavedLocation { name: "Hamburg".into(), lat: 53.55, lon: 9.99 },
+            SavedLocation { name: "Berlin".into(), lat: 52.52, lon: 13.405, alert_filter: None },
+            SavedLocation { name: "Hamburg".into(), lat: 53.55, lon: 9.99, alert_filter: None },
         ];
         cache.save("current", 52.52, 13.405, &current(4.5, "cloudy", "dry"));
         cache.save(&weather_key(false, false), 52.52, 13.405, &multi_day_weather(3.0));

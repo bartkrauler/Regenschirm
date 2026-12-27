@@ -152,6 +152,7 @@ pub fn build(
                     name: p.name.clone(),
                     lat: p.lat,
                     lon: p.lon,
+                    alert_filter: None,
                 });
                 s.set_string("city-name", &p.name);
                 s.set_double("city-lat", p.lat);
@@ -367,6 +368,11 @@ pub fn build(
     notifications.add(&aurora);
     notifications.add(&status_row);
     notify_page.add(&notifications);
+
+    let saved_filters = saved_place_filters_group(settings, &warnings, &saved_places);
+    if let Some(group) = saved_filters {
+        notify_page.add(&group);
+    }
 
     // ---- GNOME Notification Center ----
     notify_page.add(&shell_widget_group(settings));
@@ -640,6 +646,89 @@ fn notify_switch(
         }
     });
     row
+}
+
+/// Optional per-saved-place warning filters (category × minimum severity).
+/// Absent overrides inherit the global `notify-warning-min-severity` setting.
+fn saved_place_filters_group(
+    settings: &Settings,
+    warnings: &adw::SwitchRow,
+    saved_places: &adw::SwitchRow,
+) -> Option<adw::PreferencesGroup> {
+    let places = crate::location::saved(settings);
+    if places.is_empty() {
+        return None;
+    }
+    let show_state = settings.boolean("show-state");
+    let show_country = settings.boolean("show-country");
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&tr("Saved place warning filters"));
+    group.set_description(Some(&tr(
+        "Override the minimum warning level or mute individual categories per saved place.",
+    )));
+
+    const CHOICES: [(&str, Option<&str>); 6] = [
+        ("Default", None),
+        ("Off", Some("off")),
+        ("All (Minor+)", Some("minor")),
+        ("Moderate+", Some("moderate")),
+        ("Severe+", Some("severe")),
+        ("Extreme only", Some("extreme")),
+    ];
+
+    for place in places {
+        let expander = adw::ExpanderRow::new();
+        let label = crate::location::format_place(&place.name, None, None, show_state, show_country);
+        expander.set_title(&label);
+        for cat in regenschirm_core::alerts::AlertCategory::ALL {
+            let names: Vec<String> = CHOICES.iter().map(|(l, _)| tr(l)).collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let model = gtk::StringList::new(&refs);
+            let row = adw::ComboRow::new();
+            row.set_title(&cat.label());
+            row.set_model(Some(&model));
+
+            let current = place
+                .alert_filter
+                .as_ref()
+                .and_then(|m| m.get(cat.as_key()))
+                .map(String::as_str);
+            let idx = CHOICES
+                .iter()
+                .position(|(_, v)| *v == current)
+                .unwrap_or(0);
+            row.set_selected(idx as u32);
+
+            let s = settings.clone();
+            let lat = place.lat;
+            let lon = place.lon;
+            let key = cat.as_key();
+            row.connect_selected_notify(move |r| {
+                let selected = CHOICES.get(r.selected() as usize).and_then(|(_, v)| *v);
+                let mut list = crate::location::saved(&s);
+                if regenschirm_core::location::set_saved_alert_filter(&mut list, lat, lon, key, selected) {
+                    s.set_string(
+                        "saved-locations",
+                        &regenschirm_core::location::serialize_saved(&list),
+                    );
+                }
+            });
+            expander.add_row(&row);
+        }
+        group.add(&expander);
+    }
+
+    let sync_sensitive = {
+        let g = group.clone();
+        let w = warnings.clone();
+        let sp = saved_places.clone();
+        move || g.set_sensitive(w.is_active() && sp.is_active())
+    };
+    sync_sensitive();
+    let s1 = sync_sensitive.clone();
+    warnings.connect_active_notify(move |_| s1());
+    saved_places.connect_active_notify(move |_| sync_sensitive());
+    Some(group)
 }
 
 /// Request background-run permission once when a notification switch turns on;

@@ -363,8 +363,123 @@ pub fn grouped_visible_alerts(resp: &AlertsResponse, now: DateTime<Utc>, units: 
     refs.into_iter().cloned().collect()
 }
 
+/// Canonical weather warning element categories for per-place push filters.
+/// Best-effort classification from provider-localized `event_de` / `event_en`
+/// (with headline fallback).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AlertCategory {
+    Wind,
+    Thunderstorm,
+    Rain,
+    SnowIce,
+    Frost,
+    Heat,
+    Fog,
+    FloodCoastal,
+    Other,
+}
+
+impl AlertCategory {
+    pub const ALL: [AlertCategory; 9] = [
+        Self::Wind,
+        Self::Thunderstorm,
+        Self::Rain,
+        Self::SnowIce,
+        Self::Frost,
+        Self::Heat,
+        Self::Fog,
+        Self::FloodCoastal,
+        Self::Other,
+    ];
+
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Wind => "wind",
+            Self::Thunderstorm => "thunderstorm",
+            Self::Rain => "rain",
+            Self::SnowIce => "snow_ice",
+            Self::Frost => "frost",
+            Self::Heat => "heat",
+            Self::Fog => "fog",
+            Self::FloodCoastal => "flood_coastal",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "wind" => Some(Self::Wind),
+            "thunderstorm" => Some(Self::Thunderstorm),
+            "rain" => Some(Self::Rain),
+            "snow_ice" => Some(Self::SnowIce),
+            "frost" => Some(Self::Frost),
+            "heat" => Some(Self::Heat),
+            "fog" => Some(Self::Fog),
+            "flood_coastal" => Some(Self::FloodCoastal),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Wind => tr("Wind"),
+            Self::Thunderstorm => tr("Thunderstorm"),
+            Self::Rain => tr("Rain"),
+            Self::SnowIce => tr("Snow / Ice"),
+            Self::Frost => tr("Frost"),
+            Self::Heat => tr("Heat"),
+            Self::Fog => tr("Fog"),
+            Self::FloodCoastal => tr("Flood / Coastal"),
+            Self::Other => tr("Other"),
+        }
+    }
+
+    /// Classify an alert across providers using its event name (falling back to
+    /// headline when the event is empty). Order puts thunderstorms before wind/rain.
+    pub fn classify(alert: &Alert) -> Self {
+        let mut raw = String::new();
+        for part in [alert.event_de.as_deref(), alert.event_en.as_deref()] {
+            if let Some(s) = part.map(str::trim).filter(|s| !s.is_empty()) {
+                raw.push(' ');
+                raw.push_str(s);
+            }
+        }
+        if raw.is_empty() {
+            for part in [alert.headline_de.as_deref(), alert.headline_en.as_deref()] {
+                if let Some(s) = part.map(str::trim).filter(|s| !s.is_empty()) {
+                    raw.push(' ');
+                    raw.push_str(s);
+                }
+            }
+        }
+        let text = raw.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+
+        if has(&["gewitter", "thunderstorm", "tornado", "squall", "lightning", "orage", "tormenta", "åska"]) {
+            Self::Thunderstorm
+        } else if has(&["sturm", "wind", "orkan", "gale", "böe", "gust", "hurricane", "typhoon", "storm", "kuling", "vent", "viento"]) {
+            Self::Wind
+        } else if has(&["hochwasser", "flood", "sturmflut", "coastal", "marine", "küst", "surge", "avalanche", "lawin", "inond", "översväm"]) {
+            Self::FloodCoastal
+        } else if has(&["schnee", "snow", "glätte", "glatteis", "ice", "icy", "sleet", "blizzard", "neige", "nieve", "snö", "halka"]) {
+            Self::SnowIce
+        } else if has(&["frost", "freeze", "gel", "helada", "kyla"]) {
+            Self::Frost
+        } else if has(&["hitze", "heat", "canicule", "calor", "värme", "high temperature"]) {
+            Self::Heat
+        } else if has(&["nebel", "fog", "brouillard", "niebla", "dimma"]) {
+            Self::Fog
+        } else if has(&["regen", "rain", "precipitation", "niederschlag", "tauwetter", "pluie", "lluvia", "regn", "shower"]) {
+            Self::Rain
+        } else {
+            Self::Other
+        }
+    }
+}
+
 pub fn severity_rank(s: Option<&str>) -> i32 {
-    match s.unwrap_or("") {
+    match s.unwrap_or("").trim().to_ascii_lowercase().as_str() {
         "extreme" => 3,
         "severe" => 2,
         "moderate" => 1,

@@ -8,7 +8,7 @@
 
 use crate::api::ApiResult;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -516,6 +516,10 @@ pub struct SavedLocation {
     pub name: String,
     pub lat: f64,
     pub lon: f64,
+    /// Optional per-category minimum severity overrides (`"wind" -> "severe"`,
+    /// `"frost" -> "off"`). Absent categories fall back to the global setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_filter: Option<BTreeMap<String, String>>,
 }
 
 pub const MAX_SAVED: usize = 10;
@@ -530,10 +534,44 @@ pub fn serialize_saved(list: &[SavedLocation]) -> String {
 }
 
 /// Newest first, duplicate coordinates move to the top instead of repeating.
-pub fn add_saved(list: &mut Vec<SavedLocation>, place: SavedLocation) {
+/// Preserves an existing `alert_filter` when the caller passes `None`.
+pub fn add_saved(list: &mut Vec<SavedLocation>, mut place: SavedLocation) {
+    if place.alert_filter.is_none() {
+        if let Some(existing) = list.iter().find(|saved| same_place(saved, &place)) {
+            place.alert_filter = existing.alert_filter.clone();
+        }
+    }
     list.retain(|saved| !same_place(saved, &place));
     list.insert(0, place);
     list.truncate(MAX_SAVED);
+}
+
+/// Update one category override for a saved place; `None` restores the global default.
+pub fn set_saved_alert_filter(
+    list: &mut [SavedLocation],
+    lat: f64,
+    lon: f64,
+    category_key: &str,
+    min_severity: Option<&str>,
+) -> bool {
+    let target = SavedLocation {
+        name: String::new(),
+        lat,
+        lon,
+        alert_filter: None,
+    };
+    let Some(place) = list.iter_mut().find(|saved| same_place(saved, &target)) else {
+        return false;
+    };
+    let map = place.alert_filter.get_or_insert_with(BTreeMap::new);
+    match min_severity.filter(|s| !s.is_empty()) {
+        Some(value) => { map.insert(category_key.to_string(), value.to_string()); }
+        None => { map.remove(category_key); }
+    }
+    if map.is_empty() {
+        place.alert_filter = None;
+    }
+    true
 }
 
 pub fn remove_saved(list: &mut Vec<SavedLocation>, target: &SavedLocation) {
@@ -554,6 +592,7 @@ mod tests {
             name: name.to_string(),
             lat,
             lon,
+            alert_filter: None,
         }
     }
 
@@ -591,6 +630,31 @@ mod tests {
         }
         assert_eq!(list.len(), MAX_SAVED);
         assert_eq!(list[0].name, format!("Place {}", MAX_SAVED + 3));
+    }
+
+    #[test]
+    fn saved_alert_filters_round_trip_and_survive_readd() {
+        let legacy = r#"[{"name":"Berlin","lat":52.52,"lon":13.405}]"#;
+        let mut list = parse_saved(legacy);
+        assert_eq!(list[0].alert_filter, None);
+        assert!(set_saved_alert_filter(&mut list, 52.52, 13.405, "frost", Some("off")));
+        assert!(set_saved_alert_filter(&mut list, 52.52, 13.405, "wind", Some("severe")));
+        let round = parse_saved(&serialize_saved(&list));
+        assert_eq!(
+            round[0].alert_filter.as_ref().and_then(|m| m.get("frost")).map(String::as_str),
+            Some("off")
+        );
+        // Re-adding the same coordinates without a filter keeps the configured overrides.
+        let mut updated = round;
+        add_saved(&mut updated, place("Berlin", 52.52, 13.405));
+        assert_eq!(
+            updated[0].alert_filter.as_ref().and_then(|m| m.get("wind")).map(String::as_str),
+            Some("severe")
+        );
+        // Clearing every entry removes the map cleanly.
+        set_saved_alert_filter(&mut updated, 52.52, 13.405, "frost", None);
+        set_saved_alert_filter(&mut updated, 52.52, 13.405, "wind", None);
+        assert_eq!(updated[0].alert_filter, None);
     }
 
     #[test]
