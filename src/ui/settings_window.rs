@@ -676,7 +676,7 @@ fn saved_place_filters_group(
     ];
 
     for place in places {
-        let expander = adw::ExpanderRow::new();
+        let expander = adw::ExpanderRow::builder().use_markup(false).build();
         let label = crate::location::format_place(&place.name, None, None, show_state, show_country);
         expander.set_title(&label);
         for cat in regenschirm_core::alerts::AlertCategory::ALL {

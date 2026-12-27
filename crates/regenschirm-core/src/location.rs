@@ -546,21 +546,6 @@ pub fn add_saved(list: &mut Vec<SavedLocation>, mut place: SavedLocation) {
     list.truncate(MAX_SAVED);
 }
 
-/// Look up the saved location matching `lat`/`lon` (~1 km tolerance).
-pub fn find_saved<'a>(
-    list: &'a [SavedLocation],
-    lat: f64,
-    lon: f64,
-) -> Option<&'a SavedLocation> {
-    let target = SavedLocation {
-        name: String::new(),
-        lat,
-        lon,
-        alert_filter: None,
-    };
-    list.iter().find(|saved| same_place(saved, &target))
-}
-
 /// Update one category override for a saved place; `None` restores the global default.
 pub fn set_saved_alert_filter(
     list: &mut [SavedLocation],
@@ -602,8 +587,12 @@ pub fn remove_saved(list: &mut Vec<SavedLocation>, target: &SavedLocation) {
 }
 
 /// Treat places within ~1 km as the same saved location.
+pub fn is_same_coords(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> bool {
+    (a_lat - b_lat).abs() < 0.01 && (a_lon - b_lon).abs() < 0.01
+}
+
 fn same_place(a: &SavedLocation, b: &SavedLocation) -> bool {
-    (a.lat - b.lat).abs() < 0.01 && (a.lon - b.lon).abs() < 0.01
+    is_same_coords(a.lat, a.lon, b.lat, b.lon)
 }
 
 #[cfg(test)]
