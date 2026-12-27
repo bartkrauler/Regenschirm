@@ -1411,9 +1411,9 @@ impl RegenschirmClient {
         Ok(clusters
             .into_iter()
             .map(|c| {
-                let (id, name, elevation_m, temp_c) = match c.station {
-                    Some(s) => (Some(s.id), Some(s.name), s.elevation_m, s.temp_c),
-                    None => (None, None, None, None),
+                let (id, name, elevation_m) = match c.station {
+                    Some(s) => (Some(s.id), Some(s.name), s.elevation_m),
+                    None => (None, None, None),
                 };
                 FfiStationCluster {
                     lat: c.lat,
@@ -1422,7 +1422,6 @@ impl RegenschirmClient {
                     id,
                     name,
                     elevation_m,
-                    temp_c,
                 }
             })
             .collect())

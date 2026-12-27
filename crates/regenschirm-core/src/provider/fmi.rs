@@ -332,10 +332,12 @@ fn station_list() -> Option<Vec<FmiStation>> {
     Some(stations)
 }
 
-/// Cached FMI AWS station markers for the map overlay.
-pub fn station_markers() -> Vec<crate::stations::StationMarker> {
-    station_list()
-        .unwrap_or_default()
+/// Cached FMI AWS station markers for the map overlay. Errs when the
+/// station list is unavailable instead of pretending there are no stations.
+pub fn station_markers() -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let stations =
+        station_list().ok_or_else(|| "FMI station list unavailable".to_string())?;
+    Ok(stations
         .into_iter()
         .map(|s| crate::stations::StationMarker {
             id: format!("fmi:{:.3},{:.3}", s.lat, s.lon),
@@ -343,9 +345,8 @@ pub fn station_markers() -> Vec<crate::stations::StationMarker> {
             lat: s.lat,
             lon: s.lon,
             elevation_m: None,
-            temp_c: None,
         })
-        .collect()
+        .collect())
 }
 
 /// Real station name for the observation coordinates; falls back to the

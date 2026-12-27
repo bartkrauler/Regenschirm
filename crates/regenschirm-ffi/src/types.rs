@@ -480,7 +480,6 @@ pub struct FfiStationCluster {
     pub id: Option<String>,
     pub name: Option<String>,
     pub elevation_m: Option<f64>,
-    pub temp_c: Option<f64>,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]

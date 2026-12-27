@@ -22,7 +22,7 @@ const MAX_CLUSTERS: usize = 200;
 const MAX_RADIUS_M: f64 = 250_000.0;
 const MIN_RADIUS_M: f64 = 20_000.0;
 const TILE_DEG: f64 = 2.0;
-const MAX_TILES: usize = 36;
+const MAX_TILES: usize = 144;
 const SOURCES_TTL: Duration = Duration::from_secs(3600);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,7 +32,6 @@ pub struct StationMarker {
     pub lat: f64,
     pub lon: f64,
     pub elevation_m: Option<f64>,
-    pub temp_c: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -217,7 +216,6 @@ fn filter_brightsky_sources(sources: Vec<BrightSkySource>) -> Vec<StationMarker>
             lat: s.lat,
             lon: s.lon,
             elevation_m: s.height.filter(|h| h.is_finite()),
-            temp_c: None,
         });
     }
     out
@@ -242,9 +240,10 @@ fn bbox_centre(north: f64, south: f64, west: f64, east: f64) -> (f64, f64) {
 /// Bright Sky queries covering a bbox: `(lat, lon, radius_m)` per tile, each
 /// radius reaching the tile's farthest corner (capped at `MAX_RADIUS_M`).
 /// Tiles are aligned to a global grid so panning reuses cached neighbours;
-/// the grid coarsens for huge viewports instead of issuing unbounded tiles.
-/// `shortcut:` a world-size viewport still only queries `MAX_TILES` capped
-/// discs, so some corners can miss stations at that zoom-out.
+/// the grid coarsens only beyond `MAX_TILES` tiles, which keeps ordinary
+/// country/Europe viewports at 2° tiles whose corners stay within the cap.
+/// `shortcut:` a viewport needing >`MAX_TILES` tiles is coarsened and its
+/// radii clamped, which can leave corner pockets uncovered at that zoom-out.
 fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, u32)> {
     if ![north, south, west, east].iter().all(|v| v.is_finite()) {
         return Vec::new();
@@ -321,13 +320,19 @@ fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMar
         ],
         MAX_SOURCE_BYTES,
     )?;
-    let parsed: BrightSkySources =
-        serde_json::from_str(&body).map_err(|e| format!("brightsky sources parse: {e}"))?;
-    let markers = filter_brightsky_sources(parsed.sources);
+    let markers = parse_brightsky_sources(&body)?;
     if let Ok(mut cache) = SOURCES_CACHE.lock() {
         cache.retain(|_, (at, _)| at.elapsed() < SOURCES_TTL);
         if cache.len() >= 64 {
-            cache.clear();
+            // Evict the oldest entry only; flushing all would discard hot
+            // interior tiles a touring session keeps reusing.
+            if let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, (at, _))| *at)
+                .map(|(k, _)| *k)
+            {
+                cache.remove(&oldest);
+            }
         }
         cache.insert(key, (Instant::now(), markers.clone()));
     }
@@ -339,8 +344,14 @@ fn fetch_brightsky(north: f64, south: f64, west: f64, east: f64) -> ApiResult<Ve
     let mut seen_coords = HashSet::new();
     let mut out = Vec::new();
     let mut first_err: Option<String> = None;
-    for (lat, lon, radius_m) in tile_queries(north, south, west, east) {
-        match brightsky_tile(lat, lon, radius_m) {
+    // Tiles download concurrently (6 workers, like the radar providers);
+    // a Germany-sized viewport is ~25 tiles, far too slow one by one.
+    let tiles = tile_queries(north, south, west, east);
+    let results = crate::provider::map_ordered(&tiles, 6, |&(lat, lon, radius_m)| {
+        brightsky_tile(lat, lon, radius_m)
+    });
+    for result in results {
+        match result {
             Ok(markers) => {
                 for m in markers {
                     let coord_key = format!("{:.4},{:.4}", m.lat, m.lon);
@@ -384,7 +395,7 @@ pub fn fetch_in_bbox(
     let raw = match crate::provider::resolve(centre_lat, centre_lon) {
         ProviderId::Dwd => fetch_brightsky(north, south, west, east)?,
         ProviderId::Smhi => crate::provider::smhi::station_markers()?,
-        ProviderId::Fmi => crate::provider::fmi::station_markers(),
+        ProviderId::Fmi => crate::provider::fmi::station_markers()?,
         _ => Vec::new(),
     };
     Ok(filter_bbox(&raw, north, south, west, east))
@@ -428,9 +439,9 @@ mod tests {
     #[test]
     fn filters_clusters() {
         let stations = vec![
-            StationMarker { id: "a".into(), name: "A".into(), lat: 52.51, lon: 13.41, elevation_m: Some(34.0), temp_c: Some(8.2) },
-            StationMarker { id: "b".into(), name: "B".into(), lat: 52.53, lon: 13.43, elevation_m: None, temp_c: None },
-            StationMarker { id: "c".into(), name: "C".into(), lat: 48.14, lon: 11.58, elevation_m: None, temp_c: None },
+            StationMarker { id: "a".into(), name: "A".into(), lat: 52.51, lon: 13.41, elevation_m: Some(34.0) },
+            StationMarker { id: "b".into(), name: "B".into(), lat: 52.53, lon: 13.43, elevation_m: None },
+            StationMarker { id: "c".into(), name: "C".into(), lat: 48.14, lon: 11.58, elevation_m: None },
         ];
         let in_box = filter_bbox(&stations, 53.0, 52.0, 13.0, 14.0);
         assert_eq!(in_box.len(), 2);
@@ -451,10 +462,10 @@ mod tests {
     #[test]
     fn bbox_handles_dateline_inverted_lat_and_nan() {
         let stations = vec![
-            StationMarker { id: "e".into(), name: "E".into(), lat: 0.0, lon: 175.0, elevation_m: None, temp_c: None },
-            StationMarker { id: "w".into(), name: "W".into(), lat: 0.0, lon: -175.0, elevation_m: None, temp_c: None },
-            StationMarker { id: "m".into(), name: "M".into(), lat: 0.0, lon: 0.0, elevation_m: None, temp_c: None },
-            StationMarker { id: "n".into(), name: "N".into(), lat: 20.0, lon: 175.0, elevation_m: None, temp_c: None },
+            StationMarker { id: "e".into(), name: "E".into(), lat: 0.0, lon: 175.0, elevation_m: None },
+            StationMarker { id: "w".into(), name: "W".into(), lat: 0.0, lon: -175.0, elevation_m: None },
+            StationMarker { id: "m".into(), name: "M".into(), lat: 0.0, lon: 0.0, elevation_m: None },
+            StationMarker { id: "n".into(), name: "N".into(), lat: 20.0, lon: 175.0, elevation_m: None },
         ];
         // Dateline wrap: +/-175 kept, lon 0 dropped.
         let wrapped = filter_bbox(&stations, 10.0, -10.0, 170.0, -170.0);
@@ -509,6 +520,15 @@ mod tests {
         }
         // Small viewport stays a single query.
         assert_eq!(tile_queries(52.53, 52.51, 13.40, 13.41).len(), 1);
+
+        // Germany-plus-neighbours viewport stays at 2° tiles: the interior
+        // grid point (52, 8) must be within some tile's radius (no pocket
+        // from coarsening past the 250 km cap).
+        let tiles = tile_queries(56.0, 45.0, 4.0, 17.0);
+        assert!(tiles.iter().all(|&(_, _, r)| r <= MAX_RADIUS_M as u32));
+        assert!(tiles.iter().any(|&(c_lat, c_lon, r)| {
+            distance_km(52.0, 8.0, c_lat, c_lon) * 1000.0 <= r as f64 + 1.0
+        }));
     }
 
     #[test]

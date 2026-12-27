@@ -256,7 +256,6 @@ pub fn station_markers() -> ApiResult<Vec<crate::stations::StationMarker>> {
             lat: s.lat,
             lon: s.lon,
             elevation_m: s.height.filter(|h| h.is_finite()),
-            temp_c: None,
         })
         .collect())
 }
