@@ -797,7 +797,7 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
             if let Some(grass) = &report.grassland {
                 rows.extend(
                     grass.days.iter().filter(|d| d.level >= 3)
-                        .map(|d| (format!("{} · GLFI", d.date), crate::fire_danger::level_label(d.level))),
+                        .map(|d| (format!("{} · {}", d.date, tr("Grassland (GLFI)")), crate::fire_danger::level_label(d.level))),
                 );
             }
             m.fire_danger_days = rows;
@@ -2375,11 +2375,11 @@ mod tests {
         let m = metric_detail_model(MetricKind::FireDanger, &make_input(Some(&mixed)), &u, &settings, today, 12);
         assert_eq!(m.fire_danger_days, vec![
             ("2026-07-11".to_string(), crate::fire_danger::level_label(3)),
-            ("2026-07-10 · GLFI".to_string(), crate::fire_danger::level_label(4)),
+            (format!("2026-07-10 · {}", tr("Grassland (GLFI)")), crate::fire_danger::level_label(4)),
         ]);
         let g = metric_detail_model(MetricKind::FireDanger, &make_input(Some(&grass_only)), &u, &settings, today, 12);
         assert_eq!(g.fire_danger_days, vec![
-            ("2026-07-10 · GLFI".to_string(), crate::fire_danger::level_label(4)),
+            (format!("2026-07-10 · {}", tr("Grassland (GLFI)")), crate::fire_danger::level_label(4)),
         ]);
     }
 }

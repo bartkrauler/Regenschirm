@@ -673,16 +673,18 @@ impl CurrentSection {
                 };
                 let detail = make_detail(MetricKind::FireDanger, text, Some(level as f64));
                 pin_or_place(MetricKind::FireDanger, &chip_text, detail, &move |parent, detail, units| {
+                    let sub = grass.then(|| tr("Grassland (GLFI)"));
                     let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
-                    body.append(&value_column(&detail.value, None));
-                    if grass {
-                        let caption = gtk::Label::new(Some(&tr("Grassland (GLFI)")));
-                        caption.add_css_class("caption");
-                        caption.add_css_class("dim-label");
-                        body.append(&caption);
-                    }
+                    body.append(&value_column(&detail.value, sub.as_deref()));
                     body.append(&gauges::step_scale(level as usize, &STEPS));
-                    bento_card(MetricKind::FireDanger, tint::fire_danger(level), &body, parent, detail, units)
+                    let accessible = sub.as_deref().map(|s| {
+                        format!("{}: {} · {s}. {}", MetricKind::FireDanger.title(), detail.value, tr("Show details"))
+                    });
+                    let card = bento_card(MetricKind::FireDanger, tint::fire_danger(level), &body, parent, detail, units);
+                    if let Some(label) = accessible {
+                        card.update_property(&[gtk::accessible::Property::Label(&label)]);
+                    }
+                    card
                 });
             }
         }

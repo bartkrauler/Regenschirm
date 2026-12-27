@@ -236,6 +236,7 @@ fn fetch_index(
         return Ok(None);
     };
     parse_forecast_gz(&gz, station, dist, Local::now().date_naive())
+        .map_err(|e| format!("{label} {}", e.strip_prefix("WBI ").unwrap_or(&e)))
 }
 
 fn merge_reports(
