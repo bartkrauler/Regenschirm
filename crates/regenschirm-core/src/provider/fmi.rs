@@ -279,7 +279,11 @@ struct FmiStation {
     lon: f64,
 }
 
-static STATION_NAME_CACHE: OnceLock<Mutex<Option<(Instant, Vec<FmiStation>)>>> = OnceLock::new();
+const STATION_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+const STATION_FAILURE_BACKOFF: StdDuration = StdDuration::from_secs(60);
+
+static STATION_NAME_CACHE: OnceLock<Mutex<Option<(Instant, Option<Vec<FmiStation>>)>>> =
+    OnceLock::new();
 
 /// Extract names/coordinates from the FMI AWS metadata GML. Names live in a
 /// `gml:name` with `codeSpace` ending in `locationcode/name`; positions are
@@ -304,15 +308,21 @@ fn parse_station_list(xml: &str) -> Vec<FmiStation> {
     out
 }
 
-/// Station names from the FMI AWS network metadata, cached for a day.
+/// Station names from the FMI AWS network metadata, cached for a day; a
+/// failed fetch is remembered for a minute so repeated pans fail fast.
 fn station_list() -> Option<Vec<FmiStation>> {
     let cell = STATION_NAME_CACHE.get_or_init(|| Mutex::new(None));
-    if let Some((at, stations)) = cell.lock().unwrap().as_ref() {
-        if at.elapsed() < StdDuration::from_secs(24 * 3600) {
-            return Some(stations.clone());
+    if let Some((at, cached)) = cell.lock().unwrap().as_ref() {
+        let ttl = if cached.is_some() {
+            StdDuration::from_secs(24 * 3600)
+        } else {
+            STATION_FAILURE_BACKOFF
+        };
+        if at.elapsed() < ttl {
+            return cached.clone();
         }
     }
-    let body = get_bytes_url(
+    let stations = crate::api::get_bytes_url_timeout(
         WFS,
         &[
             ("service", "WFS".to_string()),
@@ -322,14 +332,13 @@ fn station_list() -> Option<Vec<FmiStation>> {
             ("networkid", "121".to_string()),
         ],
         2 * 1024 * 1024,
+        STATION_TIMEOUT,
     )
-    .ok()?;
-    let stations = parse_station_list(&String::from_utf8_lossy(&body));
-    if stations.is_empty() {
-        return None;
-    }
+    .ok()
+    .map(|body| parse_station_list(&String::from_utf8_lossy(&body)))
+    .filter(|stations| !stations.is_empty());
     *cell.lock().unwrap() = Some((Instant::now(), stations.clone()));
-    Some(stations)
+    stations
 }
 
 /// Cached FMI AWS station markers for the map overlay. Errs when the

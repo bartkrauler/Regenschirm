@@ -16,11 +16,6 @@ use std::time::{Duration, Instant};
 
 const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CLUSTERS: usize = 200;
-/// Bright Sky caps `max_dist` well below a country-sized viewport and a
-/// 250 km answer is already ~1.5 MB, so large viewports are tiled into
-/// requests whose radius never exceeds this.
-const MAX_RADIUS_M: f64 = 250_000.0;
-const MIN_RADIUS_M: f64 = 20_000.0;
 const TILE_DEG: f64 = 2.0;
 /// Cap for the tile cache and for provider-sampling grid points. Bright Sky
 /// tiles themselves only ever cover the DE box below (~30 tiles at 2°).
@@ -136,16 +131,18 @@ pub fn cluster(
     }
     let mut step = if cell_deg.is_finite() && cell_deg > 0.0 { cell_deg } else { 0.25 };
     loop {
+        let lon_cols = ((360.0 / step).ceil() as i64).max(1);
         let mut buckets: BTreeMap<(i64, i64), Vec<&StationMarker>> = BTreeMap::new();
         for s in stations {
             if !s.lat.is_finite() || !s.lon.is_finite() {
                 continue;
             }
             // Offset the grid so once step exceeds the coordinate range all
-            // remaining stations collapse into one cell and the loop ends.
+            // remaining stations collapse into one cell and the loop ends;
+            // longitude columns wrap around the antimeridian.
             let key = (
                 ((s.lat + 90.0) / step).floor() as i64,
-                ((s.lon + 180.0) / step).floor() as i64,
+                (((s.lon + 180.0) / step).floor() as i64).rem_euclid(lon_cols),
             );
             buckets.entry(key).or_default().push(s);
         }
@@ -163,7 +160,17 @@ pub fn cluster(
                     }
                 } else {
                     let lat = group.iter().map(|s| s.lat).sum::<f64>() / count as f64;
-                    let lon = group.iter().map(|s| s.lon).sum::<f64>() / count as f64;
+                    // Average longitude along the shortest arc so a cluster
+                    // straddling ±180 lands at the antimeridian, not at 0.
+                    let (sin_sum, cos_sum) = group.iter().fold((0.0_f64, 0.0_f64), |(sy, cy), s| {
+                        let r = s.lon.to_radians();
+                        (sy + r.sin(), cy + r.cos())
+                    });
+                    let lon = if sin_sum.hypot(cos_sum) < 1e-9 {
+                        group[0].lon
+                    } else {
+                        sin_sum.atan2(cos_sum).to_degrees()
+                    };
                     StationCluster {
                         lat,
                         lon,
@@ -247,7 +254,30 @@ impl ProximityDedup {
     }
 }
 
-fn filter_brightsky_sources(sources: Vec<BrightSkySource>) -> Vec<StationMarker> {
+fn source_rank(s: &BrightSkySource) -> u8 {
+    if s.observation_type.eq_ignore_ascii_case("synop") {
+        0
+    } else if s.observation_type.eq_ignore_ascii_case("current") {
+        1
+    } else {
+        2
+    }
+}
+
+fn filter_brightsky_sources(mut sources: Vec<BrightSkySource>) -> Vec<StationMarker> {
+    // `/sources` is ordered by distance from the query point, so overlapping
+    // tiles see the same station's rows in different orders. Sort into a
+    // deterministic key first: prefer the precise `synop` row over `current`'s
+    // rounded coordinates, then break ties on stable fields.
+    sources.sort_by(|a, b| {
+        source_rank(a)
+            .cmp(&source_rank(b))
+            .then_with(|| a.lat.total_cmp(&b.lat))
+            .then_with(|| a.lon.total_cmp(&b.lon))
+            .then_with(|| a.station_name.cmp(&b.station_name))
+            .then_with(|| a.dwd_station_id.cmp(&b.dwd_station_id))
+            .then_with(|| b.last_record.cmp(&a.last_record))
+    });
     let fresh_cutoff = chrono::Utc::now() - chrono::Duration::days(SOURCE_FRESH_DAYS);
     let mut dedup = ProximityDedup::default();
     let mut out = Vec::new();
@@ -318,11 +348,11 @@ fn bbox_centre(north: f64, south: f64, west: f64, east: f64) -> (f64, f64) {
 }
 
 /// Bright Sky queries covering the German part of a bbox: `(lat, lon,
-/// radius_m)` per tile, each radius reaching the tile's farthest corner
-/// (capped at `MAX_RADIUS_M`). Tiling only the DE box intersected with the
-/// bbox (~30 tiles at 2°) avoids the corner pockets and dead off-Germany
-/// discs a whole-Europe tiling produced; border-cell discs still return
-/// near-border synop rows inside the bbox.
+/// radius_m)` per tile, each radius reaching the tile's farthest corner.
+/// Tiling only the DE box intersected with the bbox (~30 tiles at 2°)
+/// avoids the corner pockets and dead off-Germany discs a whole-Europe
+/// tiling produced; border-cell discs still return near-border synop rows
+/// inside the bbox.
 /// Tiles are aligned to a global grid so panning reuses cached neighbours.
 fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, u32)> {
     if ![north, south, west, east].iter().all(|v| v.is_finite()) {
@@ -387,9 +417,7 @@ fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, 
             .iter()
             .map(|&(la_c, lo_c)| distance_km(c_lat, c_lon, la_c, lo_c))
             .fold(0.0_f64, f64::max);
-            let radius_m = (radius_km * 1000.0)
-                .clamp(MIN_RADIUS_M, MAX_RADIUS_M)
-                .round() as u32;
+            let radius_m = (radius_km * 1000.0).round() as u32;
             out.push((c_lat, normalize_lon(c_lon), radius_m));
         }
     }
@@ -421,6 +449,17 @@ fn trip_sources_backoff() {
     }
 }
 
+fn parse_brightsky_tile(body: &str) -> ApiResult<Vec<StationMarker>> {
+    match parse_brightsky_sources(body) {
+        Ok(markers) => Ok(markers),
+        Err(e) => {
+            // A malformed answer would otherwise re-download on every pan.
+            trip_sources_backoff();
+            Err(e)
+        }
+    }
+}
+
 fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMarker>> {
     let key = (
         (lat * 1000.0).round() as i64,
@@ -447,12 +486,17 @@ fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMar
         MAX_SOURCE_BYTES,
     ) {
         Ok(body) => body,
-        Err(e) => {
+        Err(crate::api::BrightskyGetError::BreakerOpen) => {
+            // The weather breaker rejected locally; do not extend that outage
+            // into the station-sources cooldown.
+            return Err("request failed: brightsky backoff active".into());
+        }
+        Err(crate::api::BrightskyGetError::Request(e)) => {
             trip_sources_backoff();
             return Err(e);
         }
     };
-    let markers = parse_brightsky_sources(&body)?;
+    let markers = parse_brightsky_tile(&body)?;
     if let Ok(mut cache) = SOURCES_CACHE.lock() {
         cache.retain(|_, (at, _)| at.elapsed() < SOURCES_TTL);
         if cache.len() >= MAX_TILES {
@@ -707,10 +751,10 @@ mod tests {
         }"#;
         let stations = parse_brightsky_sources(json).unwrap();
         assert_eq!(stations.len(), 2);
-        assert_eq!(stations[0].id, "00399");
-        assert_eq!(stations[0].name, "Berlin-Alexanderplatz");
-        assert_eq!(stations[1].id, "00403");
-        assert_eq!(stations[1].elevation_m, Some(51.0));
+        let alex = stations.iter().find(|s| s.id == "00399").unwrap();
+        assert_eq!(alex.name, "Berlin-Alexanderplatz");
+        let dahlem = stations.iter().find(|s| s.id == "00403").unwrap();
+        assert_eq!(dahlem.elevation_m, Some(51.0));
     }
 
     #[test]
@@ -817,8 +861,8 @@ mod tests {
         );
         let stations = parse_brightsky_sources(&json).unwrap();
         assert_eq!(stations.len(), 2);
-        assert_eq!(stations[0].lat, 51.0084);
-        assert_eq!(stations[1].name, "Unknown time");
+        assert!(stations.iter().any(|s| s.name == "Rotenburg-Braach" && s.lat == 51.0084));
+        assert!(stations.iter().any(|s| s.name == "Unknown time"));
     }
 
     #[test]
@@ -835,12 +879,11 @@ mod tests {
     }
 
     #[test]
-    fn brightsky_tiles_cover_large_bbox_within_radius_cap() {
-        // Germany-sized viewport: tiled (not one capped disc), every corner
-        // within some tile's radius, no radius over the cap.
+    fn brightsky_tiles_cover_large_bbox() {
+        // Germany-sized viewport: tiled (not one disc), every corner within
+        // some tile's radius.
         let tiles = tile_queries(55.0, 47.0, 6.0, 15.0);
         assert!(tiles.len() > 1 && tiles.len() <= MAX_TILES);
-        assert!(tiles.iter().all(|&(_, _, r)| r <= MAX_RADIUS_M as u32));
         for &(lat, lon) in &[(55.0, 6.0), (55.0, 15.0), (47.0, 6.0), (47.0, 15.0)] {
             assert!(
                 tiles.iter().any(|&(c_lat, c_lon, r)| {
@@ -853,10 +896,8 @@ mod tests {
         assert_eq!(tile_queries(52.53, 52.51, 13.40, 13.41).len(), 1);
 
         // Germany-plus-neighbours viewport stays at 2° tiles: the interior
-        // grid point (52, 8) must be within some tile's radius (no pocket
-        // from coarsening past the 250 km cap).
+        // grid point (52, 8) must be within some tile's radius.
         let tiles = tile_queries(56.0, 45.0, 4.0, 17.0);
-        assert!(tiles.iter().all(|&(_, _, r)| r <= MAX_RADIUS_M as u32));
         assert!(tiles.iter().any(|&(c_lat, c_lon, r)| {
             distance_km(52.0, 8.0, c_lat, c_lon) * 1000.0 <= r as f64 + 1.0
         }));
@@ -1065,5 +1106,41 @@ mod tests {
         assert!(providers_in_bbox(10.0, 0.0, -1e300, 1e300).is_empty());
         assert!(fetch_in_bbox(10.0, 0.0, -1e18, 1e18).unwrap().is_empty());
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn brightsky_representative_is_stable_across_query_order() {
+        let synop = r#"{"id": 1, "dwd_station_id": "05097", "observation_type": "synop", "station_name": "Tribsees", "lat": 54.0654, "lon": 12.7655}"#;
+        let current = r#"{"id": 2, "dwd_station_id": "05097", "observation_type": "current", "station_name": "TRIBSEES", "lat": 54.08, "lon": 12.78}"#;
+        let a = parse_brightsky_sources(&format!(r#"{{"sources": [{synop}, {current}]}}"#)).unwrap();
+        let b = parse_brightsky_sources(&format!(r#"{{"sources": [{current}, {synop}]}}"#)).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].name, "Tribsees");
+        assert_eq!(a[0].lat, 54.0654);
+    }
+
+    #[test]
+    fn sources_backoff_trips_on_parse_failure() {
+        *SOURCES_DOWN_UNTIL.lock().unwrap() = None;
+        assert!(parse_brightsky_tile("not json").is_err());
+        assert!(sources_backoff_active());
+        *SOURCES_DOWN_UNTIL.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn cluster_wraps_antimeridian_cells_and_centroid() {
+        let a = StationMarker { id: "a".into(), name: "A".into(), lat: 0.0, lon: 180.0, elevation_m: None };
+        let b = StationMarker { id: "b".into(), name: "B".into(), lat: 0.0, lon: -180.0, elevation_m: None };
+        let wrapped = cluster(&[a, b], 0.01, 10);
+        assert_eq!(wrapped.len(), 1);
+        assert_eq!(wrapped[0].count, 2);
+
+        // Straddling ±180 in one coarse cell: centroid stays at the antimeridian.
+        let c = StationMarker { id: "c".into(), name: "C".into(), lat: 0.0, lon: 179.9, elevation_m: None };
+        let d = StationMarker { id: "d".into(), name: "D".into(), lat: 0.0, lon: -179.9, elevation_m: None };
+        let merged = cluster(&[c, d], 360.0, 10);
+        assert_eq!(merged.len(), 1);
+        assert!(merged[0].lon.abs() > 179.0, "{}", merged[0].lon);
     }
 }

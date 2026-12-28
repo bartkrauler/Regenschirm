@@ -224,26 +224,41 @@ fn clean_station_name(title: &str) -> String {
     }
 }
 
-static STATION_CACHE: OnceLock<Mutex<Option<(Instant, Vec<MetobsStation>)>>> = OnceLock::new();
+const STATION_TIMEOUT: Duration = Duration::from_secs(10);
+const STATION_FAILURE_BACKOFF: Duration = Duration::from_secs(60);
+
+static STATION_CACHE: OnceLock<Mutex<Option<(Instant, ApiResult<Vec<MetobsStation>>)>>> =
+    OnceLock::new();
 
 fn metobs_stations() -> ApiResult<Vec<MetobsStation>> {
     let cell = STATION_CACHE.get_or_init(|| Mutex::new(None));
-    if let Some((at, stations)) = cell.lock().unwrap().as_ref() {
-        if at.elapsed() < Duration::from_secs(24 * 3600) {
-            return Ok(stations.clone());
+    if let Some((at, cached)) = cell.lock().unwrap().as_ref() {
+        let ttl = if cached.is_ok() {
+            Duration::from_secs(24 * 3600)
+        } else {
+            STATION_FAILURE_BACKOFF
+        };
+        if at.elapsed() < ttl {
+            return cached.clone();
         }
     }
-    let list: MetobsStationList = get_json_url_limited(
-        &format!("{METOBS}/parameter/1.json"),
-        &[],
-        BODY_LIMIT,
-    )?;
-    let stations = parse_metobs_stations(list.station);
-    if stations.is_empty() {
-        return Err("METOBS station list is empty".into());
-    }
-    *cell.lock().unwrap() = Some((Instant::now(), stations.clone()));
-    Ok(stations)
+    let fetched = (|| -> ApiResult<Vec<MetobsStation>> {
+        let body = crate::api::get_bytes_url_timeout(
+            &format!("{METOBS}/parameter/1.json"),
+            &[],
+            BODY_LIMIT,
+            STATION_TIMEOUT,
+        )?;
+        let list: MetobsStationList =
+            serde_json::from_slice(&body).map_err(|e| format!("parse failed: {e}"))?;
+        let stations = parse_metobs_stations(list.station);
+        if stations.is_empty() {
+            return Err("METOBS station list is empty".into());
+        }
+        Ok(stations)
+    })();
+    *cell.lock().unwrap() = Some((Instant::now(), fetched.clone()));
+    fetched
 }
 
 /// Cached SMHI METOBS station markers for the map overlay.

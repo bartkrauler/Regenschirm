@@ -74,22 +74,17 @@ fn brightsky_call(
     params: &[(&str, String)],
     limit: u64,
     timeout: Duration,
-    trip_on_failure: bool,
 ) -> Result<String, ureq::Error> {
     if brightsky_is_down() {
         return Err(ureq::Error::StatusCode(503));
     }
     match get_body_timeout(&format!("{base}{path}"), params, limit, Some(timeout)) {
         Ok(body) => {
-            // Only tripping callers may clear the breaker; a station tile
-            // success must not cancel a weather/alerts backoff.
-            if trip_on_failure {
-                reset_brightsky_backoff();
-            }
+            reset_brightsky_backoff();
             Ok(body)
         }
         Err(error) => {
-            if trip_on_failure && should_trip_breaker(&error) {
+            if should_trip_breaker(&error) {
                 trip_brightsky_backoff();
             }
             Err(error)
@@ -101,22 +96,33 @@ fn brightsky_json<T: DeserializeOwned>(
     path: &str,
     params: &[(&str, String)],
 ) -> ApiResult<T> {
-    let body = brightsky_call(BASE, path, params, BODY_LIMIT, BRIGHTSKY_TIMEOUT, true)
+    let body = brightsky_call(BASE, path, params, BODY_LIMIT, BRIGHTSKY_TIMEOUT)
         .map_err(|e| format!("request failed: {e}"))?;
     serde_json::from_str(&body).map_err(|e| format!("parse failed: {e}"))
 }
 
-/// GET a Bright Sky document through the breaker with the fast timeout,
-/// capped at `limit` bytes (station `/sources` tiles stay under 2 MiB).
-/// A tile failure must not open the breaker: one slow station request must
-/// not knock DWD weather/alerts onto Open-Meteo for a minute.
+/// Why a station-sources Bright Sky GET returned no body.
+pub(crate) enum BrightskyGetError {
+    /// The weather/alerts breaker is open; no request was sent.
+    BreakerOpen,
+    /// The request itself failed.
+    Request(String),
+}
+
+/// GET a Bright Sky document with the fast timeout and no breaker side
+/// effects: it fails fast while the weather/alerts breaker is open, but under
+/// no circumstances opens or clears that breaker. Station tiles keep their
+/// own sources-only cooldown in `stations.rs`.
 pub(crate) fn brightsky_get(
     path: &str,
     params: &[(&str, String)],
     limit: u64,
-) -> ApiResult<String> {
-    brightsky_call(BASE, path, params, limit, BRIGHTSKY_TIMEOUT, false)
-        .map_err(|e| format!("request failed: {e}"))
+) -> Result<String, BrightskyGetError> {
+    if brightsky_is_down() {
+        return Err(BrightskyGetError::BreakerOpen);
+    }
+    get_body_timeout(&format!("{BASE}{path}"), params, limit, Some(BRIGHTSKY_TIMEOUT))
+        .map_err(|e| BrightskyGetError::Request(format!("request failed: {e}")))
 }
 
 pub type ApiResult<T> = Result<T, String>;
@@ -310,7 +316,7 @@ pub(crate) fn brightsky_weather_optional(
     let mut p = loc_params(lat, lon, tz);
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
-    match brightsky_call(BASE, "/weather", &p, BODY_LIMIT, BRIGHTSKY_TIMEOUT, true) {
+    match brightsky_call(BASE, "/weather", &p, BODY_LIMIT, BRIGHTSKY_TIMEOUT) {
         Ok(body) => serde_json::from_str(&body)
             .map(Some)
             .map_err(|e| format!("parse failed: {e}")),
@@ -657,53 +663,27 @@ mod tests {
         assert!(brightsky_is_down());
         // While down, calls fail immediately.
         let started = Instant::now();
-        assert!(brightsky_call(BASE, "/current_weather", &[], 1024, Duration::from_secs(2), true).is_err());
+        assert!(brightsky_call(BASE, "/current_weather", &[], 1024, Duration::from_secs(2)).is_err());
         assert!(started.elapsed() < Duration::from_secs(1));
+        // Station tile GETs report the open breaker without sending a request
+        // and must not clear it.
+        let started = Instant::now();
+        assert!(matches!(
+            brightsky_get("/sources", &[], 1024),
+            Err(BrightskyGetError::BreakerOpen)
+        ));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(brightsky_is_down());
         reset_brightsky_backoff();
         assert!(!brightsky_is_down());
-        // A station tile failure (connection refused on a dead local port, a
-        // transport error that trips on weather/alerts paths) must NOT open
-        // the breaker; the same failure on a tripping path does.
+        // A real weather-path transport failure still opens the breaker.
         let dead = "http://127.0.0.1:1";
-        let err = brightsky_call(dead, "/sources", &[], 1024, Duration::from_secs(2), false).unwrap_err();
-        assert!(should_trip_breaker(&err) && !brightsky_is_down());
-        let _ = brightsky_call(dead, "/weather", &[], 1024, Duration::from_secs(2), true).unwrap_err();
+        let _ = brightsky_call(dead, "/weather", &[], 1024, Duration::from_secs(2)).unwrap_err();
         assert!(brightsky_is_down());
-        assert!(brightsky_call(dead, "/sources", &[], 1024, Duration::from_secs(2), false).is_err());
-        reset_brightsky_backoff();
-        assert!(!brightsky_is_down());
-        // A successful station-tile call that was already in flight when the
-        // breaker opened must not clear it either.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (seen_tx, seen_rx) = std::sync::mpsc::channel();
-        let (go_tx, go_rx) = std::sync::mpsc::channel();
-        let server = std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                use std::io::{Read, Write};
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") {
-                    if stream.read(&mut byte).unwrap_or(0) == 0 { break; }
-                    head.push(byte[0]);
-                }
-                let _ = seen_tx.send(());
-                let _ = go_rx.recv();
-                let reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
-                let _ = stream.write_all(reply.as_bytes());
-            }
-        });
-        let base = format!("http://{addr}");
-        let client = std::thread::spawn(move || {
-            brightsky_call(&base, "/sources", &[], 1024, Duration::from_secs(2), false).is_ok()
-        });
-        seen_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        trip_brightsky_backoff();
-        assert!(brightsky_is_down());
-        let _ = go_tx.send(());
-        assert!(client.join().unwrap());
-        assert!(brightsky_is_down(), "tile success must not close the breaker");
-        server.join().unwrap();
+        assert!(matches!(
+            brightsky_get("/sources", &[], 1024),
+            Err(BrightskyGetError::BreakerOpen)
+        ));
         reset_brightsky_backoff();
         assert!(!brightsky_is_down());
     }
