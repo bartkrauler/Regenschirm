@@ -1169,6 +1169,37 @@ mod tests {
         assert!(sources_down);
         assert!(!weather_down);
         assert!(cleared);
+
+        // A successful weather call clears only the weather breaker, never
+        // the separate station-sources cooldown.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                use std::io::{Read, Write};
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read(&mut byte).unwrap_or(0) == 0 { break; }
+                    head.push(byte[0]);
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                );
+            }
+        });
+        trip_sources_backoff();
+        let weather_ok = crate::api::brightsky_call(
+            &format!("http://{addr}"),
+            "/weather",
+            &[],
+            1024,
+            Duration::from_secs(2),
+        );
+        let sources_still_down = sources_backoff_active();
+        crate::api::reset_brightsky_backoff();
+        assert!(weather_ok.is_ok());
+        assert!(sources_still_down, "weather success cleared the sources cooldown");
     }
 
     #[test]

@@ -41,12 +41,16 @@ static BRIGHTSKY_DOWN_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 #[cfg(test)]
 pub(crate) static BREAKER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-/// Allow Bright Sky (including the station-sources path) to be tried again
-/// immediately (e.g. manual refresh).
-pub fn reset_brightsky_backoff() {
+fn reset_weather_breaker() {
     if let Ok(mut guard) = BRIGHTSKY_DOWN_UNTIL.lock() {
         *guard = None;
     }
+}
+
+/// Allow Bright Sky (including the station-sources path) to be tried again
+/// immediately (e.g. manual refresh).
+pub fn reset_brightsky_backoff() {
+    reset_weather_breaker();
     crate::stations::reset_station_sources_backoff();
 }
 
@@ -73,7 +77,7 @@ fn should_trip_breaker(error: &ureq::Error) -> bool {
     }
 }
 
-fn brightsky_call(
+pub(crate) fn brightsky_call(
     base: &str,
     path: &str,
     params: &[(&str, String)],
@@ -85,7 +89,7 @@ fn brightsky_call(
     }
     match get_body_timeout(&format!("{base}{path}"), params, limit, Some(timeout)) {
         Ok(body) => {
-            reset_brightsky_backoff();
+            reset_weather_breaker();
             Ok(body)
         }
         Err(error) => {
