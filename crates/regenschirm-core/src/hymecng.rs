@@ -818,7 +818,8 @@ pub fn render_overlay(
     let gw = grid.width as i64;
     let gh = grid.height as i64;
     for py in 0..height {
-        let my = min_y + (py as f64 + 0.5) / height as f64 * (max_y - min_y);
+        // EPSG:3857 y grows north; image rows run north -> south.
+        let my = max_y - (py as f64 + 0.5) / height as f64 * (max_y - min_y);
         let lat_p = (my / WEB_MERCATOR_R).sinh().atan().to_degrees();
         let row_off = py * width;
         for px in 0..width {
@@ -1299,6 +1300,21 @@ mod tests {
         assert!(fetch_for_timestamp(48.8566, 2.3522, 100_000.0, None, 32)
             .expect("non-DWD is not an error")
             .is_none());
+    }
+
+    #[test]
+    fn render_overlay_keeps_north_at_the_top() {
+        let (_, center_row) = crate::radar::full_pixel(52.0, 10.0);
+        let split = center_row.round() as usize;
+        let mut classes = vec![2u8; 1100 * 1200];
+        for row in 0..split {
+            classes[row * 1100..(row + 1) * 1100].fill(3);
+        }
+        let grid = HymecGrid { width: 1100, height: 1200, classes, timestamp: None };
+        let image = render_overlay(&grid, 52.0, 10.0, 100_000.0, 16);
+        let pixel = |x: usize, y: usize| &image.rgba[(y * 16 + x) * 4..][..4];
+        assert_eq!(pixel(8, 3), class_rgba(3), "north half belongs at the top");
+        assert_eq!(pixel(8, 12), class_rgba(2), "south half belongs at the bottom");
     }
 
     #[test]
