@@ -1792,3 +1792,15 @@ msgstr "Nedbør (HRDPS)"
 
 msgid "+{h} h"
 msgstr "+{h} t"
+
+msgid "Stations"
+msgstr "Stasjoner"
+
+msgid "Weather stations"
+msgstr "Værstasjoner"
+
+msgid "Elevation {h} m"
+msgstr "Høyde {h} m"
+
+msgid "Station data: {sources}"
+msgstr "Stasjonsdata: {sources}"

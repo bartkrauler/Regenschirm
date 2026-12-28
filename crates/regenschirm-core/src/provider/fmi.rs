@@ -279,7 +279,10 @@ struct FmiStation {
     lon: f64,
 }
 
-static STATION_NAME_CACHE: OnceLock<Mutex<Option<(Instant, Vec<FmiStation>)>>> = OnceLock::new();
+const STATION_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+
+static STATION_NAME_CACHE: OnceLock<Mutex<Option<(Instant, Option<Vec<FmiStation>>)>>> =
+    OnceLock::new();
 
 /// Extract names/coordinates from the FMI AWS metadata GML. Names live in a
 /// `gml:name` with `codeSpace` ending in `locationcode/name`; positions are
@@ -304,15 +307,17 @@ fn parse_station_list(xml: &str) -> Vec<FmiStation> {
     out
 }
 
-/// Station names from the FMI AWS network metadata, cached for a day.
+/// Station names from the FMI AWS network metadata, cached for a day; a
+/// failed fetch is remembered for a minute so repeated pans fail fast.
 fn station_list() -> Option<Vec<FmiStation>> {
+    let fetch_started = Instant::now();
     let cell = STATION_NAME_CACHE.get_or_init(|| Mutex::new(None));
-    if let Some((at, stations)) = cell.lock().unwrap().as_ref() {
-        if at.elapsed() < StdDuration::from_secs(24 * 3600) {
-            return Some(stations.clone());
+    if let Some((at, cached)) = cell.lock().unwrap().as_ref() {
+        if crate::provider::station_cache_fresh(cached.is_some(), at.elapsed()) {
+            return cached.clone();
         }
     }
-    let body = get_bytes_url(
+    let stations = crate::api::get_bytes_url_timeout(
         WFS,
         &[
             ("service", "WFS".to_string()),
@@ -322,14 +327,35 @@ fn station_list() -> Option<Vec<FmiStation>> {
             ("networkid", "121".to_string()),
         ],
         2 * 1024 * 1024,
+        STATION_TIMEOUT,
     )
-    .ok()?;
-    let stations = parse_station_list(&String::from_utf8_lossy(&body));
-    if stations.is_empty() {
-        return None;
+    .ok()
+    .map(|body| parse_station_list(&String::from_utf8_lossy(&body)))
+    .filter(|stations| !stations.is_empty());
+    let mut guard = cell.lock().unwrap();
+    let existing = guard.as_ref().map(|(at, cached)| (*at, cached.is_some()));
+    if crate::provider::station_cache_store_ok(stations.is_some(), fetch_started, existing) {
+        *guard = Some((Instant::now(), stations.clone()));
     }
-    *cell.lock().unwrap() = Some((Instant::now(), stations.clone()));
-    Some(stations)
+    drop(guard);
+    stations
+}
+
+/// Cached FMI AWS station markers for the map overlay. Errs when the
+/// station list is unavailable instead of pretending there are no stations.
+pub fn station_markers() -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let stations =
+        station_list().ok_or_else(|| "FMI station list unavailable".to_string())?;
+    Ok(stations
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("fmi:{:.3},{:.3}", s.lat, s.lon),
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: None,
+        })
+        .collect())
 }
 
 /// Real station name for the observation coordinates; falls back to the

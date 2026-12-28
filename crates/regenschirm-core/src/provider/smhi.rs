@@ -224,26 +224,55 @@ fn clean_station_name(title: &str) -> String {
     }
 }
 
-static STATION_CACHE: OnceLock<Mutex<Option<(Instant, Vec<MetobsStation>)>>> = OnceLock::new();
+const STATION_TIMEOUT: Duration = Duration::from_secs(10);
+
+static STATION_CACHE: OnceLock<Mutex<Option<(Instant, ApiResult<Vec<MetobsStation>>)>>> =
+    OnceLock::new();
 
 fn metobs_stations() -> ApiResult<Vec<MetobsStation>> {
+    let fetch_started = Instant::now();
     let cell = STATION_CACHE.get_or_init(|| Mutex::new(None));
-    if let Some((at, stations)) = cell.lock().unwrap().as_ref() {
-        if at.elapsed() < Duration::from_secs(24 * 3600) {
-            return Ok(stations.clone());
+    if let Some((at, cached)) = cell.lock().unwrap().as_ref() {
+        if crate::provider::station_cache_fresh(cached.is_ok(), at.elapsed()) {
+            return cached.clone();
         }
     }
-    let list: MetobsStationList = get_json_url_limited(
-        &format!("{METOBS}/parameter/1.json"),
-        &[],
-        BODY_LIMIT,
-    )?;
-    let stations = parse_metobs_stations(list.station);
-    if stations.is_empty() {
-        return Err("METOBS station list is empty".into());
+    let fetched = (|| -> ApiResult<Vec<MetobsStation>> {
+        let body = crate::api::get_bytes_url_timeout(
+            &format!("{METOBS}/parameter/1.json"),
+            &[],
+            BODY_LIMIT,
+            STATION_TIMEOUT,
+        )?;
+        let list: MetobsStationList =
+            serde_json::from_slice(&body).map_err(|e| format!("parse failed: {e}"))?;
+        let stations = parse_metobs_stations(list.station);
+        if stations.is_empty() {
+            return Err("METOBS station list is empty".into());
+        }
+        Ok(stations)
+    })();
+    let mut guard = cell.lock().unwrap();
+    let existing = guard.as_ref().map(|(at, cached)| (*at, cached.is_ok()));
+    if crate::provider::station_cache_store_ok(fetched.is_ok(), fetch_started, existing) {
+        *guard = Some((Instant::now(), fetched.clone()));
     }
-    *cell.lock().unwrap() = Some((Instant::now(), stations.clone()));
-    Ok(stations)
+    drop(guard);
+    fetched
+}
+
+/// Cached SMHI METOBS station markers for the map overlay.
+pub fn station_markers() -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(metobs_stations()?
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: s.key,
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: s.height.filter(|h| h.is_finite()),
+        })
+        .collect())
 }
 
 #[derive(Debug, Deserialize)]

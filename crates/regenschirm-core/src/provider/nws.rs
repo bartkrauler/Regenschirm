@@ -845,6 +845,72 @@ fn radar_frames_limited(
     Ok(RadarFrames { frames, has_forecast: false, quota: None })
 }
 
+static NWS_STATIONS: OnceLock<Mutex<Option<(Instant, Vec<crate::stations::StationMarker>)>>> =
+    OnceLock::new();
+
+fn parse_nws_stations(resp: &serde_json::Value, out: &mut Vec<crate::stations::StationMarker>) {
+    for f in resp.get("features").and_then(|v| v.as_array()).into_iter().flatten() {
+        let p = f.get("properties");
+        let coords = f.get("geometry").and_then(|g| g.get("coordinates")).and_then(|c| c.as_array());
+        let (Some(p), Some(coords)) = (p, coords) else { continue };
+        let (Some(id), Some(lon), Some(lat)) = (
+            p.get("stationIdentifier").and_then(|v| v.as_str()),
+            coords.first().and_then(|v| v.as_f64()),
+            coords.get(1).and_then(|v| v.as_f64()),
+        ) else { continue };
+        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if id.is_empty() || name.is_empty() || !lat.is_finite() || !lon.is_finite() {
+            continue;
+        }
+        out.push(crate::stations::StationMarker {
+            id: format!("nws:{id}"),
+            name: name.to_string(),
+            lat,
+            lon,
+            elevation_m: p
+                .get("elevation")
+                .and_then(|e| e.get("value"))
+                .and_then(|v| v.as_f64())
+                .filter(|h| h.is_finite()),
+        });
+    }
+}
+
+fn fetch_nws_stations() -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let mut out = Vec::new();
+    let mut next = Some(format!("{BASE}/stations?limit=500"));
+    for _ in 0..10 {
+        let Some(url) = next.take() else { break };
+        if !trusted_provider_url(BASE, &url) {
+            break;
+        }
+        let resp: serde_json::Value = get_json_url_limited(&url, &[], BODY_LIMIT)?;
+        parse_nws_stations(&resp, &mut out);
+        next = resp
+            .get("pagination")
+            .and_then(|p| p.get("next"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+    }
+    if out.is_empty() {
+        return Err("NWS station list is empty".to_string());
+    }
+    Ok(out)
+}
+
+/// NWS observation station network markers, cached in-process for 24 h.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let cell = NWS_STATIONS.get_or_init(|| Mutex::new(None));
+    if let Some((at, stations)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if at.elapsed().as_secs() < 24 * 3600 {
+            return Ok(stations.clone());
+        }
+    }
+    let stations = fetch_nws_stations()?;
+    *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), stations.clone()));
+    Ok(stations)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -993,5 +1059,33 @@ mod tests {
         let alert = alert_from_feature(&resp.features[0], 39.07, -95.8).unwrap();
         assert_eq!(alert.alert_source_label.as_deref(), Some("NWS"));
         assert!(alert.onset.ends_with("-06:00"), "{}", alert.onset);
+    }
+}
+
+
+#[cfg(test)]
+mod station_marker_tests {
+    use super::*;
+
+    #[test]
+    fn parses_station_collection_features() {
+        let v: serde_json::Value = serde_json::from_str(r#"{
+            "features": [{
+                "geometry": {"type": "Point", "coordinates": [-97.09, 39.74]},
+                "properties": {
+                    "stationIdentifier": "KTOP",
+                    "name": "Topeka",
+                    "elevation": {"unitCode": "wmoUnit:m", "value": 267.0}
+                }
+            }]
+        }"#).unwrap();
+        let mut out = Vec::new();
+        parse_nws_stations(&v, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, "nws:KTOP");
+        assert_eq!(out[0].name, "Topeka");
+        assert_eq!(out[0].lat, 39.74);
+        assert_eq!(out[0].lon, -97.09);
+        assert_eq!(out[0].elevation_m, Some(267.0));
     }
 }

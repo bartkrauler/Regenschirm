@@ -1792,3 +1792,15 @@ msgstr "Nederbörd (HRDPS)"
 
 msgid "+{h} h"
 msgstr "+{h} h"
+
+msgid "Stations"
+msgstr "Stationer"
+
+msgid "Weather stations"
+msgstr "Väderstationer"
+
+msgid "Elevation {h} m"
+msgstr "Höjd {h} m"
+
+msgid "Station data: {sources}"
+msgstr "Stationsdata: {sources}"

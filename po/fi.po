@@ -1792,3 +1792,15 @@ msgstr "Sade (HRDPS)"
 
 msgid "+{h} h"
 msgstr "+{h} h"
+
+msgid "Stations"
+msgstr "Asemat"
+
+msgid "Weather stations"
+msgstr "Sääasemat"
+
+msgid "Elevation {h} m"
+msgstr "Korkeus {h} m"
+
+msgid "Station data: {sources}"
+msgstr "Asematiedot: {sources}"

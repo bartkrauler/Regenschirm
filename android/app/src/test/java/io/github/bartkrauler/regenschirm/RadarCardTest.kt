@@ -12,6 +12,7 @@ import io.github.bartkrauler.regenschirm.ui.radarCardVisible
 import io.github.bartkrauler.regenschirm.ui.slotLabel
 import io.github.bartkrauler.regenschirm.ui.slotLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.satelliteDimensionsAllowed
+import io.github.bartkrauler.regenschirm.ui.stationsFeatureCollection
 import okhttp3.MediaType
 import okhttp3.Protocol
 import okhttp3.Request
@@ -108,6 +109,34 @@ class RadarCardTest {
         )
         assertTrue(candidates.contains("3:00 PM · +3 h"))
         assertTrue(candidates.contains("12:00 PM · +168 h"))
+    }
+
+    @Test
+    fun stationClustersBecomeMapFeaturesWithEscapedNames() {
+        val json = stationsFeatureCollection(
+            listOf(
+                uniffi.regenschirm_ffi.FfiStationCluster(
+                    lat = 52.52,
+                    lon = 13.405,
+                    count = 1u,
+                    id = "dwd:1",
+                    name = "Berlin \"Tempelhof\"",
+                    elevationM = 49.0,
+                ),
+                uniffi.regenschirm_ffi.FfiStationCluster(
+                    lat = 52.0,
+                    lon = 13.0,
+                    count = 4u,
+                    id = null,
+                    name = null,
+                    elevationM = null,
+                ),
+            ),
+        )
+        assertTrue(json.contains("\"count\":1"))
+        assertTrue(json.contains("Berlin \\\"Tempelhof\\\""))
+        assertTrue(json.contains("\"count\":4"))
+        assertTrue(json.contains("[13.405,52.52]"))
     }
 
     @Test

@@ -386,6 +386,20 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     history_from_features(resp, station.code, date, lat, lon)
 }
 
+/// Active RMI automatic weather stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(load_stations()?
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("rmi:{}", s.code),
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: s.altitude.filter(|h| h.is_finite()),
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

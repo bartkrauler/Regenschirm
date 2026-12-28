@@ -993,6 +993,21 @@ fn nowcast_from_frames(
     }
 }
 
+/// Estonian observation stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let (_, stations) = fetch_observations()?;
+    Ok(stations
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("ilmateenistus:{}", s.name),
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: None,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

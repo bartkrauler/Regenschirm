@@ -1063,3 +1063,24 @@ fn numbers_sent_as_text_must_be_finite() {
     assert_eq!(finite_f64(""), None);
     assert_eq!(finite_f64("n/a"), None);
 }
+
+#[test]
+fn station_cache_ttl_and_concurrency_guard() {
+    assert_eq!(STATION_SUCCESS_TTL, StdDuration::from_secs(24 * 3600));
+    assert_eq!(STATION_FAILURE_BACKOFF, StdDuration::from_secs(60));
+    assert!(station_cache_fresh(true, StdDuration::from_secs(23 * 3600)));
+    assert!(!station_cache_fresh(true, StdDuration::from_secs(24 * 3600)));
+    assert!(station_cache_fresh(false, StdDuration::from_secs(59)));
+    assert!(!station_cache_fresh(false, StdDuration::from_secs(60)));
+
+    let t0 = Instant::now();
+    let later = t0 + StdDuration::from_secs(5);
+    // A failure must not replace a success stored at or after it started.
+    assert!(!station_cache_store_ok(false, t0, Some((later, true))));
+    assert!(!station_cache_store_ok(false, t0, Some((t0, true))));
+    // An older success can be replaced by a failure.
+    assert!(station_cache_store_ok(false, later, Some((t0, true))));
+    // A failure entry or a new success can always be stored.
+    assert!(station_cache_store_ok(false, t0, Some((later, false))));
+    assert!(station_cache_store_ok(true, t0, Some((later, true))));
+}

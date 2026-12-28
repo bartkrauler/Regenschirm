@@ -781,6 +781,38 @@ pub fn rain_nowcast(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Option<
     Ok(nowcast_from_tiles(&slots, &tiles, lat, lon, z, now))
 }
 
+/// AMeDAS stations as map markers (coordinates are degrees/minutes arrays).
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let st_bytes = crate::provider::cached_get_bytes(
+        &format!("{BOSAI}/amedas/const/amedastable.json"),
+        &[],
+        2 * 1024 * 1024,
+        StdDuration::from_secs(24 * 3600),
+    )?;
+    let stations: HashMap<String, AmedasStation> =
+        serde_json::from_slice(&st_bytes).map_err(|e| format!("JMA amedastable: {e}"))?;
+    Ok(stations
+        .into_iter()
+        .filter_map(|(id, s)| {
+            if s.lat.len() != 2 || s.lon.len() != 2 || s.en_name.trim().is_empty() {
+                return None;
+            }
+            let lat = s.lat[0] + s.lat[1] / 60.0;
+            let lon = s.lon[0] + s.lon[1] / 60.0;
+            if !lat.is_finite() || !lon.is_finite() {
+                return None;
+            }
+            Some(crate::stations::StationMarker {
+                id: format!("jma:{id}"),
+                name: s.en_name,
+                lat,
+                lon,
+                elevation_m: None,
+            })
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -775,6 +775,32 @@ class WeatherViewModel internal constructor(
     ): List<uniffi.regenschirm_ffi.FfiTimelineSlot> =
         runCatching { client.mapLayerTimeline(id, radarTimestamps) }.getOrDefault(emptyList())
 
+    fun stationMarkersAvailable(
+        north: Double,
+        south: Double,
+        west: Double,
+        east: Double,
+    ): Boolean = runCatching {
+        client.stationMarkersAvailable(north, south, west, east)
+    }.getOrDefault(false)
+
+    fun fetchStationClusters(
+        north: Double,
+        south: Double,
+        west: Double,
+        east: Double,
+        zoom: Double,
+    ): uniffi.regenschirm_ffi.FfiStationClusters? = runCatching {
+        client.fetchStationClusters(north, south, west, east, zoom)
+    }.getOrNull()
+
+    fun fetchStationDetail(
+        lat: Double,
+        lon: Double,
+    ): uniffi.regenschirm_ffi.FfiStationDetail? = runCatching {
+        client.fetchStationDetail(lat, lon)
+    }.getOrNull()
+
     // --- Location sheet -------------------------------------------------------
 
     fun searchCity(query: String) {

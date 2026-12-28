@@ -130,6 +130,26 @@ fn latest_temp_obs(
         .map(|(ts, m)| (ts.clone(), m.clone()))
 }
 
+/// LVĢMC station network markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let st_bytes = crate::provider::cached_get_bytes(
+        STATIONS_URL,
+        &[],
+        BODY_LIMIT,
+        StdDuration::from_secs(24 * 3600),
+    )?;
+    Ok(parse_stations(&String::from_utf8_lossy(&st_bytes))
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("lvgmc:{}", s.id),
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: None,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 fn parse_obs_for_station(csv: &str, station_id: &str) -> Option<(String, HashMap<String, f64>)> {
     let all = parse_obs_all(csv);

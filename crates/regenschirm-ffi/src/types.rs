@@ -489,6 +489,43 @@ pub struct FfiWarningPopup {
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiStationCluster {
+    pub lat: f64,
+    pub lon: f64,
+    pub count: u32,
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub elevation_m: Option<f64>,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiStationClusters {
+    pub clusters: Vec<FfiStationCluster>,
+    /// Credits for the providers that contributed markers in this viewport.
+    pub attribution: Vec<FfiSource>,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiStationDetail {
+    pub station: Option<String>,
+    pub condition: Option<String>,
+    pub icon: Option<String>,
+    pub timestamp_text: Option<String>,
+    pub temp_text: Option<String>,
+    pub feels_like_text: Option<String>,
+    pub wind_text: Option<String>,
+    pub gust_text: Option<String>,
+    pub humidity_text: Option<String>,
+    pub pressure_text: Option<String>,
+    pub precipitation_text: Option<String>,
+    pub visibility_text: Option<String>,
+    pub dew_point_text: Option<String>,
+    pub cloud_cover_text: Option<String>,
+    pub hourly: Vec<FfiHourlyRecord>,
+    pub daily: Vec<FfiDailyRow>,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiStormGeoJson {
     pub polygons: String,
     pub points: String,

@@ -388,6 +388,20 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     }))
 }
 
+/// Meteo.lt station network markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(cached_stations()?
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("lhmt:{}", s.code),
+            name: s.name,
+            lat: s.coordinates.latitude,
+            lon: s.coordinates.longitude,
+            elevation_m: None,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

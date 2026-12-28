@@ -834,6 +834,20 @@ pub fn rain_nowcast(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Option<
     Ok(nowcast_from_samples_with_horizon(samples, now, 45, None))
 }
 
+/// Active CHMI temperature stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(load_stations()?
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("chmi:{}", s.wsi),
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: s.elevation.filter(|h| h.is_finite()),
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -854,6 +854,17 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     combine_alerts(super::meteoalarm::alerts(lat, lon), fetch_weather(lat, lon), lat, lon)
 }
 
+/// MeteoLux has one official observation station (Findel airport).
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(vec![crate::stations::StationMarker {
+        id: "meteolux:findel".to_string(),
+        name: "Luxembourg Findel Airport".to_string(),
+        lat: FINDEL_LAT,
+        lon: FINDEL_LON,
+        elevation_m: Some(376.0),
+    }])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

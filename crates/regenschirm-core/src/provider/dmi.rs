@@ -474,6 +474,55 @@ fn parse_climate_day(resp: &serde_json::Value, lat: f64, lon: f64, date: &str) -
     })
 }
 
+fn parse_dmi_station_markers(resp: &serde_json::Value) -> Vec<crate::stations::StationMarker> {
+    resp.get("features")
+        .and_then(|f| f.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            let p = f.get("properties")?;
+            if p.get("status").and_then(|v| v.as_str()) != Some("Active") {
+                return None;
+            }
+            let id = p.get("stationId")?.as_str()?.trim();
+            let name = p.get("name")?.as_str()?.trim();
+            let coords = f.get("geometry")?.get("coordinates")?.as_array()?;
+            let lon = coords.first()?.as_f64()?;
+            let lat = coords.get(1)?.as_f64()?;
+            if id.is_empty() || name.is_empty() || !lat.is_finite() || !lon.is_finite() {
+                return None;
+            }
+            Some(crate::stations::StationMarker {
+                id: format!("dmi:{id}"),
+                name: name.to_string(),
+                lat,
+                lon,
+                elevation_m: p
+                    .get("stationHeight")
+                    .and_then(|v| v.as_f64())
+                    .filter(|h| h.is_finite()),
+            })
+        })
+        .collect()
+}
+
+/// Active DMI metObs stations as map markers (cached 24 h by the HTTP cache).
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let bytes = crate::provider::cached_get_bytes(
+        &format!("{BASE}/v2/metObs/collections/station/items"),
+        &[("limit", "2000".to_string())],
+        BODY_LIMIT,
+        std::time::Duration::from_secs(24 * 3600),
+    )?;
+    let resp: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("DMI station list: {e}"))?;
+    let markers = parse_dmi_station_markers(&resp);
+    if markers.is_empty() {
+        return Err("DMI station list is empty".to_string());
+    }
+    Ok(markers)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,5 +650,32 @@ mod tests {
         let (condition, _) =
             crate::provider::forecast_icon_from_metrics(Some(-2.0), Some(1.0), Some(50.0), "2026-06-01T12:00:00Z", 12.0);
         assert_eq!(condition, "snow");
+    }
+}
+
+
+#[cfg(test)]
+mod station_marker_tests {
+    use super::*;
+
+    #[test]
+    fn parses_active_station_features() {
+        let v: serde_json::Value = serde_json::from_str(r#"{
+            "features": [
+                {
+                    "geometry": {"type": "Point", "coordinates": [10.3305, 55.4749]},
+                    "properties": {"stationId": "05408", "name": "H. C. Andersen Airport", "status": "Active", "stationHeight": 14.0}
+                },
+                {
+                    "geometry": {"type": "Point", "coordinates": [12.0, 56.0]},
+                    "properties": {"stationId": "old", "name": "Closed", "status": "Inactive"}
+                }
+            ]
+        }"#).unwrap();
+        let markers = parse_dmi_station_markers(&v);
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].id, "dmi:05408");
+        assert_eq!(markers[0].lat, 55.4749);
+        assert_eq!(markers[0].elevation_m, Some(14.0));
     }
 }

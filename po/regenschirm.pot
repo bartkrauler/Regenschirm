@@ -1789,3 +1789,15 @@ msgstr ""
 
 msgid "+{h} h"
 msgstr ""
+
+msgid "Stations"
+msgstr ""
+
+msgid "Weather stations"
+msgstr ""
+
+msgid "Elevation {h} m"
+msgstr ""
+
+msgid "Station data: {sources}"
+msgstr ""

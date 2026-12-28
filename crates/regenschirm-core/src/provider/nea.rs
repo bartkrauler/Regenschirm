@@ -790,6 +790,40 @@ pub fn official_uv(_lat: f64, _lon: f64) -> ApiResult<Option<OfficialUvReport>> 
     Ok(parse_uv(&resp))
 }
 
+/// Singapore NEA station network markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let bytes = crate::provider::cached_get_bytes(
+        &format!("{BASE}/air-temperature"),
+        &[],
+        BODY_LIMIT,
+        StdDuration::from_secs(300),
+    )?;
+    let resp: StationResponse =
+        serde_json::from_slice(&bytes).map_err(|e| format!("NEA stations: {e}"))?;
+    Ok(resp
+        .metadata
+        .stations
+        .into_iter()
+        .filter_map(|s| {
+            let loc = s.location?;
+            if s.id.trim().is_empty()
+                || !loc.latitude.is_finite()
+                || !loc.longitude.is_finite()
+                || loc.latitude == 0.0 && loc.longitude == 0.0
+            {
+                return None;
+            }
+            Some(crate::stations::StationMarker {
+                id: format!("nea:{}", s.id),
+                name: s.name,
+                lat: loc.latitude,
+                lon: loc.longitude,
+                elevation_m: None,
+            })
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

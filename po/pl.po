@@ -1792,3 +1792,15 @@ msgstr "Opad (HRDPS)"
 
 msgid "+{h} h"
 msgstr "+{h} godz."
+
+msgid "Stations"
+msgstr "Stacje"
+
+msgid "Weather stations"
+msgstr "Stacje pogodowe"
+
+msgid "Elevation {h} m"
+msgstr "Wysokość {h} m"
+
+msgid "Station data: {sources}"
+msgstr "Dane stacji: {sources}"

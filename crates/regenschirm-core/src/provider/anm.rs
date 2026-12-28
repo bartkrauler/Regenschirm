@@ -307,6 +307,20 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(resp)
 }
 
+/// Romanian observation stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(load_stations()?
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("anm:{:.4},{:.4}", s.lat, s.lon),
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: None,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

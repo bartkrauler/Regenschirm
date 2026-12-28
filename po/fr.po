@@ -1792,3 +1792,15 @@ msgstr "Précipitations (HRDPS)"
 
 msgid "+{h} h"
 msgstr "+{h} h"
+
+msgid "Stations"
+msgstr "Stations"
+
+msgid "Weather stations"
+msgstr "Stations météo"
+
+msgid "Elevation {h} m"
+msgstr "Altitude {h} m"
+
+msgid "Station data: {sources}"
+msgstr "Données des stations : {sources}"

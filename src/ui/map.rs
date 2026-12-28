@@ -11,7 +11,7 @@
 //! disconnected by `dispose` on window destroy to break reference cycles.
 
 use super::map_draw::{
-    draw_compass, draw_storms, draw_warnings, layer_toggle, legend,
+    draw_compass, draw_stations, draw_storms, draw_warnings, layer_toggle, legend,
     now_frame_index, schedule_warning_expiry, warning_popover,
 };
 use super::map_tiles::{
@@ -26,6 +26,7 @@ use crate::units::Units;
 use crate::warning_map::WarningMap;
 use glib::prelude::*;
 use shumate::prelude::*;
+use chrono::Datelike;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -79,6 +80,14 @@ pub struct MapSection {
     storm_bucket: Rc<Cell<Option<i64>>>,
     radar_available: Rc<Cell<bool>>,
     marker_layer: Rc<RefCell<Option<shumate::MarkerLayer>>>,
+    stations_area: gtk::DrawingArea,
+    stations_toggle: gtk::ToggleButton,
+    stations_credit: gtk::Label,
+    stations_clusters: Rc<RefCell<Vec<regenschirm_core::stations::StationCluster>>>,
+    stations_hits: Rc<RefCell<Vec<(f64, f64, usize)>>>,
+    stations_gen: Rc<Cell<u64>>,
+    stations_timer: Rc<RefCell<Option<glib::SourceId>>>,
+    stations_zoom_slot: Rc<RefCell<Option<Box<dyn Fn(f64, f64)>>>>,
     slider: gtk::Scale,
     play_btn: gtk::Button,
     time_btn: gtk::Button,
@@ -336,18 +345,47 @@ impl MapSection {
             });
         }
 
+        let stations_clusters: Rc<RefCell<Vec<regenschirm_core::stations::StationCluster>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let stations_hits: Rc<RefCell<Vec<(f64, f64, usize)>>> = Rc::new(RefCell::new(Vec::new()));
+        let stations_gen = Rc::new(Cell::new(0));
+        let stations_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let stations_zoom_slot: Rc<RefCell<Option<Box<dyn Fn(f64, f64)>>>> =
+            Rc::new(RefCell::new(None));
+        let stations_area = gtk::DrawingArea::new();
+        stations_area.set_hexpand(true);
+        stations_area.set_vexpand(true);
+        stations_area.set_can_target(false);
+        stations_area.set_can_focus(false);
+        stations_area.set_visible(false);
+        {
+            let vp = viewport.clone();
+            let stations = stations_clusters.clone();
+            let hits = stations_hits.clone();
+            stations_area.set_draw_func(move |area, cr, w, h| {
+                let clusters = stations.borrow();
+                let mut hits = hits.borrow_mut();
+                draw_stations(area, cr, w, h, &vp, &clusters, &mut hits);
+            });
+        }
+
         let viewport_changed_id = viewport.connect_changed({
             let radar_area = radar_area.clone();
             let map_layer_area = map_layer_area.clone();
             let warnings_area = warnings_area.clone();
             let storm_area = storm_area.clone();
             let storms = storms.clone();
+            let stations_area = stations_area.clone();
+            let stations = stations_clusters.clone();
             move |vp| {
                 let _ = vp;
                 if radar_area.is_visible() { radar_area.queue_draw(); }
                 if map_layer_area.is_visible() { map_layer_area.queue_draw(); }
                 if warnings_area.is_visible() { warnings_area.queue_draw(); }
                 if storm_area.is_visible() && !storms.borrow().is_empty() { storm_area.queue_draw(); }
+                if stations_area.is_visible() && !stations.borrow().is_empty() {
+                    stations_area.queue_draw();
+                }
             }
         });
 
@@ -361,6 +399,8 @@ impl MapSection {
         map_overlay.set_measure_overlay(&warnings_area, false);
         map_overlay.add_overlay(&storm_area);
         map_overlay.set_measure_overlay(&storm_area, false);
+        map_overlay.add_overlay(&stations_area);
+        map_overlay.set_measure_overlay(&stations_area, false);
 
         // Layer button floats bottom-left above the map and opens a native
         // popover with the available layer toggles.
@@ -401,6 +441,10 @@ impl MapSection {
         let timeline: Rc<RefCell<Vec<regenschirm_core::map_layers::TimelineSlot>>> =
             Rc::new(RefCell::new(Vec::new()));
 
+        let stations_toggle = layer_toggle("mark-location-symbolic", &tr("Stations"), false);
+        stations_toggle.set_visible(false);
+        stations_toggle.set_tooltip_text(Some(&tr("Weather stations")));
+
         let layer_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
         layer_popover_box.set_margin_top(6);
         layer_popover_box.set_margin_bottom(6);
@@ -410,6 +454,7 @@ impl MapSection {
         layer_popover_box.append(&storm_toggle);
         layer_popover_box.append(&warn_toggle);
         layer_popover_box.append(&layer_list_box);
+        layer_popover_box.append(&stations_toggle);
 
         let layer_popover = gtk::Popover::new();
         layer_popover.set_has_arrow(true);
@@ -510,10 +555,23 @@ impl MapSection {
         map_overlay.add_overlay(&map_layer_credit);
         map_overlay.set_measure_overlay(&map_layer_credit, false);
 
+        let stations_credit = gtk::Label::new(None::<&str>);
+        stations_credit.add_css_class("caption");
+        stations_credit.add_css_class("dim-label");
+        stations_credit.set_can_target(false);
+        stations_credit.set_halign(gtk::Align::Center);
+        stations_credit.set_valign(gtk::Align::End);
+        stations_credit.set_margin_bottom(30);
+        stations_credit.set_visible(false);
+        map_overlay.add_overlay(&stations_credit);
+        map_overlay.set_measure_overlay(&stations_credit, false);
+
         // Click on a warning polygon to inspect its details.
         {
             let press_xy = Rc::new(Cell::new((0.0_f64, 0.0_f64)));
             let active_popover: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
+            let station_popover_slot: Rc<RefCell<Option<gtk::Popover>>> =
+                Rc::new(RefCell::new(None));
             let click = gtk::GestureClick::new();
             click.connect_pressed({
                 let press_xy = press_xy.clone();
@@ -528,8 +586,13 @@ impl MapSection {
                 let show_warnings = show_warnings.clone();
                 let press_xy = press_xy.clone();
                 let active_popover = active_popover.clone();
+                let station_popover_slot = station_popover_slot.clone();
+                let stations_toggle = stations_toggle.clone();
+                let stations_clusters = stations_clusters.clone();
+                let stations_hits = stations_hits.clone();
+                let stations_zoom_slot = stations_zoom_slot.clone();
                 move |_, n_press, x, y| {
-                    if n_press != 1 || !show_warnings.get() {
+                    if n_press != 1 {
                         return;
                     }
                     let (px, py) = press_xy.get();
@@ -537,6 +600,76 @@ impl MapSection {
                         return;
                     }
                     let Some(map_widget) = map_widget.upgrade() else { return; };
+                    if stations_toggle.is_active() {
+                        let hit_idx = stations_hits
+                            .borrow()
+                            .iter()
+                            .filter(|(hx, hy, _)| (x - *hx).hypot(y - *hy) <= 18.0)
+                            .min_by(|a, b| {
+                                (x - a.0).hypot(y - a.1)
+                                    .total_cmp(&(x - b.0).hypot(y - b.1))
+                            })
+                            .map(|(_, _, idx)| *idx);
+                        if let Some(idx) = hit_idx {
+                            let cluster = stations_clusters.borrow().get(idx).cloned();
+                            if let Some(cluster) = cluster {
+                                if cluster.count > 1 {
+                                    if let Some(zoom) = stations_zoom_slot.borrow().as_ref() {
+                                        zoom(cluster.lat, cluster.lon);
+                                    }
+                                    return;
+                                }
+                                if let Some(station) = cluster.station {
+                                    if let Some(old) = station_popover_slot.borrow_mut().take() {
+                                        old.popdown();
+                                        old.unparent();
+                                    }
+                                    let (pop, content) =
+                                        station_popover(&station.name, station.elevation_m, units);
+                                    pop.set_parent(&map_widget);
+                                    pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
+                                        x.round() as i32,
+                                        y.round() as i32,
+                                        1,
+                                        1,
+                                    )));
+                                    let slot = station_popover_slot.clone();
+                                    pop.connect_closed(move |p| {
+                                        p.unparent();
+                                        let mut b = slot.borrow_mut();
+                                        if b.as_ref().is_some_and(|cur| cur == p) {
+                                            *b = None;
+                                        }
+                                    });
+                                    *station_popover_slot.borrow_mut() = Some(pop.clone());
+                                    pop.popup();
+                                    let lat = station.lat;
+                                    let lon = station.lon;
+                                    let content_for_task = content.clone();
+                                    glib::MainContext::default().spawn_local(async move {
+                                        let result = gio::spawn_blocking(move || {
+                                            fetch_station_detail(lat, lon)
+                                        })
+                                        .await;
+                                        match result {
+                                            Ok(Ok((cur, weather))) => {
+                                                fill_station_popover(&content_for_task, &cur, &weather, units);
+                                            }
+                                            _ => {
+                                                let err = gtk::Label::new(Some(&tr("Could not load the forecast")));
+                                                err.add_css_class("dim-label");
+                                                content_for_task.append(&err);
+                                            }
+                                        }
+                                    });
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    if !show_warnings.get() {
+                        return;
+                    }
                     let (lat, lon) = vp.widget_coords_to_location(&map_widget, x, y);
                     let guard = warnings.borrow();
                     let Some(hit) = guard.hit_test_at(lat, lon, chrono::Utc::now()) else { return };
@@ -699,6 +832,14 @@ impl MapSection {
                 storm_bucket: storm_bucket.clone(),
                 radar_available: radar_available.clone(),
                 marker_layer: marker_layer.clone(),
+                stations_area: stations_area.clone(),
+                stations_toggle: stations_toggle.clone(),
+                stations_credit: stations_credit.clone(),
+                stations_clusters: stations_clusters.clone(),
+                stations_hits: stations_hits.clone(),
+                stations_gen: stations_gen.clone(),
+                stations_timer: stations_timer.clone(),
+                stations_zoom_slot: stations_zoom_slot.clone(),
                 slider: slider.clone(), play_btn: play_btn.clone(),
                 time_btn: time_btn.clone(), time_label: time_label.clone(),
                 playing: playing.clone(), autoplay: autoplay.clone(), timer: timer.clone(),
@@ -769,10 +910,35 @@ impl MapSection {
             legend_intensity, legend_storm, legend_area,
             legend_warn, coverage_note, quota_note,
             storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
+            stations_area, stations_toggle, stations_credit, stations_clusters, stations_hits,
+            stations_gen, stations_timer, stations_zoom_slot,
             slider, play_btn, time_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
             user_frame,
             handler_ids, dark, style_gen, cache_dir, location, recenter_btn,
         };
+        let station_toggle_id = section.stations_toggle.connect_toggled({
+            let section = section.clone();
+            move |button| section.set_stations_visible(button.is_active())
+        });
+        section.handler_ids.borrow_mut().push((
+            section.stations_toggle.clone().upcast(),
+            station_toggle_id,
+        ));
+        let station_viewport_id = section.viewport.connect_changed({
+            let section = section.clone();
+            move |_| section.on_viewport_changed()
+        });
+        section.handler_ids.borrow_mut().push((
+            section.viewport.clone().upcast(),
+            station_viewport_id,
+        ));
+        *section.stations_zoom_slot.borrow_mut() = Some(Box::new({
+            let section = section.clone();
+            move |lat, lon| {
+                let zoom = (section.viewport.zoom_level() + 2.0).min(16.0);
+                section.map.go_to_full(lat, lon, zoom);
+            }
+        }));
         section
     }
 
@@ -798,6 +964,13 @@ impl MapSection {
         self.current_overlay_key.borrow_mut().take();
         self.grids.borrow_mut().clear();
         self.timestamps.borrow_mut().clear();
+        self.stations_gen.set(self.stations_gen.get().wrapping_add(1));
+        if let Some(id) = self.stations_timer.borrow_mut().take() {
+            id.remove();
+        }
+        *self.stations_zoom_slot.borrow_mut() = None;
+        self.stations_clusters.borrow_mut().clear();
+        self.stations_hits.borrow_mut().clear();
     }
 
     fn current_layer(&self, id: &str) -> Option<regenschirm_core::map_layers::MapLayer> {
@@ -1040,6 +1213,119 @@ impl MapSection {
         });
     }
 
+    fn stations_bbox(&self) -> Option<(f64, f64, f64, f64)> {
+        let w = self.map.width() as f64;
+        let h = self.map.height() as f64;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let points = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h), (w / 2.0, h / 2.0)];
+        let mut north = f64::NEG_INFINITY;
+        let mut south = f64::INFINITY;
+        let mut east = f64::NEG_INFINITY;
+        let mut west = f64::INFINITY;
+        for (x, y) in points {
+            let (lat, lon) = self.viewport.widget_coords_to_location(&self.map, x, y);
+            if lat.is_finite() && lon.is_finite() {
+                north = north.max(lat);
+                south = south.min(lat);
+                east = east.max(lon);
+                west = west.min(lon);
+            }
+        }
+        if !north.is_finite() || !south.is_finite() || !west.is_finite() || !east.is_finite() {
+            return None;
+        }
+        let pad = 0.05;
+        Some((
+            (north + pad).min(90.0),
+            (south - pad).max(-90.0),
+            west - pad,
+            east + pad,
+        ))
+    }
+
+    fn on_viewport_changed(&self) {
+        let Some((north, south, west, east)) = self.stations_bbox() else { return; };
+        let available = regenschirm_core::stations::available_in_bbox(north, south, west, east);
+        if !available {
+            if self.stations_toggle.is_active() {
+                self.stations_toggle.set_active(false);
+            }
+            self.stations_toggle.set_visible(false);
+            return;
+        }
+        self.stations_toggle.set_visible(true);
+        self.layer_btn.set_visible(true);
+        if self.stations_toggle.is_active() {
+            self.schedule_stations_fetch();
+        }
+    }
+
+    fn set_stations_visible(&self, on: bool) {
+        self.stations_area.set_visible(on);
+        self.stations_credit.set_visible(on && !self.stations_credit.text().is_empty());
+        if !on {
+            self.stations_gen.set(self.stations_gen.get().wrapping_add(1));
+            if let Some(id) = self.stations_timer.borrow_mut().take() {
+                id.remove();
+            }
+            return;
+        }
+        self.schedule_stations_fetch();
+    }
+
+    fn schedule_stations_fetch(&self) {
+        if let Some(id) = self.stations_timer.borrow_mut().take() {
+            id.remove();
+        }
+        let this = self.clone();
+        let id = glib::timeout_add_local_once(Duration::from_millis(250), move || {
+            *this.stations_timer.borrow_mut() = None;
+            this.fetch_stations();
+        });
+        *self.stations_timer.borrow_mut() = Some(id);
+    }
+
+    fn fetch_stations(&self) {
+        let Some((north, south, west, east)) = self.stations_bbox() else { return; };
+        let zoom = self.viewport.zoom_level();
+        let generation = self.stations_gen.get().wrapping_add(1);
+        self.stations_gen.set(generation);
+        let clusters_ref = self.stations_clusters.clone();
+        let area = self.stations_area.clone();
+        let credit = self.stations_credit.clone();
+        let gen_ref = self.stations_gen.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let result = gio::spawn_blocking(move || {
+                regenschirm_core::stations::fetch_clusters_with_providers(
+                    north, south, west, east, zoom,
+                )
+            })
+            .await;
+            if gen_ref.get() != generation {
+                return;
+            }
+            match result {
+                Ok(Ok((clusters, providers))) => {
+                    *clusters_ref.borrow_mut() = clusters;
+                    area.queue_draw();
+                    let credits = regenschirm_core::stations::provider_credits(&providers);
+                    if credits.is_empty() {
+                        credit.set_text("");
+                        credit.set_visible(false);
+                    } else {
+                        let names: Vec<&str> = credits.iter().map(|(name, _)| *name).collect();
+                        credit.set_text(&tr_fmt("Station data: {sources}", &[("sources", &names.join(" · "))]));
+                        credit.set_visible(area.is_visible());
+                    }
+                }
+                Ok(Err(error)) => eprintln!("regenschirm: stations: {error}"),
+                Err(_) => eprintln!("regenschirm: stations task failed"),
+            }
+        });
+    }
+
     /// Swap the OpenFreeMap style. The renderer is rebuilt because libshumate's
     /// in-memory tile cache has no public clear method; the placeholder keeps
     /// the correct background colour while the style downloads.
@@ -1190,6 +1476,7 @@ impl MapSection {
         self.rebuild_timeline();
         self.recenter_btn.set_sensitive(true);
         self.map.go_to_full(lat, lon, DEFAULT_ZOOM);
+        self.on_viewport_changed();
         let Some(viewport) = self.map.viewport() else { return; };
         if let Some(old) = self.marker_layer.borrow_mut().take() {
             self.map.remove_layer(&old);
@@ -1235,6 +1522,7 @@ impl MapSection {
             self.storm_toggle.set_active(true);
         }
         self.section.set_title(&tr(if radar { "Precipitation radar" } else { "Weather map" }));
+        self.on_viewport_changed();
     }
 
     /// Subtle shared-quota counter under the coverage note (KNMI radar).
@@ -1436,6 +1724,177 @@ impl MapSection {
             self.select_frame(idx);
         } else {
             self.slider.set_value(idx as f64);
+        }
+    }
+}
+
+fn fetch_station_detail(
+    lat: f64,
+    lon: f64,
+) -> Result<(crate::api::CurrentResponse, crate::api::WeatherResponse), String> {
+    let now_utc = chrono::Utc::now();
+    let offset = regenschirm_core::provider::place_offset(lat, lon, now_utc);
+    let today = now_utc.with_timezone(&offset).date_naive();
+    let last_day = today + chrono::Duration::days(10);
+    let date = format!("{}T00:00:00{}", today, offset);
+    let last = format!("{}T00:00:00{}", last_day, offset);
+    let tz = offset.to_string();
+    let cur = crate::api::current_weather(lat, lon, &tz)?;
+    let weather = crate::api::weather(
+        crate::cache::instance(),
+        lat,
+        lon,
+        &date,
+        &last,
+        &tz,
+        false,
+        false,
+    )?;
+    Ok((cur, weather))
+}
+
+fn station_popover(name: &str, elevation_m: Option<f64>, units: Units) -> (gtk::Popover, gtk::Box) {
+    let pop = gtk::Popover::new();
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    outer.set_size_request(320, -1);
+    outer.set_margin_top(10);
+    outer.set_margin_bottom(10);
+    outer.set_margin_start(12);
+    outer.set_margin_end(12);
+    let title = gtk::Label::new(Some(name));
+    title.add_css_class("heading");
+    title.set_xalign(0.0);
+    title.set_wrap(true);
+    title.set_max_width_chars(38);
+    outer.append(&title);
+    if let Some(h) = elevation_m.filter(|h| h.is_finite()) {
+        let sub = gtk::Label::new(Some(&tr_fmt("Elevation {h} m", &[("h", &units.number(h, 0))])));
+        sub.add_css_class("caption");
+        sub.add_css_class("dim-label");
+        sub.set_xalign(0.0);
+        outer.append(&sub);
+    }
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let loading = gtk::Label::new(Some(&tr("Loading…")));
+    loading.add_css_class("dim-label");
+    loading.set_xalign(0.0);
+    body.append(&loading);
+    outer.append(&body);
+    pop.set_child(Some(&outer));
+    (pop, body)
+}
+
+fn station_row(body: &gtk::Box, label: &str, value: &str) {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let l = gtk::Label::new(Some(label));
+    l.add_css_class("dim-label");
+    l.set_xalign(0.0);
+    l.set_hexpand(true);
+    let v = gtk::Label::new(Some(value));
+    v.set_xalign(1.0);
+    v.set_wrap(true);
+    v.set_justify(gtk::Justification::Right);
+    row.append(&l);
+    row.append(&v);
+    body.append(&row);
+}
+
+fn fill_station_popover(
+    body: &gtk::Box,
+    cur: &crate::api::CurrentResponse,
+    weather: &crate::api::WeatherResponse,
+    units: Units,
+) {
+    while let Some(child) = body.first_child() {
+        body.remove(&child);
+    }
+    let w = &cur.weather;
+    if let Some(cond) = w.condition.as_deref().filter(|s| !s.is_empty()) {
+        let head = gtk::Label::new(Some(cond));
+        head.add_css_class("heading");
+        head.set_xalign(0.0);
+        body.append(&head);
+    }
+    if let Some(ts) = crate::api::parse_ts(&w.timestamp) {
+        let time = gtk::Label::new(Some(&units.clock(&ts)));
+        time.add_css_class("caption");
+        time.add_css_class("dim-label");
+        time.set_xalign(0.0);
+        body.append(&time);
+    }
+    if let Some(temp) = w.temperature {
+        let mut value = units.temperature(temp);
+        let feels = crate::units::apparent_temperature(
+            temp,
+            w.relative_humidity,
+            w.wind_speed_10,
+        );
+        value.push_str(" · ");
+        value.push_str(&tr_fmt("Feels like {temp}", &[("temp", &units.temperature(feels))]));
+        station_row(body, &tr("Temperature"), &value);
+    }
+    if let Some(v) = w.wind_speed_10 {
+        station_row(body, &tr("Wind"), &units.wind(v));
+    }
+    if let Some(v) = w.wind_gust_speed_10 {
+        station_row(body, &tr("Gusts"), &units.wind(v));
+    }
+    if let Some(v) = w.relative_humidity {
+        station_row(body, &tr("Humidity"), &units.percent(v));
+    }
+    if let Some(v) = w.pressure_msl {
+        station_row(body, &tr("Pressure"), &units.pressure(v));
+    }
+    if let Some(v) = w.precipitation_60 {
+        station_row(body, &tr("Precipitation (1 h)"), &units.precip(v));
+    }
+    if let Some(v) = w.visibility {
+        station_row(body, &tr("Visibility"), &units.visibility(v));
+    }
+    if let Some(v) = w.dew_point {
+        station_row(body, &tr("Dew point"), &units.temperature(v));
+    }
+    if let Some(v) = w.cloud_cover {
+        station_row(body, &tr("Cloud cover"), &units.percent(v));
+    }
+
+    let now = chrono::Local::now().fixed_offset();
+    let hourly = regenschirm_core::viewmodel::next_48(&weather.weather, now);
+    if !hourly.is_empty() {
+        let title = gtk::Label::new(Some(&tr("Next 48 hours")));
+        title.add_css_class("heading");
+        title.set_xalign(0.0);
+        title.set_margin_top(6);
+        body.append(&title);
+        let body_box = body.clone();
+        for r in hourly.iter().take(8) {
+            let time = crate::api::parse_ts(&r.timestamp)
+                .map(|ts| units.clock(&ts))
+                .unwrap_or_else(|| r.timestamp.clone());
+            station_row(&body_box, &time, &regenschirm_core::viewmodel::hour_summary(r, &units));
+        }
+    }
+    let days = regenschirm_core::daily::days_for(weather);
+    if !days.is_empty() {
+        let title = gtk::Label::new(Some(&tr("Next days")));
+        title.add_css_class("heading");
+        title.set_xalign(0.0);
+        title.set_margin_top(6);
+        body.append(&title);
+        for d in days.iter().take(5) {
+            let label = format!(
+                "{} {}",
+                regenschirm_core::viewmodel::weekday_short(d.date.weekday()),
+                d.date.format("%d.%m.")
+            );
+            let mut parts: Vec<String> = Vec::new();
+            if let (Some(lo), Some(hi)) = (d.tmin, d.tmax) {
+                parts.push(format!("{} / {}", units.temperature(lo), units.temperature(hi)));
+            }
+            if d.precip_known {
+                parts.push(units.precip(d.precip_sum));
+            }
+            station_row(body, &label, &parts.join(" · "));
         }
     }
 }
