@@ -1804,3 +1804,54 @@ msgstr "Höjd {h} m"
 
 msgid "Station data: {sources}"
 msgstr "Stationsdata: {sources}"
+
+msgid "Model forecast"
+msgstr "Modellprognos"
+
+msgid "3-hourly composite"
+msgstr "3-timmarskomposit"
+
+msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
+msgstr "Dag: synliga moln (RGB) · Natt: infrarött (IR)"
+
+msgid "2 m air temperature"
+msgstr "Lufttemperatur på 2 m"
+
+msgid "Forecast air temperature at 2 m above ground"
+msgstr "Prognostiserad lufttemperatur 2 m över marken"
+
+msgid "10 m mean wind"
+msgstr "Medelvind på 10 m"
+
+msgid "Wind barbs point into the wind: circle = calm (<3 kt), half barb = 5 kt (~9 km/h), full barb = 10 kt (~19 km/h), pennant = 50 kt (~93 km/h)"
+msgstr "Vindpennor pekar mot vinden: cirkel = lugnt (<3 kt), halv fjäder = 5 kt (~9 km/h), hel fjäder = 10 kt (~19 km/h), flagga = 50 kt (~93 km/h)"
+
+msgid "10 m wind"
+msgstr "Vind på 10 m"
+
+msgid "Arrows show wind direction and speed in knots (circle = 0 kt, 1 kt ≈ 1.85 km/h)"
+msgstr "Pilarna visar vindriktning och hastighet i knop (cirkel = 0 kt, 1 kt ≈ 1,85 km/h)"
+
+msgid "3-hour precipitation total"
+msgstr "3-timmars nederbörd"
+
+msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
+msgstr "Prognostiserad total nederbörd under de föregående 3 timmarna (LAWA-skala)"
+
+msgid "Accumulated since model run start"
+msgstr "Ackumulerat sedan modellkörningens start"
+
+msgid "Cumulative forecast precipitation since the start of the HRDPS model run"
+msgstr "Kumulativ prognostiserad nederbörd sedan HRDPS-körningens start"
+
+msgid "Calm"
+msgstr "Lugnt"
+
+msgid "Half barb"
+msgstr "Halv fjäder"
+
+msgid "Full barb"
+msgstr "Hel fjäder"
+
+msgid "Pennant"
+msgstr "Flagga"

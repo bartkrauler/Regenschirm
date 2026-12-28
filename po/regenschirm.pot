@@ -1801,3 +1801,54 @@ msgstr ""
 
 msgid "Station data: {sources}"
 msgstr ""
+
+msgid "Model forecast"
+msgstr ""
+
+msgid "3-hourly composite"
+msgstr ""
+
+msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
+msgstr ""
+
+msgid "2 m air temperature"
+msgstr ""
+
+msgid "Forecast air temperature at 2 m above ground"
+msgstr ""
+
+msgid "10 m mean wind"
+msgstr ""
+
+msgid "Wind barbs point into the wind: circle = calm (<3 kt), half barb = 5 kt (~9 km/h), full barb = 10 kt (~19 km/h), pennant = 50 kt (~93 km/h)"
+msgstr ""
+
+msgid "10 m wind"
+msgstr ""
+
+msgid "Arrows show wind direction and speed in knots (circle = 0 kt, 1 kt ≈ 1.85 km/h)"
+msgstr ""
+
+msgid "3-hour precipitation total"
+msgstr ""
+
+msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
+msgstr ""
+
+msgid "Accumulated since model run start"
+msgstr ""
+
+msgid "Cumulative forecast precipitation since the start of the HRDPS model run"
+msgstr ""
+
+msgid "Calm"
+msgstr ""
+
+msgid "Half barb"
+msgstr ""
+
+msgid "Full barb"
+msgstr ""
+
+msgid "Pennant"
+msgstr ""

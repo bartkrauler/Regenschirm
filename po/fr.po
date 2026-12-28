@@ -1804,3 +1804,54 @@ msgstr "Altitude {h} m"
 
 msgid "Station data: {sources}"
 msgstr "Données des stations : {sources}"
+
+msgid "Model forecast"
+msgstr "Prévision de modèle"
+
+msgid "3-hourly composite"
+msgstr "Composite 3 h"
+
+msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
+msgstr "Jour : nuages visibles (RVB) · Nuit : infrarouge (IR)"
+
+msgid "2 m air temperature"
+msgstr "Température de l'air à 2 m"
+
+msgid "Forecast air temperature at 2 m above ground"
+msgstr "Température de l'air prévue à 2 m du sol"
+
+msgid "10 m mean wind"
+msgstr "Vent moyen à 10 m"
+
+msgid "Wind barbs point into the wind: circle = calm (<3 kt), half barb = 5 kt (~9 km/h), full barb = 10 kt (~19 km/h), pennant = 50 kt (~93 km/h)"
+msgstr "Les barbules pointent vers le vent : cercle = calme (<3 kt), demi-barbule = 5 kt (~9 km/h), barbule complète = 10 kt (~19 km/h), fanion = 50 kt (~93 km/h)"
+
+msgid "10 m wind"
+msgstr "Vent à 10 m"
+
+msgid "Arrows show wind direction and speed in knots (circle = 0 kt, 1 kt ≈ 1.85 km/h)"
+msgstr "Les flèches indiquent la direction et la vitesse du vent en nœuds (cercle = 0 kt, 1 kt ≈ 1,85 km/h)"
+
+msgid "3-hour precipitation total"
+msgstr "Cumul de précipitations 3 h"
+
+msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
+msgstr "Précipitations totales prévues sur les 3 heures précédentes (échelle LAWA)"
+
+msgid "Accumulated since model run start"
+msgstr "Cumul depuis le début du cycle du modèle"
+
+msgid "Cumulative forecast precipitation since the start of the HRDPS model run"
+msgstr "Précipitations prévues cumulées depuis le début du cycle HRDPS"
+
+msgid "Calm"
+msgstr "Calme"
+
+msgid "Half barb"
+msgstr "Demi-barbule"
+
+msgid "Full barb"
+msgstr "Barbule complète"
+
+msgid "Pennant"
+msgstr "Fanion"

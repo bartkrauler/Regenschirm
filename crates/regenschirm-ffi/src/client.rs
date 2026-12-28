@@ -1409,15 +1409,35 @@ impl RegenschirmClient {
     /// List optional WMS raster layers available for the active location.
     pub fn list_map_layers(&self) -> Vec<FfiMapLayerInfo> {
         let Ok((lat, lon, _)) = self.loc() else { return Vec::new(); };
+        let decimal_comma = self.with_state(|s| s.units.comma);
         regenschirm_core::map_layers::layers(lat, lon)
             .iter()
             .map(|l| FfiMapLayerInfo {
                 id: l.id.to_string(),
                 title: tr(l.title_key),
                 attribution: l.attribution.to_string(),
+                kind: l.kind.into(),
                 supports_time: l.supports_time,
                 step_hours: l.step_hours,
                 max_hours: l.max_hours,
+                legend: FfiMapLayerLegend {
+                    style: l.legend.style.into(),
+                    unit: l.legend.unit.to_string(),
+                    period: tr(l.legend.period_key),
+                    description: tr(l.legend.description_key),
+                    stops: l
+                        .legend
+                        .stops
+                        .iter()
+                        .map(|stop| FfiLegendStop {
+                            color_hex: stop.color_hex.to_string(),
+                            label: regenschirm_core::map_layers::legend_label(
+                                stop.label,
+                                decimal_comma,
+                            ),
+                        })
+                        .collect(),
+                },
             })
             .collect()
     }
@@ -1641,7 +1661,9 @@ impl RegenschirmClient {
     ) -> Result<FfiMapLayerImage, FfiError> {
         let (lat, lon, _) = self.loc()?;
         let radius = self.with_state(|s| {
-            regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64
+            regenschirm_core::map_layers::fetch_radius_m(
+                regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64,
+            )
         });
         let attribution = regenschirm_core::map_layers::layers(lat, lon)
             .iter()
@@ -2767,6 +2789,42 @@ mod tests {
         client.finish_report(lat, lon, generation, None, Ok(Some(report))).unwrap();
         assert!(client.with_state(|s| s.report.is_none()));
         assert!(cache.load::<Option<DwdReport>>("report", lat, lon, MAX_AGE_SECS).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn map_layers_export_verified_legends_and_stable_timelines() {
+        let dir = scratch("map-legends");
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(52.52, 13.405, "Berlin".into(), false, "Europe/Berlin".into());
+        let dwd = client.list_map_layers();
+        assert_eq!(dwd.len(), 4);
+        let temp = dwd.iter().find(|l| l.id == "model-temp").unwrap();
+        assert_eq!(temp.kind, FfiMapLayerKind::Temperature);
+        assert_eq!(temp.legend.style, FfiMapLayerLegendStyle::ColorScale);
+        assert_eq!(temp.legend.unit, "°C");
+        assert!(!temp.legend.period.is_empty() && !temp.legend.description.is_empty());
+        assert!(temp.legend.stops.len() >= 10);
+        let wind = dwd.iter().find(|l| l.id == "model-wind").unwrap();
+        assert_eq!(wind.kind, FfiMapLayerKind::Wind);
+        assert_eq!(wind.legend.style, FfiMapLayerLegendStyle::WindBarbs);
+        assert_eq!(wind.legend.unit, "kt");
+        assert!(wind.legend.stops.is_empty());
+        let precip = dwd.iter().find(|l| l.id == "model-precip").unwrap();
+        assert_eq!(precip.legend.unit, "mm / 3 h");
+        assert!(precip.legend.stops.iter().any(|s| s.label == "0.1" || s.label == "0,1"));
+
+        let timeline = client.map_layer_timeline("model-temp".into(), Vec::new());
+        assert!(timeline.iter().any(|s| s.is_model));
+        assert!(timeline.windows(2).all(|w| !w[0].is_model || w[1].is_model));
+
+        client.set_location(43.65, -79.38, "Toronto".into(), false, "America/Toronto".into());
+        let eccc = client.list_map_layers();
+        assert_eq!(eccc.len(), 3);
+        let eccc_wind = eccc.iter().find(|l| l.id == "model-wind").unwrap();
+        assert_eq!(eccc_wind.legend.style, FfiMapLayerLegendStyle::WindArrows);
+        assert!(!eccc_wind.legend.stops.is_empty());
+        assert_eq!(eccc.iter().find(|l| l.id == "model-precip").unwrap().legend.unit, "mm");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
