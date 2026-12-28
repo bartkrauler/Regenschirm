@@ -372,7 +372,7 @@ fn parse_lightning(strikes: &[serde_json::Value], now: DateTime<Utc>) -> StormDa
             continue;
         }
         let bucket = crate::storms::bucket_epoch(ts_utc.timestamp());
-        cells.entry(bucket).or_default().push(StormCell { lat, lon });
+        cells.entry(bucket).or_default().push(StormCell { lat, lon, speed_kmh: None, bearing_deg: None });
     }
     StormData::from_parts(cells, BTreeMap::new())
 }

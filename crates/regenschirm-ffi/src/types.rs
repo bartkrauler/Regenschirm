@@ -476,6 +476,8 @@ pub struct FfiWarningPopup {
 pub struct FfiStormGeoJson {
     pub polygons: String,
     pub points: String,
+    /// 30-minute motion arrows as GeoJSON LineString features.
+    pub arrows: String,
     /// Lightning forecast areas exist (DWD); false for DMI/FMI strike points.
     pub has_areas: bool,
 }

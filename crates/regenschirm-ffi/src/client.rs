@@ -1917,11 +1917,13 @@ impl RegenschirmClient {
             match &s.storms {
                 Some(data) => {
                     let (polygons, points) = storms::to_geojson(data, bucket);
-                    FfiStormGeoJson { polygons, points, has_areas: data.has_areas() }
+                    let arrows = storms::motion_arrows_geojson(data, bucket);
+                    FfiStormGeoJson { polygons, points, arrows, has_areas: data.has_areas() }
                 }
                 None => FfiStormGeoJson {
                     polygons: r#"{"type":"FeatureCollection","features":[]}"#.into(),
                     points: r#"{"type":"FeatureCollection","features":[]}"#.into(),
+                    arrows: r#"{"type":"FeatureCollection","features":[]}"#.into(),
                     has_areas: false,
                 },
             }

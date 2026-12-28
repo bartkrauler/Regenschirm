@@ -19,6 +19,23 @@ pub const WFS_URL: &str = "https://maps.dwd.de/geoserver/dwd/wfs";
 pub struct StormCell {
     pub lat: f64,
     pub lon: f64,
+    /// Cell movement speed in km/h (DWD `Gewitterzellen` only).
+    pub speed_kmh: Option<f64>,
+    /// Direction the cell is moving toward, clockwise degrees from north (0..=360).
+    pub bearing_deg: Option<f64>,
+}
+
+impl StormCell {
+    /// Projected `(lat, lon)` position after `minutes` along the motion vector.
+    pub fn motion_endpoint(&self, minutes: f64) -> Option<(f64, f64)> {
+        let speed = self.speed_kmh.filter(|v| v.is_finite() && *v > 0.0)?;
+        let bearing = self.bearing_deg.filter(|d| d.is_finite())?.to_radians();
+        let dist_km = speed * (minutes / 60.0);
+        let dlat = (dist_km * bearing.cos()) / 111.32;
+        let cos_lat = self.lat.to_radians().cos().abs().max(0.1);
+        let dlon = (dist_km * bearing.sin()) / (111.32 * cos_lat);
+        Some((self.lat + dlat, self.lon + dlon))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -241,7 +258,8 @@ fn fetch_window(
         let cells = scope.spawn(|| {
             get_wfs_with_retry::<CellProps>(
                 "dwd:Gewitterzellen",
-                "LATLON,AUTOWARN_RUNTIME,LIGHTNING_RATE,CELL_CATEGORY_KON",
+                "LATLON,AUTOWARN_RUNTIME,LIGHTNING_RATE,CELL_CATEGORY_KON,\
+                 VELOCITY_ZVF,DIRECTION_ZVF,VELOCITY_KON,DIRECTION_KON,VELOCITY_ARSW,DIRECTION_ARSW",
                 &cells_cql,
             )
         });
@@ -380,6 +398,37 @@ struct CellProps {
     lightning_rate: Option<f64>,
     #[serde(rename = "CELL_CATEGORY_KON", default)]
     cell_category: Option<i64>,
+    #[serde(rename = "VELOCITY_ZVF", default)]
+    velocity_zvf: Option<f64>,
+    #[serde(rename = "DIRECTION_ZVF", default)]
+    direction_zvf: Option<f64>,
+    #[serde(rename = "VELOCITY_KON", default)]
+    velocity_kon: Option<f64>,
+    #[serde(rename = "DIRECTION_KON", default)]
+    direction_kon: Option<f64>,
+    #[serde(rename = "VELOCITY_ARSW", default)]
+    velocity_arsw: Option<f64>,
+    #[serde(rename = "DIRECTION_ARSW", default)]
+    direction_arsw: Option<f64>,
+}
+
+/// DWD stores meteorological "from" directions (verified via GeoServer
+/// GetLegendGraphic: downward arrow rotated by `DIRECTION_ZVF`) and uses `-9`
+/// as a missing-value sentinel. Convert to a "moving toward" compass bearing.
+fn extract_motion(p: &CellProps) -> (Option<f64>, Option<f64>) {
+    let candidates = [
+        (p.velocity_zvf, p.direction_zvf),
+        (p.velocity_kon, p.direction_kon),
+        (p.velocity_arsw, p.direction_arsw),
+    ];
+    for (vel, dir) in candidates {
+        if let (Some(v), Some(d)) = (vel, dir) {
+            if v.is_finite() && v > 0.0 && d.is_finite() && (0.0..=360.0).contains(&d) {
+                return (Some(v), Some((d + 180.0).rem_euclid(360.0)));
+            }
+        }
+    }
+    (None, None)
 }
 
 #[derive(Default, Deserialize)]
@@ -418,7 +467,8 @@ fn cells_from_fc(fc: FeatureCollection<CellProps>) -> BTreeMap<i64, Vec<StormCel
         if lat.abs() < 1e-4 && lon.abs() < 1e-4 {
             continue;
         }
-        map.entry(bucket).or_default().push(StormCell { lat, lon });
+        let (speed_kmh, bearing_deg) = extract_motion(&f.properties);
+        map.entry(bucket).or_default().push(StormCell { lat, lon, speed_kmh, bearing_deg });
     }
     map
 }
@@ -545,7 +595,58 @@ mod tests {
         let cells = parse_cells(json).unwrap();
         assert_eq!(cells.len(), 1);
         let b = bucket_ts("2026-11-29T13:05:00Z").unwrap();
-        assert_eq!(cells[&b], vec![StormCell { lat: 52.02, lon: 8.53 }]);
+        assert_eq!(
+            cells[&b],
+            vec![StormCell { lat: 52.02, lon: 8.53, speed_kmh: None, bearing_deg: None }]
+        );
+    }
+
+    #[test]
+    fn parses_motion_vectors_and_skips_minus_nine_sentinels() {
+        let json = r#"{
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "geometry": { "type": "Point", "coordinates": [5.17, 52.56] },
+                    "properties": {
+                        "AUTOWARN_RUNTIME": "2026-12-19T17:50:00Z",
+                        "LIGHTNING_RATE": 1.01,
+                        "VELOCITY_ZVF": 55, "DIRECTION_ZVF": 210,
+                        "VELOCITY_KON": 57, "DIRECTION_KON": 201,
+                        "VELOCITY_ARSW": -9, "DIRECTION_ARSW": -9
+                    }
+                },
+                {
+                    "type": "Feature",
+                    "geometry": { "type": "Point", "coordinates": [6.48, 53.92] },
+                    "properties": {
+                        "AUTOWARN_RUNTIME": "2026-12-19T17:50:00Z",
+                        "LIGHTNING_RATE": 0.5,
+                        "VELOCITY_ZVF": -9, "DIRECTION_ZVF": -9,
+                        "VELOCITY_KON": 40, "DIRECTION_KON": 270,
+                        "VELOCITY_ARSW": -9, "DIRECTION_ARSW": -9
+                    }
+                }
+            ]
+        }"#;
+        let b = bucket_ts("2026-12-19T17:50:00Z").unwrap();
+        let cells = &parse_cells(json).unwrap()[&b];
+        assert_eq!(cells[0].speed_kmh, Some(55.0));
+        assert_eq!(cells[0].bearing_deg, Some(30.0)); // from 210° (SSW) -> toward 30° (NNE)
+        assert_eq!(cells[1].speed_kmh, Some(40.0));
+        assert_eq!(cells[1].bearing_deg, Some(90.0)); // from 270° (W) -> toward 90° (E)
+
+        let (end_lat, end_lon) = cells[1].motion_endpoint(30.0).unwrap();
+        assert!((end_lat - 53.92).abs() < 1e-6);
+        let exp_lon = 6.48 + 20.0 / (111.32 * 53.92_f64.to_radians().cos());
+        assert!((end_lon - exp_lon).abs() < 1e-6);
+
+        let data = StormData::from_parts(parse_cells(json).unwrap(), BTreeMap::new());
+        let (_, points) = to_geojson(&data, Some(b));
+        let pts: serde_json::Value = serde_json::from_str(&points).unwrap();
+        assert_eq!(pts["features"][0]["properties"]["speed_kmh"], 55.0);
+        assert_eq!(pts["features"][0]["properties"]["bearing_deg"], 30.0);
     }
 
     #[test]
@@ -589,7 +690,10 @@ mod tests {
 
         let data = assemble(cells, broken_areas).unwrap();
         let bucket = bucket_ts("2026-11-29T13:05:00Z").unwrap();
-        assert_eq!(data.at_bucket(bucket).0, [StormCell { lat: 52.02, lon: 8.53 }]);
+        assert_eq!(
+            data.at_bucket(bucket).0,
+            [StormCell { lat: 52.02, lon: 8.53, speed_kmh: None, bearing_deg: None }]
+        );
 
         // Only both layers failing is an error.
         assert!(assemble(parse_cells("x"), parse_areas("y")).is_err());
@@ -604,7 +708,7 @@ mod tests {
         let b30 = b10 + 4;
 
         let mut data = StormData::default();
-        data.cells.insert(b10, vec![StormCell { lat: 52.0, lon: 8.5 }]);
+        data.cells.insert(b10, vec![StormCell { lat: 52.0, lon: 8.5, speed_kmh: None, bearing_deg: None }]);
         data.areas.insert(b30, vec![LightningArea {
             rings: vec![vec![(52.0, 8.4), (52.0, 8.6), (52.1, 8.5)]],
         }]);
@@ -704,16 +808,72 @@ pub fn to_geojson(data: &StormData, bucket: Option<i64>) -> (String, String) {
         })
     }).collect();
     let point_features: Vec<serde_json::Value> = cells.iter().map(|cell| {
+        let mut props = serde_json::json!({ "bucket": bucket });
+        if let (Some(speed), Some(bearing)) = (cell.speed_kmh, cell.bearing_deg) {
+            props["speed_kmh"] = serde_json::json!(speed);
+            props["bearing_deg"] = serde_json::json!(bearing);
+        }
         serde_json::json!({
             "type": "Feature",
             "geometry": { "type": "Point", "coordinates": [cell.lon, cell.lat] },
-            "properties": { "bucket": bucket },
+            "properties": props,
         })
     }).collect();
     (
         serde_json::json!({ "type": "FeatureCollection", "features": polygon_features }).to_string(),
         serde_json::json!({ "type": "FeatureCollection", "features": point_features }).to_string(),
     )
+}
+
+/// GeoJSON LineString features for 30-minute storm-cell motion arrows.
+///
+/// Each arrow consists of a shaft plus two wing segments (three LineStrings)
+/// so MapLibre line layers get an arrowhead without a separate icon. Cells
+/// without a valid speed/bearing pair produce no features.
+pub fn motion_arrows_geojson(data: &StormData, bucket: Option<i64>) -> String {
+    let all_cells;
+    let cells: &[StormCell] = match bucket {
+        Some(b) => data.at_bucket(b).0,
+        None => {
+            all_cells = data.all_cells();
+            &all_cells
+        }
+    };
+    let mut features: Vec<serde_json::Value> = Vec::new();
+    for cell in cells {
+        let Some((elat, elon)) = cell.motion_endpoint(30.0) else { continue };
+        let cos_lat = cell.lat.to_radians().cos().abs().max(0.1);
+        let east = (elon - cell.lon) * cos_lat;
+        let north = elat - cell.lat;
+        let len = (east * east + north * north).sqrt();
+        if !len.is_finite() || len < 1e-9 {
+            continue;
+        }
+        let (ux, uy) = (east / len, north / len);
+        let wing = len * 0.32;
+        let (back_e, back_n) = (-ux, -uy);
+        let (sin_a, cos_a) = 0.42_f64.sin_cos();
+        let left_e = back_e * cos_a - back_n * sin_a;
+        let left_n = back_e * sin_a + back_n * cos_a;
+        let right_e = back_e * cos_a + back_n * sin_a;
+        let right_n = -back_e * sin_a + back_n * cos_a;
+        let left = [elon + left_e * wing / cos_lat, elat + left_n * wing];
+        let right = [elon + right_e * wing / cos_lat, elat + right_n * wing];
+        let start = [cell.lon, cell.lat];
+        let end = [elon, elat];
+        for (kind, coords) in [
+            ("shaft", vec![start, end]),
+            ("wing", vec![end, left]),
+            ("wing", vec![end, right]),
+        ] {
+            features.push(serde_json::json!({
+                "type": "Feature",
+                "geometry": { "type": "LineString", "coordinates": coords },
+                "properties": { "bucket": bucket, "kind": kind },
+            }));
+        }
+    }
+    serde_json::json!({ "type": "FeatureCollection", "features": features }).to_string()
 }
 
 #[cfg(test)]
@@ -723,7 +883,7 @@ mod geojson_tests {
     #[test]
     fn geojson_uses_lon_lat_order() {
         let mut cells = BTreeMap::new();
-        cells.insert(10, vec![StormCell { lat: 52.52, lon: 13.405 }]);
+        cells.insert(10, vec![StormCell { lat: 52.52, lon: 13.405, speed_kmh: None, bearing_deg: None }]);
         let mut areas = BTreeMap::new();
         areas.insert(10, vec![LightningArea { rings: vec![vec![(50.0, 8.0), (50.0, 9.0), (51.0, 9.0), (50.0, 8.0)]] }]);
         let mut data = StormData { cells, areas };
@@ -738,7 +898,7 @@ mod geojson_tests {
         assert_eq!(serde_json::from_str::<serde_json::Value>(&empty_pts).unwrap()["features"], serde_json::json!([]));
 
         // No radar timeline: all cells across buckets, no forecast polygons.
-        data.cells.entry(20).or_default().push(StormCell { lat: 55.68, lon: 12.57 });
+        data.cells.entry(20).or_default().push(StormCell { lat: 55.68, lon: 12.57, speed_kmh: None, bearing_deg: None });
         let (no_polys, all_points) = to_geojson(&data, None);
         let no_p: serde_json::Value = serde_json::from_str(&no_polys).unwrap();
         assert_eq!(no_p["features"], serde_json::json!([]));
@@ -747,6 +907,27 @@ mod geojson_tests {
         // DWD/DMI distinction for the legend.
         assert!(data.has_areas());
         assert!(!StormData::from_parts(BTreeMap::new(), BTreeMap::new()).has_areas());
+    }
+
+    #[test]
+    fn motion_arrows_encode_30_minute_endpoint_and_skip_cells_without_velocity() {
+        let mut cells = BTreeMap::new();
+        cells.insert(10, vec![
+            StormCell { lat: 52.0, lon: 13.0, speed_kmh: Some(40.0), bearing_deg: Some(90.0) },
+            StormCell { lat: 52.0, lon: 13.0, speed_kmh: None, bearing_deg: None },
+        ]);
+        let data = StormData::from_parts(cells, BTreeMap::new());
+        let arrows: serde_json::Value =
+            serde_json::from_str(&motion_arrows_geojson(&data, Some(10))).unwrap();
+        let features = arrows["features"].as_array().unwrap();
+        assert_eq!(features.len(), 3);
+        let shaft = &features[0]["geometry"]["coordinates"];
+        assert_eq!(shaft[0], serde_json::json!([13.0, 52.0]));
+        let (elat, elon) = (52.0, 13.0 + 20.0 / (111.32 * 52.0_f64.to_radians().cos()));
+        assert!((shaft[1][0].as_f64().unwrap() - elon).abs() < 1e-6);
+        assert!((shaft[1][1].as_f64().unwrap() - elat).abs() < 1e-6);
+        assert_eq!(features[1]["geometry"]["type"], "LineString");
+        assert_eq!(features[2]["geometry"]["type"], "LineString");
     }
 
     #[test]

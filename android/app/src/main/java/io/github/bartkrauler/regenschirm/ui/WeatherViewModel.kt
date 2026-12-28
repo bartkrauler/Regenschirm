@@ -751,6 +751,7 @@ class WeatherViewModel internal constructor(
                 uniffi.regenschirm_ffi.FfiStormGeoJson(
                     polygons = """{"type":"FeatureCollection","features":[]}""",
                     points = """{"type":"FeatureCollection","features":[]}""",
+                    arrows = """{"type":"FeatureCollection","features":[]}""",
                     hasAreas = false,
                 ),
             )
