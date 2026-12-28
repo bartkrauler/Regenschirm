@@ -558,6 +558,7 @@ pub struct FfiWarningPopup {
     pub headline: String, pub description: String,
     pub instruction: Option<String>, pub expires: Option<String>, pub validity: String,
     pub scope: FfiWarningScope, pub scope_label: Option<String>,
+    pub area_desc: Option<String>,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]

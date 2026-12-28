@@ -2140,6 +2140,7 @@ impl RegenschirmClient {
                 validity,
                 scope: area.scope.into(),
                 scope_label: alerts::scope_label(area.scope),
+                area_desc: area.area_desc.clone(),
             })
         })
     }

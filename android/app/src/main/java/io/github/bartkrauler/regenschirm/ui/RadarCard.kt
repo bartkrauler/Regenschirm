@@ -1121,6 +1121,14 @@ fun RadarCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = hexColor(warning.colorHex) ?: MaterialTheme.colorScheme.primary,
                 )
+                warning.areaDesc?.takeIf { it.isNotBlank() }?.let { areaDesc ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = areaDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (warning.validity.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(

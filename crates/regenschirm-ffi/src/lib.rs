@@ -525,7 +525,7 @@ mod tests {
             hit_emma_ids: Vec::new(),
             scope: api::WarningScope::Commune,
             identifier: None,
-            area_desc: None,
+            area_desc: Some("Flensburg bis Fehmarn".into()),
             sender_name: None,
         };
         client.with_state(|s| {
@@ -533,6 +533,7 @@ mod tests {
             s.warning_map = Some(WarningMap { areas: vec![area] });
         });
         let popup = client.hit_test_warning(41.5, 12.5).expect("popup");
+        assert_eq!(popup.area_desc.as_deref(), Some("Flensburg bis Fehmarn"));
         let (local, utc) = client.with_state(|s| {
             (s.units.clock(&onset), s.units.clock(&onset.with_timezone(&Utc).fixed_offset()))
         });
