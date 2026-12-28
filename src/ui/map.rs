@@ -1181,9 +1181,13 @@ impl MapSection {
     fn rebuild_timeline(&self) {
         let radar = self.timestamps.borrow().clone();
         let selected = self.selected_layer.borrow().clone();
+        let location = self.location.get();
         let slots = match selected.as_deref().and_then(|id| self.current_layer(id)) {
             Some(layer) if layer.supports_time && layer.max_hours > 0 => {
-                regenschirm_core::map_layers::unified_timeline(&radar, &layer, chrono::Utc::now())
+                let (lat, lon) = location.unwrap_or((0.0, 0.0));
+                regenschirm_core::map_layers::unified_timeline(
+                    &radar, &layer, lat, lon, chrono::Utc::now(),
+                )
             }
             _ => radar
                 .into_iter()

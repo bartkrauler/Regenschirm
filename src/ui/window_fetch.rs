@@ -1034,7 +1034,7 @@ impl Ctx {
     fn fetch_warning_map(&self) {
         let caps = self.capabilities();
         if !caps.warning_map { return; }
-        let warn_only = caps.warning_map && !caps.radar && !caps.lightning_map;
+        let warn_only = caps.warning_map && !caps.radar && !caps.lightning_map && !caps.station;
         let (lat, lon) = { let s = self.state.borrow(); (s.lat, s.lon) };
         let Some(generation) = self.begin_fetch(&self.fetch_gen.warning_map, &self.fetch_gen.warning_map_flying) else { return; };
         self.state.borrow_mut().t_warning_map = Some(SystemTime::now());

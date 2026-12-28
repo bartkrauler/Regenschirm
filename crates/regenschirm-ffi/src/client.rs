@@ -1453,7 +1453,7 @@ impl RegenschirmClient {
         else {
             return Vec::new();
         };
-        regenschirm_core::map_layers::unified_timeline(&radar_timestamps, layer, Utc::now())
+        regenschirm_core::map_layers::unified_timeline(&radar_timestamps, layer, lat, lon, Utc::now())
             .into_iter()
             .map(|s| FfiTimelineSlot { timestamp: s.timestamp, is_model: s.is_model })
             .collect()

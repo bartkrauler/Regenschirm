@@ -6,7 +6,7 @@ use crate::api::{
 };
 use crate::storms::{parse_rings, point_in_rings, FeatureCollection, WFS_URL};
 use crate::alerts::severity_rank;
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -185,8 +185,7 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
         (lon + 3.5).min(15.5),
         (lat + 3.5).min(55.5),
     );
-    let offset = crate::provider::place_offset(lat, lon, now);
-    let mut map = fetch_layer(COMMUNE_LAYER, WarningScope::Commune, &bbox, 2000, now, offset)?;
+    let mut map = fetch_layer(COMMUNE_LAYER, WarningScope::Commune, &bbox, 2000, now, lat, lon)?;
 
     // Coastal and inland-lake layers are tiny nationwide (8 + 23 features),
     // so fetch them over their full extent and keep going if one fails. One
@@ -197,7 +196,7 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
             (COASTAL_LAYER, WarningScope::Coastal),
             (INLAND_LAKE_LAYER, WarningScope::InlandLake),
         ] {
-            match fetch_layer(type_name, scope, marine_bbox, 500, now, offset) {
+            match fetch_layer(type_name, scope, marine_bbox, 500, now, lat, lon) {
                 Ok(layer) => map.areas.extend(layer.areas),
                 Err(error) => eprintln!("DWD {type_name} unavailable: {error}"),
             }
@@ -224,13 +223,12 @@ pub fn fetch_marine_at(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Vec<
     );
     let mut areas = Vec::new();
     let mut ok_layers = 0;
-    let offset = crate::provider::place_offset(lat, lon, now);
     crate::api::with_http_deadline(MARINE_FETCH_TIMEOUT, || {
         for (type_name, scope) in [
             (COASTAL_LAYER, WarningScope::Coastal),
             (INLAND_LAKE_LAYER, WarningScope::InlandLake),
         ] {
-            match fetch_layer(type_name, scope, &bbox, 100, now, offset) {
+            match fetch_layer(type_name, scope, &bbox, 100, now, lat, lon) {
                 Ok(layer) => {
                     ok_layers += 1;
                     areas.extend(layer.areas);
@@ -309,7 +307,8 @@ fn fetch_layer(
     bbox: &str,
     count: u32,
     now: DateTime<Utc>,
-    offset: FixedOffset,
+    lat: f64,
+    lon: f64,
 ) -> ApiResult<WarningMap> {
     let properties = warning_properties(scope);
     let mut fc = fetch_page(type_name, properties, bbox, count)?;
@@ -322,7 +321,7 @@ fn fetch_layer(
             Err(error) => eprintln!("DWD {type_name} refetch failed: {error}"),
         }
     }
-    Ok(build(fc, now, scope, offset))
+    Ok(build(fc, now, scope, lat, lon))
 }
 
 fn fetch_page(
@@ -357,8 +356,7 @@ pub fn parse_scoped(
 ) -> ApiResult<WarningMap> {
     let fc: FeatureCollection<Props> =
         serde_json::from_str(json).map_err(|e| format!("warning map parse: {e}"))?;
-    let offset = crate::provider::place_offset(50.0, 10.0, now);
-    Ok(build(fc, now, scope, offset))
+    Ok(build(fc, now, scope, 50.0, 10.0))
 }
 
 #[derive(Default, Deserialize)]
@@ -425,11 +423,14 @@ fn poly_with_bbox(rings: Vec<Vec<(f64, f64)>>) -> WarningPoly {
     }
 }
 
-fn localize_warning_time(value: Option<String>, offset: FixedOffset) -> Option<String> {
+fn localize_warning_time(value: Option<String>, lat: f64, lon: f64) -> Option<String> {
     let value = value.filter(|s| !s.trim().is_empty())?;
     Some(
         parse_ts(&value)
-            .map(|ts| ts.with_timezone(&offset).to_rfc3339())
+            .map(|ts| {
+                let utc = ts.with_timezone(&Utc);
+                ts.with_timezone(&crate::provider::place_offset(lat, lon, utc)).to_rfc3339()
+            })
             .unwrap_or(value),
     )
 }
@@ -438,7 +439,8 @@ fn build(
     fc: FeatureCollection<Props>,
     now: DateTime<Utc>,
     scope: WarningScope,
-    offset: FixedOffset,
+    lat: f64,
+    lon: f64,
 ) -> WarningMap {
     let mut by_id: HashMap<String, usize> = HashMap::new();
     let mut areas: Vec<WarningArea> = Vec::new();
@@ -491,8 +493,8 @@ fn build(
             headline: f.properties.headline.unwrap_or_default(),
             description: f.properties.description.unwrap_or_default(),
             instruction,
-            onset: localize_warning_time(f.properties.onset, offset),
-            expires: localize_warning_time(f.properties.expires, offset),
+            onset: localize_warning_time(f.properties.onset, lat, lon),
+            expires: localize_warning_time(f.properties.expires, lat, lon),
             polygons: polys,
             hit_iso: None,
             hit_emma_ids: Vec::new(),
@@ -604,6 +606,30 @@ mod tests {
         let alerts = alerts_for_point(&map, 54.5, 10.0, active_at);
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].onset, "2026-12-28T09:46:00+01:00");
+    }
+
+    #[test]
+    fn warning_times_use_the_offset_at_each_timestamp_across_dst() {
+        let json = r#"{
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature",
+                "geometry": { "type": "Polygon", "coordinates": [[[8.0, 50.0], [9.0, 50.0], [9.0, 51.0], [8.0, 51.0], [8.0, 50.0]]] },
+                "properties": {
+                    "IDENTIFIER": "dst",
+                    "EVENT": "STURM",
+                    "SEVERITY": "Severe",
+                    "HEADLINE": "Sturm",
+                    "DESCRIPTION": "d",
+                    "ONSET": "2026-03-28T18:00:00Z",
+                    "EXPIRES": "2026-03-30T06:00:00Z"
+                }
+            }]
+        }"#;
+        let now = parse_ts("2026-03-28T12:00:00Z").unwrap().with_timezone(&Utc);
+        let map = parse_scoped(json, now, WarningScope::Commune).unwrap();
+        assert_eq!(map.areas[0].onset.as_deref(), Some("2026-03-28T19:00:00+01:00"));
+        assert_eq!(map.areas[0].expires.as_deref(), Some("2026-03-30T08:00:00+02:00"));
     }
 
     #[test]
