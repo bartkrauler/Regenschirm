@@ -459,6 +459,22 @@ pub struct FfiRadarOverlayImage {
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiMapLayerInfo {
+    pub id: String,
+    pub title: String,
+    pub attribution: String,
+    pub supports_time: bool,
+    pub step_hours: u32,
+    pub max_hours: u32,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiTimelineSlot {
+    pub timestamp: String,
+    pub is_model: bool,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiMapLayerImage {
     pub png: Vec<u8>,
     pub north: f64, pub south: f64, pub west: f64, pub east: f64,

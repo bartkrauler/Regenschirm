@@ -1771,3 +1771,24 @@ msgstr "Ohita vähimmäisvaroitustaso tai mykistä yksittäisiä luokkia tallenn
 
 msgid "Default"
 msgstr "Oletus"
+
+msgid "Temperature (ICON)"
+msgstr "Lämpötila (ICON)"
+
+msgid "Wind (ICON)"
+msgstr "Tuuli (ICON)"
+
+msgid "Precipitation (ICON)"
+msgstr "Sade (ICON)"
+
+msgid "Temperature (HRDPS)"
+msgstr "Lämpötila (HRDPS)"
+
+msgid "Wind (HRDPS)"
+msgstr "Tuuli (HRDPS)"
+
+msgid "Precipitation (HRDPS)"
+msgstr "Sade (HRDPS)"
+
+msgid "+{h} h"
+msgstr "+{h} h"

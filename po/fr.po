@@ -1771,3 +1771,24 @@ msgstr "Remplacer le niveau d'alerte minimal ou couper des catégories par lieu 
 
 msgid "Default"
 msgstr "Par défaut"
+
+msgid "Temperature (ICON)"
+msgstr "Température (ICON)"
+
+msgid "Wind (ICON)"
+msgstr "Vent (ICON)"
+
+msgid "Precipitation (ICON)"
+msgstr "Précipitations (ICON)"
+
+msgid "Temperature (HRDPS)"
+msgstr "Température (HRDPS)"
+
+msgid "Wind (HRDPS)"
+msgstr "Vent (HRDPS)"
+
+msgid "Precipitation (HRDPS)"
+msgstr "Précipitations (HRDPS)"
+
+msgid "+{h} h"
+msgstr "+{h} h"

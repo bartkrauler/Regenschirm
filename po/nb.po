@@ -1771,3 +1771,24 @@ msgstr "Overstyr minste varselnivå eller demp enkelte kategorier per lagret ste
 
 msgid "Default"
 msgstr "Standard"
+
+msgid "Temperature (ICON)"
+msgstr "Temperatur (ICON)"
+
+msgid "Wind (ICON)"
+msgstr "Vind (ICON)"
+
+msgid "Precipitation (ICON)"
+msgstr "Nedbør (ICON)"
+
+msgid "Temperature (HRDPS)"
+msgstr "Temperatur (HRDPS)"
+
+msgid "Wind (HRDPS)"
+msgstr "Vind (HRDPS)"
+
+msgid "Precipitation (HRDPS)"
+msgstr "Nedbør (HRDPS)"
+
+msgid "+{h} h"
+msgstr "+{h} t"

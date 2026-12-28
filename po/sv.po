@@ -1771,3 +1771,24 @@ msgstr "Åsidosätt minsta varningsnivå eller tysta enskilda kategorier per spa
 
 msgid "Default"
 msgstr "Standard"
+
+msgid "Temperature (ICON)"
+msgstr "Temperatur (ICON)"
+
+msgid "Wind (ICON)"
+msgstr "Vind (ICON)"
+
+msgid "Precipitation (ICON)"
+msgstr "Nederbörd (ICON)"
+
+msgid "Temperature (HRDPS)"
+msgstr "Temperatur (HRDPS)"
+
+msgid "Wind (HRDPS)"
+msgstr "Vind (HRDPS)"
+
+msgid "Precipitation (HRDPS)"
+msgstr "Nederbörd (HRDPS)"
+
+msgid "+{h} h"
+msgstr "+{h} h"

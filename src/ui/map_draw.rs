@@ -390,7 +390,11 @@ pub(super) fn draw_compass(
     cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.8);
     let _ = cr.fill();
 }
-pub(super) fn layer_toggle(icon: &str, label: &str, active: bool) -> gtk::ToggleButton {
+pub(super) fn layer_toggle_with_label(
+    icon: &str,
+    label: &str,
+    active: bool,
+) -> (gtk::ToggleButton, gtk::Label) {
     let toggle = gtk::ToggleButton::new();
     toggle.set_active(active);
     toggle.add_css_class("flat");
@@ -414,7 +418,10 @@ pub(super) fn layer_toggle(icon: &str, label: &str, active: bool) -> gtk::Toggle
     row.append(&check);
     toggle.set_child(Some(&row));
     toggle.connect_toggled(move |b| check.set_visible(b.is_active()));
-    toggle
+    (toggle, text)
+}
+pub(super) fn layer_toggle(icon: &str, label: &str, active: bool) -> gtk::ToggleButton {
+    layer_toggle_with_label(icon, label, active).0
 }
 pub(super) struct Legend {
     pub(super) root: gtk::Widget,

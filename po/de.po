@@ -1768,3 +1768,24 @@ msgstr "Mindestwarnstufe überschreiben oder einzelne Kategorien pro gespeichert
 
 msgid "Default"
 msgstr "Standard"
+
+msgid "Temperature (ICON)"
+msgstr "Temperatur (ICON)"
+
+msgid "Wind (ICON)"
+msgstr "Wind (ICON)"
+
+msgid "Precipitation (ICON)"
+msgstr "Niederschlag (ICON)"
+
+msgid "Temperature (HRDPS)"
+msgstr "Temperatur (HRDPS)"
+
+msgid "Wind (HRDPS)"
+msgstr "Wind (HRDPS)"
+
+msgid "Precipitation (HRDPS)"
+msgstr "Niederschlag (HRDPS)"
+
+msgid "+{h} h"
+msgstr "+{h} Std."

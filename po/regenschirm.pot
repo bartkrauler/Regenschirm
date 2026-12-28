@@ -1768,3 +1768,24 @@ msgstr ""
 
 msgid "Default"
 msgstr ""
+
+msgid "Temperature (ICON)"
+msgstr ""
+
+msgid "Wind (ICON)"
+msgstr ""
+
+msgid "Precipitation (ICON)"
+msgstr ""
+
+msgid "Temperature (HRDPS)"
+msgstr ""
+
+msgid "Wind (HRDPS)"
+msgstr ""
+
+msgid "Precipitation (HRDPS)"
+msgstr ""
+
+msgid "+{h} h"
+msgstr ""

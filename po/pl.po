@@ -1771,3 +1771,24 @@ msgstr "Zastąp minimalny poziom ostrzeżenia lub wycisz poszczególne kategorie
 
 msgid "Default"
 msgstr "Domyślny"
+
+msgid "Temperature (ICON)"
+msgstr "Temperatura (ICON)"
+
+msgid "Wind (ICON)"
+msgstr "Wiatr (ICON)"
+
+msgid "Precipitation (ICON)"
+msgstr "Opad (ICON)"
+
+msgid "Temperature (HRDPS)"
+msgstr "Temperatura (HRDPS)"
+
+msgid "Wind (HRDPS)"
+msgstr "Wiatr (HRDPS)"
+
+msgid "Precipitation (HRDPS)"
+msgstr "Opad (HRDPS)"
+
+msgid "+{h} h"
+msgstr "+{h} godz."
