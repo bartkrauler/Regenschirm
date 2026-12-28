@@ -500,8 +500,9 @@ fun RadarCard(
     val precipSlotEligible = currentSlot != null && !currentIsModel &&
         isPrecipTypeSlotCurrent(precipSlotTime)
     val precipTypeWanted = showPrecipType && hasPrecipType && precipSlotEligible
-    val precipOverlayShown = precipTypeWanted &&
-        precipOverlayKey == precipSlotTime && precipOverlay != null
+    // Keep the previous frame visible while the next timestamp renders,
+    // otherwise every step flashes back to the normal radar palette.
+    val precipOverlayShown = precipTypeWanted && precipOverlay != null
     val precipTypeFallback = showPrecipType && hasPrecipType &&
         currentSlot != null && !precipSlotEligible
 
