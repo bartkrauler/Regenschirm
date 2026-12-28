@@ -92,13 +92,13 @@ const BALTIC_COAST: &[(f64, f64)] = &[
 
 // Swiss Alps plus the Jura arc, excluding the Mittelland lowlands.
 const SWISS_ALPS: &[(f64, f64)] = &[
-    (45.85, 6.75),
-    (45.85, 9.05),
+    (45.82, 6.75),
+    (45.82, 9.05),
     (46.10, 9.15),
     (46.15, 10.30),
     (46.45, 10.55),
     (47.00, 10.55),
-    (47.41, 9.55),
+    (47.47, 9.69),
     (47.40, 9.34),
     (47.29, 9.13),
     (47.15, 9.00),
@@ -121,7 +121,7 @@ const SWISS_ALPS: &[(f64, f64)] = &[
 ];
 
 const SWISS_JURA: &[(f64, f64)] = &[
-    (47.50, 7.05),
+    (47.52, 7.00),
     (47.53, 7.72),
     (47.46, 7.86),
     (47.30, 7.72),
@@ -139,6 +139,43 @@ const SWISS_JURA: &[(f64, f64)] = &[
     (46.75, 5.90),
     (47.05, 6.65),
     (47.35, 6.75),
+];
+
+const LIECHTENSTEIN: &[(f64, f64)] = &[
+    (47.1105, 9.6214),
+    (47.1017, 9.6346),
+    (47.0840, 9.6338),
+    (47.0800, 9.6117),
+    (47.0651, 9.6119),
+    (47.0548, 9.5913),
+    (47.0474, 9.5616),
+    (47.0584, 9.5550),
+    (47.0637, 9.5421),
+    (47.0486, 9.4870),
+    (47.0569, 9.4737),
+    (47.0664, 9.4738),
+    (47.0823, 9.5144),
+    (47.0942, 9.5233),
+    (47.1348, 9.5138),
+    (47.1613, 9.4927),
+    (47.1818, 9.4864),
+    (47.1975, 9.4897),
+    (47.2460, 9.5227),
+    (47.2689, 9.5306),
+    (47.2425, 9.5674),
+    (47.2243, 9.5520),
+    (47.2204, 9.5688),
+    (47.2059, 9.5851),
+    (47.1914, 9.5728),
+    (47.1762, 9.5733),
+    (47.1708, 9.5648),
+    (47.1717, 9.5797),
+    (47.1635, 9.5970),
+    (47.1498, 9.6055),
+    (47.1522, 9.6209),
+    (47.1332, 9.6249),
+    (47.1287, 9.6352),
+    (47.1151, 9.6249),
 ];
 
 // Alpine part of Austria; the province comes from the packed EMMA district
@@ -204,6 +241,10 @@ fn swiss_alps(lat: f64, lon: f64) -> bool {
     point_in_ring(lat, lon, SWISS_ALPS) || point_in_ring(lat, lon, SWISS_JURA)
 }
 
+fn liechtenstein(lat: f64, lon: f64) -> bool {
+    point_in_ring(lat, lon, LIECHTENSTEIN)
+}
+
 fn austrian_alps(lat: f64, lon: f64) -> bool {
     point_in_ring(lat, lon, AUSTRIAN_ALPS)
 }
@@ -219,13 +260,17 @@ fn advisory_country(lat: f64, lon: f64) -> Option<&'static str> {
     if crate::provider::emma::exact_codes_for_point("IT", lat, lon).contains(&"IT002") {
         return Some("IT");
     }
+    if liechtenstein(lat, lon) {
+        return Some("CH");
+    }
     match crate::provider::resolve(lat, lon) {
         crate::provider::ProviderId::Dwd => Some("DE"),
         crate::provider::ProviderId::MeteoSwiss => Some("CH"),
         crate::provider::ProviderId::Dpc => Some("IT"),
-        // The coarse Natural Earth AT ring catches some German border towns.
+        // The coarse Natural Earth AT ring catches some German and Swiss
+        // border towns; exact EMMA AT above already handled Austria.
         crate::provider::ProviderId::GeoSphere if bavarian_alps(lat, lon) => Some("DE"),
-        crate::provider::ProviderId::GeoSphere => Some("AT"),
+        crate::provider::ProviderId::GeoSphere if swiss_alps(lat, lon) => Some("CH"),
         // Small German islands fall outside the weather-routing ring.
         crate::provider::ProviderId::OpenMeteo
             if crate::provider::geo::country_code(lat, lon) == Some("DE")
@@ -288,7 +333,7 @@ pub fn advisories_for(lat: f64, lon: f64, now: DateTime<Utc>) -> Vec<ExternalAdv
                 ));
             }
         }
-        Some("CH") if swiss_alps(lat, lon) && avalanche_season(now) => {
+        Some("CH") if (swiss_alps(lat, lon) || liechtenstein(lat, lon)) && avalanche_season(now) => {
             out.push(advisory(
                 AdvisoryKind::Avalanche,
                 "Official avalanche bulletin",
@@ -427,6 +472,32 @@ mod tests {
             ("Hundwil", 47.3657, 9.3183),
             ("Waldstatt", 47.3571, 9.2813),
             ("Stein AR", 47.3780, 9.3417),
+            ("Oberriet", 47.3209, 9.5681),
+            ("Diepoldsau", 47.3860, 9.6556),
+            ("Widnau", 47.4083, 9.6332),
+            ("Heerbrugg", 47.4149, 9.6268),
+            ("Au SG", 47.4309, 9.6345),
+            ("Sankt Margrethen", 47.4525, 9.6374),
+            ("Partnun", 46.9956, 9.8575),
+            ("Martina", 46.8846, 10.4632),
+            ("Berneck", 47.4256, 9.6162),
+            ("Balgach", 47.4056, 9.6070),
+            ("Rebstein", 47.3981, 9.5850),
+            ("Chiasso", 45.8320, 9.0312),
+            ("Balerna", 45.8464, 9.0072),
+            ("Morbio Inferiore", 45.8492, 9.0191),
+            ("Vacallo", 45.8447, 9.0334),
+            ("Novazzano", 45.8407, 8.9824),
+            ("Stabio", 45.8485, 8.9364),
+            ("Mendrisio", 45.8700, 8.9800),
+            ("Boncourt", 47.4976, 7.0152),
+            ("Vaduz", 47.1410, 9.5210),
+            ("Schaan", 47.1660, 9.5100),
+            ("Balzers", 47.0667, 9.5028),
+            ("Malbun", 47.1017, 9.6083),
+            ("Ruggell", 47.2380, 9.5254),
+            ("Gamprin", 47.2204, 9.5094),
+            ("Schellenberg", 47.2312, 9.5468),
         ] {
             let list = single(lat, lon, winter());
             assert_eq!(list.len(), 1, "{name}");
