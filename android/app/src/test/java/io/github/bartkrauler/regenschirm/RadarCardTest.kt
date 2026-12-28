@@ -223,6 +223,16 @@ class RadarCardTest {
         )!!
         assertEquals(-180.0, world.west, 0.0)
         assertEquals(180.0, world.east, 0.0)
+
+        val narrow = stationViewportBounds(
+            lats = listOf(10.0, 20.0, 10.0, 20.0),
+            lons = listOf(179.8, -179.8, -179.8, 179.8),
+            centreLon = 180.0,
+            zoom = 10.0,
+        )!!
+        assertTrue(narrow.west > narrow.east)
+        assertEquals(179.75, narrow.west, 1e-9)
+        assertEquals(-179.75, narrow.east, 1e-9)
     }
 
     @Test

@@ -1503,30 +1503,23 @@ impl RegenschirmClient {
     /// Current observation and forecast at a station's coordinates without
     /// changing the active location (used by the map station detail view).
     pub fn fetch_station_detail(&self, lat: f64, lon: f64) -> Result<FfiStationDetail, FfiError> {
-        let (cache, tz, u, settings) = self.with_state(|s| {
-            (
-                s.cache.clone(),
-                if s.tz.is_empty() { "Etc/UTC".to_string() } else { s.tz.clone() },
-                s.units,
-                s.settings.clone(),
-            )
+        let (cache, u, settings) = self.with_state(|s| {
+            (s.cache.clone(), s.units, s.settings.clone())
         });
-        let now = chrono::Local::now();
-        let today = now.date_naive().to_string();
+        let (date, last, tz, now_fixed) = station_detail_time(lat, lon, Utc::now());
         let cur = regenschirm_core::provider::current_weather(lat, lon, &tz).map_err(err)?;
         let weather = regenschirm_core::provider::weather(
             &cache,
             lat,
             lon,
-            &today,
-            &(now.date_naive() + chrono::Duration::days(10)).to_string(),
+            &date,
+            &last,
             &tz,
             settings.horizon_extend,
             false,
         )
         .map_err(err)?;
         let w = &cur.weather;
-        let now_fixed = now.fixed_offset();
         let hourly = viewmodel::next_48(&weather.weather, now_fixed)
             .iter()
             .map(|r| FfiHourlyRecord {
@@ -2682,6 +2675,24 @@ impl RegenschirmClient {
     }
 }
 
+/// Local date, ten-day range, timezone and local clock for a tapped station,
+/// based on the station's own offset rather than the active place.
+fn station_detail_time(
+    lat: f64,
+    lon: f64,
+    now_utc: DateTime<Utc>,
+) -> (String, String, String, DateTime<FixedOffset>) {
+    let offset = regenschirm_core::provider::place_offset(lat, lon, now_utc);
+    let today = now_utc.with_timezone(&offset).date_naive();
+    let last_day = today + chrono::Duration::days(10);
+    (
+        format!("{}T00:00:00{}", today, offset),
+        format!("{}T00:00:00{}", last_day, offset),
+        offset.to_string(),
+        now_utc.with_timezone(&offset),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2815,5 +2826,17 @@ mod tests {
         assert!(!eccc_wind.legend.stops.is_empty());
         assert_eq!(eccc.iter().find(|l| l.id == "model-precip").unwrap().legend.unit, "mm");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn station_detail_uses_the_stations_own_timezone() {
+        let now = DateTime::parse_from_rfc3339("2026-12-28T00:30:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (date, last, tz, local) = station_detail_time(40.7128, -74.006, now);
+        assert_eq!(tz, "-05:00");
+        assert_eq!(date, "2026-12-27T00:00:00-05:00");
+        assert_eq!(last, "2027-01-06T00:00:00-05:00");
+        assert_eq!(local.date_naive().to_string(), "2026-12-27");
     }
 }

@@ -565,44 +565,57 @@ fn radar_frames_limited(
     Ok(RadarFrames { frames, has_forecast: false, quota: None })
 }
 
-fn parse_meteoam_station_markers(
-    v: &Value,
-    out: &mut HashMap<String, crate::stations::StationMarker>,
-) {
-    let Some(points) = v.get("pointlist").and_then(|p| p.as_array()) else {
-        return;
+const POINT_OBS_URL: &str = "https://api.meteoam.it/deda-ows/api/GetPointObs/";
+/// Whole-Italy box queried in one request; keeping it independent of the
+/// viewport makes panning reuse the cached body instead of refetching.
+const ITALY_STATION_BBOX: &str = "6.0,35.0,19.0,48.0";
+
+fn point_obs_params(now: DateTime<Utc>) -> [(&'static str, String); 3] {
+    let hour = now - Duration::hours(1);
+    [
+        ("bbox", ITALY_STATION_BBOX.to_string()),
+        ("time", hour.format("%Y-%m-%dT%H:00:00.000Z").to_string()),
+        ("zoom", "10".to_string()),
+    ]
+}
+
+fn parse_meteoam_point_obs_stations(v: &Value) -> Vec<crate::stations::StationMarker> {
+    let Some(features) = v.get("features").and_then(Value::as_array) else {
+        return Vec::new();
     };
-    let names = v
-        .get("extrainfo")
-        .and_then(|e| e.get("station_name"))
-        .and_then(|n| n.as_array());
-    let icaos = v
-        .get("extrainfo")
-        .and_then(|e| e.get("station_icao"))
-        .and_then(|n| n.as_array());
-    for (i, point) in points.iter().enumerate() {
-        let Some(arr) = point.as_array() else { continue };
-        let (Some(lat), Some(lon)) = (
-            arr.first().and_then(|v| v.as_f64()),
-            arr.get(1).and_then(|v| v.as_f64()),
+    let mut out = HashMap::new();
+    for feature in features {
+        let Some(coords) = feature.pointer("/geometry/coordinates").and_then(Value::as_array)
+        else {
+            continue;
+        };
+        let (Some(lon), Some(lat)) = (
+            coords.first().and_then(Value::as_f64),
+            coords.get(1).and_then(Value::as_f64),
         ) else {
             continue;
         };
-        if !lat.is_finite() || !lon.is_finite() {
+        if !lat.is_finite()
+            || !lon.is_finite()
+            || !(-90.0..=90.0).contains(&lat)
+            || !(-180.0..=180.0).contains(&lon)
+            || crate::provider::resolve(lat, lon) != ProviderId::Dpc
+        {
             continue;
         }
-        let name = names
-            .and_then(|n| n.get(i))
-            .and_then(|v| v.as_str())
+        let properties = feature.get("properties");
+        let name = properties
+            .and_then(|p| p.get("cn"))
+            .and_then(Value::as_str)
             .unwrap_or("")
             .trim()
             .to_string();
         if name.is_empty() {
             continue;
         }
-        let id = icaos
-            .and_then(|a| a.get(i))
-            .and_then(|v| v.as_str())
+        let id = properties
+            .and_then(|p| p.get("ICAO").or_else(|| p.get("row_id")))
+            .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
@@ -616,83 +629,29 @@ fn parse_meteoam_station_markers(
             elevation_m: None,
         });
     }
+    out.into_values().collect()
 }
 
-const STATION_SAMPLE_STEP_DEG: f64 = 0.25;
-const STATION_SAMPLE_LIMIT: usize = 16;
-const STATION_FALLBACK_GRID: usize = 4;
-
-/// Fixed 0.25° grid-cell centres covering the Italian part of the viewport, so
-/// panning reuses the URL cache. A viewport needing more than 16 cells falls
-/// back to the viewport-fitted 4×4 grid, keeping country views sampled.
-fn station_sample_points(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64)> {
-    let lat_lo = south.min(north).clamp(30.0, 48.0);
-    let lat_hi = south.max(north).clamp(30.0, 48.0);
-    let lon_lo = west.min(east).clamp(6.0, 19.0);
-    let lon_hi = west.max(east).clamp(6.0, 19.0);
-    if lat_lo >= lat_hi || lon_lo >= lon_hi {
-        return Vec::new();
-    }
-    let step = STATION_SAMPLE_STEP_DEG;
-    let row0 = (lat_lo / step).floor() as i64;
-    let row1 = ((lat_hi - 1e-9) / step).floor() as i64;
-    let col0 = (lon_lo / step).floor() as i64;
-    let col1 = ((lon_hi - 1e-9) / step).floor() as i64;
-    let rows = (row1 - row0 + 1).max(1) as usize;
-    let cols = (col1 - col0 + 1).max(1) as usize;
-    if rows * cols <= STATION_SAMPLE_LIMIT {
-        let mut points = Vec::with_capacity(rows * cols);
-        for row in row0..=row1 {
-            for col in col0..=col1 {
-                points.push(((row as f64 + 0.5) * step, (col as f64 + 0.5) * step));
-            }
-        }
-        return points;
-    }
-    let mut points = Vec::with_capacity(STATION_FALLBACK_GRID * STATION_FALLBACK_GRID);
-    for row in 0..STATION_FALLBACK_GRID {
-        for col in 0..STATION_FALLBACK_GRID {
-            let lat = lat_lo
-                + (lat_hi - lat_lo) * ((row as f64 + 0.5) / STATION_FALLBACK_GRID as f64);
-            let lon = lon_lo
-                + (lon_hi - lon_lo) * ((col as f64 + 0.5) / STATION_FALLBACK_GRID as f64);
-            points.push((lat, lon));
-        }
-    }
-    points
-}
-
-fn merge_station_samples(
-    fetched: Vec<Option<Vec<u8>>>,
-) -> ApiResult<Vec<crate::stations::StationMarker>> {
-    let requested = fetched.len();
-    let mut out = HashMap::new();
-    let mut any_ok = false;
-    for bytes in fetched.into_iter().flatten() {
-        any_ok = true;
-        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
-            parse_meteoam_station_markers(&v, &mut out);
-        }
-    }
-    if requested > 0 && !any_ok {
-        return Err("MeteoAM station samples failed".to_string());
-    }
-    Ok(out.into_values().collect())
-}
-
-/// MeteoAM station markers sampled on a fixed grid (the API is radius-based).
+/// MeteoAM station markers from one cached nationwide point-observation
+/// request; the caller filters them to the viewport.
 pub fn station_markers_in_bbox(
     north: f64,
     south: f64,
     west: f64,
     east: f64,
 ) -> ApiResult<Vec<crate::stations::StationMarker>> {
-    let points = station_sample_points(north, south, west, east);
-    let fetched = map_ordered(&points, 4, |&(lat, lon)| {
-        let url = format!("{METEOAM_BASE}/deda-ows/api/GetStationRadius/{lat:.4}/{lon:.4}");
-        cached_get_bytes(&url, &[], 512 * 1024, StdDuration::from_secs(600)).ok()
-    });
-    merge_station_samples(fetched)
+    let lat_lo = south.min(north).clamp(30.0, 48.0);
+    let lat_hi = south.max(north).clamp(30.0, 48.0);
+    let lon_lo = west.min(east).clamp(6.0, 19.0);
+    let lon_hi = west.max(east).clamp(6.0, 19.0);
+    if lat_lo >= lat_hi || lon_lo >= lon_hi {
+        return Ok(Vec::new());
+    }
+    let params = point_obs_params(Utc::now());
+    let bytes = cached_get_bytes(POINT_OBS_URL, &params, 512 * 1024, StdDuration::from_secs(600))?;
+    let v: Value = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("MeteoAM station parse: {e}"))?;
+    Ok(parse_meteoam_point_obs_stations(&v))
 }
 
 #[cfg(test)]
@@ -700,43 +659,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn station_grid_reuses_fixed_centres_and_limits_requests() {
-        // A tiny city viewport needs a single query at a fixed cell centre.
-        let tiny = station_sample_points(41.95, 41.9, 12.51, 12.54);
-        assert_eq!(tiny.len(), 1);
-        // Nearby pans inside the same cells reuse the same URL coordinates.
-        let a = station_sample_points(43.4, 43.0, 11.0, 11.4);
-        let b = station_sample_points(43.45, 43.05, 11.05, 11.45);
-        assert_eq!(a, b);
-        // A pan crossing a cell boundary keeps the shared cell centre.
-        let c = station_sample_points(43.6, 43.2, 11.2, 11.6);
-        assert!(c.iter().any(|point| a.contains(point)));
-        // Whole-Italy viewports stay capped.
-        let all = station_sample_points(48.0, 30.0, 6.0, 19.0);
-        assert!(!all.is_empty() && all.len() <= STATION_SAMPLE_LIMIT);
-        // Country views fall back to the 4×4 grid and still sample near the
-        // big northern-Italian station clusters.
-        let north_italy = station_sample_points(46.7, 44.5, 6.5, 13.5);
-        assert_eq!(north_italy.len(), STATION_SAMPLE_LIMIT);
-        for (name, lat, lon) in [
-            ("Milan", 45.46, 9.19),
-            ("Turin", 45.07, 7.69),
-            ("Venice", 45.44, 12.33),
-        ] {
-            assert!(
-                north_italy
-                    .iter()
-                    .any(|&(a, b)| (a - lat).abs() <= 0.5 && (b - lon).abs() <= 0.5),
-                "{name} uncovered: {north_italy:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn station_samples_fail_only_when_every_request_failed() {
-        assert!(merge_station_samples(Vec::new()).unwrap().is_empty());
-        assert!(merge_station_samples(vec![None, None]).is_err());
-        assert!(merge_station_samples(vec![Some(Vec::new())]).unwrap().is_empty());
+    fn station_point_obs_request_is_fixed_across_pans() {
+        let at = crate::api::parse_ts("2026-12-28T20:45:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let params = point_obs_params(at);
+        assert_eq!(params[0], ("bbox", ITALY_STATION_BBOX.to_string()));
+        assert_eq!(params[1], ("time", "2026-12-28T19:00:00.000Z".to_string()));
+        assert_eq!(params[2], ("zoom", "10".to_string()));
     }
 
     #[test]
@@ -872,20 +802,32 @@ mod station_marker_tests {
     use super::*;
 
     #[test]
-    fn parses_meteoam_radius_stations() {
+    fn point_obs_covers_real_italian_stations_across_the_country() {
         let v: Value = serde_json::from_str(r#"{
-            "pointlist": [[41.95, 12.50], [41.81, 12.58]],
-            "extrainfo": {
-                "station_name": ["Roma - Urbe", "Roma - Ciampino"],
-                "station_icao": ["LIRU", "LIRA"]
-            }
+            "features": [
+                {"geometry": {"type": "Point", "coordinates": [9.283055556, 45.46138889]}, "properties": {"ICAO": "LIML", "cn": "Milano - Linate"}},
+                {"geometry": {"type": "Point", "coordinates": [7.649444444, 45.2025]}, "properties": {"ICAO": "LIMF", "cn": "Torino - Caselle"}},
+                {"geometry": {"type": "Point", "coordinates": [12.35194444, 45.50527778]}, "properties": {"ICAO": "LIPZ", "cn": "Venezia - Tessera"}},
+                {"geometry": {"type": "Point", "coordinates": [10.330556, 45.428889]}, "properties": {"ICAO": "LIPO", "cn": "Brescia - Montichiari"}},
+                {"geometry": {"type": "Point", "coordinates": [10.28138889, 45.42055556]}, "properties": {"ICAO": "LIPL", "cn": "Ghedi"}},
+                {"geometry": {"type": "Point", "coordinates": [13.09944444, 38.18194444]}, "properties": {"ICAO": "LICJ", "cn": "Palermo - Punta Raisi"}},
+                {"geometry": {"type": "Point", "coordinates": [8.535833333, 47.47972222]}, "properties": {"ICAO": "LSZH", "cn": "Zurich-Kloten"}}
+            ]
         }"#).unwrap();
-        let mut out = HashMap::new();
-        parse_meteoam_station_markers(&v, &mut out);
-        assert_eq!(out.len(), 2);
-        let urbe = out.get("dpc:LIRU").unwrap();
-        assert_eq!(urbe.name, "Roma - Urbe");
-        assert_eq!(urbe.lat, 41.95);
-        assert_eq!(urbe.lon, 12.50);
+        let markers = parse_meteoam_point_obs_stations(&v);
+        assert_eq!(markers.len(), 6, "foreign Zurich station must be skipped");
+        for (id, name, lat, lon) in [
+            ("dpc:LIML", "Milano - Linate", 45.46138889, 9.283055556),
+            ("dpc:LIMF", "Torino - Caselle", 45.2025, 7.649444444),
+            ("dpc:LIPZ", "Venezia - Tessera", 45.50527778, 12.35194444),
+            ("dpc:LIPO", "Brescia - Montichiari", 45.428889, 10.330556),
+            ("dpc:LIPL", "Ghedi", 45.42055556, 10.28138889),
+            ("dpc:LICJ", "Palermo - Punta Raisi", 38.18194444, 13.09944444),
+        ] {
+            let marker = markers.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id} missing"));
+            assert_eq!(marker.name, name);
+            let km = crate::pollen::distance_km(lat, lon, marker.lat, marker.lon);
+            assert!(km < 0.1, "{name} is {km} km off");
+        }
     }
 }

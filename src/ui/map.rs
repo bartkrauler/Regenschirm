@@ -2056,7 +2056,7 @@ fn station_bbox_from_points(
     if !north.is_finite() || !south.is_finite() || !raw_west.is_finite() || !raw_east.is_finite() {
         return None;
     }
-    let (west, east) = if raw_east - raw_west >= 359.0 {
+    let (west, east) = if raw_east - raw_west >= 359.999 {
         (-180.0, 180.0)
     } else {
         let (mut min_delta, mut max_delta) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -2127,6 +2127,19 @@ mod tests {
         ];
         let (_, _, west, east) = station_bbox_from_points(&world, (0.0, 0.0), 0.05).unwrap();
         assert_eq!((west, east), (-180.0, 180.0));
+
+        let narrow = [
+            (10.0, 179.8),
+            (20.0, -179.8),
+            (10.0, -179.8),
+            (20.0, 179.8),
+            (15.0, 180.0),
+        ];
+        let (_, _, west, east) =
+            station_bbox_from_points(&narrow, (15.0, 180.0), 0.05).unwrap();
+        assert!(west > east, "narrow dateline view must wrap: {west}..{east}");
+        assert!((west - 179.75).abs() < 1e-9, "{west}");
+        assert!((east + 179.75).abs() < 1e-9, "{east}");
     }
 
     #[test]

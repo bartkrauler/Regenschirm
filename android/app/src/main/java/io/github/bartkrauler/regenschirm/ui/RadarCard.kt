@@ -2450,7 +2450,7 @@ internal fun stationViewportBounds(
     val south = lats.minOrNull()!!
     val rawWest = lons.minOrNull()!!
     val rawEast = lons.maxOrNull()!!
-    val (west, east) = if (rawEast - rawWest >= 359.0) {
+    val (west, east) = if (rawEast - rawWest >= 359.999) {
         -180.0 to 180.0
     } else {
         val deltas = lons.map { normalizeLongitude(it - centreLon) }
