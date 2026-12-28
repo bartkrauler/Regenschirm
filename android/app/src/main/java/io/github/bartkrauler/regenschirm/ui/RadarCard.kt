@@ -44,10 +44,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.DeviceThermostat
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
@@ -131,11 +133,17 @@ import kotlinx.coroutines.withContext
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.Response
+import uniffi.regenschirm_ffi.FfiMapLayerInfo
+import uniffi.regenschirm_ffi.FfiMapLayerKind
+import uniffi.regenschirm_ffi.FfiMapLayerLegend
+import uniffi.regenschirm_ffi.FfiMapLayerLegendStyle
+import uniffi.regenschirm_ffi.FfiTimelineSlot
 import uniffi.regenschirm_ffi.FfiWarningPopup
 import java.io.File
 import java.io.IOException
 import java.time.OffsetDateTime
 import java.time.Instant
+import java.util.LinkedHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -315,7 +323,6 @@ fun RadarCard(
     val autoplayState = rememberUpdatedState(autoplay)
     val mapVisibility = remember { RadarMapVisibility() }
     val mapVisible = mapVisibility.visible
-    var frameIndex by remember(lat, lon) { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(autoplay) }
     var showRain by remember(hasRadar) { mutableStateOf(hasRadar) }
     var showStorms by remember(hasStorms) { mutableStateOf(hasStorms) }
@@ -323,10 +330,10 @@ fun RadarCard(
         mutableStateOf(mapShowWarnings && hasWarnings)
     }
     var mapLayers by remember(lat, lon, hasSatellite) {
-        mutableStateOf<List<uniffi.regenschirm_ffi.FfiMapLayerInfo>>(emptyList())
+        mutableStateOf<List<FfiMapLayerInfo>>(emptyList())
     }
     var selectedLayer by remember(lat, lon) {
-        mutableStateOf<uniffi.regenschirm_ffi.FfiMapLayerInfo?>(null)
+        mutableStateOf<FfiMapLayerInfo?>(null)
     }
     LaunchedEffect(lat, lon, hasSatellite) {
         val layers = if (hasSatellite) {
@@ -337,67 +344,196 @@ fun RadarCard(
             selectedLayer = null
         }
     }
-    var timelineSlots by remember(lat, lon) {
-        mutableStateOf<List<uniffi.regenschirm_ffi.FfiTimelineSlot>>(emptyList())
-    }
-    LaunchedEffect(radarFrames, selectedLayer?.id) {
+
+    // Keep radar slots synchronously available while only the model suffix is
+    // fetched. Clearing the whole timeline on layer selection made the slider
+    // disappear and reset the selected timestamp to radar "now".
+    var modelSlots by remember(lat, lon) { mutableStateOf<List<FfiTimelineSlot>>(emptyList()) }
+    var modelTimelineLayerId by remember(lat, lon) { mutableStateOf<String?>(null) }
+    var timelineLoading by remember(lat, lon) { mutableStateOf(false) }
+    var timelineGen by remember(lat, lon) { mutableIntStateOf(0) }
+    var selectedTimestamp by remember(lat, lon) { mutableStateOf<String?>(null) }
+    var selectedWasModel by remember(lat, lon) { mutableStateOf(false) }
+    var pendingModelJump by remember(lat, lon) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(radarFrames, selectedLayer?.id, lat, lon) {
         val layer = selectedLayer
-        if (layer != null && layer.supportsTime) timelineSlots = emptyList()
-        timelineSlots = withContext(Dispatchers.IO) {
-            if (layer != null && layer.supportsTime) {
-                viewModel.mapLayerTimeline(layer.id, radarFrames)
-            } else {
-                radarFrames.map { uniffi.regenschirm_ffi.FfiTimelineSlot(timestamp = it, isModel = false) }
+        val gen = timelineGen + 1
+        timelineGen = gen
+        if (layer != null && layer.supportsTime) {
+            if (modelTimelineLayerId != layer.id) {
+                modelSlots = emptyList()
+                modelTimelineLayerId = null
             }
+            timelineLoading = true
+            val loaded = withContext(Dispatchers.IO) {
+                viewModel.mapLayerTimeline(layer.id, radarFrames).filter { it.isModel }
+            }
+            if (gen == timelineGen) {
+                modelSlots = loaded
+                modelTimelineLayerId = layer.id
+                timelineLoading = false
+            }
+        } else {
+            modelSlots = emptyList()
+            modelTimelineLayerId = null
+            timelineLoading = false
         }
     }
-    val slots = if (selectedLayer?.supportsTime == true) {
-        timelineSlots
-    } else {
-        radarFrames.map { uniffi.regenschirm_ffi.FfiTimelineSlot(timestamp = it, isModel = false) }
+
+    val modelSlotsForLayer = if (
+        selectedLayer?.supportsTime == true && modelTimelineLayerId == selectedLayer?.id
+    ) modelSlots else emptyList()
+    val slots = remember(radarFrames, modelSlotsForLayer) {
+        mergeTimelineSlots(radarFrames, modelSlotsForLayer)
     }
     val frameCount = slots.size
-    if (frameCount > 0 && frameIndex !in 0 until frameCount) frameIndex = 0
-    LaunchedEffect(frameCount, slots.firstOrNull()?.timestamp, selectedLayer?.id) {
-        if (slots.isNotEmpty()) {
-            frameIndex = nowFrameIndex(slots.map { it.timestamp }).coerceIn(0, slots.lastIndex)
+    val modelReady = selectedLayer?.supportsTime == true &&
+        modelTimelineLayerId == selectedLayer?.id &&
+        !timelineLoading &&
+        slots.any { it.isModel }
+    val jumpPending = pendingModelJump != null &&
+        pendingModelJump == selectedLayer?.id &&
+        modelReady
+    val currentIndex = resolveTimelineIndex(
+        slots = slots,
+        selectedTimestamp = selectedTimestamp,
+        jumpToFirstModel = jumpPending,
+        preferModel = selectedWasModel,
+    )
+    val currentSlot = slots.getOrNull(currentIndex)
+    val currentIsModel = currentSlot?.isModel == true
+
+    LaunchedEffect(slots, selectedLayer?.id, modelReady) {
+        if (slots.isEmpty()) {
+            selectedTimestamp = null
+            selectedWasModel = false
+            return@LaunchedEffect
+        }
+        if (jumpPending) {
+            val idx = resolveTimelineIndex(slots, null, true, true)
+            selectedTimestamp = slots[idx].timestamp
+            selectedWasModel = slots[idx].isModel
+            pendingModelJump = null
+            return@LaunchedEffect
+        }
+        if (
+            pendingModelJump == selectedLayer?.id &&
+            modelTimelineLayerId == selectedLayer?.id &&
+            !timelineLoading
+        ) {
+            // The provider returned no future slots for this layer.
+            pendingModelJump = null
+        }
+        val idx = resolveTimelineIndex(
+            slots = slots,
+            selectedTimestamp = selectedTimestamp,
+            jumpToFirstModel = false,
+            preferModel = selectedWasModel,
+        )
+        val chosen = slots[idx]
+        if (
+            selectedTimestamp == null ||
+            parseTimelineInstant(chosen.timestamp) != parseTimelineInstant(selectedTimestamp!!)
+        ) {
+            selectedTimestamp = chosen.timestamp
+            selectedWasModel = chosen.isModel
         }
     }
-    val currentSlot = slots.getOrNull(frameIndex)
-    val currentIsModel = currentSlot?.isModel == true
+
     val radarFrameIndex = if (currentSlot != null && !currentIsModel) {
-        radarFrames.indexOf(currentSlot.timestamp).takeIf { it >= 0 } ?: frameIndex.coerceAtLeast(0)
+        val target = parseTimelineInstant(currentSlot.timestamp)
+        radarFrames.indexOfFirst { frame ->
+            val instant = parseTimelineInstant(frame)
+            if (target != null && instant != null) instant == target else frame == currentSlot.timestamp
+        }.takeIf { it >= 0 } ?: currentIndex.coerceAtLeast(0)
     } else -1
-    val overlayCache = remember { mutableStateMapOf<String, RadarFrameImage>() }
+    val overlayCache = remember(lat, lon) { BoundedLruCache<String, RadarFrameImage>(24) }
     var mapOverlay by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
+    var mapOverlayKey by remember(lat, lon) { mutableStateOf<String?>(null) }
+    var mapOverlayLayerId by remember(lat, lon) { mutableStateOf<String?>(null) }
+    var overlayLoading by remember(lat, lon) { mutableStateOf(false) }
+    var overlayGen by remember(lat, lon) { mutableIntStateOf(0) }
     val needMapLayer = selectedLayer != null &&
         (selectedLayer?.supportsTime != true || currentIsModel)
     val overlayTime = if (selectedLayer?.supportsTime == true) currentSlot?.timestamp else null
     val overlayKey = selectedLayer?.let { "${it.id}|${overlayTime.orEmpty()}" }
+    val latestSlots by rememberUpdatedState(slots)
+    val latestCurrentSlot by rememberUpdatedState(currentSlot)
     // Not keyed on visibility: wait here instead, so scrolling away does not
     // cancel a blocking FFI download and start a duplicate on return.
     LaunchedEffect(overlayKey, needMapLayer, lat, lon) {
         val layer = selectedLayer
-        if (layer == null || !needMapLayer || overlayKey == null) {
+        if (layer == null) {
+            overlayGen = overlayGen + 1
             mapOverlay = null
+            mapOverlayKey = null
+            mapOverlayLayerId = null
+            overlayLoading = false
             return@LaunchedEffect
         }
-        val cached = overlayCache[overlayKey]
+        if (mapOverlayLayerId != layer.id) {
+            mapOverlay = null
+            mapOverlayKey = null
+            mapOverlayLayerId = layer.id
+        }
+        if (!needMapLayer || overlayKey == null) {
+            overlayGen = overlayGen + 1
+            overlayLoading = false
+            return@LaunchedEffect
+        }
+        if (mapOverlayKey == overlayKey && mapOverlay != null) {
+            overlayLoading = false
+            return@LaunchedEffect
+        }
+        val cached = overlayCache.get(overlayKey)
         if (cached != null) {
+            overlayGen = overlayGen + 1
             mapOverlay = cached
+            mapOverlayKey = overlayKey
+            overlayLoading = false
             return@LaunchedEffect
         }
-        mapOverlay = null
+        val gen = overlayGen + 1
+        overlayGen = gen
+        overlayLoading = true
         snapshotFlow { mapVisibility.visible }.first { it }
-        val image = withContext(Dispatchers.IO) {
-            val loaded = viewModel.loadMapLayerAt(layer.id, overlayTime) ?: return@withContext null
-            val bitmap = decodeSatelliteBitmap(loaded.png) ?: return@withContext null
-            RadarFrameImage(bitmap, loaded.north, loaded.east, loaded.south, loaded.west)
+        suspend fun loadImage(timeIso: String?): RadarFrameImage? =
+            withContext(Dispatchers.IO) {
+                val loaded = viewModel.loadMapLayerAt(layer.id, timeIso) ?: return@withContext null
+                val bitmap = decodeSatelliteBitmap(loaded.png) ?: return@withContext null
+                RadarFrameImage(bitmap, loaded.north, loaded.east, loaded.south, loaded.west)
+            }
+        val image = loadImage(overlayTime)
+        if (gen != overlayGen) return@LaunchedEffect
+        if (image == null) {
+            // Never leave a stale frame under a new timestamp or stall playback.
+            mapOverlay = null
+            mapOverlayKey = overlayKey
+            overlayLoading = false
+            return@LaunchedEffect
         }
-        if (image != null) {
-            if (overlayCache.size >= 24) overlayCache.clear()
-            overlayCache[overlayKey] = image
-            mapOverlay = image
+        overlayCache.put(overlayKey, image)
+        mapOverlay = image
+        mapOverlayKey = overlayKey
+        overlayLoading = false
+        if (layer.supportsTime && latestCurrentSlot?.isModel == true) {
+            val current = latestCurrentSlot
+            val target = current?.let { parseTimelineInstant(it.timestamp) }
+            val currentIdx = latestSlots.indexOfFirst { slot ->
+                val instant = parseTimelineInstant(slot.timestamp)
+                if (target != null && instant != null) instant == target else slot.timestamp == current?.timestamp
+            }
+            val next = if (currentIdx >= 0) {
+                latestSlots.drop(currentIdx + 1).firstOrNull { it.isModel }
+            } else null
+            if (next != null) {
+                val nextKey = "${layer.id}|${next.timestamp}"
+                if (overlayCache.get(nextKey) == null) {
+                    val prefetched = loadImage(next.timestamp)
+                    if (prefetched != null && gen == overlayGen) overlayCache.put(nextKey, prefetched)
+                }
+            }
         }
     }
     var popup by remember { mutableStateOf<FfiWarningPopup?>(null) }
@@ -432,16 +568,26 @@ fun RadarCard(
         if (autoplay) playing = true
         if (!hasStorms) showStorms = false
         if (!hasRadar) showRain = false
-        if (!hasSatellite) selectedLayer = null
+        if (!hasSatellite) {
+            selectedLayer = null
+            pendingModelJump = null
+        }
     }
 
-    // Keyed by the frames: new frames also create a new `frameIndex` state,
-    // which a loop started for the old ones would never advance. Offscreen
-    // cards pause playback until they scroll back into view.
-    LaunchedEffect(playing, frameCount, slots.firstOrNull()?.timestamp, selectedLayer?.id, mapVisible) {
-        while (playing && mapVisible && frameCount > 1) {
-            delay(400)
-            frameIndex = (frameIndex + 1) % frameCount
+    // Advance by timestamp so radar refreshes and model timeline loads preserve
+    // the current slot. Model frames wait for their image and play more calmly;
+    // offscreen cards pause playback until they scroll back into view.
+    LaunchedEffect(playing, currentIndex, slots, mapVisible, selectedLayer?.id) {
+        while (playing && mapVisible && slots.size > 1) {
+            val slot = slots.getOrNull(currentIndex)
+            val model = slot?.isModel == true
+            delay(if (model) 700 else 400)
+            if (model && (overlayLoading || mapOverlayKey != overlayKey)) continue
+            if (currentIndex !in slots.indices) continue
+            val next = (currentIndex + 1) % slots.size
+            selectedTimestamp = slots[next].timestamp
+            selectedWasModel = slots[next].isModel
+            pendingModelJump = null
         }
     }
 
@@ -452,8 +598,11 @@ fun RadarCard(
     // The time pill doubles as "jump to now and stop playback".
     val jumpToNow = {
         playing = false
+        pendingModelJump = null
         if (slots.isNotEmpty()) {
-            frameIndex = nowFrameIndex(slots.map { it.timestamp }).coerceIn(0, slots.lastIndex)
+            val idx = nowFrameIndex(slots.map { it.timestamp }).coerceIn(0, slots.lastIndex)
+            selectedTimestamp = slots[idx].timestamp
+            selectedWasModel = slots[idx].isModel
         }
     }
 
@@ -525,8 +674,22 @@ fun RadarCard(
                             viewModel.setMapShowWarnings(showWarnings)
                         },
                         onSelectMapLayer = { layer ->
-                            selectedLayer = if (selectedLayer?.id == layer.id) null else layer
+                            val deselect = selectedLayer?.id == layer.id
                             playing = false
+                            if (deselect) {
+                                selectedLayer = null
+                                pendingModelJump = null
+                                selectedWasModel = false
+                            } else {
+                                selectedLayer = layer
+                                if (layer.supportsTime) {
+                                    pendingModelJump = layer.id
+                                    selectedWasModel = true
+                                } else {
+                                    pendingModelJump = null
+                                    selectedWasModel = false
+                                }
+                            }
                         },
                         warningsGeoJson = warningsGeoJson,
                         stormsPolygons = stormsPolygons,
@@ -572,9 +735,12 @@ fun RadarCard(
                     }
                     if (frameCount > 0) {
                         Slider(
-                            value = frameIndex.toFloat(),
+                            value = currentIndex.toFloat(),
                             onValueChange = { value ->
-                                frameIndex = value.roundToInt().coerceIn(0, frameCount - 1)
+                                val idx = value.roundToInt().coerceIn(0, frameCount - 1)
+                                selectedTimestamp = slots[idx].timestamp
+                                selectedWasModel = slots[idx].isModel
+                                pendingModelJump = null
                                 playing = false
                             },
                             valueRange = 0f..(frameCount - 1).coerceAtLeast(0).toFloat(),
@@ -632,7 +798,7 @@ fun RadarCard(
                         )
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (radarLoading) {
+                            if (radarLoading || timelineLoading) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(14.dp),
                                     strokeWidth = 2.dp,
@@ -653,19 +819,105 @@ fun RadarCard(
                         }
                     }
                 }
+                if (selectedLayer?.supportsTime == true && slots.isNotEmpty()) {
+                    val firstModel = slots.indexOfFirst { it.isModel }
+                    val onSurface = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 52.dp, end = 4.dp, top = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = tr("Radar"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = onSurface,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                if (timelineLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(10.dp),
+                                        strokeWidth = 1.5.dp,
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                }
+                                Text(
+                                    text = if (currentIsModel) tr("Model forecast") else tr("Now"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        Text(
+                            text = tr("Forecast"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = onSurface,
+                        )
+                    }
+                    val radarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    val modelColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f)
+                    ComposeCanvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 52.dp, end = 4.dp, top = 4.dp)
+                            .height(4.dp),
+                    ) {
+                        if (firstModel > 0) {
+                            val split = size.width * firstModel / slots.size
+                            drawRect(
+                                color = radarColor,
+                                size = androidx.compose.ui.geometry.Size(split, size.height),
+                            )
+                            drawRect(
+                                color = modelColor,
+                                topLeft = androidx.compose.ui.geometry.Offset(split, 0f),
+                                size = androidx.compose.ui.geometry.Size(size.width - split, size.height),
+                            )
+                            drawRect(
+                                color = onSurface.copy(alpha = 0.7f),
+                                topLeft = androidx.compose.ui.geometry.Offset(split - 1f, 0f),
+                                size = androidx.compose.ui.geometry.Size(2f, size.height),
+                            )
+                        } else {
+                            drawRect(color = if (firstModel == 0) modelColor else radarColor)
+                        }
+                    }
+                }
             }
 
             val activeLayer = selectedLayer
             if (needMapLayer && activeLayer != null) {
-                Text(
-                    text = "${activeLayer.title} · ${activeLayer.attribution}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(top = 4.dp),
-                )
+                ) {
+                    Text(
+                        text = "${activeLayer.title} · ${activeLayer.attribution}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (overlayLoading) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.5.dp,
+                        )
+                    }
+                }
+            }
+            if (activeLayer != null && (currentIsModel || !activeLayer.supportsTime)) {
+                ModelLayerLegend(activeLayer.legend, tr = tr)
             }
             RadarLegend(
-                showRadar = hasRadar,
+                showRadar = hasRadar && !currentIsModel,
                 showStorms = showStorms && hasStorms,
                 showAreas = hasStormAreas,
                 showWarnings = showWarnings && hasWarnings,
@@ -709,6 +961,151 @@ fun RadarCard(
                 }
             }
         }
+    }
+}
+
+private fun mapLayerIcon(kind: FfiMapLayerKind) = when (kind) {
+    FfiMapLayerKind.TEMPERATURE -> Icons.Filled.DeviceThermostat
+    FfiMapLayerKind.WIND -> Icons.Filled.Air
+    FfiMapLayerKind.PRECIPITATION -> Icons.Filled.WaterDrop
+    else -> Icons.Filled.Cloud
+}
+
+@Composable
+private fun ModelLayerLegend(
+    legend: FfiMapLayerLegend,
+    tr: (String) -> String,
+) {
+    Spacer(modifier = Modifier.height(10.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = legend.period, style = MaterialTheme.typography.labelLarge)
+        if (legend.unit.isNotBlank()) {
+            Text(
+                text = legend.unit,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    when (legend.style) {
+        FfiMapLayerLegendStyle.COLOR_SCALE,
+        FfiMapLayerLegendStyle.WIND_ARROWS,
+        -> {
+            if (legend.stops.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                ) {
+                    legend.stops.forEach { stop ->
+                        val color = runCatching {
+                            Color(android.graphics.Color.parseColor(stop.colorHex))
+                        }.getOrElse { Color.Gray }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .background(color),
+                        )
+                    }
+                }
+                val labels = legend.stops.map { it.label }.filter { it.isNotBlank() }
+                if (labels.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        labels.forEach { label ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        FfiMapLayerLegendStyle.WIND_BARBS -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                WindBarbLegendItem(0, tr("Calm"))
+                WindBarbLegendItem(1, tr("Half barb"))
+                WindBarbLegendItem(2, tr("Full barb"))
+                WindBarbLegendItem(3, tr("Pennant"))
+            }
+        }
+        FfiMapLayerLegendStyle.QUALITATIVE -> Unit
+    }
+    if (legend.description.isNotBlank()) {
+        Text(
+            text = legend.description,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun WindBarbLegendItem(kind: Int, label: String) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        ComposeCanvas(modifier = Modifier.size(28.dp)) {
+            val stroke = 1.5.dp.toPx()
+            val cx = size.width / 2f
+            if (kind == 0) {
+                drawCircle(
+                    color = ink,
+                    radius = size.minDimension * 0.2f,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke),
+                )
+            } else {
+                val bottom = size.height - 2.dp.toPx()
+                val top = 3.dp.toPx()
+                drawLine(ink, androidx.compose.ui.geometry.Offset(cx, bottom), androidx.compose.ui.geometry.Offset(cx, top), strokeWidth = stroke)
+                when (kind) {
+                    1 -> drawLine(
+                        ink,
+                        androidx.compose.ui.geometry.Offset(cx, top),
+                        androidx.compose.ui.geometry.Offset(cx + size.width * 0.16f, top + size.height * 0.10f),
+                        strokeWidth = stroke,
+                    )
+                    2 -> drawLine(
+                        ink,
+                        androidx.compose.ui.geometry.Offset(cx, top),
+                        androidx.compose.ui.geometry.Offset(cx + size.width * 0.42f, top + size.height * 0.26f),
+                        strokeWidth = stroke,
+                    )
+                    else -> {
+                        val path = ComposePath().apply {
+                            moveTo(cx, top)
+                            lineTo(cx + size.width * 0.36f, top + size.height * 0.20f)
+                            lineTo(cx, top + size.height * 0.20f)
+                            close()
+                        }
+                        drawPath(path, ink)
+                    }
+                }
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
@@ -843,6 +1240,98 @@ private fun LegendEntry(
     }
 }
 
+internal class BoundedLruCache<K, V>(private val maxEntries: Int) {
+    init {
+        require(maxEntries > 0)
+    }
+
+    private val entries = object : LinkedHashMap<K, V>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean =
+            size > maxEntries
+    }
+
+    @Synchronized
+    fun get(key: K): V? = entries[key]
+
+    @Synchronized
+    fun put(key: K, value: V) {
+        entries[key] = value
+    }
+
+    @Synchronized
+    fun size(): Int = entries.size
+
+    @Synchronized
+    fun keys(): Set<K> = entries.keys.toSet()
+
+    @Synchronized
+    fun clear() = entries.clear()
+}
+
+internal fun parseTimelineInstant(timestamp: String): Instant? =
+    runCatching { OffsetDateTime.parse(timestamp).toInstant() }.getOrNull()
+
+/** Merge the live radar prefix with cached/loaded model slots into one stable,
+ * deduplicated chronological timeline. Stale model slots before the newest
+ * radar timestamp are dropped so radar always precedes forecast steps. */
+internal fun mergeTimelineSlots(
+    radarFrames: List<String>,
+    modelSlots: List<FfiTimelineSlot>,
+): List<FfiTimelineSlot> {
+    val radarSlots = radarFrames.map { FfiTimelineSlot(timestamp = it, isModel = false) }
+    val lastRadar = radarSlots.mapNotNull { parseTimelineInstant(it.timestamp) }.maxOrNull()
+    val validModel = modelSlots.filter { slot ->
+        slot.isModel && lastRadar?.let { last ->
+            parseTimelineInstant(slot.timestamp)?.let { it > last } ?: false
+        } ?: slot.isModel
+    }
+    val sorted = (radarSlots + validModel).sortedWith(
+        compareBy<FfiTimelineSlot>(
+            { parseTimelineInstant(it.timestamp)?.epochSecond ?: Long.MIN_VALUE },
+            { it.timestamp },
+            { it.isModel },
+        ),
+    )
+    val seenInstants = HashSet<Instant>()
+    val seenStrings = HashSet<String>()
+    return sorted.filter { slot ->
+        val instant = parseTimelineInstant(slot.timestamp)
+        if (instant != null) seenInstants.add(instant) else seenStrings.add(slot.timestamp)
+    }
+}
+
+internal fun resolveTimelineIndex(
+    slots: List<FfiTimelineSlot>,
+    selectedTimestamp: String?,
+    jumpToFirstModel: Boolean,
+    preferModel: Boolean?,
+    now: Instant = Instant.now(),
+): Int {
+    if (slots.isEmpty()) return 0
+    if (jumpToFirstModel) {
+        val firstModel = slots.indexOfFirst { it.isModel }
+        if (firstModel >= 0) return firstModel
+    }
+    if (selectedTimestamp != null) {
+        val target = parseTimelineInstant(selectedTimestamp)
+        if (target != null) {
+            val exact = slots.indexOfFirst { parseTimelineInstant(it.timestamp) == target }
+            if (exact >= 0) return exact
+            val candidates = slots.withIndex()
+                .filter { preferModel == null || it.value.isModel == preferModel }
+                .ifEmpty { slots.withIndex() }
+                .filter { parseTimelineInstant(it.value.timestamp) != null }
+            candidates.minByOrNull { (_, slot) ->
+                abs(parseTimelineInstant(slot.timestamp)!!.epochSecond - target.epochSecond)
+            }?.let { return it.index }
+        } else {
+            val exact = slots.indexOfFirst { it.timestamp == selectedTimestamp }
+            if (exact >= 0) return exact
+        }
+    }
+    return nowFrameIndex(slots.map { it.timestamp }, now)
+}
+
 internal fun nowFrameIndex(timestamps: List<String>, now: Instant = Instant.now()): Int {
     var bestIndex = 0
     var bestDistance = Long.MAX_VALUE
@@ -888,7 +1377,7 @@ internal fun slotLabel(
     val time = clock(timestamp)
     val diffMin = (parsed.toInstant().epochSecond - now.epochSecond) / 60
     val hours = ((diffMin + 59) / 60).coerceAtLeast(0)
-    return "$time · +$hours h"
+    return "$time · ${tr("+{h} h").replace("{h}", hours.toString())}"
 }
 
 internal fun slotLabelWidthCandidates(
@@ -904,7 +1393,7 @@ internal fun slotLabelWidthCandidates(
     if (widestTime.isEmpty()) return labels
     return (labels + listOf(
         "$widestTime · ${tr("now")}",
-        "$widestTime · +168 h",
+        "$widestTime · ${tr("+{h} h").replace("{h}", "168")}",
         "$widestTime · +120 ${tr("min")}",
     )).distinct()
 }
@@ -1150,13 +1639,32 @@ private fun RadarMap(
                                 onClick = onToggleWarnings,
                             )
                         }
-                        mapLayerOptions.forEach { layer ->
+                        mapLayerOptions.filter { !it.supportsTime }.forEach { layer ->
                             MapLayerOption(
                                 selected = selectedLayerId == layer.id,
-                                icon = Icons.Filled.Cloud,
+                                icon = mapLayerIcon(layer.kind),
                                 label = layer.title,
                                 onClick = { onSelectMapLayer(layer) },
                             )
+                        }
+                        val timedLayers = mapLayerOptions.filter { it.supportsTime }
+                        if (timedLayers.isNotEmpty()) {
+                            Text(
+                                text = tr("Model forecast"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                            timedLayers.forEach { layer ->
+                                val unit = layer.legend.unit.trim()
+                                val label = if (unit.isNotEmpty()) "${layer.title} · $unit" else layer.title
+                                MapLayerOption(
+                                    selected = selectedLayerId == layer.id,
+                                    icon = mapLayerIcon(layer.kind),
+                                    label = label,
+                                    onClick = { onSelectMapLayer(layer) },
+                                )
+                            }
                         }
                     }
                 }

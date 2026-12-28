@@ -1,5 +1,6 @@
 package io.github.bartkrauler.regenschirm
 
+import io.github.bartkrauler.regenschirm.ui.BoundedLruCache
 import io.github.bartkrauler.regenschirm.ui.MAP_RESPONSE_LIMIT
 import io.github.bartkrauler.regenschirm.ui.MAX_SATELLITE_IMAGE_SIDE
 import io.github.bartkrauler.regenschirm.ui.RadarMapVisibility
@@ -7,7 +8,9 @@ import io.github.bartkrauler.regenschirm.ui.earliestWarningExpiryMillis
 import io.github.bartkrauler.regenschirm.ui.enforceMapResponseLimit
 import io.github.bartkrauler.regenschirm.ui.frameLabel
 import io.github.bartkrauler.regenschirm.ui.frameLabelWidthCandidates
+import io.github.bartkrauler.regenschirm.ui.mergeTimelineSlots
 import io.github.bartkrauler.regenschirm.ui.nowFrameIndex
+import io.github.bartkrauler.regenschirm.ui.resolveTimelineIndex
 import io.github.bartkrauler.regenschirm.ui.radarCardVisible
 import io.github.bartkrauler.regenschirm.ui.slotLabel
 import io.github.bartkrauler.regenschirm.ui.slotLabelWidthCandidates
@@ -27,6 +30,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.time.Instant
+import uniffi.regenschirm_ffi.FfiTimelineSlot
 
 class RadarCardTest {
     @Test
@@ -64,6 +68,63 @@ class RadarCardTest {
         // A tie keeps the earlier frame.
         assertEquals(0, nowFrameIndex(frames, Instant.parse("2026-01-01T14:02:30Z")))
         assertEquals(0, nowFrameIndex(listOf("not a timestamp"), Instant.parse("2026-01-01T14:04:00Z")))
+    }
+
+    @Test
+    fun mergedTimelineKeepsRadarPrefixAndDropsStaleModelSlots() {
+        val radar = listOf("2026-01-01T12:00:00Z", "2026-01-01T11:00:00Z")
+        val model = listOf(
+            FfiTimelineSlot("2026-01-01T11:30:00Z", isModel = true),
+            FfiTimelineSlot("2026-01-01T13:00:00Z", isModel = true),
+            FfiTimelineSlot("2026-01-01T13:00:00Z", isModel = true),
+        )
+        val slots = mergeTimelineSlots(radar, model)
+        assertEquals(
+            listOf(
+                "2026-01-01T11:00:00Z" to false,
+                "2026-01-01T12:00:00Z" to false,
+                "2026-01-01T13:00:00Z" to true,
+            ),
+            slots.map { it.timestamp to it.isModel },
+        )
+        // Radar refresh keeps existing forecast slots until the new suffix arrives.
+        val stale = mergeTimelineSlots(listOf("2026-01-01T14:00:00Z"), model.drop(1))
+        assertTrue(stale.single().isModel.not())
+        assertEquals("2026-01-01T14:00:00Z", stale.single().timestamp)
+    }
+
+    @Test
+    fun timelineSelectionIsTimestampBasedAndJumpsToFirstModel() {
+        val slots = listOf(
+            FfiTimelineSlot("2026-01-01T11:00:00Z", false),
+            FfiTimelineSlot("2026-01-01T12:00:00Z", false),
+            FfiTimelineSlot("2026-01-01T13:00:00Z", true),
+            FfiTimelineSlot("2026-01-01T14:00:00Z", true),
+        )
+        val now = Instant.parse("2026-01-01T12:05:00Z")
+        assertEquals(1, resolveTimelineIndex(slots, null, jumpToFirstModel = false, preferModel = null, now = now))
+        assertEquals(2, resolveTimelineIndex(slots, null, jumpToFirstModel = true, preferModel = null, now = now))
+        assertEquals(3, resolveTimelineIndex(slots, "2026-01-01T14:00:00Z", false, true, now))
+        // When a timestamp drops out of the window, stay in its segment.
+        assertEquals(0, resolveTimelineIndex(slots, "2026-01-01T10:00:00Z", false, false, now))
+        assertEquals(2, resolveTimelineIndex(slots, "2026-01-01T10:00:00Z", false, true, now))
+        // Same instant written with a timezone offset still matches.
+        assertEquals(1, resolveTimelineIndex(slots, "2026-01-01T13:00:00+01:00", false, null, now))
+    }
+
+    @Test
+    fun boundedLruCacheEvictsOnlyTheOldestEntry() {
+        val cache = BoundedLruCache<String, Int>(3)
+        cache.put("a", 1)
+        cache.put("b", 2)
+        cache.put("c", 3)
+        assertEquals(1, cache.get("a"))
+        cache.put("d", 4)
+        assertEquals(3, cache.size())
+        assertTrue(cache.get("a") != null)
+        assertTrue(cache.get("b") == null)
+        assertTrue(cache.get("c") != null)
+        assertTrue(cache.get("d") != null)
     }
 
     @Test
