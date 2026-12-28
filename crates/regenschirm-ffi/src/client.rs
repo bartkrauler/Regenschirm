@@ -79,6 +79,9 @@ pub(crate) struct ClientState {
     pub(crate) alerts_failed: bool,
     pub(crate) radar: Option<RadarResponse>,
     pub(crate) storms: Option<StormData>,
+    /// When the shown storm data was last fetched successfully; a failed
+    /// refresh drops it once it is older than 20 minutes.
+    pub(crate) storms_saved: Option<i64>,
     pub(crate) warning_map: Option<WarningMap>,
     pub(crate) air: Option<AirResponse>,
     pub(crate) uv: Option<Option<DwdUvReport>>,
@@ -156,6 +159,17 @@ impl ClientState {
 
     pub(crate) fn mark(&mut self, key: &'static str) {
         self.mark_at(key, now_epoch());
+    }
+
+    /// A failed storm refresh may keep older data for 20 minutes like desktop.
+    fn expire_stale_storms(&mut self, now: i64) {
+        let stale = self
+            .storms_saved
+            .is_none_or(|saved| now.saturating_sub(saved) > 20 * 60);
+        if stale {
+            self.storms = None;
+            self.storms_saved = None;
+        }
     }
 
     /// Push a failed fetch just inside its TTL so it retries after the short
@@ -1041,6 +1055,15 @@ impl RegenschirmClient {
         });
     }
 
+    fn mark_storms_failed(&self, lat: f64, lon: f64, generation: u64) {
+        self.with_state(|s| {
+            if s.still_at_gen(lat, lon, generation) {
+                s.mark_retry("storms", ttl::STORMS_TTL_SECS);
+                s.expire_stale_storms(now_epoch());
+            }
+        });
+    }
+
     /// Store a fetched value under the lock and save it to disk outside it.
     /// `valid` re-checks generation-sensitive preconditions under the lock; on
     /// failure the retry backoff stamp is recorded only if the request still
@@ -1131,6 +1154,7 @@ impl RegenschirmClient {
                 place_resolved: true, used_nominatim: false,
                 automatic: true, tz: String::new(),
                 current: None, current_saved: None, weather: None, alerts: None, radar: None, storms: None,
+                storms_saved: None,
                 alerts_saved: None, alerts_failed: false,
                 warning_map: None, air: None, uv: None, sun: None, pressure: None,
                 pollen: None, biowetter: None, fire_danger: None, flood: None, report: None,
@@ -1195,7 +1219,7 @@ impl RegenschirmClient {
                 s.place_state = None; s.place_country = None;
                 s.current = None; s.current_saved = None; s.weather = None; s.alerts = None; s.radar = None;
                 s.alerts_saved = None; s.alerts_failed = false;
-                s.storms = None; s.warning_map = None; s.air = None; s.uv = None;
+                s.storms = None; s.storms_saved = None; s.warning_map = None; s.air = None; s.uv = None;
                 s.sun = None; s.pressure = None; s.pollen = None; s.biowetter = None;
                 s.fire_danger = None; s.flood = None; s.report = None; s.report_state = None;
                 s.aurora = None; s.climate = None;
@@ -1241,7 +1265,7 @@ impl RegenschirmClient {
             // the new place never shows the old city's radar, warnings or pollen.
             s.current = None; s.current_saved = None; s.weather = None; s.alerts = None; s.radar = None;
             s.alerts_saved = None; s.alerts_failed = false;
-            s.storms = None; s.warning_map = None; s.air = None; s.uv = None;
+            s.storms = None; s.storms_saved = None; s.warning_map = None; s.air = None; s.uv = None;
             s.sun = None; s.pressure = None; s.pollen = None; s.biowetter = None;
             s.fire_danger = None; s.flood = None; s.report = None; s.report_state = None;
             s.aurora = None; s.climate = None;
@@ -1755,11 +1779,15 @@ impl RegenschirmClient {
         let value = match result {
             Ok(v) => v,
             Err(e) => {
-                self.mark_failed(lat, lon, generation, "storms", ttl::STORMS_TTL_SECS);
+                self.mark_storms_failed(lat, lon, generation);
                 return Err(err(e));
             }
         };
-        self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.storms = Some(value); s.mark("storms"); });
+        self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
+            s.storms = Some(value);
+            s.storms_saved = Some(now_epoch());
+            s.mark("storms");
+        });
         Ok(())
     }
 
@@ -1770,11 +1798,15 @@ impl RegenschirmClient {
         let value = match regenschirm_core::provider::storms_local(lat, lon, Utc::now()) {
             Ok(v) => v,
             Err(e) => {
-                self.mark_failed(lat, lon, generation, "storms", ttl::STORMS_TTL_SECS);
+                self.mark_storms_failed(lat, lon, generation);
                 return Err(err(e));
             }
         };
-        self.with_state(|s| if s.still_at_gen(lat, lon, generation) { s.storms = Some(value); s.mark("storms"); });
+        self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
+            s.storms = Some(value);
+            s.storms_saved = Some(now_epoch());
+            s.mark("storms");
+        });
         Ok(())
     }
 
@@ -2473,11 +2505,15 @@ impl RegenschirmClient {
             scope.spawn(|| {
                 let Ok((lat, lon, _)) = self.loc() else { return };
                 if !regenschirm_core::provider::capabilities_for(lat, lon).storms { return; }
-                if let Ok(resp) = regenschirm_core::provider::storms_local(lat, lon, Utc::now()) {
-                    self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
+                match regenschirm_core::provider::storms_local(lat, lon, Utc::now()) {
+                    Ok(resp) => self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
                         s.storms = Some(resp);
+                        s.storms_saved = Some(now_epoch());
                         s.mark("storms");
-                    });
+                    }),
+                    Err(_) => self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
+                        s.expire_stale_storms(now_epoch());
+                    }),
                 }
             });
             scope.spawn(|| {
@@ -2737,6 +2773,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn expired_storm_data_is_dropped_after_failed_refresh() {
+        let dir = scratch("storms");
+        let (lat, lon) = (52.52, 13.405);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let generation = client.with_state(|s| s.generation);
+        client.with_state(|s| {
+            s.storms = Some(StormData::default());
+            s.storms_saved = Some(now_epoch() - 21 * 60);
+        });
+        client.mark_storms_failed(lat, lon, generation);
+        assert!(client.with_state(|s| s.storms.is_none()));
+
+        client.with_state(|s| {
+            s.storms = Some(StormData::default());
+            s.storms_saved = Some(now_epoch() - 5 * 60);
+        });
+        client.mark_storms_failed(lat, lon, generation);
+        assert!(client.with_state(|s| s.storms.is_some()));
+        assert!(client.with_state(|s| s.fetched.contains_key("storms")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
