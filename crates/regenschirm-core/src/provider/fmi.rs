@@ -280,7 +280,6 @@ struct FmiStation {
 }
 
 const STATION_TIMEOUT: StdDuration = StdDuration::from_secs(10);
-const STATION_FAILURE_BACKOFF: StdDuration = StdDuration::from_secs(60);
 
 static STATION_NAME_CACHE: OnceLock<Mutex<Option<(Instant, Option<Vec<FmiStation>>)>>> =
     OnceLock::new();
@@ -311,18 +310,13 @@ fn parse_station_list(xml: &str) -> Vec<FmiStation> {
 /// Station names from the FMI AWS network metadata, cached for a day; a
 /// failed fetch is remembered for a minute so repeated pans fail fast.
 fn station_list() -> Option<Vec<FmiStation>> {
+    let fetch_started = Instant::now();
     let cell = STATION_NAME_CACHE.get_or_init(|| Mutex::new(None));
     if let Some((at, cached)) = cell.lock().unwrap().as_ref() {
-        let ttl = if cached.is_some() {
-            StdDuration::from_secs(24 * 3600)
-        } else {
-            STATION_FAILURE_BACKOFF
-        };
-        if at.elapsed() < ttl {
+        if crate::provider::station_cache_fresh(cached.is_some(), at.elapsed()) {
             return cached.clone();
         }
     }
-    let fetch_started = Instant::now();
     let stations = crate::api::get_bytes_url_timeout(
         WFS,
         &[
@@ -339,9 +333,8 @@ fn station_list() -> Option<Vec<FmiStation>> {
     .map(|body| parse_station_list(&String::from_utf8_lossy(&body)))
     .filter(|stations| !stations.is_empty());
     let mut guard = cell.lock().unwrap();
-    let newer_success = stations.is_none()
-        && guard.as_ref().is_some_and(|(at, cached)| cached.is_some() && *at >= fetch_started);
-    if !newer_success {
+    let existing = guard.as_ref().map(|(at, cached)| (*at, cached.is_some()));
+    if crate::provider::station_cache_store_ok(stations.is_some(), fetch_started, existing) {
         *guard = Some((Instant::now(), stations.clone()));
     }
     drop(guard);

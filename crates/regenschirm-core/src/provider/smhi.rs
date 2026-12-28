@@ -225,24 +225,18 @@ fn clean_station_name(title: &str) -> String {
 }
 
 const STATION_TIMEOUT: Duration = Duration::from_secs(10);
-const STATION_FAILURE_BACKOFF: Duration = Duration::from_secs(60);
 
 static STATION_CACHE: OnceLock<Mutex<Option<(Instant, ApiResult<Vec<MetobsStation>>)>>> =
     OnceLock::new();
 
 fn metobs_stations() -> ApiResult<Vec<MetobsStation>> {
+    let fetch_started = Instant::now();
     let cell = STATION_CACHE.get_or_init(|| Mutex::new(None));
     if let Some((at, cached)) = cell.lock().unwrap().as_ref() {
-        let ttl = if cached.is_ok() {
-            Duration::from_secs(24 * 3600)
-        } else {
-            STATION_FAILURE_BACKOFF
-        };
-        if at.elapsed() < ttl {
+        if crate::provider::station_cache_fresh(cached.is_ok(), at.elapsed()) {
             return cached.clone();
         }
     }
-    let fetch_started = Instant::now();
     let fetched = (|| -> ApiResult<Vec<MetobsStation>> {
         let body = crate::api::get_bytes_url_timeout(
             &format!("{METOBS}/parameter/1.json"),
@@ -259,9 +253,8 @@ fn metobs_stations() -> ApiResult<Vec<MetobsStation>> {
         Ok(stations)
     })();
     let mut guard = cell.lock().unwrap();
-    let newer_success = fetched.is_err()
-        && guard.as_ref().is_some_and(|(at, cached)| cached.is_ok() && *at >= fetch_started);
-    if !newer_success {
+    let existing = guard.as_ref().map(|(at, cached)| (*at, cached.is_ok()));
+    if crate::provider::station_cache_store_ok(fetched.is_ok(), fetch_started, existing) {
         *guard = Some((Instant::now(), fetched.clone()));
     }
     drop(guard);

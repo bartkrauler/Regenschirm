@@ -198,6 +198,8 @@ struct BrightSkySource {
     #[serde(default)]
     dwd_station_id: Option<String>,
     #[serde(default)]
+    wmo_station_id: Option<String>,
+    #[serde(default)]
     observation_type: String,
     #[serde(default)]
     station_name: Option<String>,
@@ -310,13 +312,17 @@ fn filter_brightsky_sources(mut sources: Vec<BrightSkySource>) -> Vec<StationMar
         }
         // Rows without `dwd_station_id` (common via live `/sources`) carry a
         // per-row numeric id, so falling back to it would keep duplicates.
-        // Key those by rounded coordinates instead; proximity dedup (below)
-        // then collapses rows metres apart for every row, mixed or not.
+        // Use the WMO id next (same station despite rows km apart), then
+        // rounded coordinates; proximity dedup (below) collapses rows metres
+        // apart for every row, mixed or not.
         let coord_key = format!("{:.4},{:.4}", s.lat, s.lon);
-        let id = s
-            .dwd_station_id
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| coord_key.clone());
+        let dwd = s.dwd_station_id.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        let wmo = s.wmo_station_id.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        let id = match (dwd, wmo) {
+            (Some(dwd), _) => dwd.to_string(),
+            (None, Some(wmo)) => format!("wmo:{wmo}"),
+            (None, None) => coord_key.clone(),
+        };
         let marker = StationMarker {
             id,
             name: name.to_string(),
@@ -613,7 +619,12 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
             // Wrapped viewport: [west, 180] U [-180, east].
             west <= r_lon_hi || east >= r_lon_lo
         };
-        if lat_overlaps && lon_overlaps && !out.contains(&provider) {
+        let vertex_inside = region
+            .rings
+            .iter()
+            .flatten()
+            .any(|&(lat, lon)| point_in_bbox(lat, lon, north, south, west, east));
+        if lat_overlaps && lon_overlaps && vertex_inside && !out.contains(&provider) {
             out.push(provider);
         }
     }
@@ -1063,6 +1074,8 @@ mod tests {
         assert!(available_in_bbox(54.0, 52.0, 4.0, 8.0));
         // Non-finite bounds: same as fetch_in_bbox returning empty.
         assert!(!available_in_bbox(f64::NAN, 52.0, 4.0, 8.0));
+        // Prague overlaps the DE bbox rectangle but contains no DWD ring vertex.
+        assert!(!available_in_bbox(50.2, 50.0, 14.2, 14.6));
     }
 
     #[test]
@@ -1121,6 +1134,20 @@ mod tests {
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].name, "Tribsees");
         assert_eq!(a[0].lat, 54.0654);
+    }
+
+    #[test]
+    fn brightsky_wmo_station_id_dedups_rows_kilometres_apart() {
+        let json = r#"{
+            "sources": [
+                {"id": 1, "wmo_station_id": "U506", "observation_type": "current", "station_name": "Freudenstadt-Kniebis", "lat": 48.4652, "lon": 8.3026},
+                {"id": 2, "wmo_station_id": "U506", "observation_type": "synop", "station_name": "Freudenstadt-Kniebis", "lat": 48.4720, "lon": 8.30497}
+            ]
+        }"#;
+        let stations = parse_brightsky_sources(json).unwrap();
+        assert_eq!(stations.len(), 1);
+        assert_eq!(stations[0].id, "wmo:U506");
+        assert_eq!(stations[0].lat, 48.4720);
     }
 
     #[test]

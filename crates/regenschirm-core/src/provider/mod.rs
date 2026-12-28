@@ -92,6 +92,27 @@ pub(crate) use time::{
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+/// A station-list success is cached for a day, a failure for a minute.
+pub(crate) const STATION_SUCCESS_TTL: Duration = Duration::from_secs(24 * 3600);
+pub(crate) const STATION_FAILURE_BACKOFF: Duration = Duration::from_secs(60);
+
+pub(crate) fn station_cache_fresh(ok: bool, age: Duration) -> bool {
+    age < if ok { STATION_SUCCESS_TTL } else { STATION_FAILURE_BACKOFF }
+}
+
+/// A failed fetch must not replace a success stored at or after it started.
+pub(crate) fn station_cache_store_ok(
+    fetched_ok: bool,
+    fetch_started: Instant,
+    existing: Option<(Instant, bool)>,
+) -> bool {
+    if fetched_ok {
+        return true;
+    }
+    !existing.is_some_and(|(at, ok)| ok && at >= fetch_started)
+}
 
 /// Run `work` over `items` on at most `workers` threads and keep input order.
 /// Radar providers otherwise spawn 12–30 simultaneous downloads at once.
