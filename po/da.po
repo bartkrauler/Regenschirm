@@ -1744,3 +1744,9 @@ msgstr "Advarslerne kunne ikke opdateres"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Advarslerne kunne ikke opdateres — viser status fra {time}"
+
+msgid "Woodland (WBI)"
+msgstr "Skov (WBI)"
+
+msgid "Grassland (GLFI)"
+msgstr "Græsland (GLFI)"

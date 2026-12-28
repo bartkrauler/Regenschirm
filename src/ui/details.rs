@@ -235,7 +235,18 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
 
     if detail.kind == MetricKind::FireDanger {
         if let Some(report) = &detail.fire_danger {
-            page.add(&fire_danger_group(report, units));
+            let grass = report.grassland.as_deref().filter(|g| !g.days.is_empty());
+            if !report.days.is_empty() {
+                let title = if grass.is_some() {
+                    tr("Woodland (WBI)")
+                } else {
+                    tr("5-day forecast")
+                };
+                page.add(&fire_danger_group(report, &title, units));
+            }
+            if let Some(grass) = grass {
+                page.add(&fire_danger_group(grass, &tr("Grassland (GLFI)"), units));
+            }
         }
     }
 
@@ -562,9 +573,9 @@ fn biowetter_groups(report: &BiowetterReport, de: bool) -> Vec<adw::PreferencesG
     groups
 }
 
-fn fire_danger_group(report: &FireDangerReport, units: Units) -> adw::PreferencesGroup {
+fn fire_danger_group(report: &FireDangerReport, title: &str, units: Units) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
-    group.set_title(&tr("5-day forecast"));
+    group.set_title(title);
     let dist = units.number(report.distance_km, 1);
     group.set_description(Some(&glib::markup_escape_text(&tr_fmt(
         "Station {station} ({dist} km) · {date}",

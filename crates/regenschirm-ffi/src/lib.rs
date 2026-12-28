@@ -186,6 +186,7 @@ mod tests {
                 date: "2026-12-23".into(),
                 level: 3,
             }],
+            grassland: None,
         };
         let flood = regenschirm_core::flood::FloodReport {
             station: "Pegel".into(),

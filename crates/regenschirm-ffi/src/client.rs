@@ -409,7 +409,7 @@ impl ClientState {
             MetricKind::FireDanger => {
                 let today = chrono::Local::now().date_naive();
                 self.fire_danger.as_ref().and_then(|o| o.as_ref())
-                    .and_then(|r| r.today(today)).filter(|l| *l >= 3)
+                    .and_then(|r| r.peak_today(today)).filter(|l| *l >= 3)
                     .map(|v| (format!("{} · {}", v, fire_danger::level_label(v)), Some(v as f64), tone::fire_danger(v).map(str::to_string)))
             }
             MetricKind::Flood => self.flood.as_ref().and_then(|o| o.as_ref())
@@ -496,6 +496,12 @@ impl ClientState {
                     None => "–".into(),
                 }
             }),
+            MetricKind::FireDanger => {
+                let today = chrono::Local::now().date_naive();
+                self.fire_danger.as_ref().and_then(|o| o.as_ref())
+                    .filter(|r| r.grassland_leads_today(today))
+                    .map(|_| tr("Grassland (GLFI)"))
+            },
             MetricKind::Aurora => self.aurora.as_ref().filter(|r| r.relevant()).and_then(|r| {
                 r.kp_now
                     .map(|k| format!("Kp {:.1}", k))

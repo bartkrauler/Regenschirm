@@ -13,6 +13,10 @@ pub const STATIONS_URL: &str = "https://opendata.dwd.de/climate_environment/CDC/
 const FORECAST_PREFIX: &str = "https://opendata.dwd.de/climate_environment/CDC/derived_germany/fire_danger_index/woodland/forecast/recent/derived_germany_fire_danger_index_woodland_forecast_recent_";
 const FORECAST_SUFFIX: &str = "_v2-3--0.csv.gz";
 
+pub const GLFI_STATIONS_URL: &str = "https://opendata.dwd.de/climate_environment/CDC/derived_germany/fire_danger_index/grassland/forecast/recent/derived_germany_fire_danger_index_grassland_forecast_recent_v2-0--0_stations_list.txt";
+const GLFI_FORECAST_PREFIX: &str = "https://opendata.dwd.de/climate_environment/CDC/derived_germany/fire_danger_index/grassland/forecast/recent/derived_germany_fire_danger_index_grassland_forecast_recent_";
+const GLFI_FORECAST_SUFFIX: &str = "_v2-0--0.csv.gz";
+
 const MAX_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -36,12 +40,35 @@ pub struct FireDangerReport {
     pub issued_date: String,
     /// Calendar-dated DWD danger levels 1..=5 (up to 5 days).
     pub days: Vec<FireDangerDay>,
+    /// Optional DWD grassland fire danger index (GLFI) alongside woodland (WBI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grassland: Option<Box<FireDangerReport>>,
 }
 
 impl FireDangerReport {
     pub fn today(&self, date: NaiveDate) -> Option<u8> {
         let key = date.to_string();
         self.days.iter().find(|d| d.date == key).map(|d| d.level)
+    }
+
+    pub fn grassland_today(&self, date: NaiveDate) -> Option<u8> {
+        self.grassland.as_ref().and_then(|g| g.today(date))
+    }
+
+    /// Highest danger level today across woodland (WBI) and grassland (GLFI).
+    pub fn peak_today(&self, date: NaiveDate) -> Option<u8> {
+        match (self.today(date), self.grassland_today(date)) {
+            (Some(w), Some(g)) => Some(w.max(g)),
+            (Some(w), None) => Some(w),
+            (None, Some(g)) => Some(g),
+            (None, None) => None,
+        }
+    }
+
+    /// Whether today's peak comes solely from grassland (WBI absent or strictly lower).
+    pub fn grassland_leads_today(&self, date: NaiveDate) -> bool {
+        self.grassland_today(date)
+            .is_some_and(|g| self.today(date).is_none_or(|w| g > w))
     }
 }
 
@@ -89,18 +116,23 @@ pub fn parse_stations(bytes: &[u8]) -> Vec<WbiStation> {
 
 /// The station list is shared by all locations, so it caches under a fixed
 /// dummy coordinate key for `MAX_AGE_SECS` (24 h).
-fn load_stations(cache: &Cache) -> ApiResult<Vec<WbiStation>> {
-    if let Some((cached, _)) = cache.load::<Vec<WbiStation>>("wbi_stations", 0.0, 0.0, MAX_AGE_SECS) {
+fn load_stations_for(
+    cache: &Cache,
+    cache_key: &str,
+    url: &str,
+    label: &str,
+) -> ApiResult<Vec<WbiStation>> {
+    if let Some((cached, _)) = cache.load::<Vec<WbiStation>>(cache_key, 0.0, 0.0, MAX_AGE_SECS) {
         if !cached.is_empty() {
             return Ok(cached);
         }
     }
-    let bytes = get_bytes_url(STATIONS_URL, &[], MAX_BYTES as u64)?;
+    let bytes = get_bytes_url(url, &[], MAX_BYTES as u64)?;
     let stations = parse_stations(&bytes);
     if stations.is_empty() {
-        return Err("WBI station list is empty".into());
+        return Err(format!("{label} station list is empty"));
     }
-    cache.save("wbi_stations", 0.0, 0.0, &stations);
+    cache.save(cache_key, 0.0, 0.0, &stations);
     Ok(stations)
 }
 
@@ -174,15 +206,21 @@ pub fn parse_forecast_csv(
         distance_km: dist_km,
         issued_date: termin.to_string(),
         days,
+        grassland: None,
     }))
 }
 
-/// Nearest WBI station within 120 km; `None` outside Germany or off-season.
-pub fn fetch(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
-    if !(47.2..=55.1).contains(&lat) || !(5.8..=15.1).contains(&lon) {
-        return Ok(None);
-    }
-    let stations = load_stations(cache)?;
+fn fetch_index(
+    cache: &Cache,
+    lat: f64,
+    lon: f64,
+    cache_key: &str,
+    stations_url: &str,
+    prefix: &str,
+    suffix: &str,
+    label: &str,
+) -> ApiResult<Option<FireDangerReport>> {
+    let stations = load_stations_for(cache, cache_key, stations_url, label)?;
     let Some((dist, station)) = stations
         .iter()
         .map(|s| (distance_km(lat, lon, s.lat, s.lon), s))
@@ -191,13 +229,61 @@ pub fn fetch(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<FireDangerRe
     else {
         return Ok(None);
     };
-    let url = format!("{FORECAST_PREFIX}{}{FORECAST_SUFFIX}", station.id);
-    // The file disappears outside the forest fire season; 404 is "no data",
-    // every other network or parse error must keep the cached warning alive.
+    let url = format!("{prefix}{}{suffix}", station.id);
+    // A missing file (404) means "no data"; every other network or parse error
+    // must propagate so callers keep the cached report alive.
     let Some(gz) = get_bytes_url_optional(&url, &[], MAX_BYTES as u64)? else {
         return Ok(None);
     };
     parse_forecast_gz(&gz, station, dist, Local::now().date_naive())
+        .map_err(|e| format!("{label} {}", e.strip_prefix("WBI ").unwrap_or(&e)))
+}
+
+fn merge_reports(
+    wbi: ApiResult<Option<FireDangerReport>>,
+    glfi: ApiResult<Option<FireDangerReport>>,
+) -> ApiResult<Option<FireDangerReport>> {
+    match (wbi?, glfi?) {
+        (Some(mut woodland), grass) => {
+            woodland.grassland = grass.map(Box::new);
+            Ok(Some(woodland))
+        }
+        (None, Some(grass)) => Ok(Some(FireDangerReport {
+            station_name: grass.station_name.clone(),
+            distance_km: grass.distance_km,
+            issued_date: grass.issued_date.clone(),
+            days: Vec::new(),
+            grassland: Some(Box::new(grass)),
+        })),
+        (None, None) => Ok(None),
+    }
+}
+
+/// Nearest WBI (woodland) and GLFI (grassland) stations within 120 km; `None`
+/// outside Germany or when neither index has current data.
+pub fn fetch(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
+    if !(47.2..=55.1).contains(&lat) || !(5.8..=15.1).contains(&lon) {
+        return Ok(None);
+    }
+    let (wbi, glfi) = std::thread::scope(|scope| {
+        let wbi_task = scope.spawn(|| {
+            fetch_index(
+                cache, lat, lon, "wbi_stations", STATIONS_URL,
+                FORECAST_PREFIX, FORECAST_SUFFIX, "WBI",
+            )
+        });
+        let glfi_task = scope.spawn(|| {
+            fetch_index(
+                cache, lat, lon, "glfi_stations", GLFI_STATIONS_URL,
+                GLFI_FORECAST_PREFIX, GLFI_FORECAST_SUFFIX, "GLFI",
+            )
+        });
+        (
+            wbi_task.join().unwrap_or_else(|_| Err("WBI worker failed".into())),
+            glfi_task.join().unwrap_or_else(|_| Err("GLFI worker failed".into())),
+        )
+    });
+    merge_reports(wbi, glfi)
 }
 
 #[cfg(test)]
@@ -244,5 +330,65 @@ mod tests {
         // More than 2 days stale is rejected.
         let stale = NaiveDate::from_ymd_opt(2026, 7, 15).unwrap();
         assert!(parse_forecast_gz(&gz, &station, 5.2, stale).unwrap().is_none());
+    }
+
+    #[test]
+    fn parses_glfi_csv_and_merges_with_wbi() {
+        use std::io::Write;
+        let station = WbiStation {
+            id: 1001,
+            lat: 52.5,
+            lon: 13.4,
+            name: "Berlin".into(),
+        };
+        let glfi_csv = "StationsID;Termin;glfi_0;glfi_1;glfi_2;glfi_3;glfi_4;glfi_5;glfi_6\n\
+                        1001;20260710 04:14;4;3;2;2;1;1;1\n";
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(glfi_csv.as_bytes()).unwrap();
+        let gz = enc.finish().unwrap();
+
+        let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        let glfi = parse_forecast_gz(&gz, &station, 3.0, today).unwrap().expect("glfi");
+        assert_eq!(glfi.today(today), Some(4));
+
+        let wbi = FireDangerReport {
+            station_name: "Berlin".into(),
+            distance_km: 5.0,
+            issued_date: "2026-07-10".into(),
+            days: vec![FireDangerDay { date: "2026-07-10".into(), level: 2 }],
+            grassland: None,
+        };
+        let merged = merge_reports(Ok(Some(wbi.clone())), Ok(Some(glfi.clone()))).unwrap().unwrap();
+        assert_eq!(merged.today(today), Some(2));
+        assert_eq!(merged.grassland_today(today), Some(4));
+        assert_eq!(merged.peak_today(today), Some(4));
+        assert!(merged.grassland_leads_today(today));
+        assert!(!wbi.grassland_leads_today(today));
+
+        // Tie keeps woodland label (not grassland-only).
+        let tie = FireDangerReport {
+            days: vec![FireDangerDay { date: "2026-07-10".into(), level: 4 }],
+            grassland: Some(Box::new(glfi.clone())),
+            ..wbi.clone()
+        };
+        assert!(!tie.grassland_leads_today(today));
+
+        // Grassland-only survives when woodland is absent.
+        let grass_only = merge_reports(Ok(None), Ok(Some(glfi.clone()))).unwrap().unwrap();
+        assert_eq!(grass_only.today(today), None);
+        assert_eq!(grass_only.grassland_today(today), Some(4));
+        assert_eq!(grass_only.peak_today(today), Some(4));
+        assert!(grass_only.grassland_leads_today(today));
+
+        // Errors are not masked as Ok(None) or partial reports.
+        assert!(merge_reports(Ok(None), Err("network".into())).is_err());
+        assert!(merge_reports(Err("wbi".into()), Ok(None)).is_err());
+        assert!(merge_reports(Ok(Some(wbi)), Err("network".into())).is_err());
+        assert!(merge_reports(Err("wbi".into()), Ok(Some(glfi))).is_err());
+
+        // Cached JSON without `grassland` still deserializes.
+        let legacy = r#"{"station_name":"Berlin","distance_km":5.0,"issued_date":"2026-07-10","days":[]}"#;
+        let parsed: FireDangerReport = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.grassland, None);
     }
 }

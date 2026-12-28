@@ -1744,3 +1744,9 @@ msgstr "Nie udało się zaktualizować ostrzeżeń"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Nie udało się zaktualizować ostrzeżeń — wyświetlanie stanu z {time}"
+
+msgid "Woodland (WBI)"
+msgstr "Las (WBI)"
+
+msgid "Grassland (GLFI)"
+msgstr "Tereny trawiaste (GLFI)"

@@ -1741,3 +1741,9 @@ msgstr "Warnungen konnten nicht aktualisiert werden"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Warnungen konnten nicht aktualisiert werden – Stand {time}"
+
+msgid "Woodland (WBI)"
+msgstr "Wald (WBI)"
+
+msgid "Grassland (GLFI)"
+msgstr "Grasland (GLFI)"

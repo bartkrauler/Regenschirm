@@ -663,14 +663,28 @@ impl CurrentSection {
                 (0.13, 0.77, 0.37), (0.52, 0.80, 0.09),
                 (0.98, 0.75, 0.14), (0.98, 0.45, 0.09), (0.94, 0.27, 0.27),
             ];
-            if let Some(level) = fire_rep.today(today_local).filter(|&l| l >= 3) {
+            if let Some(level) = fire_rep.peak_today(today_local).filter(|&l| l >= 3) {
+                let grass = fire_rep.grassland_leads_today(today_local);
                 let text = format!("{level} · {}", fire_danger::level_label(level));
-                let detail = make_detail(MetricKind::FireDanger, text.clone(), Some(level as f64));
-                pin_or_place(MetricKind::FireDanger, &text, detail, &|parent, detail, units| {
+                let chip_text = if grass {
+                    format!("{text} · {}", tr("Grassland (GLFI)"))
+                } else {
+                    text.clone()
+                };
+                let detail = make_detail(MetricKind::FireDanger, text, Some(level as f64));
+                pin_or_place(MetricKind::FireDanger, &chip_text, detail, &move |parent, detail, units| {
+                    let sub = grass.then(|| tr("Grassland (GLFI)"));
                     let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
-                    body.append(&value_column(&detail.value, None));
+                    body.append(&value_column(&detail.value, sub.as_deref()));
                     body.append(&gauges::step_scale(level as usize, &STEPS));
-                    bento_card(MetricKind::FireDanger, tint::fire_danger(level), &body, parent, detail, units)
+                    let accessible = sub.as_deref().map(|s| {
+                        format!("{}: {} · {s}. {}", MetricKind::FireDanger.title(), detail.value, tr("Show details"))
+                    });
+                    let card = bento_card(MetricKind::FireDanger, tint::fire_danger(level), &body, parent, detail, units);
+                    if let Some(label) = accessible {
+                        card.update_property(&[gtk::accessible::Property::Label(&label)]);
+                    }
+                    card
                 });
             }
         }

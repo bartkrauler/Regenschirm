@@ -792,8 +792,15 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
     }
     if kind == MetricKind::FireDanger {
         if let Some(report) = input.fire_danger {
-            m.fire_danger_days = report.days.iter().filter(|d| d.level >= 3)
+            let mut rows: Vec<(String, String)> = report.days.iter().filter(|d| d.level >= 3)
                 .map(|d| (d.date.clone(), crate::fire_danger::level_label(d.level))).collect();
+            if let Some(grass) = &report.grassland {
+                rows.extend(
+                    grass.days.iter().filter(|d| d.level >= 3)
+                        .map(|d| (format!("{} · {}", d.date, tr("Grassland (GLFI)")), crate::fire_danger::level_label(d.level))),
+                );
+            }
+            m.fire_danger_days = rows;
         }
     }
     if kind == MetricKind::Flood {
@@ -2312,5 +2319,67 @@ mod tests {
         assert_eq!(AqiLevel::from_aqi(20.0), AqiLevel::Good);
         assert_eq!(AqiLevel::from_aqi(100.0), AqiLevel::VeryPoor);
         assert_eq!(AqiLevel::from_aqi(100.1), AqiLevel::ExtremelyPoor);
+    }
+
+    #[test]
+    fn fire_danger_detail_rows_filter_and_label_glfi() {
+        use crate::fire_danger::{FireDangerDay, FireDangerReport};
+        let grass = FireDangerReport {
+            station_name: "Berlin".into(),
+            distance_km: 3.0,
+            issued_date: "2026-07-10".into(),
+            days: vec![
+                FireDangerDay { date: "2026-07-10".into(), level: 4 },
+                FireDangerDay { date: "2026-07-11".into(), level: 2 },
+            ],
+            grassland: None,
+        };
+        let mixed = FireDangerReport {
+            station_name: "Berlin".into(),
+            distance_km: 5.0,
+            issued_date: "2026-07-10".into(),
+            days: vec![
+                FireDangerDay { date: "2026-07-10".into(), level: 2 },
+                FireDangerDay { date: "2026-07-11".into(), level: 3 },
+            ],
+            grassland: Some(Box::new(grass.clone())),
+        };
+        let grass_only = FireDangerReport {
+            station_name: "Berlin".into(),
+            distance_km: 3.0,
+            issued_date: "2026-07-10".into(),
+            days: vec![],
+            grassland: Some(Box::new(grass)),
+        };
+        let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        let u = test_units();
+        let settings = AppSettings::default();
+        let make_input = |fire_danger| MetricInputs {
+            value: String::new(),
+            aurora: None,
+            gusts: None,
+            dew_point: None,
+            sun: None,
+            air: None,
+            air_source: None,
+            pressure: None,
+            pollen: None,
+            solar_wm2: None,
+            dwd_uv: None,
+            uv_peak_time: None,
+            biowetter: None,
+            fire_danger,
+            flood: None,
+            provider: None,
+        };
+        let m = metric_detail_model(MetricKind::FireDanger, &make_input(Some(&mixed)), &u, &settings, today, 12);
+        assert_eq!(m.fire_danger_days, vec![
+            ("2026-07-11".to_string(), crate::fire_danger::level_label(3)),
+            (format!("2026-07-10 · {}", tr("Grassland (GLFI)")), crate::fire_danger::level_label(4)),
+        ]);
+        let g = metric_detail_model(MetricKind::FireDanger, &make_input(Some(&grass_only)), &u, &settings, today, 12);
+        assert_eq!(g.fire_danger_days, vec![
+            (format!("2026-07-10 · {}", tr("Grassland (GLFI)")), crate::fire_danger::level_label(4)),
+        ]);
     }
 }
