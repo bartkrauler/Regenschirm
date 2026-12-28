@@ -81,7 +81,11 @@ fn brightsky_call(
     }
     match get_body_timeout(&format!("{base}{path}"), params, limit, Some(timeout)) {
         Ok(body) => {
-            reset_brightsky_backoff();
+            // Only tripping callers may clear the breaker; a station tile
+            // success must not cancel a weather/alerts backoff.
+            if trip_on_failure {
+                reset_brightsky_backoff();
+            }
             Ok(body)
         }
         Err(error) => {
@@ -666,6 +670,40 @@ mod tests {
         let _ = brightsky_call(dead, "/weather", &[], 1024, Duration::from_secs(2), true).unwrap_err();
         assert!(brightsky_is_down());
         assert!(brightsky_call(dead, "/sources", &[], 1024, Duration::from_secs(2), false).is_err());
+        reset_brightsky_backoff();
+        assert!(!brightsky_is_down());
+        // A successful station-tile call that was already in flight when the
+        // breaker opened must not clear it either.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (seen_tx, seen_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                use std::io::{Read, Write};
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read(&mut byte).unwrap_or(0) == 0 { break; }
+                    head.push(byte[0]);
+                }
+                let _ = seen_tx.send(());
+                let _ = go_rx.recv();
+                let reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        let base = format!("http://{addr}");
+        let client = std::thread::spawn(move || {
+            brightsky_call(&base, "/sources", &[], 1024, Duration::from_secs(2), false).is_ok()
+        });
+        seen_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        trip_brightsky_backoff();
+        assert!(brightsky_is_down());
+        let _ = go_tx.send(());
+        assert!(client.join().unwrap());
+        assert!(brightsky_is_down(), "tile success must not close the breaker");
+        server.join().unwrap();
         reset_brightsky_backoff();
         assert!(!brightsky_is_down());
     }
