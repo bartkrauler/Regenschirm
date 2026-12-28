@@ -1136,6 +1136,11 @@ impl MapSection {
             self.apply_timeline(model_ts.as_deref(), model_ts.is_none());
         } else {
             self.apply_timeline(previous_ts.as_deref(), previous_ts.is_none());
+            if self.timeline.borrow().is_empty() {
+                self.map_layer_area.set_visible(true);
+                self.map_layer_credit.set_visible(true);
+                self.fetch_map_layer_at(layer.id, None);
+            }
         }
         self.update_model_legend();
     }
@@ -1726,7 +1731,7 @@ impl MapSection {
             self.set_playing(false);
         }
 
-        let auto_start = first && self.autoplay.get() && len > 1;
+        let auto_start = first && self.autoplay.get() && len > 1 && !self.user_frame.get();
         if !self.playing.get() {
             // Keep the timestamp the user picked; fall back to "now" when it
             // has dropped out of the window.

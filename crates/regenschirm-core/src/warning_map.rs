@@ -9,8 +9,10 @@ use crate::alerts::severity_rank;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 const BODY_LIMIT: u64 = 8 * 1024 * 1024;
+const MARINE_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 // AREADESC exists on the marine layers but not on the commune layer; asking
 // for it there makes GeoServer reject the whole GetFeature.
 const WARNING_PROPERTIES: &str = "THE_GEOM,IDENTIFIER,EVENT,SEVERITY,EC_AREA_COLOR,HEADLINE,\
@@ -186,17 +188,20 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
     let mut map = fetch_layer(COMMUNE_LAYER, WarningScope::Commune, &bbox, 2000, now)?;
 
     // Coastal and inland-lake layers are tiny nationwide (8 + 23 features),
-    // so fetch them over their full extent and keep going if one fails.
+    // so fetch them over their full extent and keep going if one fails. One
+    // shared deadline stops a hanging GeoServer from delaying the map twice.
     let marine_bbox = "BBOX(THE_GEOM,3.5000,46.5000,16.0000,56.5000,'EPSG:4326')";
-    for (type_name, scope) in [
-        (COASTAL_LAYER, WarningScope::Coastal),
-        (INLAND_LAKE_LAYER, WarningScope::InlandLake),
-    ] {
-        match fetch_layer(type_name, scope, marine_bbox, 500, now) {
-            Ok(layer) => map.areas.extend(layer.areas),
-            Err(error) => eprintln!("DWD {type_name} unavailable: {error}"),
+    crate::api::with_http_deadline(MARINE_FETCH_TIMEOUT, || {
+        for (type_name, scope) in [
+            (COASTAL_LAYER, WarningScope::Coastal),
+            (INLAND_LAKE_LAYER, WarningScope::InlandLake),
+        ] {
+            match fetch_layer(type_name, scope, marine_bbox, 500, now) {
+                Ok(layer) => map.areas.extend(layer.areas),
+                Err(error) => eprintln!("DWD {type_name} unavailable: {error}"),
+            }
         }
-    }
+    });
     map.areas.sort_by_key(|a| severity_rank(Some(&a.severity)));
     Ok(map)
 }
@@ -218,18 +223,20 @@ pub fn fetch_marine_at(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Vec<
     );
     let mut areas = Vec::new();
     let mut ok_layers = 0;
-    for (type_name, scope) in [
-        (COASTAL_LAYER, WarningScope::Coastal),
-        (INLAND_LAKE_LAYER, WarningScope::InlandLake),
-    ] {
-        match fetch_layer(type_name, scope, &bbox, 100, now) {
-            Ok(layer) => {
-                ok_layers += 1;
-                areas.extend(layer.areas);
+    crate::api::with_http_deadline(MARINE_FETCH_TIMEOUT, || {
+        for (type_name, scope) in [
+            (COASTAL_LAYER, WarningScope::Coastal),
+            (INLAND_LAKE_LAYER, WarningScope::InlandLake),
+        ] {
+            match fetch_layer(type_name, scope, &bbox, 100, now) {
+                Ok(layer) => {
+                    ok_layers += 1;
+                    areas.extend(layer.areas);
+                }
+                Err(error) => eprintln!("DWD {type_name} unavailable: {error}"),
             }
-            Err(error) => eprintln!("DWD {type_name} unavailable: {error}"),
         }
-    }
+    });
     if ok_layers == 0 {
         return Err("DWD marine warning layers unavailable".into());
     }

@@ -1459,19 +1459,6 @@ impl RegenschirmClient {
             .collect()
     }
 
-    /// True when at least one wired provider owns part of the given
-    /// viewport — the same sampling as `fetch_station_clusters` — so the
-    /// toggle is offered even when the place itself has no station data.
-    pub fn station_markers_available(
-        &self,
-        north: f64,
-        south: f64,
-        west: f64,
-        east: f64,
-    ) -> bool {
-        regenschirm_core::stations::available_in_bbox(north, south, west, east)
-    }
-
     /// Fetch and cluster weather-station markers inside a viewport bounding box.
     pub fn fetch_station_clusters(
         &self,

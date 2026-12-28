@@ -775,15 +775,6 @@ class WeatherViewModel internal constructor(
     ): List<uniffi.regenschirm_ffi.FfiTimelineSlot> =
         runCatching { client.mapLayerTimeline(id, radarTimestamps) }.getOrDefault(emptyList())
 
-    fun stationMarkersAvailable(
-        north: Double,
-        south: Double,
-        west: Double,
-        east: Double,
-    ): Boolean = runCatching {
-        client.stationMarkersAvailable(north, south, west, east)
-    }.getOrDefault(false)
-
     fun fetchStationClusters(
         north: Double,
         south: Double,

@@ -620,10 +620,11 @@ fn parse_meteoam_station_markers(
 
 const STATION_SAMPLE_STEP_DEG: f64 = 0.25;
 const STATION_SAMPLE_LIMIT: usize = 16;
+const STATION_FALLBACK_GRID: usize = 4;
 
-/// Fixed grid-cell centres covering the Italian part of the viewport. Centres
-/// stay put while panning so the URL cache is reused, and the cell size doubles
-/// until at most `STATION_SAMPLE_LIMIT` points are needed.
+/// Fixed 0.25° grid-cell centres covering the Italian part of the viewport, so
+/// panning reuses the URL cache. A viewport needing more than 16 cells falls
+/// back to the viewport-fitted 4×4 grid, keeping country views sampled.
 fn station_sample_points(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64)> {
     let lat_lo = south.min(north).clamp(30.0, 48.0);
     let lat_hi = south.max(north).clamp(30.0, 48.0);
@@ -632,27 +633,51 @@ fn station_sample_points(north: f64, south: f64, west: f64, east: f64) -> Vec<(f
     if lat_lo >= lat_hi || lon_lo >= lon_hi {
         return Vec::new();
     }
-    let mut step = STATION_SAMPLE_STEP_DEG;
-    loop {
-        let row0 = (lat_lo / step).floor() as i64;
-        let row1 = ((lat_hi - 1e-9) / step).floor() as i64;
-        let col0 = (lon_lo / step).floor() as i64;
-        let col1 = ((lon_hi - 1e-9) / step).floor() as i64;
-        let rows = (row1 - row0 + 1).max(1) as usize;
-        let cols = (col1 - col0 + 1).max(1) as usize;
-        if rows * cols <= STATION_SAMPLE_LIMIT || step >= 8.0 {
-            let mut points = Vec::with_capacity(rows * cols);
-            for row in row0..=row1 {
-                for col in col0..=col1 {
-                    let lat = ((row as f64 + 0.5) * step).clamp(30.0, 48.0);
-                    let lon = ((col as f64 + 0.5) * step).clamp(6.0, 19.0);
-                    points.push((lat, lon));
-                }
+    let step = STATION_SAMPLE_STEP_DEG;
+    let row0 = (lat_lo / step).floor() as i64;
+    let row1 = ((lat_hi - 1e-9) / step).floor() as i64;
+    let col0 = (lon_lo / step).floor() as i64;
+    let col1 = ((lon_hi - 1e-9) / step).floor() as i64;
+    let rows = (row1 - row0 + 1).max(1) as usize;
+    let cols = (col1 - col0 + 1).max(1) as usize;
+    if rows * cols <= STATION_SAMPLE_LIMIT {
+        let mut points = Vec::with_capacity(rows * cols);
+        for row in row0..=row1 {
+            for col in col0..=col1 {
+                points.push(((row as f64 + 0.5) * step, (col as f64 + 0.5) * step));
             }
-            return points;
         }
-        step *= 2.0;
+        return points;
     }
+    let mut points = Vec::with_capacity(STATION_FALLBACK_GRID * STATION_FALLBACK_GRID);
+    for row in 0..STATION_FALLBACK_GRID {
+        for col in 0..STATION_FALLBACK_GRID {
+            let lat = lat_lo
+                + (lat_hi - lat_lo) * ((row as f64 + 0.5) / STATION_FALLBACK_GRID as f64);
+            let lon = lon_lo
+                + (lon_hi - lon_lo) * ((col as f64 + 0.5) / STATION_FALLBACK_GRID as f64);
+            points.push((lat, lon));
+        }
+    }
+    points
+}
+
+fn merge_station_samples(
+    fetched: Vec<Option<Vec<u8>>>,
+) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let requested = fetched.len();
+    let mut out = HashMap::new();
+    let mut any_ok = false;
+    for bytes in fetched.into_iter().flatten() {
+        any_ok = true;
+        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+            parse_meteoam_station_markers(&v, &mut out);
+        }
+    }
+    if requested > 0 && !any_ok {
+        return Err("MeteoAM station samples failed".to_string());
+    }
+    Ok(out.into_values().collect())
 }
 
 /// MeteoAM station markers sampled on a fixed grid (the API is radius-based).
@@ -667,13 +692,7 @@ pub fn station_markers_in_bbox(
         let url = format!("{METEOAM_BASE}/deda-ows/api/GetStationRadius/{lat:.4}/{lon:.4}");
         cached_get_bytes(&url, &[], 512 * 1024, StdDuration::from_secs(600)).ok()
     });
-    let mut out = HashMap::new();
-    for bytes in fetched.into_iter().flatten() {
-        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
-            parse_meteoam_station_markers(&v, &mut out);
-        }
-    }
-    Ok(out.into_values().collect())
+    merge_station_samples(fetched)
 }
 
 #[cfg(test)]
@@ -695,6 +714,29 @@ mod tests {
         // Whole-Italy viewports stay capped.
         let all = station_sample_points(48.0, 30.0, 6.0, 19.0);
         assert!(!all.is_empty() && all.len() <= STATION_SAMPLE_LIMIT);
+        // Country views fall back to the 4×4 grid and still sample near the
+        // big northern-Italian station clusters.
+        let north_italy = station_sample_points(46.7, 44.5, 6.5, 13.5);
+        assert_eq!(north_italy.len(), STATION_SAMPLE_LIMIT);
+        for (name, lat, lon) in [
+            ("Milan", 45.46, 9.19),
+            ("Turin", 45.07, 7.69),
+            ("Venice", 45.44, 12.33),
+        ] {
+            assert!(
+                north_italy
+                    .iter()
+                    .any(|&(a, b)| (a - lat).abs() <= 0.5 && (b - lon).abs() <= 0.5),
+                "{name} uncovered: {north_italy:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn station_samples_fail_only_when_every_request_failed() {
+        assert!(merge_station_samples(Vec::new()).unwrap().is_empty());
+        assert!(merge_station_samples(vec![None, None]).is_err());
+        assert!(merge_station_samples(vec![Some(Vec::new())]).unwrap().is_empty());
     }
 
     #[test]

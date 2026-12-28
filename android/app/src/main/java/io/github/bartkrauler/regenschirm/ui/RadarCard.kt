@@ -1121,10 +1121,10 @@ fun RadarCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = hexColor(warning.colorHex) ?: MaterialTheme.colorScheme.primary,
                 )
-                warning.expires?.let { expires ->
+                if (warning.validity.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = warning.validity.ifBlank { expires },
+                        text = warning.validity,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
