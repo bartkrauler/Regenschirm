@@ -8,6 +8,7 @@ import io.github.bartkrauler.regenschirm.ui.earliestWarningExpiryMillis
 import io.github.bartkrauler.regenschirm.ui.enforceMapResponseLimit
 import io.github.bartkrauler.regenschirm.ui.frameLabel
 import io.github.bartkrauler.regenschirm.ui.frameLabelWidthCandidates
+import io.github.bartkrauler.regenschirm.ui.isPrecipTypeSlotCurrent
 import io.github.bartkrauler.regenschirm.ui.mergeTimelineSlots
 import io.github.bartkrauler.regenschirm.ui.nowFrameIndex
 import io.github.bartkrauler.regenschirm.ui.resolveTimelineIndex
@@ -275,4 +276,15 @@ class RadarCardTest {
         assertTrue(candidates.contains("11:00 AM · +120 min"))
         assertTrue(candidates.contains("11:00 AM · -120 min"))
     }
+    @Test
+    fun precipitationTypeOnlyAppliesToPastAndCurrentRadarSlots() {
+        val now = Instant.parse("2026-12-28T15:47:00Z")
+        assertTrue(isPrecipTypeSlotCurrent("2026-12-28T15:45:00Z", now))
+        assertTrue(isPrecipTypeSlotCurrent("2026-12-28T15:50:00Z", now))
+        assertFalse(isPrecipTypeSlotCurrent("2026-12-28T15:55:00Z", now))
+        assertFalse(isPrecipTypeSlotCurrent("2026-12-28T17:00:00+01:00", now))
+        assertFalse(isPrecipTypeSlotCurrent(null, now))
+        assertFalse(isPrecipTypeSlotCurrent("not a timestamp", now))
+    }
+
 }

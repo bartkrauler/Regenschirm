@@ -117,6 +117,25 @@ fn report_region_matches(state: Option<&str>, lat: f64, lon: f64, region: &str) 
     report::region_for(state, lat, lon).is_none_or(|expected| expected == region)
 }
 
+fn translated_legend_to_ffi(
+    legend: &regenschirm_core::map_layers::MapLayerLegend,
+) -> FfiMapLayerLegend {
+    FfiMapLayerLegend {
+        style: legend.style.into(),
+        unit: legend.unit.to_string(),
+        period: tr(legend.period_key),
+        description: tr(legend.description_key),
+        stops: legend
+            .stops
+            .iter()
+            .map(|stop| FfiLegendStop {
+                color_hex: stop.color_hex.to_string(),
+                label: tr(stop.label),
+            })
+            .collect(),
+    }
+}
+
 impl ClientState {
     fn report_region_refetch(&self, lat: f64, lon: f64, next_state: Option<&str>) -> bool {
         if regenschirm_core::provider::resolve(lat, lon)
@@ -1645,6 +1664,47 @@ impl RegenschirmClient {
             hourly,
             daily,
         })
+    }
+
+    /// Localized legend for the DWD HymecNG precipitation-type overlay.
+    pub fn precip_type_legend(&self) -> FfiMapLayerLegend {
+        translated_legend_to_ffi(&regenschirm_core::hymecng::legend())
+    }
+
+    /// Render the HymecNG precipitation-type overlay for a radar slot. Future
+    /// timestamps and non-DWD places return `Ok(None)`.
+    pub fn render_precip_type_frame(
+        &self,
+        time_iso: Option<String>,
+        max_dim: u32,
+    ) -> Result<Option<FfiRadarOverlayImage>, FfiError> {
+        let (lat, lon, _) = self.loc()?;
+        if max_dim == 0 {
+            return Ok(None);
+        }
+        if !regenschirm_core::provider::capabilities_for(lat, lon).precip_type_radar {
+            return Ok(None);
+        }
+        let radius = self.with_state(|s| {
+            regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64
+        });
+        let image = regenschirm_core::hymecng::fetch_for_timestamp(
+            lat,
+            lon,
+            radius,
+            time_iso.as_deref(),
+            max_dim.min(1024),
+        )
+        .map_err(err)?;
+        Ok(image.map(|img| FfiRadarOverlayImage {
+            width: img.width,
+            height: img.height,
+            north: img.north,
+            south: img.south,
+            west: img.west,
+            east: img.east,
+            rgba: img.rgba,
+        }))
     }
 
     /// Fetch one raster layer as a PNG plus its geographic bounds. The

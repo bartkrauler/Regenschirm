@@ -22,6 +22,7 @@ pub mod daily;
 pub mod fire_danger;
 pub mod flood;
 pub mod history;
+pub mod hymecng;
 pub mod i18n;
 pub mod location;
 pub mod map_layers;

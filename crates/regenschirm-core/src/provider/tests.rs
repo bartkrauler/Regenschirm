@@ -1084,3 +1084,14 @@ fn station_cache_ttl_and_concurrency_guard() {
     assert!(station_cache_store_ok(false, t0, Some((later, false))));
     assert!(station_cache_store_ok(true, t0, Some((later, true))));
 }
+
+#[test]
+fn precip_type_radar_capability_is_dwd_only() {
+    let dwd = capabilities(ProviderId::Dwd);
+    assert!(dwd.precip_type_radar);
+    assert!(capabilities_for(52.52, 13.405).precip_type_radar);
+    for id in [ProviderId::OpenMeteo, ProviderId::MeteoSwiss, ProviderId::Smhi, ProviderId::Eccc] {
+        assert!(!capabilities(id).precip_type_radar, "{id:?}");
+    }
+    assert!(!capabilities_for(48.8566, 2.3522).precip_type_radar);
+}

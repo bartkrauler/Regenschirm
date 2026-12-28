@@ -1855,3 +1855,21 @@ msgstr "Pełny grot"
 
 msgid "Pennant"
 msgstr "Proporzec"
+
+msgid "Precipitation type"
+msgstr "Rodzaj opadów"
+
+msgid "Drizzle / Rain"
+msgstr "Mżawka / Deszcz"
+
+msgid "Freezing rain"
+msgstr "Deszcz marznący"
+
+msgid "Graupel"
+msgstr "Krupa śnieżna"
+
+msgid "Precipitation type from DWD HymecNG (past and current radar only)"
+msgstr "Rodzaj opadów z DWD HymecNG (tylko przeszły i bieżący radar)"
+
+msgid "Precipitation type is available for past & current radar only"
+msgstr "Rodzaj opadów jest dostępny tylko dla przeszłego i bieżącego radaru"

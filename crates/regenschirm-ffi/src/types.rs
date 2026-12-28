@@ -331,6 +331,8 @@ pub struct FfiCapabilities {
     pub map_layers: bool,
     /// River-gauge flood context is available via the flood facade.
     pub flood: bool,
+    /// DWD HymecNG precipitation-type overlay is available for past/current radar.
+    pub precip_type_radar: bool,
     /// The outlook can be extended to 10 days from Open-Meteo where the national
     /// provider stops short (e.g. GeoSphere, DMI, ARSO; enabled by default).
     pub horizon_extend: bool,
@@ -347,6 +349,7 @@ impl From<regenschirm_core::provider::Capabilities> for FfiCapabilities {
             history: c.history,
             report: c.report, pollen: c.pollen, biowetter: c.biowetter,
             fire_danger: c.fire_danger, map_layers: c.map_layers, flood: c.flood,
+            precip_type_radar: c.precip_type_radar,
             horizon_extend: c.horizon_extend,
         }
     }

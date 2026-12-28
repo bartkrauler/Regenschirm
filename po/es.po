@@ -1856,3 +1856,21 @@ msgstr "Barba completa"
 
 msgid "Pennant"
 msgstr "Banderín"
+
+msgid "Precipitation type"
+msgstr "Tipo de precipitación"
+
+msgid "Drizzle / Rain"
+msgstr "Llovizna / Lluvia"
+
+msgid "Freezing rain"
+msgstr "Lluvia engelante"
+
+msgid "Graupel"
+msgstr "Cinarra"
+
+msgid "Precipitation type from DWD HymecNG (past and current radar only)"
+msgstr "Tipo de precipitación de DWD HymecNG (solo radar pasado y actual)"
+
+msgid "Precipitation type is available for past & current radar only"
+msgstr "El tipo de precipitación solo está disponible para el radar pasado y actual"

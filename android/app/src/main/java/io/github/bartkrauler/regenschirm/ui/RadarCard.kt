@@ -157,6 +157,8 @@ private const val WARNINGS_SOURCE = "regenschirm-warnings"
 private const val WARNINGS_FILL = "regenschirm-warnings-fill"
 private const val SATELLITE_SOURCE = "regenschirm-satellite"
 private const val SATELLITE_LAYER = "regenschirm-satellite-layer"
+private const val PRECIP_SOURCE = "regenschirm-precip-type"
+private const val PRECIP_LAYER = "regenschirm-precip-type-layer"
 private const val WARNINGS_LINE = "regenschirm-warnings-line"
 private const val STORMS_SOURCE = "regenschirm-storms"
 private const val STORMS_POINTS_SOURCE = "regenschirm-storms-points"
@@ -331,6 +333,7 @@ fun RadarCard(
     hasWarnings: Boolean,
     hasSatellite: Boolean,
     hasStations: Boolean,
+    hasPrecipType: Boolean = false,
     quotaNote: String? = null,
     focusToken: Int,
     dataVersion: Int,
@@ -348,6 +351,8 @@ fun RadarCard(
     var showWarnings by remember(mapShowWarnings, hasWarnings) {
         mutableStateOf(mapShowWarnings && hasWarnings)
     }
+    var showPrecipType by remember(hasPrecipType) { mutableStateOf(false) }
+    var precipLegend by remember(hasPrecipType) { mutableStateOf<FfiMapLayerLegend?>(null) }
     var mapLayers by remember(lat, lon, hasSatellite) {
         mutableStateOf<List<FfiMapLayerInfo>>(emptyList())
     }
@@ -361,6 +366,11 @@ fun RadarCard(
         mapLayers = layers
         if (selectedLayer != null && layers.none { it.id == selectedLayer?.id }) {
             selectedLayer = null
+        }
+    }
+    LaunchedEffect(hasPrecipType, dataVersion) {
+        if (hasPrecipType) {
+            precipLegend = withContext(Dispatchers.IO) { viewModel.precipTypeLegend() }
         }
     }
 
@@ -479,6 +489,22 @@ fun RadarCard(
     val overlayKey = selectedLayer?.let { "${it.id}|${overlayTime.orEmpty()}" }
     val latestSlots by rememberUpdatedState(slots)
     val latestCurrentSlot by rememberUpdatedState(currentSlot)
+
+    // Precipitation-type overlay: HymecNG only covers past/current radar slots;
+    // future nowcast/model slots keep the normal radar palette and show a note.
+    val precipCache = remember(lat, lon) { BoundedLruCache<String, RadarFrameImage>(8) }
+    var precipOverlay by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
+    var precipOverlayKey by remember(lat, lon) { mutableStateOf<String?>(null) }
+    var precipOverlayGen by remember(lat, lon) { mutableIntStateOf(0) }
+    val precipSlotTime = currentSlot?.timestamp
+    val precipSlotEligible = currentSlot != null && !currentIsModel &&
+        isPrecipTypeSlotCurrent(precipSlotTime)
+    val precipTypeWanted = showPrecipType && hasPrecipType && precipSlotEligible
+    val precipOverlayShown = precipTypeWanted &&
+        precipOverlayKey == precipSlotTime && precipOverlay != null
+    val precipTypeFallback = showPrecipType && hasPrecipType &&
+        currentSlot != null && !precipSlotEligible
+
     var showStations by remember(hasStations) { mutableStateOf(false) }
     var stationViewport by remember(lat, lon) { mutableStateOf<StationViewport?>(null) }
     var stationsGeoJson by remember(lat, lon) { mutableStateOf("") }
@@ -562,6 +588,51 @@ fun RadarCard(
             }
         }
     }
+    LaunchedEffect(showPrecipType, hasPrecipType, precipSlotTime, precipTypeWanted, lat, lon) {
+        val slotTime = precipSlotTime
+        if (!precipTypeWanted || slotTime == null) {
+            precipOverlayGen += 1
+            precipOverlay = null
+            precipOverlayKey = null
+            return@LaunchedEffect
+        }
+        if (precipOverlayKey == slotTime && precipOverlay != null) {
+            return@LaunchedEffect
+        }
+        val cached = precipCache.get(slotTime)
+        if (cached != null) {
+            precipOverlayGen += 1
+            precipOverlay = cached
+            precipOverlayKey = slotTime
+            return@LaunchedEffect
+        }
+        val gen = precipOverlayGen + 1
+        precipOverlayGen = gen
+        snapshotFlow { mapVisibility.visible }.first { it }
+        val loaded = withContext(Dispatchers.IO) {
+            val overlay = viewModel.renderPrecipTypeFrame(slotTime, 512)
+                ?: return@withContext null
+            val bitmap = rgbaToBitmap(
+                overlay.rgba,
+                overlay.width.toInt(),
+                overlay.height.toInt(),
+            ) ?: return@withContext null
+            RadarFrameImage(
+                bitmap = bitmap,
+                north = overlay.north, east = overlay.east,
+                south = overlay.south, west = overlay.west,
+            )
+        }
+        if (gen != precipOverlayGen) return@LaunchedEffect
+        if (loaded != null) {
+            precipCache.put(slotTime, loaded)
+            precipOverlay = loaded
+            precipOverlayKey = slotTime
+        } else {
+            precipOverlay = null
+            precipOverlayKey = null
+        }
+    }
     LaunchedEffect(showStations, stationViewport) {
         val vp = stationViewport
         if (!showStations || vp == null) {
@@ -621,7 +692,7 @@ fun RadarCard(
         if (autoplayState.value) playing = true
     }
 
-    LaunchedEffect(autoplay, hasStorms, hasRadar, hasSatellite) {
+    LaunchedEffect(autoplay, hasStorms, hasRadar, hasSatellite, hasPrecipType) {
         if (autoplay) playing = true
         if (!hasStorms) showStorms = false
         if (!hasRadar) showRain = false
@@ -630,6 +701,7 @@ fun RadarCard(
             pendingModelJump = null
         }
         if (!hasStations) showStations = false
+        if (!hasPrecipType) showPrecipType = false
     }
 
     // Advance by timestamp so radar refreshes and model timeline loads preserve
@@ -717,12 +789,16 @@ fun RadarCard(
                         centerLat = lat, centerLon = lon,
                         dark = dark,
                         frameIndex = radarFrameIndex,
-                        showRain = showRain,
+                        showRain = showRain && !precipOverlayShown,
                         showStorms = showStorms,
                         showWarnings = showWarnings,
                         hasRadar = hasRadar,
                         hasStorms = hasStorms,
                         hasWarnings = hasWarnings,
+                        hasPrecipType = hasPrecipType,
+                        showPrecipType = showPrecipType,
+                        precipTypeOverlay = if (precipOverlayShown) precipOverlay else null,
+                        onTogglePrecipType = { showPrecipType = !showPrecipType },
                         mapLayerOptions = mapLayers,
                         selectedLayerId = selectedLayer?.id,
                         showSatellite = needMapLayer && mapOverlay != null,
@@ -991,8 +1067,27 @@ fun RadarCard(
             if (activeLayer != null && (currentIsModel || !activeLayer.supportsTime)) {
                 ModelLayerLegend(activeLayer.legend, tr = tr)
             }
+            if (precipOverlayShown) {
+                precipLegend?.let { legend ->
+                    ModelLayerLegend(legend, tr = tr)
+                    Text(
+                        text = "DWD HymecNG",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            if (precipTypeFallback) {
+                Text(
+                    text = tr("Precipitation type is available for past & current radar only"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             RadarLegend(
-                showRadar = hasRadar && !currentIsModel,
+                showRadar = hasRadar && !currentIsModel && !precipOverlayShown,
                 showStorms = showStorms && hasStorms,
                 showAreas = hasStormAreas,
                 showWarnings = showWarnings && hasWarnings,
@@ -1595,6 +1690,10 @@ private fun RadarMap(
     hasRadar: Boolean,
     hasStorms: Boolean,
     hasWarnings: Boolean,
+    hasPrecipType: Boolean,
+    showPrecipType: Boolean,
+    precipTypeOverlay: RadarFrameImage?,
+    onTogglePrecipType: () -> Unit,
     mapLayerOptions: List<uniffi.regenschirm_ffi.FfiMapLayerInfo>,
     selectedLayerId: String?,
     hasStations: Boolean,
@@ -1630,7 +1729,8 @@ private fun RadarMap(
     var styleReady by remember(dark) { mutableStateOf<Style?>(null) }
     var bearing by remember(dark) { mutableFloatStateOf(0f) }
     var layersExpanded by remember { mutableStateOf(false) }
-    val anyLayer = hasRadar || hasStorms || hasWarnings || mapLayerOptions.isNotEmpty() || hasStations
+    val anyLayer = hasRadar || hasStorms || hasWarnings || hasPrecipType ||
+        mapLayerOptions.isNotEmpty() || hasStations
     LaunchedEffect(anyLayer) { if (!anyLayer) layersExpanded = false }
     BackHandler(enabled = layersExpanded) { layersExpanded = false }
     // Theme flips replace the map; track destroyed views so pause/stop/destroy
@@ -1840,6 +1940,14 @@ private fun RadarMap(
                                 icon = Icons.Filled.WaterDrop,
                                 label = tr("Rain"),
                                 onClick = onToggleRain,
+                            )
+                        }
+                        if (hasPrecipType) {
+                            MapLayerOption(
+                                selected = showPrecipType,
+                                icon = Icons.Filled.WaterDrop,
+                                label = tr("Precipitation type"),
+                                onClick = onTogglePrecipType,
                             )
                         }
                         if (hasStorms) {
@@ -2097,6 +2205,46 @@ private fun RadarMap(
         )
     }
 
+    LaunchedEffect(style, precipTypeOverlay) {
+        val current = style ?: return@LaunchedEffect
+        val loaded = precipTypeOverlay
+        if (loaded != null) {
+            val quad = LatLngQuad(
+                LatLng(loaded.north, loaded.west),
+                LatLng(loaded.north, loaded.east),
+                LatLng(loaded.south, loaded.east),
+                LatLng(loaded.south, loaded.west),
+            )
+            @Suppress("UNCHECKED_CAST")
+            var source = current.getSourceAs<ImageSource>(PRECIP_SOURCE)
+            if (source == null) {
+                source = ImageSource(PRECIP_SOURCE, quad, loaded.bitmap)
+                current.addSource(source)
+                val raster = RasterLayer(PRECIP_LAYER, PRECIP_SOURCE).apply {
+                    setProperties(PropertyFactory.rasterOpacity(1f))
+                }
+                val belowId = current.layers.firstOrNull { it is SymbolLayer }?.id ?: WARNINGS_FILL
+                if (current.getLayer(belowId) != null) {
+                    current.addLayerBelow(raster, belowId)
+                } else {
+                    current.addLayer(raster)
+                }
+            } else {
+                source.setCoordinates(quad)
+                source.setImage(loaded.bitmap)
+            }
+        }
+        current.getLayer(PRECIP_LAYER)?.setProperties(
+            PropertyFactory.visibility(
+                if (loaded != null) {
+                    org.maplibre.android.style.layers.Property.VISIBLE
+                } else {
+                    org.maplibre.android.style.layers.Property.NONE
+                },
+            ),
+        )
+    }
+
     LaunchedEffect(style, satellite, showSatellite) {
         val current = style ?: return@LaunchedEffect
         val loaded = if (showSatellite) satellite else null
@@ -2197,6 +2345,11 @@ private fun RadarMap(
         current.getLayer(STATIONS_CLUSTER_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
         current.getLayer(STATIONS_LABEL_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
     }
+}
+
+internal fun isPrecipTypeSlotCurrent(timestamp: String?, now: Instant = Instant.now()): Boolean {
+    val instant = parseTimelineInstant(timestamp ?: return false) ?: return false
+    return !instant.isAfter(now.plusSeconds(300))
 }
 
 private fun userGeoJson(lat: Double, lon: Double): String =

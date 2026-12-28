@@ -6,7 +6,7 @@
 //! are kept separate from the widget wiring in map.rs.
 
 use crate::i18n::tr;
-use regenschirm_core::map_layers::{legend_label, MapLayer, MapLayerLegendStyle};
+use regenschirm_core::map_layers::{legend_label, MapLayer, MapLayerLegend, MapLayerLegendStyle};
 use regenschirm_core::stations::StationCluster;
 use crate::storms::StormData;
 use crate::units::Units;
@@ -475,25 +475,31 @@ pub(super) fn layer_toggle(icon: &str, label: &str, active: bool) -> gtk::Toggle
 /// Build the model-layer legend from the same verified metadata the Android
 /// app uses (units, color stops, wind-barb/arrow explanation).
 pub(super) fn model_legend(layer: &MapLayer, comma: bool) -> gtk::Box {
+    model_legend_for(&layer.legend, comma)
+}
+
+/// Build a legend box from shared legend metadata (also used by HymecNG and
+/// the animated wind-flow layer).
+pub(super) fn model_legend_for(legend: &MapLayerLegend, comma: bool) -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let title = gtk::Label::new(Some(&tr(layer.legend.period_key)));
+    let title = gtk::Label::new(Some(&tr(legend.period_key)));
     title.add_css_class("caption");
     title.add_css_class("dim-label");
     title.set_xalign(0.0);
     title.set_hexpand(true);
     head.append(&title);
-    if !layer.legend.unit.is_empty() {
-        let unit = gtk::Label::new(Some(layer.legend.unit));
+    if !legend.unit.is_empty() {
+        let unit = gtk::Label::new(Some(legend.unit));
         unit.add_css_class("caption");
         unit.add_css_class("dim-label");
         head.append(&unit);
     }
     root.append(&head);
-    match layer.legend.style {
+    match legend.style {
         MapLayerLegendStyle::ColorScale | MapLayerLegendStyle::WindArrows => {
-            if !layer.legend.stops.is_empty() {
-                let legend = layer.legend;
+            if !legend.stops.is_empty() {
+                let legend = *legend;
                 let bar = gtk::DrawingArea::new();
                 bar.set_content_height(38);
                 bar.set_hexpand(true);
@@ -530,7 +536,7 @@ pub(super) fn model_legend(layer: &MapLayer, comma: bool) -> gtk::Box {
         }
         MapLayerLegendStyle::Qualitative => {}
     }
-    let description = gtk::Label::new(Some(&tr(layer.legend.description_key)));
+    let description = gtk::Label::new(Some(&tr(legend.description_key)));
     description.add_css_class("caption");
     description.add_css_class("dim-label");
     description.set_xalign(0.0);
@@ -577,7 +583,7 @@ fn draw_model_bar(
         if stop.label.is_empty() {
             continue;
         }
-        let label = legend_label(stop.label, comma);
+        let label = tr(&legend_label(stop.label, comma));
         if let Ok(ext) = cr.text_extents(&label) {
             let x = seg * (i as f64 + 0.5) - ext.x_advance() / 2.0;
             let x = x.clamp(0.0, (wf - ext.x_advance()).max(0.0));

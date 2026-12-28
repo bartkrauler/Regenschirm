@@ -1852,3 +1852,21 @@ msgstr "Volle Feder"
 
 msgid "Pennant"
 msgstr "Wimpel"
+
+msgid "Precipitation type"
+msgstr "Niederschlagsart"
+
+msgid "Drizzle / Rain"
+msgstr "Niesel / Regen"
+
+msgid "Freezing rain"
+msgstr "Gefrierender Regen"
+
+msgid "Graupel"
+msgstr "Graupel"
+
+msgid "Precipitation type from DWD HymecNG (past and current radar only)"
+msgstr "Niederschlagsart aus DWD HymecNG (nur vergangenes und aktuelles Radar)"
+
+msgid "Precipitation type is available for past & current radar only"
+msgstr "Die Niederschlagsart ist nur für vergangenes und aktuelles Radar verfügbar"

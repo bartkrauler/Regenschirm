@@ -12,7 +12,7 @@
 
 use super::map_draw::{
     draw_compass, draw_stations, draw_storms, draw_warnings, layer_toggle, legend,
-    model_legend, now_frame_index, schedule_warning_expiry, warning_popover,
+    model_legend, model_legend_for, now_frame_index, schedule_warning_expiry, warning_popover,
 };
 use super::map_tiles::{
     load_style, placeholder_renderer, LutKey, MapLayerCache, RadarRenderCache, VectorTileSource,
@@ -24,6 +24,7 @@ use crate::settings::Settings;
 use crate::storms::{self, StormData};
 use crate::units::Units;
 use crate::warning_map::WarningMap;
+use regenschirm_core::hymecng;
 use glib::prelude::*;
 use shumate::prelude::*;
 use chrono::Datelike;
@@ -51,6 +52,15 @@ pub struct MapSection {
     map_layer_gen: Rc<Cell<u64>>,
     map_layer_loading: Rc<Cell<bool>>,
     map_layer_cache: Rc<RefCell<MapLayerCache>>,
+    precip_area: gtk::DrawingArea,
+    precip_image: Rc<RefCell<Option<radar::RadarOverlayImage>>>,
+    precip_gen: Rc<Cell<u64>>,
+    precip_cache_surface: Rc<RefCell<MapLayerCache>>,
+    precip_cache: Rc<RefCell<HashMap<String, radar::RadarOverlayImage>>>,
+    precip_toggle: gtk::ToggleButton,
+    precip_available: Rc<Cell<bool>>,
+    precip_showing: Rc<Cell<bool>>,
+    precip_key: Rc<RefCell<Option<String>>>,
     layer_list_box: gtk::Box,
     layer_buttons: Rc<RefCell<Vec<(String, gtk::ToggleButton)>>>,
     layer_updating: Rc<Cell<bool>>,
@@ -71,6 +81,8 @@ pub struct MapSection {
     playbar: gtk::Widget,
     legend_intensity: gtk::Widget,
     legend_model: gtk::Box,
+    legend_precip: gtk::Box,
+    precip_note: gtk::Label,
     legend_storm: gtk::Widget,
     legend_area: gtk::Widget,
     legend_warn: gtk::Widget,
@@ -308,6 +320,60 @@ impl MapSection {
             });
         }
 
+        // DWD HymecNG precipitation-type overlay, shown instead of the normal
+        // radar palette on past/current slots when enabled.
+        let precip_image: Rc<RefCell<Option<radar::RadarOverlayImage>>> = Rc::new(RefCell::new(None));
+        let precip_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let precip_cache_surface: Rc<RefCell<MapLayerCache>> =
+            Rc::new(RefCell::new(MapLayerCache::default()));
+        let precip_cache: Rc<RefCell<HashMap<String, radar::RadarOverlayImage>>> =
+            Rc::new(RefCell::new(HashMap::new()));
+        let precip_showing = Rc::new(Cell::new(false));
+        let precip_area = gtk::DrawingArea::new();
+        precip_area.set_hexpand(true);
+        precip_area.set_vexpand(true);
+        precip_area.set_can_target(false);
+        precip_area.set_can_focus(false);
+        precip_area.set_visible(false);
+        {
+            let vp = viewport.clone();
+            let image = precip_image.clone();
+            let gen_ref = precip_gen.clone();
+            let cache = precip_cache_surface.clone();
+            precip_area.set_draw_func(move |_area, cr, w, h| {
+                if w <= 0 || h <= 0 { return; }
+                let (lat, lon, zoom, rot) = (vp.latitude(), vp.longitude(), vp.zoom_level(), vp.rotation());
+                let tile_size = vp.reference_map_source()
+                    .map(|source| source.tile_size() as f64)
+                    .unwrap_or(512.0);
+                let key = (
+                    gen_ref.get(), w as u32, h as u32,
+                    lat.to_bits(), lon.to_bits(), zoom.to_bits(),
+                    rot.to_bits(), tile_size.to_bits(),
+                );
+                let mut cache = cache.borrow_mut();
+                if cache.key != Some(key) {
+                    let Some(img) = image.borrow().clone() else { return; };
+                    let Ok(stride) = gtk::cairo::Format::ARgb32.stride_for_width(w as u32) else { return; };
+                    let mut buf = vec![0u8; stride as usize * h as usize];
+                    radar::paint_overlay_argb32(
+                        &img, &mut buf, stride as usize, w as usize, h as usize,
+                        lat, lon, zoom, rot, tile_size,
+                    );
+                    let Ok(surface) = gtk::cairo::ImageSurface::create_for_data(
+                        buf, gtk::cairo::Format::ARgb32, w, h, stride,
+                    ) else { return; };
+                    cache.surface = Some(surface);
+                    cache.key = Some(key);
+                }
+                if let Some(surface) = cache.surface.as_ref() {
+                    let _ = cr.set_source_surface(surface, 0.0, 0.0);
+                    cr.source().set_filter(gtk::cairo::Filter::Nearest);
+                    let _ = cr.paint();
+                }
+            });
+        }
+
         // Vector overlays split into two areas so static DWD warning polygons do
         // not re-tessellate on every 400 ms radar tick.
         let storms: Rc<RefCell<StormData>> = Rc::new(RefCell::new(StormData::default()));
@@ -375,6 +441,7 @@ impl MapSection {
         let viewport_changed_id = viewport.connect_changed({
             let radar_area = radar_area.clone();
             let map_layer_area = map_layer_area.clone();
+            let precip_area = precip_area.clone();
             let warnings_area = warnings_area.clone();
             let storm_area = storm_area.clone();
             let storms = storms.clone();
@@ -384,6 +451,7 @@ impl MapSection {
                 let _ = vp;
                 if radar_area.is_visible() { radar_area.queue_draw(); }
                 if map_layer_area.is_visible() { map_layer_area.queue_draw(); }
+                if precip_area.is_visible() { precip_area.queue_draw(); }
                 if warnings_area.is_visible() { warnings_area.queue_draw(); }
                 if storm_area.is_visible() && !storms.borrow().is_empty() { storm_area.queue_draw(); }
                 if stations_area.is_visible() && !stations.borrow().is_empty() {
@@ -396,6 +464,8 @@ impl MapSection {
         map_overlay.set_child(Some(&map));
         map_overlay.add_overlay(&map_layer_area);
         map_overlay.set_measure_overlay(&map_layer_area, false);
+        map_overlay.add_overlay(&precip_area);
+        map_overlay.set_measure_overlay(&precip_area, false);
         map_overlay.add_overlay(&radar_area);
         map_overlay.set_measure_overlay(&radar_area, false);
         map_overlay.add_overlay(&warnings_area);
@@ -410,8 +480,22 @@ impl MapSection {
         let rain_toggle = layer_toggle("rain-symbolic", &tr("Rain"), true);
         rain_toggle.connect_toggled({
             let radar_area = radar_area.clone();
-            move |b| radar_area.set_visible(b.is_active())
+            let precip_area = precip_area.clone();
+            let precip_showing = precip_showing.clone();
+            move |b| {
+                let on = b.is_active();
+                let precip = on && precip_showing.get();
+                radar_area.set_visible(on && !precip_showing.get());
+                precip_area.set_visible(precip);
+            }
         });
+
+        let precip_available = Rc::new(Cell::new(false));
+        let precip_toggle = layer_toggle("weather-showers-symbolic", &tr("Precipitation type"), false);
+        precip_toggle.set_visible(false);
+        precip_toggle.set_tooltip_text(Some(&format!(
+            "{} · {} · {}", tr("Precipitation type"), "DWD HymecNG", hymecng::ATTRIBUTION,
+        )));
 
         let storm_toggle = layer_toggle("storm-symbolic", &tr("Thunderstorms"), true);
         storm_toggle.connect_toggled({
@@ -454,6 +538,7 @@ impl MapSection {
         layer_popover_box.set_margin_start(6);
         layer_popover_box.set_margin_end(6);
         layer_popover_box.append(&rain_toggle);
+        layer_popover_box.append(&precip_toggle);
         layer_popover_box.append(&storm_toggle);
         layer_popover_box.append(&warn_toggle);
         layer_popover_box.append(&layer_list_box);
@@ -763,6 +848,29 @@ impl MapSection {
         let legend_model = gtk::Box::new(gtk::Orientation::Vertical, 6);
         legend_model.set_visible(false);
         section.content.append(&legend_model);
+        let legend_precip = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        legend_precip.set_visible(false);
+        {
+            let precip_legend = hymecng::legend();
+            legend_precip.append(&model_legend_for(&precip_legend, units.comma));
+            let credit = gtk::Label::new(Some(&format!(
+                "{} · {}", tr("Precipitation type"), hymecng::ATTRIBUTION,
+            )));
+            credit.add_css_class("caption");
+            credit.add_css_class("dim-label");
+            credit.set_xalign(0.0);
+            legend_precip.append(&credit);
+        }
+        section.content.append(&legend_precip);
+        let precip_note = gtk::Label::new(Some(&tr(
+            "Precipitation type is available for past & current radar only",
+        )));
+        precip_note.add_css_class("caption");
+        precip_note.add_css_class("dim-label");
+        precip_note.set_halign(gtk::Align::Start);
+        precip_note.set_wrap(true);
+        precip_note.set_visible(false);
+        section.content.append(&precip_note);
         storm_toggle.connect_toggled({
             let bolt = legend.storm.clone();
             let area = legend.area.clone();
@@ -807,6 +915,7 @@ impl MapSection {
         let handler_ids: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>> =
             Rc::new(RefCell::new(Vec::new()));
 
+        let precip_key: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         {
             let this = Self {
                 section: section.clone(), map: map.clone(), viewport: viewport.clone(),
@@ -816,6 +925,15 @@ impl MapSection {
                 map_layer: map_layer.clone(), map_layer_gen: map_layer_gen.clone(),
                 map_layer_loading: map_layer_loading.clone(),
                 map_layer_cache: map_layer_cache.clone(),
+                precip_area: precip_area.clone(),
+                precip_image: precip_image.clone(),
+                precip_gen: precip_gen.clone(),
+                precip_cache_surface: precip_cache_surface.clone(),
+                precip_cache: precip_cache.clone(),
+                precip_toggle: precip_toggle.clone(),
+                precip_available: precip_available.clone(),
+                precip_showing: precip_showing.clone(),
+                precip_key: precip_key.clone(),
                 layer_list_box: layer_list_box.clone(),
                 layer_buttons: layer_buttons.clone(),
                 layer_updating: layer_updating.clone(),
@@ -833,6 +951,8 @@ impl MapSection {
                 playbar: playbar_wrap.clone().upcast(),
                 legend_intensity: legend_intensity.clone(),
                 legend_model: legend_model.clone(),
+                legend_precip: legend_precip.clone(),
+                precip_note: precip_note.clone(),
                 legend_storm: legend_storm.clone(), legend_area: legend_area.clone(),
                 legend_warn: legend_warn.clone(), coverage_note: coverage_note.clone(), quota_note: quota_note.clone(),
                 storms: storms.clone(), warnings: warnings.clone(),
@@ -910,12 +1030,14 @@ impl MapSection {
             section, map, viewport, tile_source, base_layer,
             radar_area, radar_cache, current_frame, data_gen,
             map_layer_area, map_layer, map_layer_gen, map_layer_loading, map_layer_cache,
+            precip_area, precip_image, precip_gen, precip_cache_surface, precip_cache,
+            precip_toggle, precip_available, precip_showing, precip_key,
             layer_list_box, layer_buttons, layer_updating, selected_layer,
             current_overlay_key, slot_overlays, timeline,
             layer_btn, map_layer_credit, settings: settings.clone(),
             warnings_area, storm_area, rain_toggle, storm_toggle, warn_toggle,
             playbar: playbar_wrap.clone().upcast(),
-            legend_intensity, legend_model, legend_storm, legend_area,
+            legend_intensity, legend_model, legend_precip, precip_note, legend_storm, legend_area,
             legend_warn, coverage_note, quota_note,
             storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
             stations_area, stations_toggle, stations_credit, stations_clusters, stations_hits,
@@ -947,6 +1069,14 @@ impl MapSection {
                 section.map.go_to_full(lat, lon, zoom);
             }
         }));
+        let precip_toggle_id = section.precip_toggle.connect_toggled({
+            let section = section.clone();
+            move |_| section.on_precip_toggled()
+        });
+        section.handler_ids.borrow_mut().push((
+            section.precip_toggle.clone().upcast(),
+            precip_toggle_id,
+        ));
         section
     }
 
@@ -968,6 +1098,12 @@ impl MapSection {
         self.map_layer.borrow_mut().take();
         self.map_layer_loading.set(false);
         self.map_layer_cache.borrow_mut().clear();
+        self.precip_gen.set(self.precip_gen.get().wrapping_add(1));
+        self.precip_image.borrow_mut().take();
+        self.precip_cache_surface.borrow_mut().clear();
+        self.precip_cache.borrow_mut().clear();
+        *self.precip_key.borrow_mut() = None;
+        self.precip_showing.set(false);
         self.slot_overlays.borrow_mut().clear();
         self.timeline.borrow_mut().clear();
         self.current_overlay_key.borrow_mut().take();
@@ -1017,9 +1153,15 @@ impl MapSection {
                     .append(&model_legend(&layer, self.units.comma));
             }
         }
+        let precip_toggle_on = self.precip_toggle.is_active() && self.precip_available.get();
+        let precip_active = precip_toggle_on && self.precip_showing.get();
         self.legend_model.set_visible(show_model);
-        self.legend_intensity
-            .set_visible(self.radar_available.get() && !model_slot_active);
+        self.legend_precip.set_visible(precip_active);
+        self.precip_note
+            .set_visible(precip_toggle_on && !precip_active && slot.is_some());
+        self.legend_intensity.set_visible(
+            self.radar_available.get() && !model_slot_active && !precip_active,
+        );
     }
 
     fn add_layer_button(&self, layer: regenschirm_core::map_layers::MapLayer) {
@@ -1072,6 +1214,13 @@ impl MapSection {
         self.slot_overlays.borrow_mut().clear();
         self.map_layer_area.set_visible(false);
         self.map_layer_credit.set_visible(false);
+        self.precip_gen.set(self.precip_gen.get().wrapping_add(1));
+        self.precip_image.borrow_mut().take();
+        self.precip_cache_surface.borrow_mut().clear();
+        self.precip_cache.borrow_mut().clear();
+        *self.precip_key.borrow_mut() = None;
+        self.precip_showing.set(false);
+        self.precip_area.set_visible(false);
         let layers = regenschirm_core::map_layers::layers(lat, lon);
         if layers.is_empty() {
             self.layer_list_box.set_visible(false);
@@ -1197,6 +1346,9 @@ impl MapSection {
             self.time_label.set_text(&tr("No radar data"));
             self.current_frame.set(None);
             self.radar_area.queue_draw();
+            self.update_precip_for_slot(None);
+            self.update_radar_areas();
+            self.update_model_legend();
             return;
         }
         let start = preferred
@@ -1628,11 +1780,30 @@ impl MapSection {
     /// Show only the map layers the provider supplies. The playbar (radar
     /// timeline), rain toggle, intensity legend and radar-coverage note only
     /// appear with radar; warning polygons and lightning work without it.
-    pub fn set_layers_available(&self, radar: bool, warnings: bool, storms: bool, map_layers: bool) {
-        self.layer_btn.set_visible(radar || warnings || storms || map_layers);
+    pub fn set_layers_available(
+        &self,
+        radar: bool,
+        warnings: bool,
+        storms: bool,
+        map_layers: bool,
+        precip_type_radar: bool,
+    ) {
+        self.precip_available.set(precip_type_radar);
+        self.layer_btn.set_visible(
+            radar || warnings || storms || map_layers || precip_type_radar
+                || self.stations_toggle.is_visible(),
+        );
         self.radar_available.set(radar);
         self.layer_list_box
             .set_visible(map_layers && !self.layer_buttons.borrow().is_empty());
+        self.precip_toggle.set_visible(precip_type_radar);
+        if !precip_type_radar {
+            if self.precip_toggle.is_active() {
+                self.precip_toggle.set_active(false);
+            }
+            self.precip_showing.set(false);
+            self.precip_area.set_visible(false);
+        }
         if !map_layers {
             self.clear_map_layer();
         }
@@ -1661,6 +1832,113 @@ impl MapSection {
         self.section.set_title(&tr(if radar { "Precipitation radar" } else { "Weather map" }));
         self.update_model_legend();
         self.on_viewport_changed();
+    }
+
+    fn update_radar_areas(&self) {
+        let rain_on = self.rain_toggle.is_active();
+        let precip = self.precip_showing.get();
+        self.radar_area.set_visible(rain_on && !precip);
+        self.precip_area.set_visible(rain_on && precip);
+    }
+
+    fn on_precip_toggled(&self) {
+        let slot = self.timeline.borrow().get(self.slider.value() as usize).cloned();
+        self.update_precip_for_slot(slot.as_ref());
+        self.update_radar_areas();
+        self.update_model_legend();
+    }
+
+    fn update_precip_for_slot(&self, slot: Option<&regenschirm_core::map_layers::TimelineSlot>) {
+        let now = chrono::Utc::now();
+        let mode = self.precip_toggle.is_active()
+            && self.precip_available.get()
+            && slot.is_some_and(|slot| {
+                !slot.is_model
+                    && crate::api::parse_ts(&slot.timestamp)
+                        .is_some_and(|ts| {
+                            ts.with_timezone(&chrono::Utc)
+                                <= now + chrono::Duration::minutes(5)
+                        })
+            });
+        self.precip_showing.set(mode);
+        if !mode {
+            self.precip_gen.set(self.precip_gen.get().wrapping_add(1));
+            self.precip_image.borrow_mut().take();
+            self.precip_cache_surface.borrow_mut().clear();
+            *self.precip_key.borrow_mut() = None;
+            self.precip_area.queue_draw();
+            return;
+        }
+        let Some(slot) = slot else { return; };
+        let key = slot.timestamp.clone();
+        if self.precip_key.borrow().as_deref() == Some(key.as_str())
+            && self.precip_image.borrow().is_some()
+        {
+            return;
+        }
+        if let Some(image) = self.precip_cache.borrow().get(&key).cloned() {
+            self.precip_gen.set(self.precip_gen.get().wrapping_add(1));
+            *self.precip_image.borrow_mut() = Some(image);
+            *self.precip_key.borrow_mut() = Some(key);
+            self.precip_cache_surface.borrow_mut().clear();
+            self.precip_area.queue_draw();
+            return;
+        }
+        let Some((lat, lon)) = self.location.get() else { return; };
+        let radius = regenschirm_core::settings::radar_radius_m(
+            &self.settings.string("radar-coverage"),
+        ) as f64;
+        let generation = self.precip_gen.get().wrapping_add(1);
+        self.precip_gen.set(generation);
+        let time = key.clone();
+        let this = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let result = gio::spawn_blocking(move || {
+                hymecng::fetch_for_timestamp(lat, lon, radius, Some(&time), 768)
+            })
+            .await;
+            if this.precip_gen.get() != generation {
+                return;
+            }
+            let failed = match result {
+                Ok(Ok(Some(image))) => {
+                    {
+                        let mut cache = this.precip_cache.borrow_mut();
+                        if cache.len() >= 12 && !cache.contains_key(&key) {
+                            if let Some(old) = cache.keys().next().cloned() {
+                                cache.remove(&old);
+                            }
+                        }
+                        cache.insert(key.clone(), image.clone());
+                    }
+                    *this.precip_image.borrow_mut() = Some(image);
+                    *this.precip_key.borrow_mut() = Some(key);
+                    this.precip_cache_surface.borrow_mut().clear();
+                    this.precip_area.queue_draw();
+                    false
+                }
+                Ok(Ok(None)) => {
+                    eprintln!("regenschirm: precipitation type: no data for this radar slot");
+                    true
+                }
+                Ok(Err(error)) => {
+                    eprintln!("regenschirm: precipitation type: {error}");
+                    true
+                }
+                Err(_) => {
+                    eprintln!("regenschirm: precipitation type task failed");
+                    true
+                }
+            };
+            if failed {
+                this.precip_image.borrow_mut().take();
+                *this.precip_key.borrow_mut() = None;
+                this.precip_cache_surface.borrow_mut().clear();
+                this.precip_showing.set(false);
+                this.update_radar_areas();
+                this.update_model_legend();
+            }
+        });
     }
 
     /// Subtle shared-quota counter under the coverage note (KNMI radar).
@@ -1780,6 +2058,9 @@ impl MapSection {
         let Some(slot) = slot else {
             self.current_frame.set(None);
             self.radar_area.queue_draw();
+            self.update_precip_for_slot(None);
+            self.update_radar_areas();
+            self.update_model_legend();
             return;
         };
         let selected = self.selected_layer.borrow().clone();
@@ -1817,6 +2098,8 @@ impl MapSection {
             self.current_frame.set(radar_idx);
             self.radar_area.queue_draw();
         }
+        self.update_precip_for_slot(Some(&slot));
+        self.update_radar_areas();
         if let Some(ts) = crate::api::parse_ts(&slot.timestamp) {
             self.storm_bucket.set(Some(storms::bucket_epoch(ts.timestamp())));
             let clock = self.units.clock(&ts);

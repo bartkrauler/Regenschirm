@@ -465,6 +465,41 @@ mod tests {
     }
 
     #[test]
+    fn phase4_precip_type_capability_and_legend_are_exposed() {
+        let _guard = lock();
+        let client = test_client();
+        client.update_settings(
+            FfiAppSettings::from(&AppSettings::default()),
+            "en".to_string(),
+            false,
+        );
+        let hamburg = client.set_location(
+            53.5511,
+            9.9937,
+            "Hamburg".into(),
+            false,
+            "Europe/Berlin".into(),
+        );
+        assert!(hamburg.capabilities.precip_type_radar);
+        // Future slots return no HymecNG image without touching the network.
+        assert!(client
+            .render_precip_type_frame(Some("2099-01-01T00:00:00Z".into()), 64)
+            .unwrap()
+            .is_none());
+        let precip = client.precip_type_legend();
+        assert_eq!(precip.stops.len(), 6);
+        assert!(precip.stops.iter().any(|s| s.label == "Freezing rain"));
+        let paris = client.set_location(
+            48.8566,
+            2.3522,
+            "Paris".into(),
+            false,
+            "Europe/Paris".into(),
+        );
+        assert!(!paris.capabilities.precip_type_radar);
+    }
+
+    #[test]
     fn cached_meteoalarm_feed_loads_offline_for_the_new_point() {
         let _guard = lock();
         use std::sync::atomic::{AtomicU64, Ordering};
