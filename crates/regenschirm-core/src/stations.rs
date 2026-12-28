@@ -542,6 +542,12 @@ fn drop_smhi_fmi_owned(mut markers: Vec<StationMarker>) -> Vec<StationMarker> {
 /// centre misses border/sea-centred viewports, and a fixed 3x3 can still
 /// miss a whole wired country in a large viewport.
 fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<ProviderId> {
+    if ![north, south, west, east].iter().all(|v| v.is_finite())
+        || !(-180.0..=180.0).contains(&west)
+        || !(-180.0..=180.0).contains(&east)
+    {
+        return Vec::new();
+    }
     let (centre_lat, centre_lon) = bbox_centre(north, south, west, east);
     let lat_lo = south.min(north).clamp(-90.0, 90.0);
     let lat_hi = south.max(north).clamp(-90.0, 90.0);
@@ -1050,5 +1056,14 @@ mod tests {
         assert!(credits.iter().all(|(name, _)| !name.contains("NINA")));
         assert!(credits[1].0.contains("SMHI"));
         assert!(credits[2].0.contains("FMI"));
+    }
+
+    #[test]
+    fn huge_finite_bounds_return_fast_and_empty() {
+        let started = Instant::now();
+        assert!(!available_in_bbox(10.0, 0.0, -1e18, 1e18));
+        assert!(providers_in_bbox(10.0, 0.0, -1e300, 1e300).is_empty());
+        assert!(fetch_in_bbox(10.0, 0.0, -1e18, 1e18).unwrap().is_empty());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }
