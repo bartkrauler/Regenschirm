@@ -437,6 +437,7 @@ private fun RegenschirmApp(
                             Box(modifier = Modifier.bringIntoViewRequester(alertsRequester)) {
                                 AlertsSection(
                                     alerts = snapshot.alerts,
+                                    advisories = snapshot.externalAdvisories,
                                     tr = viewModel::tr,
                                     note = snapshot.alertsNote,
                                 )

@@ -19,6 +19,7 @@ pub mod confidence;
 pub mod biowetter;
 pub mod cache;
 pub mod daily;
+pub mod external_advisories;
 pub mod fire_danger;
 pub mod flood;
 pub mod history;

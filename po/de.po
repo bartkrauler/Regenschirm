@@ -1852,3 +1852,15 @@ msgstr "Volle Feder"
 
 msgid "Pennant"
 msgstr "Wimpel"
+
+msgid "Official storm surge forecast"
+msgstr "Amtliche Sturmflutvorhersage"
+
+msgid "Official avalanche bulletin"
+msgstr "Amtlicher Lawinenlagebericht"
+
+msgid "BSH North Sea"
+msgstr "BSH Nordsee"
+
+msgid "BSH Baltic Sea"
+msgstr "BSH Ostsee"

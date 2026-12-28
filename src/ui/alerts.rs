@@ -9,6 +9,7 @@ use crate::i18n::tr;
 use crate::units::Units;
 
 pub use regenschirm_core::alerts::visible_alerts;
+use regenschirm_core::external_advisories::ExternalAdvisory;
 use chrono::Utc;
 use gtk::prelude::*;
 
@@ -30,9 +31,16 @@ impl AlertsSection {
         self.section.error(msg, retry);
     }
 
-    /// Rebuild the warning cards from the latest response; hides the section
-    /// when no alert is currently visible and no status note is shown.
-    pub fn update(&self, resp: &AlertsResponse, note: Option<&str>, units: &Units, toast: &adw::ToastOverlay) {
+    /// Rebuild the warning cards and official advisory links from the latest
+    /// response; hides the section when there is no alert, note or link.
+    pub fn update(
+        &self,
+        resp: &AlertsResponse,
+        note: Option<&str>,
+        units: &Units,
+        advisories: &[ExternalAdvisory],
+        toast: &adw::ToastOverlay,
+    ) {
         let content = &self.section.content;
         while let Some(child) = content.first_child() { content.remove(&child); }
 
@@ -45,17 +53,20 @@ impl AlertsSection {
             content.append(&label);
         }
         let alerts = regenschirm_core::alerts::grouped_visible_alerts(resp, Utc::now(), units);
-        if alerts.is_empty() {
-            if note.is_none() {
-                self.section.root.set_visible(false);
-                return;
-            }
-            self.section.show();
-            self.section.root.set_visible(true);
+        if alerts.is_empty() && note.is_none() && advisories.is_empty() {
+            self.section.root.set_visible(false);
             return;
         }
         for a in &alerts {
             content.append(&card(a, units, toast));
+        }
+        for advisory in advisories {
+            let link = gtk::LinkButton::new(advisory.url);
+            link.set_label(&format!("{} · {} ↗", advisory.title, advisory.provider));
+            link.set_halign(gtk::Align::Start);
+            link.add_css_class("caption");
+            link.set_tooltip_text(Some(advisory.url));
+            content.append(&link);
         }
         self.section.show();
         self.section.root.set_visible(true);

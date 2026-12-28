@@ -1855,3 +1855,15 @@ msgstr "Barbule complète"
 
 msgid "Pennant"
 msgstr "Fanion"
+
+msgid "Official storm surge forecast"
+msgstr "Prévision officielle des ondes de tempête"
+
+msgid "Official avalanche bulletin"
+msgstr "Bulletin officiel d'avalanches"
+
+msgid "BSH North Sea"
+msgstr "BSH mer du Nord"
+
+msgid "BSH Baltic Sea"
+msgstr "BSH mer Baltique"

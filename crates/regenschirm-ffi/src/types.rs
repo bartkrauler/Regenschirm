@@ -8,6 +8,7 @@
 
 use regenschirm_core::api::AlertSource;
 use regenschirm_core::daily::PrecipKind;
+use regenschirm_core::external_advisories::{AdvisoryKind, ExternalAdvisory};
 use regenschirm_core::map_layers::{MapLayerKind, MapLayerLegendStyle};
 use regenschirm_core::notifications::{NotificationChannel as CoreChannel, NotificationEvent as CoreEvent};
 use regenschirm_core::viewmodel::{self, MetricKind};
@@ -147,6 +148,31 @@ pub struct FfiAlert {
     pub is_cancel: bool,
     /// Preformatted plain text for the clipboard or a share sheet.
     pub share_text: String,
+}
+
+#[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FfiAdvisoryKind { StormSurge, Avalanche }
+
+#[derive(uniffi::Record, Debug, Clone, PartialEq, Eq)]
+pub struct FfiExternalAdvisory {
+    pub kind: FfiAdvisoryKind,
+    pub title: String,
+    pub provider: String,
+    pub url: String,
+}
+
+impl From<ExternalAdvisory> for FfiExternalAdvisory {
+    fn from(advisory: ExternalAdvisory) -> Self {
+        Self {
+            kind: match advisory.kind {
+                AdvisoryKind::StormSurge => FfiAdvisoryKind::StormSurge,
+                AdvisoryKind::Avalanche => FfiAdvisoryKind::Avalanche,
+            },
+            title: advisory.title,
+            provider: advisory.provider,
+            url: advisory.url.to_string(),
+        }
+    }
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
@@ -407,6 +433,8 @@ pub struct FfiDashboardSnapshot {
     pub report_headline: Option<String>,
     pub report_issued: Option<String>,
     pub alerts: Vec<FfiAlert>,
+    /// Contextual official storm-surge / avalanche links for the place.
+    pub external_advisories: Vec<FfiExternalAdvisory>,
     pub has_active_civil_alert: bool,
     /// Hint when the warnings could not be refreshed; also shown with no alerts.
     pub alerts_note: Option<String>,

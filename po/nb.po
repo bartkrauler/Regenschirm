@@ -1855,3 +1855,15 @@ msgstr "Hel fjær"
 
 msgid "Pennant"
 msgstr "Flagg"
+
+msgid "Official storm surge forecast"
+msgstr "Offisiell stormfloprognose"
+
+msgid "Official avalanche bulletin"
+msgstr "Offisielt snøskredvarsel"
+
+msgid "BSH North Sea"
+msgstr "BSH Nordsjøen"
+
+msgid "BSH Baltic Sea"
+msgstr "BSH Østersjøen"

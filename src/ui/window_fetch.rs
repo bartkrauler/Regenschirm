@@ -515,7 +515,12 @@ impl Ctx {
                     let note = regenschirm_core::alerts::status_note(
                         Some(&resp), Some(SystemTime::now()), false, &units,
                     );
-                    c.alerts.update(&resp, note.as_deref(), &units, &c.toast);
+                    let advisories = regenschirm_core::external_advisories::advisories_for(
+                        lat, lon, chrono::Utc::now(),
+                    );
+                    c.alerts.update(
+                        &resp, note.as_deref(), &units, &advisories, &c.toast,
+                    );
                     c.apply_weather_bg();
                     c.render_current();
                     if refetch_report {
@@ -547,7 +552,12 @@ impl Ctx {
                     if had {
                         let alerts = c.state.borrow().alerts.clone();
                         if let Some(alerts) = alerts {
-                            c.alerts.update(&alerts, note.as_deref(), &units, &c.toast);
+                            let advisories = regenschirm_core::external_advisories::advisories_for(
+                                lat, lon, chrono::Utc::now(),
+                            );
+                            c.alerts.update(
+                                &alerts, note.as_deref(), &units, &advisories, &c.toast,
+                            );
                         }
                         c.apply_weather_bg();
                         c.render_current();

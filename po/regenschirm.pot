@@ -1852,3 +1852,15 @@ msgstr ""
 
 msgid "Pennant"
 msgstr ""
+
+msgid "Official storm surge forecast"
+msgstr ""
+
+msgid "Official avalanche bulletin"
+msgstr ""
+
+msgid "BSH North Sea"
+msgstr ""
+
+msgid "BSH Baltic Sea"
+msgstr ""

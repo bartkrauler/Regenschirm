@@ -261,8 +261,27 @@ impl Ctx {
         let alerts_note = regenschirm_core::alerts::status_note(
             s.alerts.as_ref(), s.t_alerts_ok, s.alerts_failed, &units,
         );
+        let advisories = if s.have_location {
+            regenschirm_core::external_advisories::advisories_for(
+                s.lat, s.lon, chrono::Utc::now(),
+            )
+        } else {
+            Vec::new()
+        };
         if let Some(a) = &s.alerts {
-            self.alerts.update(a, alerts_note.as_deref(), &units, &self.toast);
+            self.alerts.update(
+                a, alerts_note.as_deref(), &units, &advisories, &self.toast,
+            );
+        } else if !advisories.is_empty() {
+            let empty = api::AlertsResponse {
+                alerts: Vec::new(),
+                location: None,
+                civil_failed: false,
+                civil_fetched_at: None,
+            };
+            self.alerts.update(
+                &empty, None, &units, &advisories, &self.toast,
+            );
         }
         self.set_place(
             &s.place,

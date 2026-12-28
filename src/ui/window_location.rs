@@ -576,6 +576,7 @@ impl Ctx {
         self.map.update(Vec::new());
         self.map.update_storms(storms::StormData::default());
         self.map.update_warnings(warning_map::WarningMap::default());
+        self.alerts.section.root.set_visible(false);
         self.update_footer();
     }
 

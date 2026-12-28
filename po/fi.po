@@ -1855,3 +1855,15 @@ msgstr "Täysi höyhen"
 
 msgid "Pennant"
 msgstr "Viiri"
+
+msgid "Official storm surge forecast"
+msgstr "Virallinen myrskyvuoksaennuste"
+
+msgid "Official avalanche bulletin"
+msgstr "Virallinen lumivyörytiedote"
+
+msgid "BSH North Sea"
+msgstr "BSH Pohjanmeri"
+
+msgid "BSH Baltic Sea"
+msgstr "BSH Itämeri"

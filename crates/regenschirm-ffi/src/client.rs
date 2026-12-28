@@ -577,6 +577,16 @@ impl ClientState {
                 }
             }).collect()
         }).unwrap_or_default();
+        let external_advisories = self
+            .lat
+            .zip(self.lon)
+            .map(|(lat, lon)| {
+                regenschirm_core::external_advisories::advisories_for(lat, lon, now_utc)
+                    .into_iter()
+                    .map(FfiExternalAdvisory::from)
+                    .collect()
+            })
+            .unwrap_or_default();
         let now_fixed = chrono::Local::now().fixed_offset();
         let hourly = self.weather.as_ref().map(|resp| {
             let mut by_epoch: HashMap<i64, (f64, f64)> = HashMap::new();
@@ -769,7 +779,7 @@ impl ClientState {
             }),
             report_headline: report_ref.map(|r| r.headline.clone()),
             report_issued: report_ref.map(|r| r.issued.clone()),
-            alerts, hourly, precip_chart, daily: daily_rows, tiles, pinned,
+            alerts, external_advisories, hourly, precip_chart, daily: daily_rows, tiles, pinned,
             has_active_civil_alert,
             alerts_note,
             capabilities,
