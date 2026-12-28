@@ -43,6 +43,7 @@ fn draw_rings(
     rings: &[Vec<(f64, f64)>],
     fill: (f64, f64, f64, f64),
     stroke: (f64, f64, f64, f64),
+    dashed: bool,
 ) {
     let mut any = false;
     let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -71,8 +72,14 @@ fn draw_rings(
     }
     cr.set_source_rgba(fill.0, fill.1, fill.2, fill.3);
     let _ = cr.fill_preserve();
+    if dashed {
+        cr.set_dash(&[6.0, 4.0], 0.0);
+    }
     cr.set_source_rgba(stroke.0, stroke.1, stroke.2, stroke.3);
     let _ = cr.stroke();
+    if dashed {
+        cr.set_dash(&[], 0.0);
+    }
 }
 fn next_warning_expiry(
     warnings: &WarningMap,
@@ -156,6 +163,7 @@ pub(super) fn draw_warnings(
                 &poly.rings,
                 (r, g, b, 0.20),
                 (r, g, b, 0.85),
+                warn.scope != regenschirm_core::api::WarningScope::Commune,
             );
         }
     }
@@ -169,6 +177,13 @@ pub(super) fn warning_popover(area: &WarningArea, units: Units) -> gtk::Popover 
     box_.set_margin_start(12);
     box_.set_margin_end(12);
 
+    if let Some(scope_text) = regenschirm_core::alerts::scope_label(area.scope) {
+        let scope = gtk::Label::new(Some(&scope_text));
+        scope.add_css_class("alert-badge");
+        scope.set_halign(gtk::Align::Start);
+        box_.append(&scope);
+    }
+
     let title = gtk::Label::new(Some(if area.headline.is_empty() {
         &area.event
     } else {
@@ -179,6 +194,16 @@ pub(super) fn warning_popover(area: &WarningArea, units: Units) -> gtk::Popover 
     title.set_wrap(true);
     title.set_max_width_chars(38);
     box_.append(&title);
+
+    if let Some(area_desc) = area.area_desc.as_deref().filter(|s| !s.trim().is_empty()) {
+        let area_label = gtk::Label::new(Some(area_desc));
+        area_label.add_css_class("caption");
+        area_label.add_css_class("dim-label");
+        area_label.set_xalign(0.0);
+        area_label.set_wrap(true);
+        area_label.set_max_width_chars(40);
+        box_.append(&area_label);
+    }
 
     let validity = regenschirm_core::alerts::validity_text_at(
         area.onset.as_deref(),
@@ -313,6 +338,7 @@ pub(super) fn draw_storms(
             &poly.rings,
             (0.753, 0.380, 0.796, 0.24),
             (0.753, 0.380, 0.796, 0.92),
+            false,
         );
     }
 
@@ -790,6 +816,10 @@ mod tests {
             polygons: Vec::new(),
             hit_iso: None,
             hit_emma_ids: Vec::new(),
+            scope: regenschirm_core::api::WarningScope::Commune,
+            identifier: None,
+            area_desc: None,
+            sender_name: None,
         };
         let warnings = WarningMap { areas: vec![
             area("2026-12-17T10:02:00+00:00"),

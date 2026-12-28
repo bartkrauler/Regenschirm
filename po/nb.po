@@ -1855,3 +1855,12 @@ msgstr "Hel fjær"
 
 msgid "Pennant"
 msgstr "Flagg"
+
+msgid "Coast"
+msgstr "Kyst"
+
+msgid "Inland lake"
+msgstr "Innsjø"
+
+msgid "until further notice"
+msgstr "inntil videre"

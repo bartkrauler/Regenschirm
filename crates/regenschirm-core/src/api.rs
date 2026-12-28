@@ -497,6 +497,27 @@ pub enum AlertSource {
     Police,
 }
 
+/// Spatial scope of an alert: municipal/land warnings, coastal waters or
+/// inland lakes. Non-German coastal providers can reuse the same scopes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WarningScope {
+    #[default]
+    Commune,
+    Coastal,
+    InlandLake,
+}
+
+impl WarningScope {
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Commune => "commune",
+            Self::Coastal => "coastal",
+            Self::InlandLake => "inland_lake",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Alert {
     pub id: i64,
@@ -525,6 +546,7 @@ pub struct Alert {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(default)] pub is_cancel: bool,
+    #[serde(default)] pub scope: WarningScope,
 }
 
 impl Alert {
@@ -624,6 +646,14 @@ mod tests {
         let old: AlertsResponse = serde_json::from_str(r#"{"alerts":[]}"#).unwrap();
         assert!(!old.civil_failed);
         assert_eq!(old.civil_fetched_at, None);
+    }
+
+    #[test]
+    fn alert_scope_defaults_to_commune_for_old_cache_entries() {
+        let resp: AlertsResponse = serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        assert!(resp.alerts.iter().all(|a| a.scope == WarningScope::Commune));
+        let json = serde_json::to_string(&resp.alerts[0]).unwrap();
+        assert!(json.contains("\"scope\":\"commune\""), "{json}");
     }
 
     #[test]

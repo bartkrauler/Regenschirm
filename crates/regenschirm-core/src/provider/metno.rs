@@ -400,6 +400,7 @@ fn parse_alerts(features: &[serde_json::Value], lat: f64, lon: f64) -> Vec<crate
             sender_name: Some("MET Norway".to_string()),
             url: None,
             is_cancel: false,
+            scope: crate::api::WarningScope::Commune,
         });
     }
     out
@@ -431,6 +432,10 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
             polygons: polys,
             hit_iso: None,
             hit_emma_ids: Vec::new(),
+            scope: crate::api::WarningScope::Commune,
+            identifier: None,
+            area_desc: None,
+            sender_name: None,
         });
     }
     areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));

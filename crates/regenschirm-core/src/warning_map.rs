@@ -1,14 +1,21 @@
 //! DWD municipality-merged warning polygons (`dwd:Warnungen_Gemeinden_vereinigt`,
 //! open WFS GeoJSON, no API key).
 
-use crate::api::{get_json_url_limited, parse_ts, ApiResult};
+use crate::api::{
+    get_json_url_limited, parse_ts, Alert, AlertSource, ApiResult, WarningScope,
+};
 use crate::storms::{parse_rings, point_in_rings, FeatureCollection, WFS_URL};
 use crate::alerts::severity_rank;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const BODY_LIMIT: u64 = 8 * 1024 * 1024;
+const WARNING_PROPERTIES: &str = "THE_GEOM,IDENTIFIER,EVENT,SEVERITY,EC_AREA_COLOR,HEADLINE,\
+    DESCRIPTION,INSTRUCTION,EXPIRES,AREADESC,ONSET,SENDERNAME";
+const COMMUNE_LAYER: &str = "dwd:Warnungen_Gemeinden_vereinigt";
+const COASTAL_LAYER: &str = "dwd:Warnungen_Kueste";
+const INLAND_LAKE_LAYER: &str = "dwd:Warnungen_Binnenseen";
 
 #[derive(Debug, Clone)]
 pub struct WarningPoly {
@@ -32,6 +39,10 @@ pub struct WarningArea {
     /// the simplified display polygons; `None` tests `polygons` directly.
     pub hit_iso: Option<String>,
     pub hit_emma_ids: Vec<String>,
+    pub scope: WarningScope,
+    pub identifier: Option<String>,
+    pub area_desc: Option<String>,
+    pub sender_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -151,7 +162,7 @@ pub fn point_in_polys(lat: f64, lon: f64, polys: &[WarningPoly]) -> bool {
 /// cheaper than downloading the whole country every 10 minutes; polygons far
 /// outside the bbox simply do not appear until the next fetch.
 pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
-    if !(46.5..=55.5).contains(&lat) || !(5.0..=16.0).contains(&lon) {
+    if !(46.5..=56.5).contains(&lat) || !(3.5..=16.0).contains(&lon) {
         return Ok(WarningMap::default());
     }
     let bbox = format!(
@@ -161,31 +172,149 @@ pub fn fetch(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningMap> {
         (lon + 3.5).min(15.5),
         (lat + 3.5).min(55.5),
     );
-    let mut fc = fetch_page(&bbox, 2000)?;
+    let mut map = fetch_layer(COMMUNE_LAYER, WarningScope::Commune, &bbox, 2000, now)?;
+
+    // Coastal and inland-lake layers are tiny nationwide (8 + 23 features),
+    // so fetch them over their full extent and keep going if one fails.
+    let marine_bbox = "BBOX(THE_GEOM,3.5000,46.5000,16.0000,56.5000,'EPSG:4326')";
+    for (type_name, scope) in [
+        (COASTAL_LAYER, WarningScope::Coastal),
+        (INLAND_LAKE_LAYER, WarningScope::InlandLake),
+    ] {
+        match fetch_layer(type_name, scope, marine_bbox, 500, now) {
+            Ok(layer) => map.areas.extend(layer.areas),
+            Err(error) => eprintln!("DWD {type_name} unavailable: {error}"),
+        }
+    }
+    map.areas.sort_by_key(|a| severity_rank(Some(&a.severity)));
+    Ok(map)
+}
+
+/// Coastal and inland-lake warnings containing `(lat, lon)` as alert rows.
+/// Only exact point-in-polygon hits count, so inland places never receive
+/// unrelated sea warnings. Both layers may fail independently; only a total
+/// failure returns `Err`.
+pub fn fetch_marine_at(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Vec<Alert>> {
+    if !(46.5..=56.5).contains(&lat) || !(3.5..=16.0).contains(&lon) {
+        return Ok(Vec::new());
+    }
+    let bbox = format!(
+        "BBOX(THE_GEOM,{:.4},{:.4},{:.4},{:.4},'EPSG:4326')",
+        lon - 0.05,
+        lat - 0.05,
+        lon + 0.05,
+        lat + 0.05,
+    );
+    let mut areas = Vec::new();
+    let mut ok_layers = 0;
+    for (type_name, scope) in [
+        (COASTAL_LAYER, WarningScope::Coastal),
+        (INLAND_LAKE_LAYER, WarningScope::InlandLake),
+    ] {
+        match fetch_layer(type_name, scope, &bbox, 100, now) {
+            Ok(layer) => {
+                ok_layers += 1;
+                areas.extend(layer.areas);
+            }
+            Err(error) => eprintln!("DWD {type_name} unavailable: {error}"),
+        }
+    }
+    if ok_layers == 0 {
+        return Err("DWD marine warning layers unavailable".into());
+    }
+    let map = WarningMap { areas };
+    Ok(alerts_for_point(&map, lat, lon, now))
+}
+
+/// Exact point-in-polygon alerts for marine/lake warnings (never municipal
+/// polygons), deduplicated by `IDENTIFIER` / `external_id`.
+pub fn alerts_for_point(
+    map: &WarningMap,
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Vec<Alert> {
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for area in &map.areas {
+        if area.scope == WarningScope::Commune || area.is_expired(now) {
+            continue;
+        }
+        if !point_in_polys(lat, lon, &area.polygons) {
+            continue;
+        }
+        let external = area.identifier.clone().unwrap_or_else(|| {
+            format!("dwd-{}-{}-{}", area.scope.as_key(), area.event, area.onset.as_deref().unwrap_or(""))
+        });
+        if !seen.insert(external.clone()) {
+            continue;
+        }
+        let event = area.event.clone();
+        let headline = if area.headline.trim().is_empty() {
+            event.clone()
+        } else {
+            area.headline.clone()
+        };
+        let nonempty = |s: &str| (!s.trim().is_empty()).then(|| s.to_string());
+        out.push(Alert {
+            id: crate::provider::fnv1a_id(&external),
+            severity: Some(area.severity.clone()),
+            onset: area.onset.clone().unwrap_or_default(),
+            expires: area.expires.clone(),
+            event_de: nonempty(&event),
+            event_en: nonempty(&event),
+            headline_de: nonempty(&headline),
+            headline_en: nonempty(&headline),
+            description_de: nonempty(&area.description),
+            description_en: nonempty(&area.description),
+            instruction_de: area.instruction.clone(),
+            instruction_en: area.instruction.clone(),
+            source: AlertSource::Dwd,
+            is_civil: Some(false),
+            alert_source_label: None,
+            external_id: Some(external),
+            area_desc: area.area_desc.clone(),
+            sender_name: area.sender_name.clone(),
+            url: None,
+            is_cancel: false,
+            scope: area.scope,
+        });
+    }
+    out
+}
+
+fn fetch_layer(
+    type_name: &str,
+    scope: WarningScope,
+    bbox: &str,
+    count: u32,
+    now: DateTime<Utc>,
+) -> ApiResult<WarningMap> {
+    let mut fc = fetch_page(type_name, bbox, count)?;
     // A hard `count` cap can silently drop polygons in a nationwide storm.
     // GeoServer reports the full match count, so retry once when truncated.
     if let Some(matched) = fc.truncated_count() {
-        eprintln!("DWD warning map truncated at 2000 of {matched}; refetching");
-        match fetch_page(&bbox, matched.min(10_000) as u32) {
+        eprintln!("DWD {type_name} truncated at {count} of {matched}; refetching");
+        match fetch_page(type_name, bbox, matched.min(10_000) as u32) {
             Ok(full) => fc = full,
-            Err(error) => eprintln!("DWD warning map refetch failed: {error}"),
+            Err(error) => eprintln!("DWD {type_name} refetch failed: {error}"),
         }
     }
-    Ok(build(fc, now))
+    Ok(build(fc, now, scope))
 }
 
-fn fetch_page(bbox: &str, count: u32) -> ApiResult<FeatureCollection<Props>> {
+fn fetch_page(
+    type_name: &str,
+    bbox: &str,
+    count: u32,
+) -> ApiResult<FeatureCollection<Props>> {
     let params = [
         ("service", "WFS".to_string()),
         ("version", "2.0.0".to_string()),
         ("request", "GetFeature".to_string()),
-        ("typeNames", "dwd:Warnungen_Gemeinden_vereinigt".to_string()),
+        ("typeNames", type_name.to_string()),
         ("outputFormat", "application/json".to_string()),
-        (
-            "propertyName",
-            "THE_GEOM,IDENTIFIER,EVENT,SEVERITY,EC_AREA_COLOR,HEADLINE,DESCRIPTION,INSTRUCTION,EXPIRES"
-                .to_string(),
-        ),
+        ("propertyName", WARNING_PROPERTIES.to_string()),
         ("count", count.to_string()),
         ("CQL_FILTER", bbox.to_string()),
     ];
@@ -194,9 +323,18 @@ fn fetch_page(bbox: &str, count: u32) -> ApiResult<FeatureCollection<Props>> {
 
 #[cfg(test)]
 pub fn parse(json: &str, now: DateTime<Utc>) -> ApiResult<WarningMap> {
+    parse_scoped(json, now, WarningScope::Commune)
+}
+
+#[cfg(test)]
+pub fn parse_scoped(
+    json: &str,
+    now: DateTime<Utc>,
+    scope: WarningScope,
+) -> ApiResult<WarningMap> {
     let fc: FeatureCollection<Props> =
         serde_json::from_str(json).map_err(|e| format!("warning map parse: {e}"))?;
-    Ok(build(fc, now))
+    Ok(build(fc, now, scope))
 }
 
 #[derive(Default, Deserialize)]
@@ -217,6 +355,12 @@ struct Props {
     instruction: Option<String>,
     #[serde(rename = "EXPIRES", default)]
     expires: Option<String>,
+    #[serde(rename = "AREADESC", default)]
+    area_desc: Option<String>,
+    #[serde(rename = "ONSET", default)]
+    onset: Option<String>,
+    #[serde(rename = "SENDERNAME", default)]
+    sender_name: Option<String>,
 }
 
 /// EC_AREA_COLOR is "R G B" in 0..=255; fall back to severity colours when it
@@ -257,7 +401,7 @@ fn poly_with_bbox(rings: Vec<Vec<(f64, f64)>>) -> WarningPoly {
     }
 }
 
-fn build(fc: FeatureCollection<Props>, now: DateTime<Utc>) -> WarningMap {
+fn build(fc: FeatureCollection<Props>, now: DateTime<Utc>, scope: WarningScope) -> WarningMap {
     let mut by_id: HashMap<String, usize> = HashMap::new();
     let mut areas: Vec<WarningArea> = Vec::new();
 
@@ -289,11 +433,11 @@ fn build(fc: FeatureCollection<Props>, now: DateTime<Utc>) -> WarningMap {
         if polys.is_empty() {
             continue;
         }
-        let id = f.properties.identifier.unwrap_or_default();
+        let id = f.properties.identifier.filter(|s| !s.trim().is_empty());
         // Polygons sharing an IDENTIFIER belong to one warning; keep the first
         // feature's metadata and append the additional polygons.
-        if !id.is_empty() {
-            if let Some(&idx) = by_id.get(&id) {
+        if let Some(id) = &id {
+            if let Some(&idx) = by_id.get(id) {
                 areas[idx].polygons.extend(polys);
                 continue;
             }
@@ -309,11 +453,15 @@ fn build(fc: FeatureCollection<Props>, now: DateTime<Utc>) -> WarningMap {
             headline: f.properties.headline.unwrap_or_default(),
             description: f.properties.description.unwrap_or_default(),
             instruction,
-            onset: None,
+            onset: f.properties.onset.filter(|s| !s.trim().is_empty()),
             expires: f.properties.expires,
             polygons: polys,
             hit_iso: None,
             hit_emma_ids: Vec::new(),
+            scope,
+            identifier: id,
+            area_desc: f.properties.area_desc.filter(|s| !s.trim().is_empty()),
+            sender_name: f.properties.sender_name.filter(|s| !s.trim().is_empty()),
         });
     }
 
@@ -360,6 +508,10 @@ mod tests {
             }],
             hit_iso: None,
             hit_emma_ids: Vec::new(),
+            scope: WarningScope::Commune,
+            identifier: None,
+            area_desc: None,
+            sender_name: None,
         };
         let map = WarningMap { areas: vec![expired] };
         let before = parse_ts("2026-12-17T17:00:00Z").unwrap().with_timezone(&Utc);
@@ -372,6 +524,83 @@ mod tests {
         let after_json: serde_json::Value =
             serde_json::from_str(&to_geojson_at(&map, after)).unwrap();
         assert!(after_json["features"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn coastal_layer_keeps_null_expires_active_and_maps_to_alerts() {
+        let json = include_str!("../../../tests/fixtures/warning_map_kueste.json");
+        let active_at = parse_ts("2026-12-28T12:00:00Z").unwrap().with_timezone(&Utc);
+        let map = parse_scoped(json, active_at, WarningScope::Coastal).unwrap();
+        assert_eq!(map.areas.len(), 1);
+        let area = &map.areas[0];
+        assert_eq!(area.scope, WarningScope::Coastal);
+        assert_eq!(area.expires, None);
+        assert_eq!(area.area_desc.as_deref(), Some("Flensburg bis Fehmarn"));
+        assert_eq!(area.sender_name.as_deref(), Some("DWD / Seewetterdienst Hamburg"));
+        let hit = map.hit_test_at(54.5, 10.0, active_at).expect("coastal hit");
+        assert_eq!(hit.scope, WarningScope::Coastal);
+
+        let alerts = alerts_for_point(&map, 54.5, 10.0, active_at);
+        assert_eq!(alerts.len(), 1);
+        let alert = &alerts[0];
+        assert_eq!(alert.scope, WarningScope::Coastal);
+        assert_eq!(alert.is_civil, Some(false));
+        assert_eq!(alert.external_id.as_deref(), Some("2.49.0.0.276.0.DWD.PVW.1"));
+        assert_eq!(alert.expires, None);
+        assert_eq!(alert.area_desc.as_deref(), Some("Flensburg bis Fehmarn"));
+        // Exact point-in-polygon: inland places get no sea warnings.
+        assert!(alerts_for_point(&map, 52.5, 13.4, active_at).is_empty());
+
+        // A warning without EXPIRES stays active ("until further notice").
+        let later = parse_ts("2027-01-01T00:00:00Z").unwrap().with_timezone(&Utc);
+        assert!(!map.areas[0].is_expired(later));
+    }
+
+    #[test]
+    fn inland_lake_layer_sorts_severity_and_ignores_commune_areas() {
+        let json = include_str!("../../../tests/fixtures/warning_map_binnenseen.json");
+        let now = parse_ts("2026-12-28T12:00:00Z").unwrap().with_timezone(&Utc);
+        let map = parse_scoped(json, now, WarningScope::InlandLake).unwrap();
+        assert_eq!(map.areas.len(), 2);
+        // Ascending so higher severities draw and hit-test on top.
+        assert_eq!(map.areas[0].severity, "minor");
+        assert_eq!(map.areas[1].severity, "severe");
+        assert!(map.areas.iter().all(|a| a.scope == WarningScope::InlandLake));
+
+        let alerts = alerts_for_point(&map, 47.6, 9.2, now);
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].scope, WarningScope::InlandLake);
+        assert_eq!(alerts[0].instruction_de.as_deref(), Some("Boote sichern."));
+        assert!(alerts_for_point(&map, 48.1, 11.5, now).is_empty());
+
+        // A municipal polygon never becomes a marine alert.
+        let commune = parse(include_str!("../../../tests/fixtures/warning_map.json"), now).unwrap();
+        assert!(alerts_for_point(&commune, 50.30, 6.90, now).is_empty());
+    }
+
+    #[test]
+    fn duplicate_identifiers_produce_one_marine_alert() {
+        let now = parse_ts("2026-12-28T12:00:00Z").unwrap().with_timezone(&Utc);
+        let rings = vec![vec![(54.3, 9.5), (54.3, 11.3), (54.9, 11.3), (54.9, 9.5), (54.3, 9.5)]];
+        let area = WarningArea {
+            event: "BÖEN".into(),
+            severity: "minor".into(),
+            color: (1.0, 0.9, 0.2),
+            headline: "Böen".into(),
+            description: String::new(),
+            instruction: None,
+            onset: None,
+            expires: None,
+            polygons: vec![WarningPoly { bbox: (54.3, 54.9, 9.5, 11.3), rings }],
+            hit_iso: None,
+            hit_emma_ids: Vec::new(),
+            scope: WarningScope::Coastal,
+            identifier: Some("same-id".into()),
+            area_desc: None,
+            sender_name: None,
+        };
+        let map = WarningMap { areas: vec![area.clone(), area] };
+        assert_eq!(alerts_for_point(&map, 54.5, 10.0, now).len(), 1);
     }
 
     #[test]
@@ -407,6 +636,10 @@ mod tests {
                 polygons: vec![WarningPoly { bbox: (41.0, 42.0, 12.0, 13.0), rings: rings.clone() }],
                 hit_iso: None,
                 hit_emma_ids: Vec::new(),
+                scope: WarningScope::Commune,
+                identifier: None,
+                area_desc: None,
+                sender_name: None,
             },
             WarningArea {
                 event: "RAIN".into(), severity: "severe".into(), color: (1.0, 0.5, 0.0),
@@ -415,6 +648,10 @@ mod tests {
                 polygons: vec![WarningPoly { bbox: (41.0, 42.0, 12.0, 13.0), rings }],
                 hit_iso: None,
                 hit_emma_ids: Vec::new(),
+                scope: WarningScope::Commune,
+                identifier: None,
+                area_desc: None,
+                sender_name: None,
             },
         ]};
         let now = parse_ts("2026-12-17T20:00:00Z").unwrap().with_timezone(&Utc);
@@ -455,6 +692,7 @@ pub fn to_geojson_at(map: &WarningMap, now: DateTime<Utc>) -> String {
                     "event": area.event,
                     "headline": area.headline,
                     "expires": area.expires,
+                    "scope": area.scope.as_key(),
                 },
             }));
         }
@@ -478,6 +716,10 @@ mod geojson_tests {
             }],
             hit_iso: None,
             hit_emma_ids: Vec::new(),
+            scope: WarningScope::Coastal,
+            identifier: Some("coast-1".into()),
+            area_desc: Some("Flensburg bis Fehmarn".into()),
+            sender_name: Some("DWD / Seewetterdienst Hamburg".into()),
         }]};
         let v: serde_json::Value = serde_json::from_str(&to_geojson_at(&map, Utc::now())).unwrap();
         assert_eq!(v["type"], "FeatureCollection");
@@ -488,5 +730,6 @@ mod geojson_tests {
         assert_eq!(f["properties"]["severity"], "severe");
         assert_eq!(f["properties"]["color_hex"], "#ff7800");
         assert_eq!(f["properties"]["area_index"], 0);
+        assert_eq!(f["properties"]["scope"], "coastal");
     }
 }

@@ -465,6 +465,7 @@ fn parse_jma_warnings(resp: JmaWarningResp, office_name: &str, main_area: &str) 
                     }),
                     url: None,
                     is_cancel: false,
+                    scope: crate::api::WarningScope::Commune,
                 });
             }
         }

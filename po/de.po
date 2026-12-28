@@ -1852,3 +1852,12 @@ msgstr "Volle Feder"
 
 msgid "Pennant"
 msgstr "Wimpel"
+
+msgid "Coast"
+msgstr "Küste"
+
+msgid "Inland lake"
+msgstr "Binnensee"
+
+msgid "until further notice"
+msgstr "bis auf Weiteres"

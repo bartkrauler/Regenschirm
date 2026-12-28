@@ -1856,3 +1856,12 @@ msgstr "Barba completa"
 
 msgid "Pennant"
 msgstr "Banderín"
+
+msgid "Coast"
+msgstr "Costa"
+
+msgid "Inland lake"
+msgstr "Lago interior"
+
+msgid "until further notice"
+msgstr "hasta nuevo aviso"

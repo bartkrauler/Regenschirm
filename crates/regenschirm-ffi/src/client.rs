@@ -569,6 +569,8 @@ impl ClientState {
                     source: a.source.into(),
                     source_label: alerts::alert_source_label(&a),
                     is_civil: alerts::is_civil(&a),
+                    scope: a.scope.into(),
+                    scope_label: alerts::scope_label(a.scope),
                     area_desc: a.area_desc.clone(),
                     sender_name: a.sender_name.clone(),
                     url: a.url.clone(),
@@ -2158,6 +2160,8 @@ impl RegenschirmClient {
                 headline: area.headline.clone(), description: area.description.clone(),
                 instruction: area.instruction.clone(), expires: area.expires.clone(),
                 validity,
+                scope: area.scope.into(),
+                scope_label: alerts::scope_label(area.scope),
             })
         })
     }

@@ -158,6 +158,7 @@ private const val WARNINGS_FILL = "regenschirm-warnings-fill"
 private const val SATELLITE_SOURCE = "regenschirm-satellite"
 private const val SATELLITE_LAYER = "regenschirm-satellite-layer"
 private const val WARNINGS_LINE = "regenschirm-warnings-line"
+private const val WARNINGS_DASH_LAYER = "regenschirm-warnings-dash"
 private const val STORMS_SOURCE = "regenschirm-storms"
 private const val STORMS_POINTS_SOURCE = "regenschirm-storms-points"
 private const val STORMS_ARROWS_SOURCE = "regenschirm-storms-arrows"
@@ -1099,6 +1100,20 @@ fun RadarCard(
     popup?.let { warning ->
         ModalBottomSheet(onDismissRequest = { popup = null }) {
             Column(modifier = Modifier.padding(20.dp)) {
+                warning.scopeLabel?.takeIf { it.isNotBlank() }?.let { scope ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) {
+                        Text(
+                            text = scope,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
                 Text(text = warning.event, style = MaterialTheme.typography.titleLarge)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -2154,6 +2169,7 @@ private fun RadarMap(
         }
         current.getLayer(WARNINGS_FILL)?.setProperties(PropertyFactory.visibility(visibility))
         current.getLayer(WARNINGS_LINE)?.setProperties(PropertyFactory.visibility(visibility))
+        current.getLayer(WARNINGS_DASH_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
     }
 
     LaunchedEffect(style, stormsPolygons, stormsPoints, stormsArrows, showStorms) {
@@ -2214,6 +2230,7 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
     }
     style.addLayer(fill)
     val line = LineLayer(WARNINGS_LINE, WARNINGS_SOURCE).apply {
+        setFilter(Expression.eq(Expression.get("scope"), "commune"))
         setProperties(
             PropertyFactory.lineColor(Expression.get("color_hex")),
             PropertyFactory.lineOpacity(0.85f),
@@ -2221,6 +2238,16 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
         )
     }
     style.addLayer(line)
+    val dash = LineLayer(WARNINGS_DASH_LAYER, WARNINGS_SOURCE).apply {
+        setFilter(Expression.neq(Expression.get("scope"), "commune"))
+        setProperties(
+            PropertyFactory.lineColor(Expression.get("color_hex")),
+            PropertyFactory.lineOpacity(0.9f),
+            PropertyFactory.lineWidth(2f),
+            PropertyFactory.lineDasharray(arrayOf(2.5f, 2f)),
+        )
+    }
+    style.addLayer(dash)
 
     style.addSource(GeoJsonSource(STORMS_SOURCE))
     style.addLayer(

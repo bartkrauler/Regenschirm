@@ -270,6 +270,7 @@ fn alert_from(item: &DashboardItem, detail: Option<&Warning>) -> Option<Alert> {
         sender_name,
         url: None,
         is_cancel,
+        scope: crate::api::WarningScope::Commune,
     })
 }
 

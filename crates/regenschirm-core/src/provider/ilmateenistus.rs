@@ -687,6 +687,7 @@ fn parse_hoiatus_alerts(
             sender_name: Some("Estonian Environment Agency".to_string()),
             url: None,
             is_cancel: false,
+            scope: crate::api::WarningScope::Commune,
         });
     }
     alerts
@@ -1186,6 +1187,7 @@ mod tests {
             sender_name: None,
             url: None,
             is_cancel: false,
+            scope: crate::api::WarningScope::Commune,
         }];
         merge_hoiatus(&mut alerts, 1, xml, 59.437, 24.754, now);
         assert_eq!(alerts.len(), 1, "duplicate fog warning must be merged");

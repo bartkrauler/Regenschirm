@@ -1852,3 +1852,12 @@ msgstr ""
 
 msgid "Pennant"
 msgstr ""
+
+msgid "Coast"
+msgstr ""
+
+msgid "Inland lake"
+msgstr ""
+
+msgid "until further notice"
+msgstr ""

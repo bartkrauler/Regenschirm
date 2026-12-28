@@ -1855,3 +1855,12 @@ msgstr "Täysi höyhen"
 
 msgid "Pennant"
 msgstr "Viiri"
+
+msgid "Coast"
+msgstr "Rannikko"
+
+msgid "Inland lake"
+msgstr "Sisäjärvi"
+
+msgid "until further notice"
+msgstr "toistaiseksi"

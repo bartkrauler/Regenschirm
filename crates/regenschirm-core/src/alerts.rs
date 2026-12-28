@@ -6,7 +6,7 @@
 //! the civil endpoint fails, the DWD answer is still returned and
 //! `civil_failed` is set so notification dedup keeps its seen keys.
 
-use crate::api::{self, Alert, AlertSource, AlertsResponse, ApiResult};
+use crate::api::{self, Alert, AlertSource, AlertsResponse, ApiResult, WarningScope};
 use crate::i18n::{tr, tr_fmt};
 use crate::nina;
 use chrono::{DateTime, Datelike, Utc};
@@ -134,7 +134,34 @@ pub fn fetch_combined(lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse>
             }
         }
     }
+    // DWD coastal and inland-lake warnings are supplementary; their failure
+    // must never hide Bright Sky or NINA alerts.
+    match crate::warning_map::fetch_marine_at(lat, lon, Utc::now()) {
+        Ok(marine) => {
+            for alert in marine {
+                let duplicate = alert.external_id.as_deref().is_some_and(|id| {
+                    resp.alerts
+                        .iter()
+                        .any(|existing| existing.external_id.as_deref() == Some(id))
+                });
+                if !duplicate {
+                    resp.alerts.push(alert);
+                }
+            }
+        }
+        Err(error) => eprintln!("marine warnings unavailable: {error}"),
+    }
     Ok(resp)
+}
+
+/// Display badge for a warning scope, or `None` for ordinary municipal
+/// warnings that need no extra badge.
+pub fn scope_label(scope: WarningScope) -> Option<String> {
+    match scope {
+        WarningScope::Commune => None,
+        WarningScope::Coastal => Some(tr("Coast")),
+        WarningScope::InlandLake => Some(tr("Inland lake")),
+    }
 }
 
 /// Whether an alert comes from civil protection. Older/cached alerts carry no
@@ -222,6 +249,7 @@ fn phenomenon_text(a: &Alert) -> (String, String) {
 fn same_phenomenon(a: &Alert, b: &Alert) -> bool {
     a.is_cancel == b.is_cancel
         && is_civil(a) == is_civil(b)
+        && a.scope == b.scope
         && alert_source_label(a) == alert_source_label(b)
         && phenomenon_text(a) == phenomenon_text(b)
         // MeteoAlarm publishes distinct warnings (e.g. coast vs. mountains)
@@ -522,6 +550,7 @@ pub fn validity_text_at(
     let upcoming = onset
         .and_then(api::parse_ts)
         .is_some_and(|t| t.with_timezone(&Utc) > now);
+    let open_ended = tr("until further notice");
     match (upcoming, start, end) {
         (true, Some(start), Some(end)) => format!(
             "{} · {}",
@@ -529,8 +558,12 @@ pub fn validity_text_at(
             tr_fmt("until {time}", &[("time", &end)]),
         ),
         (_, _, Some(end)) => tr_fmt("until {time}", &[("time", &end)]),
-        (_, Some(start), None) => tr_fmt("from {time}", &[("time", &start)]),
-        _ => String::new(),
+        (_, Some(start), None) => format!(
+            "{} · {}",
+            tr_fmt("from {time}", &[("time", &start)]),
+            open_ended,
+        ),
+        (_, None, None) => open_ended,
     }
 }
 
@@ -714,6 +747,46 @@ mod tests {
         // An already running warning keeps the compact "until" label.
         let active_now = api::parse_ts("2026-12-18T02:00:00+01:00").unwrap().with_timezone(&Utc);
         assert!(!alert_validity_text_at(&a, &units, active_now).contains("01:00"));
+    }
+
+    #[test]
+    fn open_ended_warnings_show_until_further_notice() {
+        let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let mut a = alert(1, AlertSource::Dwd, "moderate", false);
+        a.onset = "2026-12-28T08:46:00+01:00".into();
+        a.expires = None;
+        let now = api::parse_ts("2026-12-28T12:00:00Z").unwrap().with_timezone(&Utc);
+        let text = alert_validity_text_at(&a, &units, now);
+        assert!(text.contains("08:46") && text.contains("until further notice"), "{text}");
+        a.onset.clear();
+        assert_eq!(alert_validity_text_at(&a, &units, now), "until further notice");
+    }
+
+    #[test]
+    fn marine_scopes_have_labels_and_stay_separate_from_commune_warnings() {
+        assert_eq!(scope_label(WarningScope::Commune), None);
+        assert_eq!(scope_label(WarningScope::Coastal).as_deref(), Some("Coast"));
+        assert_eq!(scope_label(WarningScope::InlandLake).as_deref(), Some("Inland lake"));
+        let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let make = |id: i64, scope: WarningScope| {
+            let mut a = alert(id, AlertSource::Dwd, "moderate", false);
+            a.onset = "2026-12-28T08:00:00+01:00".into();
+            a.expires = Some("2026-12-28T20:00:00+01:00".into());
+            a.headline_de = Some("BÖEN".into());
+            a.headline_en = Some("GUSTS".into());
+            a.event_de = Some("BÖEN".into());
+            a.event_en = Some("GUSTS".into());
+            a.scope = scope;
+            a
+        };
+        let now = api::parse_ts("2026-12-28T10:00:00Z").unwrap().with_timezone(&Utc);
+        let resp = AlertsResponse {
+            alerts: vec![make(1, WarningScope::Commune), make(2, WarningScope::Coastal)],
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: None,
+        };
+        assert_eq!(grouped_visible_alerts(&resp, now, &units).len(), 2);
     }
 
     #[test]

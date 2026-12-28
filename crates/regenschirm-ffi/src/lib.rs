@@ -523,6 +523,10 @@ mod tests {
             }],
             hit_iso: None,
             hit_emma_ids: Vec::new(),
+            scope: api::WarningScope::Commune,
+            identifier: None,
+            area_desc: None,
+            sender_name: None,
         };
         client.with_state(|s| {
             s.units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
@@ -570,6 +574,7 @@ mod tests {
             sender_name: Some("Integrierte Leitstelle Saalekreis".into()),
             url: None,
             is_cancel: false,
+            scope: api::WarningScope::Commune,
         };
         // `url` is skipped when None, matching cache files written before the field existed.
         cache.save("alerts", 52.52, 13.405, &AlertsResponse {
@@ -630,6 +635,7 @@ mod tests {
             sender_name: None,
             url: None,
             is_cancel: false,
+            scope: api::WarningScope::Commune,
         };
         let (active_lat, active_lon) = (52.52, 13.405);
         let (saved_lat, saved_lon) = (53.55, 9.99);

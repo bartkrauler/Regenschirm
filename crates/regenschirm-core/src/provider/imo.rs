@@ -511,6 +511,7 @@ fn warning_alert(warning: &CapWarning, lat: f64, lon: f64) -> Alert {
         sender_name: (!warning.sender.trim().is_empty()).then(|| warning.sender.clone()),
         url: Some("https://www.vedur.is/".to_string()),
         is_cancel: warning.msgtype.eq_ignore_ascii_case("Cancel"),
+        scope: crate::api::WarningScope::Commune,
     }
 }
 
@@ -623,6 +624,10 @@ fn warning_map_from_warnings(
                 polygons,
                 hit_iso: None,
                 hit_emma_ids: Vec::new(),
+                scope: crate::api::WarningScope::Commune,
+                identifier: None,
+                area_desc: None,
+                sender_name: None,
             },
         );
     }

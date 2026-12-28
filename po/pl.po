@@ -1855,3 +1855,12 @@ msgstr "Pełny grot"
 
 msgid "Pennant"
 msgstr "Proporzec"
+
+msgid "Coast"
+msgstr "Wybrzeże"
+
+msgid "Inland lake"
+msgstr "Jezioro śródlądowe"
+
+msgid "until further notice"
+msgstr "do odwołania"

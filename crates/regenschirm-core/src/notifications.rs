@@ -792,6 +792,7 @@ mod tests {
             sender_name: None,
             url: None,
             is_cancel: false,
+            scope: crate::api::WarningScope::Commune,
         }
     }
 

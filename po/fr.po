@@ -1855,3 +1855,12 @@ msgstr "Barbule complète"
 
 msgid "Pennant"
 msgstr "Fanion"
+
+msgid "Coast"
+msgstr "Côte"
+
+msgid "Inland lake"
+msgstr "Lac intérieur"
+
+msgid "until further notice"
+msgstr "jusqu'à nouvel ordre"
