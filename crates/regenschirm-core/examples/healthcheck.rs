@@ -119,7 +119,7 @@ fn main() {
     run(&mut rows, "Bright Sky (DWD)", "GET /radar (10 km probe)", || {
         provider::reset_brightsky_backoff();
         ok_or_fail(
-            api::radar(DE.0, DE.1, 10_000, &radar_start, &radar_last, "Europe/Berlin"),
+            api::radar(DE.0, DE.1, 10_000, &radar_start, &radar_last),
             |r| format!("{} frames", r.radar.len()),
         )
     });

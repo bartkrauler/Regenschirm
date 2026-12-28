@@ -1805,7 +1805,7 @@ impl MapSection {
                 .timestamps
                 .borrow()
                 .iter()
-                .position(|timestamp| timestamp == &slot.timestamp);
+                .position(|timestamp| same_instant(timestamp, &slot.timestamp));
             self.current_frame.set(radar_idx);
             self.radar_area.queue_draw();
         }
@@ -2083,6 +2083,16 @@ fn station_bbox_from_points(
     Some(((north + pad).min(90.0), (south - pad).max(-90.0), west, east))
 }
 
+fn same_instant(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (crate::api::parse_ts(a), crate::api::parse_ts(b)) {
+        (Some(a), Some(b)) => a.with_timezone(&chrono::Utc) == b.with_timezone(&chrono::Utc),
+        _ => false,
+    }
+}
+
 fn timeline_slot_index(
     slots: &[regenschirm_core::map_layers::TimelineSlot],
     timestamp: &str,
@@ -2159,5 +2169,13 @@ mod tests {
 
         let raw = vec![TimelineSlot { timestamp: "not-a-time".into(), is_model: false }];
         assert_eq!(timeline_slot_index(&raw, "not-a-time"), Some(0));
+    }
+
+    #[test]
+    fn same_instant_matches_radar_frames_across_offsets() {
+        assert!(same_instant("2026-12-27T12:00:00Z", "2026-12-27T13:00:00+01:00"));
+        assert!(!same_instant("2026-12-27T12:00:00Z", "2026-12-27T14:00:00+01:00"));
+        assert!(same_instant("not-a-time", "not-a-time"));
+        assert!(!same_instant("not-a-time", "other"));
     }
 }

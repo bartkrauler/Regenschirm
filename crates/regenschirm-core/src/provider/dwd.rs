@@ -49,8 +49,8 @@ pub fn alerts(lat: f64, lon: f64, tz: &str) -> ApiResult<AlertsResponse> {
 
 /// Bright Sky radar samples (`distance` in metres) converted to a short
 /// precipitation nowcast around `now`.
-pub fn rain_nowcast(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz: &str, now: DateTime<Utc>) -> ApiResult<Option<Nowcast>> {
-    let resp = crate::api::radar(lat, lon, distance, date, last_date, tz)?;
+pub fn rain_nowcast(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, now: DateTime<Utc>) -> ApiResult<Option<Nowcast>> {
+    let resp = crate::api::radar(lat, lon, distance, date, last_date)?;
     Ok(crate::radar::samples_from_response(&resp, lat, lon, now)
         .and_then(|samples| crate::radar::nowcast_from_samples(samples, now)))
 }

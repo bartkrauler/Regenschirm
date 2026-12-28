@@ -386,15 +386,26 @@ pub(crate) fn brightsky_alerts(lat: f64, lon: f64, tz: &str) -> ApiResult<Alerts
     brightsky_json("/alerts", &loc_params(lat, lon, tz))
 }
 
-pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz: &str) -> ApiResult<RadarResponse> {
-    if crate::provider::resolve(lat, lon) != crate::provider::ProviderId::Dwd {
-        return Ok(RadarResponse { radar: Vec::new(), bbox: None });
-    }
-    let mut p = loc_params(lat, lon, tz);
+fn radar_params(
+    lat: f64,
+    lon: f64,
+    distance: u32,
+    date: &str,
+    last_date: &str,
+) -> Vec<(&'static str, String)> {
+    let mut p = loc_params(lat, lon, crate::provider::DWD_TZ);
     p.push(("distance", distance.to_string()));
     p.push(("format", "compressed".to_string()));
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
+    p
+}
+
+pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str) -> ApiResult<RadarResponse> {
+    if crate::provider::resolve(lat, lon) != crate::provider::ProviderId::Dwd {
+        return Ok(RadarResponse { radar: Vec::new(), bbox: None });
+    }
+    let p = radar_params(lat, lon, distance, date, last_date);
     // Large-area requests need much longer than small ones (300 km measured
     // ~100 s, the 500 km request ~140-180 s); give only those
     // the bigger budget.
@@ -790,6 +801,14 @@ mod tests {
         assert!(parse_ts("2026-12-13T13:15+01:00").is_some());
         assert!(parse_ts("2026-12-13T13:00Z").is_some());
         assert!(parse_ts("not a date").is_none());
+    }
+
+    #[test]
+    fn radar_params_always_request_german_local_time() {
+        let params = radar_params(52.52, 13.405, 20_000, "2026-12-27T10:00:00Z", "2026-12-27T12:00:00Z");
+        let get = |key: &str| params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get("tz"), Some("Europe/Berlin"));
+        assert_eq!(get("distance"), Some("20000"));
     }
 
     #[test]

@@ -417,19 +417,23 @@ pub fn unified_timeline(
     lon: f64,
     now: DateTime<Utc>,
 ) -> Vec<TimelineSlot> {
-    let mut parsed: Vec<(DateTime<FixedOffset>, String)> = radar_timestamps
+    let mut parsed: Vec<DateTime<FixedOffset>> = radar_timestamps
         .iter()
-        .filter_map(|raw| parse_ts(raw).map(|ts| (ts, raw.clone())))
+        .filter_map(|raw| parse_ts(raw))
         .collect();
-    parsed.sort_by_key(|(ts, _)| ts.timestamp());
-    parsed.dedup_by(|a, b| a.0.timestamp() == b.0.timestamp());
+    parsed.sort_by_key(|ts| ts.timestamp());
+    parsed.dedup_by(|a, b| a.timestamp() == b.timestamp());
 
     let mut seen: HashSet<i64> = HashSet::new();
     let mut slots: Vec<TimelineSlot> = parsed
         .iter()
-        .filter_map(|(ts, raw)| {
-            seen.insert(ts.timestamp()).then(|| TimelineSlot {
-                timestamp: raw.clone(),
+        .filter_map(|ts| {
+            let utc = ts.with_timezone(&Utc);
+            seen.insert(utc.timestamp()).then(|| TimelineSlot {
+                timestamp: format_timestamp(
+                    utc,
+                    crate::provider::place_offset(lat, lon, utc),
+                ),
                 is_model: false,
             })
         })
@@ -439,7 +443,7 @@ pub fn unified_timeline(
     }
     let last_radar = parsed
         .last()
-        .map(|(ts, _)| ts.with_timezone(&Utc))
+        .map(|ts| ts.with_timezone(&Utc))
         .unwrap_or(now);
     let cutoff = last_radar.max(now);
 
@@ -619,8 +623,8 @@ mod tests {
             "2026-12-27T12:00:00Z".to_string(),
         ];
         let slots = unified_timeline(&radar, &DWD_PRECIP, 52.52, 13.405, now);
-        assert_eq!(slots[0], TimelineSlot { timestamp: radar[0].clone(), is_model: false });
-        assert_eq!(slots[1], TimelineSlot { timestamp: radar[1].clone(), is_model: false });
+        assert_eq!(slots[0], TimelineSlot { timestamp: "2026-12-27T10:00:00+01:00".into(), is_model: false });
+        assert_eq!(slots[1], TimelineSlot { timestamp: "2026-12-27T13:00:00+01:00".into(), is_model: false });
         assert!(slots[2].is_model);
         assert_eq!(slots[2].timestamp, "2026-12-27T16:00:00+01:00");
         assert_eq!(slots.last().unwrap().timestamp, "2027-01-01T01:00:00+01:00");
@@ -726,6 +730,18 @@ mod tests {
         let dst = unified_timeline(&[], &DWD_TEMP, 52.52, 13.405, dst_now);
         assert!(dst.iter().any(|s| s.timestamp == "2026-03-28T13:00:00+01:00"), "{dst:?}");
         assert!(dst.iter().any(|s| s.timestamp == "2026-03-29T14:00:00+02:00"), "{dst:?}");
+    }
+
+    #[test]
+    fn unified_timeline_normalizes_radar_frames_to_the_place_offset() {
+        let now = parse_ts("2026-12-27T10:15:00Z").unwrap().with_timezone(&Utc);
+        let radar = vec!["2026-12-27T12:00:00+00:00".to_string()];
+        let slots = unified_timeline(&radar, &DWD_TEMP, 52.52, 13.405, now);
+        assert_eq!(slots[0].timestamp, "2026-12-27T13:00:00+01:00");
+        assert!(slots[1..].iter().all(|s| s.timestamp.ends_with("+01:00")), "{slots:?}");
+        assert!(slots.iter().all(|s| parse_ts(&s.timestamp)
+            .is_some_and(|ts| ts.with_timezone(&Utc) >= parse_ts("2026-12-27T12:00:00Z")
+                .unwrap().with_timezone(&Utc))));
     }
 
     #[test]

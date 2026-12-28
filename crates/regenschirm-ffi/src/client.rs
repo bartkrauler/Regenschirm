@@ -707,7 +707,11 @@ impl ClientState {
             .unwrap_or_else(|| regenschirm_core::provider::capabilities(regenschirm_core::provider::ProviderId::Dwd).into());
         // A warning-polygons-only map appears once polygons exist; MeteoAlarm
         // members without polygon geometry stay list-only.
-        if capabilities.warning_map && !capabilities.radar && !capabilities.lightning_map {
+        if capabilities.warning_map
+            && !capabilities.radar
+            && !capabilities.lightning_map
+            && !capabilities.station
+        {
             capabilities.has_map = self.warning_map.as_ref().is_some_and(|map| !map.is_empty());
         }
         let map_visible = capabilities.has_map;
@@ -1703,7 +1707,7 @@ impl RegenschirmClient {
         let now = chrono::Local::now();
         let date = floor5(now - chrono::Duration::hours(2)).to_rfc3339();
         let last = floor5(now + chrono::Duration::hours(2)).to_rfc3339();
-        let resp = match api::radar(req_lat, req_lon, distance, &date, &last, &tz) {
+        let resp = match api::radar(req_lat, req_lon, distance, &date, &last) {
             Ok(resp) => resp,
             Err(e) => {
                 self.mark_failed(lat, lon, generation, "radar", ttl::RADAR_TTL_SECS);
@@ -2529,7 +2533,7 @@ impl RegenschirmClient {
                     cache_name, req_lat, req_lon, ttl::RADAR_TTL_SECS as i64,
                 ) {
                     Some((cached, _)) if !cached.radar.is_empty() => cached,
-                    _ => match api::radar(req_lat, req_lon, distance, &date, &last, &tz) {
+                    _ => match api::radar(req_lat, req_lon, distance, &date, &last) {
                         Ok(resp) => {
                             if !resp.radar.is_empty() {
                                 cache.save(cache_name, req_lat, req_lon, &resp);

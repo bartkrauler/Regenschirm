@@ -916,7 +916,7 @@ impl Ctx {
         let c = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let res = gio::spawn_blocking(move || {
-                let resp = api::radar(req_lat, req_lon, distance, &date, &last, &tz)?;
+                let resp = api::radar(req_lat, req_lon, distance, &date, &last)?;
                 if !resp.radar.is_empty() {
                     crate::cache::save(&cache_name, req_lat, req_lon, &resp);
                 }

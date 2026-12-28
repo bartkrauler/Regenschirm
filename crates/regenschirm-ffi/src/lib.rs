@@ -429,6 +429,17 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_keeps_map_visible_for_station_providers_without_warning_polygons() {
+        let _guard = lock();
+        let client = test_client();
+        let snap = client.set_location(
+            47.37, 8.54, "Zurich".into(), false, "Europe/Zurich".into(),
+        );
+        assert!(snap.capabilities.station && snap.capabilities.warning_map);
+        assert!(snap.capabilities.has_map);
+    }
+
+    #[test]
     fn snapshot_marks_incomplete_and_failed_alerts() {
         let _guard = lock();
         let client = test_client();
