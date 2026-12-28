@@ -486,11 +486,13 @@ fn drop_smhi_fmi_owned(mut markers: Vec<StationMarker>) -> Vec<StationMarker> {
     markers
 }
 
-/// Wired providers covering a bbox, sampled on a grid over the whole box
-/// (step at most 2 degrees, coarsened to at most `MAX_TILES` points for huge
-/// viewports) plus the centre, corners and edge midpoints. Resolving only
-/// the centre misses border/sea-centred viewports, and a fixed 3x3 can
-/// still miss a whole wired country in a large viewport.
+/// Wired providers covering a bbox: every wired country bbox that overlaps
+/// the viewport is included (so a coarsened grid can never step over
+/// Germany, Sweden or Finland), plus providers resolved from a sampled grid
+/// over the box (centre, corners, edge midpoints and <=2° points capped at
+/// `MAX_TILES`) for border/coastal tolerance cases. Resolving only the
+/// centre misses border/sea-centred viewports, and a fixed 3x3 can still
+/// miss a whole wired country in a large viewport.
 fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<ProviderId> {
     let (centre_lat, centre_lon) = bbox_centre(north, south, west, east);
     let lat_lo = south.min(north).clamp(-90.0, 90.0);
@@ -498,6 +500,25 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
     let lon_lo = west;
     let lon_hi = if west <= east { east } else { east + 360.0 };
     let mut out: Vec<ProviderId> = Vec::new();
+    for region in crate::provider::geo_regions::countries() {
+        let provider = match region.code.as_str() {
+            "DE" => ProviderId::Dwd,
+            "SE" => ProviderId::Smhi,
+            "FI" => ProviderId::Fmi,
+            _ => continue,
+        };
+        let (r_lat_lo, r_lon_lo, r_lat_hi, r_lon_hi) = region.bbox;
+        let lat_overlaps = lat_lo <= r_lat_hi && lat_hi >= r_lat_lo;
+        let lon_overlaps = if west <= east {
+            west <= r_lon_hi && east >= r_lon_lo
+        } else {
+            // Wrapped viewport: [west, 180] U [-180, east].
+            west <= r_lon_hi || east >= r_lon_lo
+        };
+        if lat_overlaps && lon_overlaps && !out.contains(&provider) {
+            out.push(provider);
+        }
+    }
     let consider = |lat: f64, lon: f64, out: &mut Vec<ProviderId>| {
         let provider = crate::provider::resolve(lat, lon);
         if matches!(provider, ProviderId::Dwd | ProviderId::Smhi | ProviderId::Fmi)
@@ -845,6 +866,22 @@ mod tests {
         // in Germany, but grid sampling must find DWD (Dresden/Görlitz are
         // inside this box).
         assert!(providers_in_bbox(58.2, 50.2, 13.55, 25.55).contains(&ProviderId::Dwd));
+    }
+
+    #[test]
+    fn providers_cover_whole_world_and_full_longitude_viewports() {
+        // The capped sampling grid coarsens to 32 degrees at world scale and
+        // steps over all three wired countries; the country bbox overlap
+        // must still include them.
+        let world = providers_in_bbox(85.0, -85.0, -180.0, 180.0);
+        assert!(world.contains(&ProviderId::Dwd));
+        assert!(world.contains(&ProviderId::Smhi));
+        assert!(world.contains(&ProviderId::Fmi));
+        assert!(available_in_bbox(85.0, -85.0, -180.0, 180.0));
+
+        // Full-longitude band at 47-50N contains Germany; the old grid only
+        // sampled lat 47, outside the German ring.
+        assert!(providers_in_bbox(50.0, 47.0, -180.0, 180.0).contains(&ProviderId::Dwd));
     }
 
     #[test]
