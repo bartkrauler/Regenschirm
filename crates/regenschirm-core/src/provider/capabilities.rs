@@ -56,6 +56,8 @@ pub struct Capabilities {
     pub map_layers: bool,
     /// River-gauge flood context is available via the flood facade.
     pub flood: bool,
+    /// DWD WCS 10 m wind grid is available for animated wind-flow particles.
+    pub wind_particles: bool,
     /// The outlook can optionally be extended to 10 days from Open-Meteo
     /// (short national horizons: Austria, Denmark and Slovenia).
     pub horizon_extend: bool,
@@ -81,6 +83,7 @@ impl Default for Capabilities {
             fire_danger: false,
             map_layers: false,
             flood: false,
+            wind_particles: false,
             horizon_extend: false,
         }
     }
@@ -138,7 +141,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: true, storms: true,
             lightning_map: true,
             history: true, report: true, pollen: true, biowetter: true,
-            fire_danger: true, map_layers: true, flood: true, horizon_extend: false,
+            fire_danger: true, map_layers: true, flood: true, wind_particles: true, horizon_extend: false,
         },
         ProviderId::OpenMeteo => Capabilities {
             station: false, forecast_days: 10, radar: false,
@@ -146,7 +149,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: false, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::GeoSphere => Capabilities {
             station: true, forecast_days: 3, radar: false,
@@ -154,7 +157,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: true,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: true,
         },
         ProviderId::Smhi => Capabilities {
             station: true, forecast_days: 10, radar: true,
@@ -162,7 +165,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: true, storms: false,
             lightning_map: false,
             history: false, report: false, pollen: true, biowetter: false,
-            fire_danger: true, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: true, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Nws => Capabilities {
             station: true, forecast_days: 7, radar: true,
@@ -170,7 +173,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: true, storms: false,
             lightning_map: false,
             history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: true, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: true, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Eccc => Capabilities {
             station: true, forecast_days: 7, radar: true,
@@ -178,7 +181,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: true, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: true, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::MetNo => Capabilities {
             station: false, forecast_days: 9, radar: false,
@@ -186,7 +189,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: false, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Dmi => Capabilities {
             station: true, forecast_days: 3, radar: false,
@@ -194,7 +197,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: false, civil_alerts: false, storms: true,
             lightning_map: true,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: true,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: true,
         },
         ProviderId::Fmi => Capabilities {
             station: true, forecast_days: 10, radar: false,
@@ -202,7 +205,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: true,
             lightning_map: true,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::MeteoSwiss => Capabilities {
             station: true, forecast_days: 9, radar: false,
@@ -210,7 +213,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: true, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::MetEireann => Capabilities {
             station: true, forecast_days: 10, radar: false,
@@ -218,7 +221,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: false, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Imgw => Capabilities {
             station: true, forecast_days: 10, radar: false,
@@ -226,7 +229,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: false, civil_alerts: false, storms: false,
             lightning_map: false,
             history: false, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: true, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: true, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Lhmt => Capabilities {
             station: true, forecast_days: 7, radar: false,
@@ -234,7 +237,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::MeteoLux => Capabilities {
             station: true, forecast_days: 5, radar: false,
@@ -242,7 +245,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: false, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Hko => Capabilities {
             station: true, forecast_days: 9, radar: false,
@@ -250,7 +253,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: false, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Nea => Capabilities {
             station: true, forecast_days: 10, radar: true,
@@ -258,7 +261,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: false, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Chmi => Capabilities {
             station: true, forecast_days: 10, radar: true,
@@ -266,7 +269,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Dhmz => Capabilities {
             station: true, forecast_days: 7, radar: false,
@@ -274,7 +277,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: false, report: false, pollen: false, biowetter: true,
-            fire_danger: true, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: true, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Arso => Capabilities {
             station: true, forecast_days: 5, radar: true,
@@ -282,7 +285,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: false, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: true,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: true,
         },
         ProviderId::Imo => Capabilities {
             station: true, forecast_days: 10, radar: false,
@@ -290,7 +293,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Rmi => Capabilities {
             station: true, forecast_days: 10, radar: false,
@@ -298,7 +301,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Ilmateenistus => Capabilities {
             station: true, forecast_days: 10, radar: true,
@@ -306,7 +309,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: false, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Anm => Capabilities {
             station: true, forecast_days: 10, radar: false,
@@ -314,7 +317,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: false, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Dpc => Capabilities {
             station: true, forecast_days: 5, radar: true,
@@ -322,7 +325,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Jma => Capabilities {
             station: true, forecast_days: 8, radar: true,
@@ -330,7 +333,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: false, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::HungaroMet => Capabilities {
             station: false, forecast_days: 10, radar: true,
@@ -338,7 +341,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Knmi => Capabilities {
             station: false, forecast_days: 10, radar: true,
@@ -346,7 +349,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Ipma => Capabilities {
             station: true, forecast_days: 10, radar: false,
@@ -354,7 +357,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Lvgmc => Capabilities {
             station: true, forecast_days: 8, radar: false,
@@ -362,7 +365,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
         ProviderId::Bmkg => Capabilities {
             station: false, forecast_days: 3, radar: false,
@@ -370,7 +373,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: true,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: true,
         },
         ProviderId::Ims => Capabilities {
             station: false, forecast_days: 7, radar: false,
@@ -378,7 +381,7 @@ pub fn capabilities(id: ProviderId) -> Capabilities {
             warning_map: true, civil_alerts: false, storms: false,
             lightning_map: false,
             history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, horizon_extend: false,
+            fire_danger: false, map_layers: false, flood: false, wind_particles: false, horizon_extend: false,
         },
     }
 }

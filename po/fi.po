@@ -1855,3 +1855,12 @@ msgstr "Täysi höyhen"
 
 msgid "Pennant"
 msgstr "Viiri"
+
+msgid "Wind flow (ICON)"
+msgstr "Tuulivirtaus (ICON)"
+
+msgid "10 m wind flow"
+msgstr "Tuulivirtaus 10 m korkeudella"
+
+msgid "Animated particles show wind direction and speed at 10 m above ground"
+msgstr "Animoidut hiukkaset näyttävät tuulen suunnan ja nopeuden 10 m korkeudella maanpinnasta"

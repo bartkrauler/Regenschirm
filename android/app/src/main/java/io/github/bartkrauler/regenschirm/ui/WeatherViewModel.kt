@@ -775,6 +775,21 @@ class WeatherViewModel internal constructor(
     ): List<uniffi.regenschirm_ffi.FfiTimelineSlot> =
         runCatching { client.mapLayerTimeline(id, radarTimestamps) }.getOrDefault(emptyList())
 
+    fun fetchWindGrid(timeIso: String?): uniffi.regenschirm_ffi.FfiWindGrid? = runCatching {
+        client.fetchWindGrid(timeIso)
+    }.getOrNull()
+
+    fun windParticlesLegend(): uniffi.regenschirm_ffi.FfiMapLayerLegend =
+        runCatching { client.windParticlesLegend() }.getOrDefault(
+            uniffi.regenschirm_ffi.FfiMapLayerLegend(
+                style = uniffi.regenschirm_ffi.FfiMapLayerLegendStyle.QUALITATIVE,
+                unit = "",
+                period = "",
+                description = "",
+                stops = emptyList(),
+            ),
+        )
+
     fun stationMarkersAvailable(
         north: Double,
         south: Double,

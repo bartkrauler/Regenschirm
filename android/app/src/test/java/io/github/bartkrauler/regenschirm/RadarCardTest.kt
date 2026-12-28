@@ -4,6 +4,8 @@ import io.github.bartkrauler.regenschirm.ui.BoundedLruCache
 import io.github.bartkrauler.regenschirm.ui.MAP_RESPONSE_LIMIT
 import io.github.bartkrauler.regenschirm.ui.MAX_SATELLITE_IMAGE_SIDE
 import io.github.bartkrauler.regenschirm.ui.RadarMapVisibility
+import io.github.bartkrauler.regenschirm.ui.WindCamera
+import io.github.bartkrauler.regenschirm.ui.WindParticle
 import io.github.bartkrauler.regenschirm.ui.earliestWarningExpiryMillis
 import io.github.bartkrauler.regenschirm.ui.enforceMapResponseLimit
 import io.github.bartkrauler.regenschirm.ui.frameLabel
@@ -11,11 +13,16 @@ import io.github.bartkrauler.regenschirm.ui.frameLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.mergeTimelineSlots
 import io.github.bartkrauler.regenschirm.ui.nowFrameIndex
 import io.github.bartkrauler.regenschirm.ui.resolveTimelineIndex
+import io.github.bartkrauler.regenschirm.ui.projectWindPoint
 import io.github.bartkrauler.regenschirm.ui.radarCardVisible
 import io.github.bartkrauler.regenschirm.ui.slotLabel
 import io.github.bartkrauler.regenschirm.ui.slotLabelWidthCandidates
+import io.github.bartkrauler.regenschirm.ui.sampleWindGrid
 import io.github.bartkrauler.regenschirm.ui.satelliteDimensionsAllowed
+import io.github.bartkrauler.regenschirm.ui.stepWindParticles
 import io.github.bartkrauler.regenschirm.ui.stationsFeatureCollection
+import io.github.bartkrauler.regenschirm.ui.windCameraFor
+import io.github.bartkrauler.regenschirm.ui.windColorForSpeed
 import okhttp3.MediaType
 import okhttp3.Protocol
 import okhttp3.Request
@@ -26,12 +33,15 @@ import okio.Buffer
 import okio.BufferedSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.time.Instant
+import kotlin.random.Random
 import uniffi.regenschirm_ffi.FfiTimelineSlot
+import uniffi.regenschirm_ffi.FfiWindGrid
 
 class RadarCardTest {
     @Test
@@ -275,4 +285,93 @@ class RadarCardTest {
         assertTrue(candidates.contains("11:00 AM · +120 min"))
         assertTrue(candidates.contains("11:00 AM · -120 min"))
     }
+    private fun windFixture(): FfiWindGrid = FfiWindGrid(
+        width = 3u,
+        height = 2u,
+        north = 50.0,
+        south = 49.5,
+        west = 10.0,
+        east = 10.75,
+        u = listOf(10f, 20f, 30f, 40f, 50f, 60f),
+        v = listOf(1f, 2f, 3f, 4f, 5f, 6f),
+        timestamp = "2026-12-28T15:00:00Z",
+        attribution = "DWD GeoServer · ICON",
+    )
+
+    @Test
+    fun windGridBilinearSamplingMatchesCoreConvention() {
+        val grid = windFixture()
+        assertEquals(10f to 1f, sampleWindGrid(grid, 49.875, 10.125))
+        assertEquals(30f to 3f, sampleWindGrid(grid, 49.75, 10.25))
+        assertEquals(35f to 3.5f, sampleWindGrid(grid, 49.75, 10.375))
+        assertEquals(60f to 6f, sampleWindGrid(grid, 49.5, 10.75))
+        assertNull(sampleWindGrid(grid, 50.1, 10.0))
+        assertNull(sampleWindGrid(grid, 49.75, 9.9))
+        assertNull(sampleWindGrid(grid, Double.NaN, 10.0))
+    }
+
+    @Test
+    fun windCameraAndProjectionAreConsistent() {
+        val camera = windCameraFor(52.52, 13.405, 7.0, 0.0, 512.0, 512.0)
+        assertTrue(camera.north > 52.52 && camera.south < 52.52)
+        assertTrue(camera.east > 13.405 && camera.west < 13.405)
+        val center = projectWindPoint(52.52, 13.405, camera, 512f, 512f)
+        assertEquals(256f, center.x, 0.01f)
+        assertEquals(256f, center.y, 0.01f)
+        val east = projectWindPoint(52.52, 13.6, camera, 512f, 512f)
+        assertTrue(east.x > center.x)
+        val north = projectWindPoint(52.7, 13.405, camera, 512f, 512f)
+        assertTrue(north.y < center.y)
+        val rotated = windCameraFor(52.52, 13.405, 7.0, 90.0, 512.0, 512.0)
+        val rotatedEast = projectWindPoint(52.52, 13.6, rotated, 512f, 512f)
+        assertTrue(kotlin.math.abs(rotatedEast.x - 256f) < 0.5f)
+        assertTrue(rotatedEast.y < 256f)
+    }
+
+    @Test
+    fun windParticlesAdvectDowngradientAndKeepTrails() {
+        val grid = FfiWindGrid(
+            width = 3u,
+            height = 2u,
+            north = 50.0,
+            south = 49.5,
+            west = 10.0,
+            east = 10.75,
+            u = List(6) { 10f },
+            v = List(6) { 5f },
+            timestamp = "t",
+            attribution = "a",
+        )
+        val camera = WindCamera(49.75, 10.375, 7.0, 0.0, 50.0, 49.5, 10.0, 10.75)
+        val particle = WindParticle(49.75, 10.375, 0f, 10f).apply {
+            trailLat[0] = lat
+            trailLon[0] = lon
+            trailCount = 1
+        }
+        val particles = mutableListOf(particle)
+        stepWindParticles(particles, grid, camera, 0.033f, Random(7))
+        assertEquals(1, particles.size)
+        assertTrue(particle.lon > 10.375)
+        assertTrue(particle.lat > 49.75)
+        assertEquals(2, particle.trailCount)
+        // An expired particle is respawned inside the grid/viewport overlap.
+        particle.age = particle.maxAge + 1f
+        stepWindParticles(particles, grid, camera, 0.033f, Random(7))
+        assertTrue(particle.lat in 49.5..50.0)
+        assertTrue(particle.lon in 10.0..10.75)
+        assertEquals(1, particle.trailCount)
+    }
+
+    @Test
+    fun windColorsFollowTheSharedSpeedScale() {
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF93C5FD), windColorForSpeed(1f))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF38BDF8), windColorForSpeed(5f))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF34D399), windColorForSpeed(10f))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFBBF24), windColorForSpeed(15f))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF97316), windColorForSpeed(20f))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFEF4444), windColorForSpeed(30f))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF991B1B), windColorForSpeed(40f))
+    }
+
+
 }

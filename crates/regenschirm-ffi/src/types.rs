@@ -331,6 +331,8 @@ pub struct FfiCapabilities {
     pub map_layers: bool,
     /// River-gauge flood context is available via the flood facade.
     pub flood: bool,
+    /// DWD WCS 10 m wind field is available for animated wind-flow particles.
+    pub wind_particles: bool,
     /// The outlook can be extended to 10 days from Open-Meteo where the national
     /// provider stops short (e.g. GeoSphere, DMI, ARSO; enabled by default).
     pub horizon_extend: bool,
@@ -347,6 +349,7 @@ impl From<regenschirm_core::provider::Capabilities> for FfiCapabilities {
             history: c.history,
             report: c.report, pollen: c.pollen, biowetter: c.biowetter,
             fire_danger: c.fire_danger, map_layers: c.map_layers, flood: c.flood,
+            wind_particles: c.wind_particles,
             horizon_extend: c.horizon_extend,
         }
     }
@@ -534,6 +537,21 @@ pub struct FfiTimelineSlot {
 pub struct FfiMapLayerImage {
     pub png: Vec<u8>,
     pub north: f64, pub south: f64, pub west: f64, pub east: f64,
+    pub attribution: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiWindGrid {
+    pub width: u32,
+    pub height: u32,
+    pub north: f64,
+    pub south: f64,
+    pub west: f64,
+    pub east: f64,
+    /// Row-major (north -> south, west -> east), metres per second.
+    pub u: Vec<f32>,
+    pub v: Vec<f32>,
+    pub timestamp: String,
     pub attribution: String,
 }
 

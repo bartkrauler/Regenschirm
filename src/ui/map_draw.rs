@@ -6,7 +6,8 @@
 //! are kept separate from the widget wiring in map.rs.
 
 use crate::i18n::tr;
-use regenschirm_core::map_layers::{legend_label, MapLayer, MapLayerLegendStyle};
+use regenschirm_core::map_layers::{legend_label, MapLayer, MapLayerLegend, MapLayerLegendStyle};
+use regenschirm_core::wind_field::{self, WindGrid};
 use regenschirm_core::stations::StationCluster;
 use crate::storms::StormData;
 use crate::units::Units;
@@ -475,25 +476,31 @@ pub(super) fn layer_toggle(icon: &str, label: &str, active: bool) -> gtk::Toggle
 /// Build the model-layer legend from the same verified metadata the Android
 /// app uses (units, color stops, wind-barb/arrow explanation).
 pub(super) fn model_legend(layer: &MapLayer, comma: bool) -> gtk::Box {
+    model_legend_for(&layer.legend, comma)
+}
+
+/// Build a legend box from shared legend metadata (also used by HymecNG and
+/// the animated wind-flow layer).
+pub(super) fn model_legend_for(legend: &MapLayerLegend, comma: bool) -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let title = gtk::Label::new(Some(&tr(layer.legend.period_key)));
+    let title = gtk::Label::new(Some(&tr(legend.period_key)));
     title.add_css_class("caption");
     title.add_css_class("dim-label");
     title.set_xalign(0.0);
     title.set_hexpand(true);
     head.append(&title);
-    if !layer.legend.unit.is_empty() {
-        let unit = gtk::Label::new(Some(layer.legend.unit));
+    if !legend.unit.is_empty() {
+        let unit = gtk::Label::new(Some(legend.unit));
         unit.add_css_class("caption");
         unit.add_css_class("dim-label");
         head.append(&unit);
     }
     root.append(&head);
-    match layer.legend.style {
+    match legend.style {
         MapLayerLegendStyle::ColorScale | MapLayerLegendStyle::WindArrows => {
-            if !layer.legend.stops.is_empty() {
-                let legend = layer.legend;
+            if !legend.stops.is_empty() {
+                let legend = *legend;
                 let bar = gtk::DrawingArea::new();
                 bar.set_content_height(38);
                 bar.set_hexpand(true);
@@ -530,7 +537,7 @@ pub(super) fn model_legend(layer: &MapLayer, comma: bool) -> gtk::Box {
         }
         MapLayerLegendStyle::Qualitative => {}
     }
-    let description = gtk::Label::new(Some(&tr(layer.legend.description_key)));
+    let description = gtk::Label::new(Some(&tr(legend.description_key)));
     description.add_css_class("caption");
     description.add_css_class("dim-label");
     description.set_xalign(0.0);
@@ -626,6 +633,180 @@ fn draw_wind_barb_legend(
             cr.line_to(cx + wf * 0.36, top + hf * 0.20);
             cr.line_to(cx, top + hf * 0.20);
             cr.close_path();
+            let _ = cr.fill();
+        }
+    }
+}
+
+pub(super) const WIND_PARTICLE_COUNT: usize = 350;
+const WIND_TRAIL_LEN: usize = 6;
+/// Visual advection speed in screen pixels per second per m/s of wind.
+const WIND_VISUAL_SPEED: f64 = 4.0;
+
+#[derive(Clone)]
+pub(super) struct WindParticle {
+    pub lat: f64,
+    pub lon: f64,
+    age: f32,
+    max_age: f32,
+    trail: [(f64, f64); WIND_TRAIL_LEN],
+    trail_len: usize,
+}
+
+pub(super) struct WindRng(u64);
+
+impl WindRng {
+    pub(super) fn new(seed: u64) -> Self {
+        Self(seed | 1)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn next_f64(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+fn spawn_wind_particle(rng: &mut WindRng, bounds: (f64, f64, f64, f64)) -> WindParticle {
+    let (north, south, west, east) = bounds;
+    let lat = south + rng.next_f64() * (north - south);
+    let lon = west + rng.next_f64() * (east - west);
+    WindParticle {
+        lat,
+        lon,
+        age: 0.0,
+        max_age: 1.2 + rng.next_f64() as f32 * 1.8,
+        trail: [(lat, lon); WIND_TRAIL_LEN],
+        trail_len: 1,
+    }
+}
+
+fn push_wind_trail(particle: &mut WindParticle) {
+    let point = (particle.lat, particle.lon);
+    if particle.trail_len < WIND_TRAIL_LEN {
+        particle.trail[particle.trail_len] = point;
+        particle.trail_len += 1;
+    } else {
+        particle.trail.copy_within(1..WIND_TRAIL_LEN, 0);
+        particle.trail[WIND_TRAIL_LEN - 1] = point;
+    }
+}
+
+fn wind_bounds(grid: &WindGrid, view: (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    let north = view.0.min(grid.north);
+    let south = view.1.max(grid.south);
+    let west = view.2.max(grid.west);
+    let east = view.3.min(grid.east);
+    (north > south && east > west).then_some((north, south, west, east))
+}
+
+/// Advance the particle set by one frame; respawn expired or out-of-view
+/// particles so density stays even across pans and zooms.
+pub(super) fn step_wind_particles(
+    particles: &mut Vec<WindParticle>,
+    grid: &WindGrid,
+    view: (f64, f64, f64, f64),
+    zoom: f64,
+    dt: f32,
+    rng: &mut WindRng,
+) {
+    let Some(bounds) = wind_bounds(grid, view) else {
+        particles.clear();
+        return;
+    };
+    if particles.is_empty() {
+        for _ in 0..WIND_PARTICLE_COUNT {
+            particles.push(spawn_wind_particle(rng, bounds));
+        }
+        return;
+    }
+    let zoom = zoom.clamp(0.0, 22.0);
+    let lat_rad = ((bounds.0 + bounds.1) * 0.5).to_radians();
+    let meters_per_px = (40_075_016.686 * lat_rad.cos() / (512.0 * 2f64.powf(zoom))).max(1.0);
+    for particle in particles.iter_mut() {
+        particle.age += dt;
+        let in_bounds = particle.lat >= bounds.1
+            && particle.lat <= bounds.0
+            && particle.lon >= bounds.2
+            && particle.lon <= bounds.3;
+        let Some((u, v)) = grid.sample(particle.lat, particle.lon) else {
+            *particle = spawn_wind_particle(rng, bounds);
+            continue;
+        };
+        if !in_bounds || particle.age >= particle.max_age {
+            *particle = spawn_wind_particle(rng, bounds);
+            continue;
+        }
+        let metres = WIND_VISUAL_SPEED * dt as f64 * meters_per_px;
+        let dlat = v as f64 * metres / 111_320.0;
+        let dlon = u as f64 * metres
+            / (111_320.0 * particle.lat.to_radians().cos().max(0.15));
+        particle.lat = (particle.lat + dlat).clamp(-85.0, 85.0);
+        particle.lon += dlon;
+        if grid.sample(particle.lat, particle.lon).is_none() {
+            *particle = spawn_wind_particle(rng, bounds);
+        } else {
+            push_wind_trail(particle);
+        }
+    }
+}
+
+/// Draw the animated wind-flow particles as short, speed-coloured streaks.
+pub(super) fn draw_wind_particles(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    viewport: &shumate::Viewport,
+    grid: &WindGrid,
+    particles: &[WindParticle],
+) {
+    if w <= 0 || h <= 0 || particles.is_empty() {
+        return;
+    }
+    cr.set_line_cap(gtk::cairo::LineCap::Round);
+    cr.set_line_join(gtk::cairo::LineJoin::Round);
+    for particle in particles {
+        let (u, v) = grid.sample(particle.lat, particle.lon).unwrap_or((0.0, 0.0));
+        let [r, g, b, a] = wind_field::speed_color_rgba(u.hypot(v));
+        let mut previous: Option<(f64, f64)> = None;
+        cr.new_path();
+        for &(lat, lon) in particle.trail.iter().take(particle.trail_len) {
+            let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
+            if !x.is_finite() || !y.is_finite() {
+                previous = None;
+                continue;
+            }
+            if let Some((px, py)) = previous {
+                cr.move_to(px, py);
+                cr.line_to(x, y);
+            }
+            previous = Some((x, y));
+        }
+        cr.set_source_rgba(
+            r as f64 / 255.0,
+            g as f64 / 255.0,
+            b as f64 / 255.0,
+            (a as f64 / 255.0) * 0.85,
+        );
+        cr.set_line_width(1.6);
+        let _ = cr.stroke();
+        if let Some((x, y)) = previous {
+            cr.new_path();
+            cr.arc(x, y, 1.25, 0.0, std::f64::consts::TAU);
+            cr.set_source_rgba(
+                r as f64 / 255.0,
+                g as f64 / 255.0,
+                b as f64 / 255.0,
+                (a as f64 / 255.0).min(0.95),
+            );
             let _ = cr.fill();
         }
     }

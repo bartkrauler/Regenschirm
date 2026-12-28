@@ -117,6 +117,26 @@ fn report_region_matches(state: Option<&str>, lat: f64, lon: f64, region: &str) 
     report::region_for(state, lat, lon).is_none_or(|expected| expected == region)
 }
 
+fn legend_to_ffi(
+    legend: &regenschirm_core::map_layers::MapLayerLegend,
+    comma: bool,
+) -> FfiMapLayerLegend {
+    FfiMapLayerLegend {
+        style: legend.style.into(),
+        unit: legend.unit.to_string(),
+        period: tr(legend.period_key),
+        description: tr(legend.description_key),
+        stops: legend
+            .stops
+            .iter()
+            .map(|stop| FfiLegendStop {
+                color_hex: stop.color_hex.to_string(),
+                label: regenschirm_core::map_layers::legend_label(stop.label, comma),
+            })
+            .collect(),
+    }
+}
+
 impl ClientState {
     fn report_region_refetch(&self, lat: f64, lon: f64, next_state: Option<&str>) -> bool {
         if regenschirm_core::provider::resolve(lat, lon)
@@ -1644,6 +1664,43 @@ impl RegenschirmClient {
             cloud_cover_text: w.cloud_cover.map(|v| u.percent(v)),
             hourly,
             daily,
+        })
+    }
+
+    /// Localized wind-speed color scale using the active wind unit.
+    pub fn wind_particles_legend(&self) -> FfiMapLayerLegend {
+        let (units, comma) = self.with_state(|s| (s.units, s.units.comma));
+        let legend = regenschirm_core::wind_field::wind_flow_legend(&units);
+        legend_to_ffi(&legend, comma)
+    }
+
+    /// Fetch the ICON 10 m wind grid around the active place for one timeline slot.
+    pub fn fetch_wind_grid(&self, time_iso: Option<String>) -> Result<FfiWindGrid, FfiError> {
+        let (lat, lon, _) = self.loc()?;
+        if !regenschirm_core::provider::capabilities_for(lat, lon).wind_particles {
+            return Err(err("wind flow is not available for this location".into()));
+        }
+        let radius = self.with_state(|s| {
+            regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64
+        });
+        let grid = regenschirm_core::wind_field::fetch(
+            lat,
+            lon,
+            radius,
+            time_iso.as_deref(),
+        )
+        .map_err(err)?;
+        Ok(FfiWindGrid {
+            width: grid.width,
+            height: grid.height,
+            north: grid.north,
+            south: grid.south,
+            west: grid.west,
+            east: grid.east,
+            u: grid.u,
+            v: grid.v,
+            timestamp: grid.timestamp,
+            attribution: regenschirm_core::wind_field::ATTRIBUTION.to_string(),
         })
     }
 

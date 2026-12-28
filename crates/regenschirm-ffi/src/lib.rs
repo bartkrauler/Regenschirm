@@ -465,6 +465,36 @@ mod tests {
     }
 
     #[test]
+    fn phase4_wind_capability_and_legend_are_exposed() {
+        let _guard = lock();
+        let client = test_client();
+        client.update_settings(
+            FfiAppSettings::from(&AppSettings::default()),
+            "en".to_string(),
+            false,
+        );
+        let hamburg = client.set_location(
+            53.5511,
+            9.9937,
+            "Hamburg".into(),
+            false,
+            "Europe/Berlin".into(),
+        );
+        assert!(hamburg.capabilities.wind_particles);
+        let wind = client.wind_particles_legend();
+        assert_eq!(wind.stops.len(), 7);
+        assert!(!wind.unit.is_empty());
+        let paris = client.set_location(
+            48.8566,
+            2.3522,
+            "Paris".into(),
+            false,
+            "Europe/Paris".into(),
+        );
+        assert!(!paris.capabilities.wind_particles);
+    }
+
+    #[test]
     fn cached_meteoalarm_feed_loads_offline_for_the_new_point() {
         let _guard = lock();
         use std::sync::atomic::{AtomicU64, Ordering};

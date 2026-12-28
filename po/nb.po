@@ -1855,3 +1855,12 @@ msgstr "Hel fjær"
 
 msgid "Pennant"
 msgstr "Flagg"
+
+msgid "Wind flow (ICON)"
+msgstr "Vindstrøm (ICON)"
+
+msgid "10 m wind flow"
+msgstr "Vindstrøm på 10 m"
+
+msgid "Animated particles show wind direction and speed at 10 m above ground"
+msgstr "Animerte partikler viser vindretning og vindhastighet 10 m over bakken"

@@ -1084,3 +1084,14 @@ fn station_cache_ttl_and_concurrency_guard() {
     assert!(station_cache_store_ok(false, t0, Some((later, false))));
     assert!(station_cache_store_ok(true, t0, Some((later, true))));
 }
+
+#[test]
+fn wind_particles_capability_is_dwd_only() {
+    let dwd = capabilities(ProviderId::Dwd);
+    assert!(dwd.wind_particles);
+    assert!(capabilities_for(52.52, 13.405).wind_particles);
+    for id in [ProviderId::OpenMeteo, ProviderId::MeteoSwiss, ProviderId::Smhi, ProviderId::Eccc] {
+        assert!(!capabilities(id).wind_particles, "{id:?}");
+    }
+    assert!(!capabilities_for(48.8566, 2.3522).wind_particles);
+}
