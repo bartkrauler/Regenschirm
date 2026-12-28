@@ -810,7 +810,6 @@ impl ClientState {
                     alert_source: self.lat.zip(self.lon).and_then(|(la, lo)| {
                         regenschirm_core::provider::alert_attribution_for(la, lo)
                     }),
-                    road_weather: false,
                     hourly_open_meteo: self.weather.as_ref().is_some_and(|w| w.hourly_open_meteo),
                     aurora: self.aurora.as_ref().is_some_and(|r| r.relevant()),
                     confidence: self.settings.confidence_band
@@ -1476,27 +1475,17 @@ impl RegenschirmClient {
         east: f64,
         zoom: f64,
     ) -> Result<FfiRoadClusterList, FfiError> {
-        let units = self.with_state(|s| s.units);
         let clusters = regenschirm_core::road_weather::fetch_clusters_in_bbox(
             north, south, west, east, zoom, Utc::now(),
         ).map_err(err)?;
         let clusters = clusters
             .into_iter()
-            .map(|cluster| {
-                let (id, name, elevation_m) = match cluster.station {
-                    Some(station) => (Some(station.id), Some(station.name), station.elevation_m),
-                    None => (None, None, None),
-                };
-                FfiRoadCluster {
-                    lat: cluster.lat,
-                    lon: cluster.lon,
-                    count: cluster.count as u32,
-                    risk: cluster.risk.into(),
-                    id,
-                    name,
-                    road_temp_text: cluster.road_temp_c.map(|t| units.temperature(t)),
-                    elevation_m,
-                }
+            .map(|cluster| FfiRoadCluster {
+                lat: cluster.lat,
+                lon: cluster.lon,
+                count: cluster.count as u32,
+                risk: cluster.risk.into(),
+                id: cluster.station.map(|station| station.id),
             })
             .collect();
         Ok(FfiRoadClusterList {

@@ -12,7 +12,7 @@ use bzip2_rs::DecoderReader;
 use chrono::{DateTime, Duration, Utc};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Cursor, Read};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration as StdDuration, Instant};
 
 pub const ATTRIBUTION: &str = "DWD SWSMOS";
@@ -167,7 +167,6 @@ pub struct RoadCluster {
     pub lon: f64,
     pub count: usize,
     pub risk: IceRisk,
-    pub road_temp_c: Option<f64>,
     pub station: Option<RoadStation>,
 }
 
@@ -188,7 +187,7 @@ pub struct ForecastSnapshot {
 
 static CATALOG_CACHE: LazyLock<Mutex<Option<(Instant, Vec<RoadStation>)>>> =
     LazyLock::new(|| Mutex::new(None));
-static FORECAST_CACHE: LazyLock<Mutex<Option<(Instant, ForecastSnapshot)>>> =
+static FORECAST_CACHE: LazyLock<Mutex<Option<(Instant, Arc<ForecastSnapshot>)>>> =
     LazyLock::new(|| Mutex::new(None));
 
 /// True when the viewport overlaps the German SWSMOS coverage box.
@@ -419,14 +418,17 @@ fn load_catalog() -> ApiResult<Vec<RoadStation>> {
     Ok(stations)
 }
 
-fn load_forecast(now: DateTime<Utc>) -> ApiResult<ForecastSnapshot> {
-    if let Ok(guard) = FORECAST_CACHE.lock() {
-        if let Some((at, snapshot)) = guard.as_ref() {
-            if at.elapsed() < FORECAST_TTL {
-                return Ok(snapshot.clone());
-            }
+fn load_forecast(now: DateTime<Utc>) -> ApiResult<Arc<ForecastSnapshot>> {
+    let mut guard = FORECAST_CACHE
+        .lock()
+        .map_err(|_| "forecast cache poisoned".to_string())?;
+    if let Some((at, snapshot)) = guard.as_ref() {
+        if at.elapsed() < FORECAST_TTL {
+            return Ok(Arc::clone(snapshot));
         }
     }
+    // Hold the lock across the download so concurrent callers wait for this
+    // parse instead of each fetching and decoding the whole feed.
     let index = get_bytes_url(BASE_URL, &[], INDEX_BODY_LIMIT)?;
     let index = String::from_utf8_lossy(&index);
     let filename = latest_swsmos_filename(&index)
@@ -434,10 +436,8 @@ fn load_forecast(now: DateTime<Utc>) -> ApiResult<ForecastSnapshot> {
     let bytes = get_bytes_url(&format!("{BASE_URL}{filename}"), &[], FORECAST_BODY_LIMIT)?;
     let decoder = DecoderReader::new(Cursor::new(bytes));
     let reader = BufReader::new(decoder.take(FORECAST_DECOMP_LIMIT));
-    let snapshot = parse_forecast_stream(reader, now)?;
-    if let Ok(mut guard) = FORECAST_CACHE.lock() {
-        *guard = Some((Instant::now(), snapshot.clone()));
-    }
+    let snapshot = Arc::new(parse_forecast_stream(reader, now)?);
+    *guard = Some((Instant::now(), Arc::clone(&snapshot)));
     Ok(snapshot)
 }
 
@@ -453,7 +453,6 @@ fn hour_for_now<'a>(hours: &'a [RoadHour], now: DateTime<Utc>) -> Option<&'a Roa
 struct RiskEntry {
     station: RoadStation,
     risk: IceRisk,
-    road_temp_c: Option<f64>,
 }
 
 fn cluster_entries(entries: &[RiskEntry], zoom: f64) -> Vec<RoadCluster> {
@@ -479,16 +478,6 @@ fn cluster_entries(entries: &[RiskEntry], zoom: f64) -> Vec<RoadCluster> {
             .map(|group| {
                 let count = group.len();
                 let risk = group.iter().map(|e| e.risk).max().unwrap_or(IceRisk::None);
-                let temps: Vec<f64> = group
-                    .iter()
-                    .filter_map(|e| e.road_temp_c)
-                    .filter(|t| t.is_finite())
-                    .collect();
-                let road_temp_c = if temps.is_empty() {
-                    None
-                } else {
-                    Some(temps.iter().sum::<f64>() / temps.len() as f64)
-                };
                 if count == 1 {
                     let station = &group[0].station;
                     RoadCluster {
@@ -496,7 +485,6 @@ fn cluster_entries(entries: &[RiskEntry], zoom: f64) -> Vec<RoadCluster> {
                         lon: station.lon,
                         count: 1,
                         risk,
-                        road_temp_c,
                         station: Some(station.clone()),
                     }
                 } else {
@@ -516,7 +504,6 @@ fn cluster_entries(entries: &[RiskEntry], zoom: f64) -> Vec<RoadCluster> {
                         lon,
                         count,
                         risk,
-                        road_temp_c,
                         station: None,
                     }
                 }
@@ -547,7 +534,6 @@ fn entries_in_bbox(
             Some(RiskEntry {
                 station: station.clone(),
                 risk: IceRisk::from_condition(hour.condition, hour.road_temp_c),
-                road_temp_c: hour.road_temp_c,
             })
         })
         .collect()
@@ -571,6 +557,15 @@ pub fn fetch_clusters_in_bbox(
     Ok(cluster_entries(&entries, zoom))
 }
 
+fn hours_from_current_hour(hours: &[RoadHour], now: DateTime<Utc>) -> Vec<RoadHour> {
+    let start = now.format("%Y-%m-%dT%H:00:00Z").to_string();
+    hours
+        .iter()
+        .filter(|hour| hour.timestamp.as_str() >= start.as_str())
+        .cloned()
+        .collect()
+}
+
 /// Full 48-hour detail for one catalog station from the cached SWSMOS snapshot.
 pub fn station_detail(id: &str, now: DateTime<Utc>) -> ApiResult<Option<RoadStationDetail>> {
     let stations = load_catalog()?;
@@ -578,7 +573,11 @@ pub fn station_detail(id: &str, now: DateTime<Utc>) -> ApiResult<Option<RoadStat
         return Ok(None);
     };
     let snapshot = load_forecast(now)?;
-    let hours = snapshot.hours.get(id).cloned().unwrap_or_default();
+    let hours = snapshot
+        .hours
+        .get(id)
+        .map(|rows| hours_from_current_hour(rows, now))
+        .unwrap_or_default();
     let current = hour_for_now(&hours, now);
     let current_condition = current
         .map(|hour| hour.condition)
@@ -588,7 +587,7 @@ pub fn station_detail(id: &str, now: DateTime<Utc>) -> ApiResult<Option<RoadStat
         .unwrap_or(IceRisk::None);
     Ok(Some(RoadStationDetail {
         station,
-        run_timestamp: snapshot.run_timestamp,
+        run_timestamp: snapshot.run_timestamp.clone(),
         current_risk,
         current_condition,
         hours,
@@ -740,6 +739,28 @@ A006;54.889156;8.908735;202612281000;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;1;7.4
     }
 
     #[test]
+    fn detail_hours_skip_the_stale_first_hour_inside_the_cache_window() {
+        let parsed_at = DateTime::parse_from_rfc3339("2026-12-28T17:50:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let csv = "\
+ID;Lat;Lon;YYYYMMDDHHmm;TL;TLSTA;RRL1c;RRS1c;RR6;WWL6;WWS3;RRS3c;R650;RC;TS;TD
+202612281700
+A006;54.889156;8.908735;202612281700;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;1;7.4;5.7
+A006;54.889156;8.908735;202612281800;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;2;1.8;0.7
+A006;54.889156;8.908735;202612281900;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;3;-0.5;-1.2
+";
+        let snapshot = parse_forecast_stream(Cursor::new(csv.as_bytes()), parsed_at).unwrap();
+        assert_eq!(snapshot.hours["A006"].len(), 3);
+        let opened_at = DateTime::parse_from_rfc3339("2026-12-28T18:45:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let hours = hours_from_current_hour(&snapshot.hours["A006"], opened_at);
+        assert_eq!(hours.len(), 2);
+        assert_eq!(hours[0].timestamp, "2026-12-28T18:00:00Z");
+    }
+
+    #[test]
     fn bzip2_stream_roundtrip_parses_forecast() {
         // Static small bzip2 fixture embedded as hex: compressed with bzip2
         // during development; kept tiny for deterministic offline tests.
@@ -772,17 +793,14 @@ A006;54.889156;8.908735;202612281000;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;1;7.4
             RiskEntry {
                 station: station("A", 52.50, 13.40),
                 risk: IceRisk::None,
-                road_temp_c: Some(5.0),
             },
             RiskEntry {
                 station: station("B", 52.51, 13.41),
                 risk: IceRisk::High,
-                road_temp_c: Some(-1.0),
             },
             RiskEntry {
                 station: station("C", 50.0, 10.0),
                 risk: IceRisk::Caution,
-                road_temp_c: Some(1.0),
             },
         ];
         let clusters = cluster_entries(&entries, 7.0);

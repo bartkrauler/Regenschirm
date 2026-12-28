@@ -118,8 +118,6 @@ pub struct UsedSources {
     /// The river-level tile is showing a river gauge (PEGELONLINE, IMGW,
     /// NOAA NWPS or the UK/French flood services).
     pub flood: bool,
-    /// DWD SWSMOS road-weather points are shown.
-    pub road_weather: bool,
     /// Attribution pair for the flood service that produced the shown river
     /// gauge (None when no gauge is shown).
     pub flood_source: Option<(&'static str, &'static str)>,
@@ -176,9 +174,6 @@ pub fn active_attribution(
             // from the DWD GeoServer.
             out.push(("DWD Open Data", "https://opendata.dwd.de"));
             out.push(("DWD GeoServer", "https://maps.dwd.de"));
-            if used.road_weather {
-                out.push((crate::road_weather::ATTRIBUTION, "https://opendata.dwd.de/weather/local_forecasts/swsmos/"));
-            }
             if used.alerts && !used.civil_failed {
                 out.push(("BBK / NINA (warnung.bund.de)", "https://warnung.bund.de"));
             }

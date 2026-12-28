@@ -495,6 +495,8 @@ fun RadarCard(
     var stationDetailLoading by remember { mutableStateOf(false) }
     var showRoadWeather by remember(hasRoadWeather) { mutableStateOf(false) }
     var roadViewport by remember(lat, lon) { mutableStateOf<StationViewport?>(null) }
+    var roadAvailable by remember(lat, lon) { mutableStateOf(hasRoadWeather) }
+    val roadWeatherAvailable = hasRoadWeather && roadAvailable
     var roadGeoJson by remember(lat, lon) { mutableStateOf("") }
     var roadAttribution by remember(lat, lon) { mutableStateOf("") }
     var selectedRoadId by remember { mutableStateOf<String?>(null) }
@@ -606,9 +608,9 @@ fun RadarCard(
         }
         stationDetailLoading = false
     }
-    LaunchedEffect(showRoadWeather, hasRoadWeather, roadViewport) {
+    LaunchedEffect(showRoadWeather, roadWeatherAvailable, roadViewport) {
         val vp = roadViewport
-        if (!showRoadWeather || !hasRoadWeather || vp == null) {
+        if (!showRoadWeather || !roadWeatherAvailable || vp == null) {
             roadGeoJson = ""
             roadAttribution = ""
             return@LaunchedEffect
@@ -675,6 +677,9 @@ fun RadarCard(
         }
         if (!hasStations) showStations = false
         if (!hasRoadWeather) showRoadWeather = false
+    }
+    LaunchedEffect(roadWeatherAvailable) {
+        if (!roadWeatherAvailable) showRoadWeather = false
     }
 
     // Advance by timestamp so radar refreshes and model timeline loads preserve
@@ -775,7 +780,7 @@ fun RadarCard(
                         hasStations = hasStations,
                         showStations = showStations,
                         stationsGeoJson = stationsGeoJson,
-                        hasRoadWeather = hasRoadWeather,
+                        hasRoadWeather = roadWeatherAvailable,
                         showRoadWeather = showRoadWeather,
                         roadGeoJson = roadGeoJson,
                         onToggleRain = { showRain = !showRain },
@@ -807,6 +812,11 @@ fun RadarCard(
                         onStationTap = { selectedStation = it },
                         onToggleRoadWeather = { showRoadWeather = !showRoadWeather },
                         onRoadViewport = { roadViewport = it },
+                        onRoadAvailability = { vp ->
+                            roadAvailable = viewModel.roadWeatherAvailable(
+                                vp.north, vp.south, vp.west, vp.east,
+                            )
+                        },
                         onRoadTap = { id -> selectedRoadId = id },
                         warningsGeoJson = warningsGeoJson,
                         stormsPolygons = stormsPolygons,
@@ -1051,7 +1061,7 @@ fun RadarCard(
                 quotaNote = quotaNote,
                 tr = tr,
             )
-            if (showRoadWeather && hasRoadWeather) {
+            if (showRoadWeather && roadWeatherAvailable) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(top = 4.dp),
@@ -1790,6 +1800,7 @@ private fun RadarMap(
     onStationTap: (FfiStationCluster) -> Unit,
     onToggleRoadWeather: () -> Unit,
     onRoadViewport: (StationViewport) -> Unit,
+    onRoadAvailability: (StationViewport) -> Unit,
     onRoadTap: (String) -> Unit,
     warningsGeoJson: String,
     stormsPolygons: String,
@@ -1809,6 +1820,7 @@ private fun RadarMap(
     val currentOnStationTap by rememberUpdatedState(onStationTap)
     val currentShowRoadWeather by rememberUpdatedState(showRoadWeather)
     val currentOnRoadViewport by rememberUpdatedState(onRoadViewport)
+    val currentOnRoadAvailability by rememberUpdatedState(onRoadAvailability)
     val currentOnRoadTap by rememberUpdatedState(onRoadTap)
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -1864,6 +1876,13 @@ private fun RadarMap(
         val view = mapView
         if (showStations && map != null && view != null) {
             stationViewportFor(map, view)?.let(onStationsViewport)
+        }
+    }
+    LaunchedEffect(mapLibreMap, mapView) {
+        val map = mapLibreMap
+        val view = mapView
+        if (map != null && view != null) {
+            stationViewportFor(map, view)?.let(currentOnRoadAvailability)
         }
     }
     LaunchedEffect(showRoadWeather, mapLibreMap, mapView) {
@@ -1981,11 +2000,11 @@ private fun RadarMap(
                                 bearing = map.cameraPosition.bearing.toFloat()
                             }
                             map.addOnCameraIdleListener {
-                                if (currentShowStations) {
-                                    stationViewportFor(map, view)?.let(currentOnStationsViewport)
-                                }
-                                if (currentShowRoadWeather) {
-                                    stationViewportFor(map, view)?.let(currentOnRoadViewport)
+                                val vp = stationViewportFor(map, view)
+                                if (vp != null) {
+                                    currentOnRoadAvailability(vp)
+                                    if (currentShowStations) currentOnStationsViewport(vp)
+                                    if (currentShowRoadWeather) currentOnRoadViewport(vp)
                                 }
                             }
                             val styleUrl = if (dark) {
@@ -2731,7 +2750,6 @@ internal fun roadClustersFeatureCollection(clusters: List<FfiRoadCluster>): Stri
             append("\"count\":").append(cluster.count)
             append(",\"risk\":\"").append(iceRiskKey(cluster.risk)).append("\"")
             cluster.id?.let { append(",\"id\":\"").append(jsonEscape(it)).append("\"") }
-            cluster.name?.let { append(",\"name\":\"").append(jsonEscape(it)).append("\"") }
         }
         "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[${cluster.lon},${cluster.lat}]},\"properties\":{$props}}"
     }

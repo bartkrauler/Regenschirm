@@ -605,9 +605,6 @@ pub struct FfiRoadCluster {
     pub count: u32,
     pub risk: FfiIceRisk,
     pub id: Option<String>,
-    pub name: Option<String>,
-    pub road_temp_text: Option<String>,
-    pub elevation_m: Option<f64>,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]

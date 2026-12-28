@@ -1086,19 +1086,9 @@ fn station_cache_ttl_and_concurrency_guard() {
 }
 
 #[test]
-fn road_weather_capability_and_attribution_are_dwd_only() {
+fn road_weather_capability_is_dwd_only() {
     assert!(capabilities(ProviderId::Dwd).road_weather);
     assert!(capabilities_for(52.52, 13.405).road_weather);
     assert!(!capabilities_for(48.8566, 2.3522).road_weather);
     assert!(!capabilities(ProviderId::OpenMeteo).road_weather);
-    let with_road = active_attribution(
-        Some(ProviderId::Dwd),
-        UsedSources { road_weather: true, ..UsedSources::default() },
-    );
-    assert!(with_road.iter().any(|(name, _)| *name == "DWD SWSMOS"), "{with_road:?}");
-    let without_road = active_attribution(
-        Some(ProviderId::Dwd),
-        UsedSources::default(),
-    );
-    assert!(!without_road.iter().any(|(name, _)| *name == "DWD SWSMOS"));
 }
