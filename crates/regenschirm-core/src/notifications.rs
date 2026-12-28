@@ -7,7 +7,7 @@
 //! Rain, storm, pollen and aurora channels keep separate cooldown/date fields
 //! in `AppSettings`.
 
-use crate::alerts::{alert_validity_text_at, is_civil, severity_rank, visible_alerts};
+use crate::alerts::{alert_validity_text_at, is_civil, severity_rank, visible_alerts, AlertCategory};
 use crate::api::{Alert, AlertsResponse};
 use crate::i18n::{tr, tr_fmt};
 use crate::pollen::{PollenKind, PollenLevel, PollenReport};
@@ -16,6 +16,7 @@ use crate::settings::AppSettings;
 use crate::storms::StormNowcast;
 use crate::units::Units;
 use chrono::{DateTime, Utc};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationChannel {
@@ -113,6 +114,23 @@ pub fn skipped_saved_place_ids(
     ids
 }
 
+/// Filter for a skipped saved place matching `place_key` that is covered by
+/// the active check (same warning region and within `SAVED_PLACE_MIN_DISTANCE_KM`).
+pub fn skipped_saved_place_filter<'a>(
+    saved: &'a [crate::location::SavedLocation],
+    active_lat: f64,
+    active_lon: f64,
+    place_key: &str,
+) -> Option<&'a BTreeMap<String, String>> {
+    saved
+        .iter()
+        .find(|p| {
+            place_id(p.lat, p.lon) == place_key
+                && covered_by_active_check(active_lat, active_lon, p.lat, p.lon, true)
+        })
+        .and_then(|p| p.alert_filter.as_ref())
+}
+
 /// Saved places that are far enough from the active location, or use a
 /// different warning region/provider, to need their own warning check.
 pub fn saved_places_to_watch(
@@ -130,6 +148,40 @@ pub fn saved_places_to_watch(
         ))
         .cloned()
         .collect()
+}
+
+/// Filter to apply to the active location: prefer an exact saved match (~1 km),
+/// else fall back to the nearest saved place covered by the active check when
+/// saved-place notifications are enabled.
+pub fn active_alert_filter<'a>(
+    saved: &'a [crate::location::SavedLocation],
+    active_lat: f64,
+    active_lon: f64,
+    notify_saved_places: bool,
+    cache: Option<&crate::cache::Cache>,
+) -> Option<&'a BTreeMap<String, String>> {
+    if let Some(exact) = saved.iter().find(|p| {
+        crate::location::is_same_coords(active_lat, active_lon, p.lat, p.lon)
+            && !crate::provider::warning_region_changed(active_lat, active_lon, p.lat, p.lon)
+    }) {
+        return exact.alert_filter.as_ref();
+    }
+    if !notify_saved_places {
+        return None;
+    }
+    let comparable =
+        crate::provider::warning_regions_comparable(cache, active_lat, active_lon);
+    saved
+        .iter()
+        .filter(|p| {
+            covered_by_active_check(active_lat, active_lon, p.lat, p.lon, comparable)
+        })
+        .min_by(|a, b| {
+            let da = crate::pollen::distance_km(active_lat, active_lon, a.lat, a.lon);
+            let db = crate::pollen::distance_km(active_lat, active_lon, b.lat, b.lon);
+            da.total_cmp(&db)
+        })
+        .and_then(|p| p.alert_filter.as_ref())
 }
 
 /// Dedup key for one alert; severity is included so a severity upgrade notifies
@@ -153,20 +205,43 @@ fn scoped_alert_key(a: &Alert, place: &str) -> String {
     format!("{place}|{}", alert_key(a))
 }
 
-fn filter_alerts<'a>(resp: &'a AlertsResponse, min_severity: &str, now: DateTime<Utc>) -> Vec<&'a Alert> {
-    let min_rank = severity_rank(Some(min_severity));
+/// Whether one alert passes the global minimum severity and optional per-place
+/// category overrides (`"off"` mutes a category; unlisted categories fall back
+/// to `min_severity`). Civil alerts always pass; cancellations never pass.
+pub fn alert_matches_filter(
+    a: &Alert,
+    min_severity: &str,
+    place_filter: Option<&BTreeMap<String, String>>,
+) -> bool {
+    if a.is_cancel {
+        return false;
+    }
+    if is_civil(a) {
+        return true;
+    }
+    let min_rank = match place_filter
+        .and_then(|map| map.get(AlertCategory::classify(a).as_key()))
+        .map(|s| s.trim())
+    {
+        Some(v) if v.eq_ignore_ascii_case("off") => return false,
+        Some(v) => {
+            let r = severity_rank(Some(v));
+            if r >= 0 { r } else { severity_rank(Some(min_severity)) }
+        }
+        None => severity_rank(Some(min_severity)),
+    };
+    min_rank <= 0 || severity_rank(a.severity.as_deref()) >= min_rank
+}
+
+fn filter_alerts<'a>(
+    resp: &'a AlertsResponse,
+    min_severity: &str,
+    place_filter: Option<&BTreeMap<String, String>>,
+    now: DateTime<Utc>,
+) -> Vec<&'a Alert> {
     visible_alerts(resp, now)
         .into_iter()
-        // Cancellations never notify (civil or not); civil warnings always qualify.
-        .filter(|a| {
-            if a.is_cancel {
-                false
-            } else if is_civil(a) {
-                true
-            } else {
-                min_rank <= 0 || severity_rank(a.severity.as_deref()) >= min_rank
-            }
-        })
+        .filter(|a| alert_matches_filter(a, min_severity, place_filter))
         .collect()
 }
 
@@ -252,7 +327,17 @@ pub fn active_alert_ids(
     now: DateTime<Utc>,
     id_place: Option<&str>,
 ) -> Vec<String> {
-    filter_alerts(resp, &settings.notify_warning_min_severity, now)
+    active_alert_ids_filtered(resp, settings, None, now, id_place)
+}
+
+pub fn active_alert_ids_filtered(
+    resp: &AlertsResponse,
+    settings: &AppSettings,
+    place_filter: Option<&BTreeMap<String, String>>,
+    now: DateTime<Utc>,
+    id_place: Option<&str>,
+) -> Vec<String> {
+    filter_alerts(resp, &settings.notify_warning_min_severity, place_filter, now)
         .into_iter()
         .map(|a| alert_event_id(a, id_place))
         .collect()
@@ -287,8 +372,7 @@ fn alert_events(
                 id: alert_event_id(a, id_place),
                 title,
                 body,
-                high_priority: civil
-                    || matches!(a.severity.as_deref(), Some("severe") | Some("extreme")),
+                high_priority: civil || severity_rank(a.severity.as_deref()) >= 2,
             }
         })
         .collect()
@@ -323,10 +407,26 @@ pub fn check_saved_place_alerts_scoped(
     place_name: &str,
     prior_seen: &[String],
 ) -> (Vec<NotificationEvent>, Vec<String>) {
+    check_saved_place_alerts_filtered(
+        resp, settings, None, units, now, place_key, seen_scope, place_name, prior_seen,
+    )
+}
+
+pub fn check_saved_place_alerts_filtered(
+    resp: &AlertsResponse,
+    settings: &AppSettings,
+    place_filter: Option<&BTreeMap<String, String>>,
+    units: &Units,
+    now: DateTime<Utc>,
+    place_key: &str,
+    seen_scope: &str,
+    place_name: &str,
+    prior_seen: &[String],
+) -> (Vec<NotificationEvent>, Vec<String>) {
     if !(settings.notify_warnings && settings.notify_saved_places) {
         return (Vec::new(), prior_seen.to_vec());
     }
-    let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
+    let active = filter_alerts(resp, &settings.notify_warning_min_severity, place_filter, now);
     let new = alert_diff(active, prior_seen, seen_scope);
     let seen = updated_seen_keys(resp, prior_seen, now, seen_scope);
     let de = crate::i18n::lang().is_german();
@@ -402,6 +502,26 @@ pub fn check_notifications_scoped(
     place: &str,
     seen_scope: &str,
 ) -> NotificationCheckResult {
+    check_notifications_filtered(
+        alerts, rain, storm, pollen, aurora, settings, None, units, now, today, hour, place, seen_scope,
+    )
+}
+
+pub fn check_notifications_filtered(
+    alerts: Option<&AlertsResponse>,
+    rain: Option<Nowcast>,
+    storm: Option<StormNowcast>,
+    pollen: Option<&PollenReport>,
+    aurora: Option<&crate::aurora::AuroraReport>,
+    settings: &AppSettings,
+    place_filter: Option<&BTreeMap<String, String>>,
+    units: &Units,
+    now: DateTime<Utc>,
+    today: &str,
+    hour: u32,
+    place: &str,
+    seen_scope: &str,
+) -> NotificationCheckResult {
     let now_ts = now.timestamp();
     let de = crate::i18n::lang().is_german();
     let mut result = NotificationCheckResult {
@@ -416,7 +536,7 @@ pub fn check_notifications_scoped(
     if settings.notify_warnings {
         if let Some(resp) = alerts {
             // A missing alert answer leaves persisted seen keys untouched.
-            let active = filter_alerts(resp, &settings.notify_warning_min_severity, now);
+            let active = filter_alerts(resp, &settings.notify_warning_min_severity, place_filter, now);
             let new = alert_diff(active, &settings.notified_alerts, seen_scope);
             result.notified_alerts = updated_seen_keys(resp, &settings.notified_alerts, now, seen_scope);
             result.events.extend(alert_events(new, units, now, de, None, Some(place)));
@@ -617,14 +737,14 @@ mod tests {
         resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
         resp.alerts[0].severity = Some("minor".into());
         let now = Utc::now();
-        assert_eq!(filter_alerts(&resp, "minor", now).len(), 1);
-        assert!(filter_alerts(&resp, "moderate", now).is_empty());
-        assert!(filter_alerts(&resp, "severe", now).is_empty());
+        assert_eq!(filter_alerts(&resp, "minor", None, now).len(), 1);
+        assert!(filter_alerts(&resp, "moderate", None, now).is_empty());
+        assert!(filter_alerts(&resp, "severe", None, now).is_empty());
 
         // Missing severity must still notify when "All (minor)" is selected.
         resp.alerts[0].severity = None;
-        assert_eq!(filter_alerts(&resp, "minor", now).len(), 1);
-        assert!(filter_alerts(&resp, "moderate", now).is_empty());
+        assert_eq!(filter_alerts(&resp, "minor", None, now).len(), 1);
+        assert!(filter_alerts(&resp, "moderate", None, now).is_empty());
     }
 
     #[test]
@@ -634,7 +754,7 @@ mod tests {
         resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
         resp.alerts[0].severity = Some("minor".into());
         let now = Utc::now();
-        assert!(filter_alerts(&resp, "severe", now).is_empty());
+        assert!(filter_alerts(&resp, "severe", None, now).is_empty());
         let place = "52.52,13.41";
         assert_eq!(all_alert_keys(&resp, now, place), vec![scoped_alert_key(&resp.alerts[0], place)]);
     }
@@ -924,9 +1044,9 @@ mod tests {
         assert!(!crate::provider::warning_regions_comparable(Some(&nl_cache), 52.90, 4.70));
 
         let saved = vec![
-            crate::location::SavedLocation { name: "Rome".into(), lat: 41.9028, lon: 12.4964 },
-            crate::location::SavedLocation { name: "Rome nearby".into(), lat: 41.90286, lon: 12.4964 },
-            crate::location::SavedLocation { name: "Milan".into(), lat: 45.4642, lon: 9.19 },
+            crate::location::SavedLocation { name: "Rome".into(), lat: 41.9028, lon: 12.4964, alert_filter: None },
+            crate::location::SavedLocation { name: "Rome nearby".into(), lat: 41.90286, lon: 12.4964, alert_filter: None },
+            crate::location::SavedLocation { name: "Milan".into(), lat: 45.4642, lon: 9.19, alert_filter: None },
         ];
         let watched = saved_places_to_watch(&saved, 41.9028, 12.4964, Some(&emma_cache));
         assert_eq!(watched.len(), 1);
@@ -938,7 +1058,7 @@ mod tests {
         // Across a warning-region border, a nearby saved place needs its own
         // check instead of being skipped by distance.
         let border_saved = vec![
-            crate::location::SavedLocation { name: "Swiss side".into(), lat: 47.646, lon: 9.178 },
+            crate::location::SavedLocation { name: "Swiss side".into(), lat: 47.646, lon: 9.178, alert_filter: None },
         ];
         assert!(
             crate::pollen::distance_km(47.663, 9.175, 47.646, 9.178)
@@ -950,7 +1070,7 @@ mod tests {
         // Without warning coverage on the active side, a nearby saved place
         // is not treated as covered by the active check.
         let no_feed_saved = vec![
-            crate::location::SavedLocation { name: "Nearby".into(), lat: 55.750, lon: 37.617 },
+            crate::location::SavedLocation { name: "Nearby".into(), lat: 55.750, lon: 37.617, alert_filter: None },
         ];
         assert!(!crate::provider::capabilities_for(55.755, 37.615).warnings);
         assert_eq!(saved_places_to_watch(&no_feed_saved, 55.755, 37.615, None).len(), 1);
@@ -976,7 +1096,7 @@ mod tests {
             active_lat, active_lon, inside_lat, inside_lon,
         ));
         let smhi_saved = vec![crate::location::SavedLocation {
-            name: "Skåne".into(), lat: inside_lat, lon: inside_lon,
+            name: "Skåne".into(), lat: inside_lat, lon: inside_lon, alert_filter: None,
         }];
         assert_eq!(saved_places_to_watch(&smhi_saved, active_lat, active_lon, None).len(), 1);
         assert!(skipped_saved_place_ids(&smhi_saved, active_lat, active_lon, None).is_empty());
@@ -1085,5 +1205,141 @@ mod tests {
         assert!(aurora_notify_allowed(settings.last_aurora_notify, now.timestamp()));
         let again = check_notifications(None, None, None, None, Some(&report), &settings, &units(), now, "2026-12-01", 23, "52.52,13.41");
         assert_eq!(again.events.len(), 1);
+    }
+
+    #[test]
+    fn per_place_alert_filters_respect_category_and_severity() {
+        let mut frost = alert(1, "moderate");
+        frost.event_de = Some("FROST".into());
+        frost.expires = Some("2099-01-01T00:00:00+01:00".into());
+
+        let mut wind = alert(2, "moderate");
+        wind.event_en = Some("Gale Warning".into());
+        wind.expires = Some("2099-01-01T00:00:00+01:00".into());
+
+        let mut rain = alert(3, "Severe");
+        rain.event_en = Some("Heavy Rain".into());
+        rain.expires = Some("2099-01-01T00:00:00+01:00".into());
+
+        let mut civil = alert(4, "minor");
+        civil.source = crate::api::AlertSource::Nina;
+        civil.event_de = Some("FROST".into());
+        civil.expires = Some("2099-01-01T00:00:00+01:00".into());
+
+        let mut cancel = alert(5, "extreme");
+        cancel.event_en = Some("Heavy Rain".into());
+        cancel.is_cancel = true;
+        cancel.expires = Some("2099-01-01T00:00:00+01:00".into());
+
+        assert_eq!(AlertCategory::classify(&frost), AlertCategory::Frost);
+        assert_eq!(AlertCategory::classify(&wind), AlertCategory::Wind);
+        assert_eq!(AlertCategory::classify(&rain), AlertCategory::Rain);
+        assert_eq!(severity_rank(rain.severity.as_deref()), 2);
+
+        let mut filter = BTreeMap::new();
+        filter.insert("frost".into(), "off".into());
+        filter.insert("wind".into(), "severe".into());
+
+        assert!(!alert_matches_filter(&frost, "minor", Some(&filter)));
+        assert!(!alert_matches_filter(&wind, "minor", Some(&filter)));
+        assert!(alert_matches_filter(&rain, "minor", Some(&filter)));
+        // Civil alerts bypass category overrides; cancellations stay suppressed.
+        assert!(alert_matches_filter(&civil, "extreme", Some(&filter)));
+        assert!(!alert_matches_filter(&cancel, "minor", Some(&filter)));
+        // Unknown override strings fall back to the global minimum instead of widening.
+        let mut unknown = BTreeMap::new();
+        unknown.insert("wind".into(), "high".into());
+        assert!(!alert_matches_filter(&wind, "severe", Some(&unknown)));
+
+        let resp = AlertsResponse {
+            alerts: vec![frost, wind, rain, civil, cancel],
+            location: None,
+            civil_failed: false,
+            civil_fetched_at: None,
+        };
+        let now = Utc::now();
+        let ids = active_alert_ids_filtered(
+            &resp, &settings_with_saved(), Some(&filter), now, Some("52.52,13.41"),
+        );
+        assert_eq!(ids.len(), 2);
+        assert!(ids.iter().any(|id| id.contains("3:Severe")));
+        assert!(ids.iter().any(|id| id.contains("4:minor")));
+
+        let (saved_events, _) = check_saved_place_alerts_filtered(
+            &resp, &settings_with_saved(), Some(&filter), &units(), now,
+            "52.52,13.41", "52.52,13.41", "Berlin", &[],
+        );
+        assert_eq!(saved_events.len(), 2);
+        assert!(saved_events.iter().any(|e| e.id.contains("3:Severe") && e.high_priority));
+        assert!(saved_events.iter().any(|e| e.channel == NotificationChannel::CivilAlerts));
+
+        let active_res = check_notifications_filtered(
+            Some(&resp), None, None, None, None, &settings_with_saved(), Some(&filter),
+            &units(), now, "2026-12-01", 12, "52.52,13.41", "52.52,13.41",
+        );
+        assert_eq!(active_res.events.len(), 2);
+        assert!(active_res.events.iter().any(|e| e.id.contains("3:Severe") && e.high_priority));
+        assert!(active_res.events.iter().any(|e| e.channel == NotificationChannel::CivilAlerts));
+
+        // A saved place ~1.45 km away (outside find_saved's ~1 km box, inside
+        // SAVED_PLACE_MIN_DISTANCE_KM) still applies when covered by the active
+        // check and saved-place notifications are on.
+        let base = std::env::temp_dir().join(format!(
+            "regenschirm-filter-near-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let emma_cache = crate::cache::Cache::new(base.clone());
+        emma_cache.save_named(
+            "meteoalarm_feed_IT",
+            &include_str!("../../../tests/fixtures/meteoalarm_italy.xml").to_string(),
+        );
+        let nearby = vec![crate::location::SavedLocation {
+            name: "Rome Home".into(),
+            lat: 41.9158,
+            lon: 12.4964,
+            alert_filter: Some(filter.clone()),
+        }];
+        assert!(saved_places_to_watch(&nearby, 41.9028, 12.4964, Some(&emma_cache)).is_empty());
+        assert_eq!(
+            active_alert_filter(&nearby, 41.9028, 12.4964, true, Some(&emma_cache)),
+            Some(&filter),
+        );
+        assert_eq!(
+            active_alert_filter(&nearby, 41.9028, 12.4964, false, Some(&emma_cache)),
+            None,
+        );
+        // A saved place across a warning-region border must not filter the active
+        // location or shadow a same-region match even when inside the ~1 km box.
+        let border = vec![crate::location::SavedLocation {
+            name: "Across border".into(),
+            lat: 42.87029,
+            lon: 12.98042,
+            alert_filter: Some(filter.clone()),
+        }];
+        assert_eq!(
+            active_alert_filter(&border, 42.86909, 12.98042, true, Some(&emma_cache)),
+            None,
+        );
+        assert_eq!(
+            active_alert_filter(&border, 42.86909, 12.98042, false, Some(&emma_cache)),
+            None,
+        );
+        let mut same_filter = BTreeMap::new();
+        same_filter.insert("rain".into(), "extreme".into());
+        let border_then_same = vec![
+            border[0].clone(),
+            crate::location::SavedLocation {
+                name: "Same region".into(),
+                lat: 42.86909,
+                lon: 12.98042,
+                alert_filter: Some(same_filter.clone()),
+            },
+        ];
+        assert_eq!(
+            active_alert_filter(&border_then_same, 42.86909, 12.98042, false, Some(&emma_cache)),
+            Some(&same_filter),
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

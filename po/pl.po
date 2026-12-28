@@ -1750,3 +1750,24 @@ msgstr "Las (WBI)"
 
 msgid "Grassland (GLFI)"
 msgstr "Tereny trawiaste (GLFI)"
+
+msgid "Flood / Coastal"
+msgstr "Powódź / Wybrzeże"
+
+msgid "Frost"
+msgstr "Mróz"
+
+msgid "Other"
+msgstr "Inne"
+
+msgid "Saved place warning filters"
+msgstr "Filtry ostrzeżeń zapisanych miejsc"
+
+msgid "Snow / Ice"
+msgstr "Śnieg / Lód"
+
+msgid "Override the minimum warning level or mute individual categories per saved place."
+msgstr "Zastąp minimalny poziom ostrzeżenia lub wycisz poszczególne kategorie dla zapisanego miejsca."
+
+msgid "Default"
+msgstr "Domyślny"

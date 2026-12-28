@@ -487,6 +487,8 @@ pub struct FfiSavedPlacePreview {
     pub name: String, pub lat: f64, pub lon: f64,
     pub icon: Option<String>, pub temp_c: Option<f64>, pub temp_text: Option<String>,
     pub has_warning: bool,
+    /// Per-category warning overrides (`"off"` or a minimum severity).
+    pub alert_filter: std::collections::HashMap<String, String>,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]

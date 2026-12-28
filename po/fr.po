@@ -1750,3 +1750,24 @@ msgstr "Forêt (WBI)"
 
 msgid "Grassland (GLFI)"
 msgstr "Prairie (GLFI)"
+
+msgid "Flood / Coastal"
+msgstr "Inondation / Côte"
+
+msgid "Frost"
+msgstr "Gel"
+
+msgid "Other"
+msgstr "Autre"
+
+msgid "Saved place warning filters"
+msgstr "Filtres d'alerte des lieux enregistrés"
+
+msgid "Snow / Ice"
+msgstr "Neige / Verglas"
+
+msgid "Override the minimum warning level or mute individual categories per saved place."
+msgstr "Remplacer le niveau d'alerte minimal ou couper des catégories par lieu enregistré."
+
+msgid "Default"
+msgstr "Par défaut"

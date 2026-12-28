@@ -43,6 +43,7 @@ import uniffi.regenschirm_ffi.FfiStaleFlags
 import uniffi.regenschirm_ffi.RegenschirmClient
 import uniffi.regenschirm_ffi.addSavedPlace
 import uniffi.regenschirm_ffi.removeSavedPlace
+import uniffi.regenschirm_ffi.setSavedAlertFilter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -820,6 +821,23 @@ class WeatherViewModel internal constructor(
                     cityLon = preview.lon,
                 )
             }
+        }
+    }
+
+    fun setSavedAlertFilter(preview: FfiSavedPlacePreview, categoryKey: String, value: String?) {
+        viewModelScope.launch {
+            repo.update { settings ->
+                settings.copy(
+                    savedLocations = setSavedAlertFilter(
+                        settings.savedLocations,
+                        preview.lat,
+                        preview.lon,
+                        categoryKey,
+                        value,
+                    ),
+                )
+            }
+            loadSavedPreviews()
         }
     }
 

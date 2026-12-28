@@ -152,6 +152,7 @@ pub fn build(
                     name: p.name.clone(),
                     lat: p.lat,
                     lon: p.lon,
+                    alert_filter: None,
                 });
                 s.set_string("city-name", &p.name);
                 s.set_double("city-lat", p.lat);
@@ -367,6 +368,8 @@ pub fn build(
     notifications.add(&aurora);
     notifications.add(&status_row);
     notify_page.add(&notifications);
+
+    notify_page.add(&saved_place_filters_group(settings, &win, &warnings));
 
     // ---- GNOME Notification Center ----
     notify_page.add(&shell_widget_group(settings));
@@ -640,6 +643,122 @@ fn notify_switch(
         }
     });
     row
+}
+
+/// Optional per-saved-place warning filters (category × minimum severity).
+/// Absent overrides inherit the global `notify-warning-min-severity` setting.
+fn saved_place_filters_group(
+    settings: &Settings,
+    win: &adw::PreferencesDialog,
+    warnings: &adw::SwitchRow,
+) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&tr("Saved place warning filters"));
+    group.set_description(Some(&tr(
+        "Override the minimum warning level or mute individual categories per saved place.",
+    )));
+
+    const CHOICES: [(&str, Option<&str>); 6] = [
+        ("Default", None),
+        ("Off", Some("off")),
+        ("All (Minor and above)", Some("minor")),
+        ("Moderate and above", Some("moderate")),
+        ("Severe and above", Some("severe")),
+        ("Extreme only", Some("extreme")),
+    ];
+
+    let rows: Rc<RefCell<Vec<adw::ExpanderRow>>> = Rc::new(RefCell::new(Vec::new()));
+    let updating = Rc::new(Cell::new(false));
+    let choice_labels: Rc<Vec<String>> = Rc::new(CHOICES.iter().map(|(l, _)| tr(l)).collect());
+
+    let rebuild = {
+        let group = group.clone();
+        let settings = settings.clone();
+        let rows = rows.clone();
+        let updating = updating.clone();
+        let choice_labels = choice_labels.clone();
+        move || {
+            for row in rows.borrow_mut().drain(..) {
+                group.remove(&row);
+            }
+            let places = crate::location::parse_saved(&settings.string("saved-locations"));
+            group.set_visible(!places.is_empty());
+            if places.is_empty() {
+                return;
+            }
+            let show_state = settings.boolean("show-state");
+            let show_country = settings.boolean("show-country");
+            let refs: Vec<&str> = choice_labels.iter().map(String::as_str).collect();
+            for place in places {
+                let expander = adw::ExpanderRow::builder().use_markup(false).build();
+                let label = crate::location::format_place(&place.name, None, None, show_state, show_country);
+                expander.set_title(&label);
+                for cat in regenschirm_core::alerts::AlertCategory::ALL {
+                    let model = gtk::StringList::new(&refs);
+                    let row = adw::ComboRow::new();
+                    row.set_title(&cat.label());
+                    row.set_model(Some(&model));
+
+                    let current = place
+                        .alert_filter
+                        .as_ref()
+                        .and_then(|m| m.get(cat.as_key()))
+                        .map(String::as_str);
+                    let idx = CHOICES
+                        .iter()
+                        .position(|(_, v)| *v == current)
+                        .unwrap_or(0);
+                    row.set_selected(idx as u32);
+
+                    let s = settings.clone();
+                    let updating = updating.clone();
+                    let lat = place.lat;
+                    let lon = place.lon;
+                    let key = cat.as_key();
+                    row.connect_selected_notify(move |r| {
+                        let selected = CHOICES.get(r.selected() as usize).and_then(|(_, v)| *v);
+                        let mut list = crate::location::parse_saved(&s.string("saved-locations"));
+                        if regenschirm_core::location::set_saved_alert_filter(&mut list, lat, lon, key, selected) {
+                            updating.set(true);
+                            s.set_string(
+                                "saved-locations",
+                                &regenschirm_core::location::serialize_saved(&list),
+                            );
+                            updating.set(false);
+                        }
+                    });
+                    expander.add_row(&row);
+                }
+                group.add(&expander);
+                rows.borrow_mut().push(expander);
+            }
+        }
+    };
+    rebuild();
+    let changed_id = RefCell::new(Some(settings.raw().connect_changed(
+        Some("saved-locations"),
+        {
+            let updating = updating.clone();
+            move |_, _| {
+                if !updating.get() {
+                    rebuild();
+                }
+            }
+        },
+    )));
+    {
+        let settings = settings.clone();
+        win.connect_closed(move |_| {
+            if let Some(id) = changed_id.borrow_mut().take() {
+                settings.raw().disconnect(id);
+            }
+        });
+    }
+
+    group.set_sensitive(warnings.is_active());
+    let g = group.clone();
+    warnings.connect_active_notify(move |r| g.set_sensitive(r.is_active()));
+    group
 }
 
 /// Request background-run permission once when a notification switch turns on;

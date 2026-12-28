@@ -1747,3 +1747,24 @@ msgstr "Wald (WBI)"
 
 msgid "Grassland (GLFI)"
 msgstr "Grasland (GLFI)"
+
+msgid "Flood / Coastal"
+msgstr "Hochwasser / Küste"
+
+msgid "Frost"
+msgstr "Frost"
+
+msgid "Other"
+msgstr "Sonstiges"
+
+msgid "Saved place warning filters"
+msgstr "Warneinstellungen gespeicherter Orte"
+
+msgid "Snow / Ice"
+msgstr "Schnee / Eis"
+
+msgid "Override the minimum warning level or mute individual categories per saved place."
+msgstr "Mindestwarnstufe überschreiben oder einzelne Kategorien pro gespeichertem Ort stummschalten."
+
+msgid "Default"
+msgstr "Standard"

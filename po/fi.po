@@ -1750,3 +1750,24 @@ msgstr "Metsä (WBI)"
 
 msgid "Grassland (GLFI)"
 msgstr "Ruohikko (GLFI)"
+
+msgid "Flood / Coastal"
+msgstr "Tulva / Rannikko"
+
+msgid "Frost"
+msgstr "Halla"
+
+msgid "Other"
+msgstr "Muu"
+
+msgid "Saved place warning filters"
+msgstr "Tallettujen paikkojen varoitussuodattimet"
+
+msgid "Snow / Ice"
+msgstr "Lumi / Jää"
+
+msgid "Override the minimum warning level or mute individual categories per saved place."
+msgstr "Ohita vähimmäisvaroitustaso tai mykistä yksittäisiä luokkia tallennettua paikkaa kohden."
+
+msgid "Default"
+msgstr "Oletus"

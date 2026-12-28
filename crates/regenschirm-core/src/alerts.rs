@@ -363,8 +363,129 @@ pub fn grouped_visible_alerts(resp: &AlertsResponse, now: DateTime<Utc>, units: 
     refs.into_iter().cloned().collect()
 }
 
+/// Canonical weather warning element categories for per-place push filters.
+/// Best-effort classification from provider-localized `event_de` / `event_en`
+/// (with headline fallback).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AlertCategory {
+    Wind,
+    Thunderstorm,
+    Rain,
+    SnowIce,
+    Frost,
+    Heat,
+    Fog,
+    FloodCoastal,
+    Other,
+}
+
+impl AlertCategory {
+    pub const ALL: [AlertCategory; 9] = [
+        Self::Wind,
+        Self::Thunderstorm,
+        Self::Rain,
+        Self::SnowIce,
+        Self::Frost,
+        Self::Heat,
+        Self::Fog,
+        Self::FloodCoastal,
+        Self::Other,
+    ];
+
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Wind => "wind",
+            Self::Thunderstorm => "thunderstorm",
+            Self::Rain => "rain",
+            Self::SnowIce => "snow_ice",
+            Self::Frost => "frost",
+            Self::Heat => "heat",
+            Self::Fog => "fog",
+            Self::FloodCoastal => "flood_coastal",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Wind => tr("Wind"),
+            Self::Thunderstorm => tr("Thunderstorm"),
+            Self::Rain => tr("Rain"),
+            Self::SnowIce => tr("Snow / Ice"),
+            Self::Frost => tr("Frost"),
+            Self::Heat => tr("Heat"),
+            Self::Fog => tr("Fog"),
+            Self::FloodCoastal => tr("Flood / Coastal"),
+            Self::Other => tr("Other"),
+        }
+    }
+
+    /// Classify an alert across providers using its event name (falling back to
+    /// headline when the event is empty). Order puts thunderstorms before wind/rain.
+    pub fn classify(alert: &Alert) -> Self {
+        let mut raw = String::new();
+        for part in [alert.event_de.as_deref(), alert.event_en.as_deref()] {
+            if let Some(s) = part.map(str::trim).filter(|s| !s.is_empty()) {
+                raw.push(' ');
+                raw.push_str(s);
+            }
+        }
+        if raw.is_empty() {
+            for part in [alert.headline_de.as_deref(), alert.headline_en.as_deref()] {
+                if let Some(s) = part.map(str::trim).filter(|s| !s.is_empty()) {
+                    raw.push(' ');
+                    raw.push_str(s);
+                }
+            }
+        }
+        let text = raw.to_lowercase().replace('-', " ");
+        let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+        let has_word = |words: &[&str]| {
+            text.split(|c: char| !c.is_alphanumeric())
+                .any(|tok| words.contains(&tok))
+        };
+
+        if has(&["snow squall"]) {
+            Self::SnowIce
+        } else if has(&["gewitter", "thunderstorm", "tornado", "squall", "lightning", "orage", "tormenta", "åska"]) {
+            Self::Thunderstorm
+        } else if has(&["sturmflut", "storm surge", "hochwasser", "flood", "avalanche", "lawin", "inond", "översväm"]) {
+            // Check compound flood/storm-surge terms before generic "sturm"/"storm".
+            Self::FloodCoastal
+        } else if has(&["schneesturm", "snowstorm", "snöstorm", "isstorm", "ice storm", "winter storm", "blizzard", "freezing rain", "freezing drizzle", "eisregen"]) {
+            Self::SnowIce
+        } else if has(&["rainstorm", "rain storm"]) {
+            Self::Rain
+        } else if has(&["sturm", "wind", "orkan", "gale", "böe", "gust", "hurricane", "typhoon", "storm", "kuling", "viento"])
+            || has_word(&["vent"])
+        {
+            Self::Wind
+        } else if has(&["coastal", "marine", "küst", "surge"]) {
+            Self::FloodCoastal
+        } else if has(&["schnee", "snow", "glätte", "glatteis", "sleet", "neige", "nieve", "snö", "halka"])
+            || has_word(&["ice", "icy", "icing"])
+        {
+            Self::SnowIce
+        } else if has(&["frost", "freeze", "helada", "kyla", "low temperature"])
+            || has_word(&["gel", "cold"])
+        {
+            Self::Frost
+        } else if has(&["hitze", "heat", "canicule", "calor", "värme", "high temperature"])
+            || has_word(&["hot"])
+        {
+            Self::Heat
+        } else if has(&["nebel", "fog", "brouillard", "niebla", "dimma"]) {
+            Self::Fog
+        } else if has(&["regen", "rain", "precipitation", "niederschlag", "tauwetter", "pluie", "lluvia", "regn", "shower"]) {
+            Self::Rain
+        } else {
+            Self::Other
+        }
+    }
+}
+
 pub fn severity_rank(s: Option<&str>) -> i32 {
-    match s.unwrap_or("") {
+    match s.unwrap_or("").trim().to_ascii_lowercase().as_str() {
         "extreme" => 3,
         "severe" => 2,
         "moderate" => 1,
@@ -374,7 +495,7 @@ pub fn severity_rank(s: Option<&str>) -> i32 {
 }
 
 pub fn severity_color(s: Option<&str>) -> (f64, f64, f64) {
-    match s.unwrap_or("") {
+    match s.unwrap_or("").trim().to_ascii_lowercase().as_str() {
         "extreme" => (0.878, 0.106, 0.141),   // #e01b24
         "severe" => (1.0, 0.47, 0.0),         // #ff7800
         "moderate" => (0.965, 0.827, 0.176),  // #f6d32d
@@ -846,5 +967,43 @@ mod tests {
             now
         ));
         assert_eq!(source_label(AlertSource::Katwarn), "KATWARN");
+    }
+
+    #[test]
+    fn alert_category_handles_compounds_and_word_boundaries() {
+        let with_event = |en: Option<&str>, de: Option<&str>| {
+            let mut a = alert(1, AlertSource::Dwd, "Severe", false);
+            a.event_en = en.map(Into::into);
+            a.event_de = de.map(Into::into);
+            a
+        };
+        assert_eq!(AlertCategory::classify(&with_event(None, Some("Sturmflut"))), AlertCategory::FloodCoastal);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Storm Surge"), None)), AlertCategory::FloodCoastal);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Storm-surge"), None)), AlertCategory::FloodCoastal);
+        assert_eq!(AlertCategory::classify(&with_event(None, Some("Schneesturm"))), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Snowstorm"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Snöstorm"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Isstorm"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Ice Storm"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Winter Storm Warning"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Snow Squall Warning"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Freezing Drizzle Advisory"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Red Rainstorm Warning Signal"), None)), AlertCategory::Rain);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Heat Event"), None)), AlertCategory::Heat);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Flood Event"), None)), AlertCategory::FloodCoastal);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Weather Notice"), None)), AlertCategory::Other);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Frost Advice"), None)), AlertCategory::Frost);
+        assert_eq!(AlertCategory::classify(&with_event(None, Some("Hagel"))), AlertCategory::Other);
+        assert_eq!(AlertCategory::classify(&with_event(None, Some("Warnung gelb"))), AlertCategory::Other);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Risque de gel"), None)), AlertCategory::Frost);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Vent violent"), None)), AlertCategory::Wind);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Black Ice"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("icing"), None)), AlertCategory::SnowIce);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Very Hot Weather Warning"), None)), AlertCategory::Heat);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Cold Weather Warning"), None)), AlertCategory::Frost);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Low Temperature Advisory"), None)), AlertCategory::Frost);
+        assert_eq!(AlertCategory::classify(&with_event(Some("Coastal Gale"), None)), AlertCategory::Wind);
+        assert_eq!(severity_color(Some(" Severe ")), (1.0, 0.47, 0.0));
+        assert_eq!(severity_color(Some("EXTREME")), (0.878, 0.106, 0.141));
     }
 }

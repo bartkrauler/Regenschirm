@@ -1750,3 +1750,24 @@ msgstr "Skov (WBI)"
 
 msgid "Grassland (GLFI)"
 msgstr "Græsland (GLFI)"
+
+msgid "Flood / Coastal"
+msgstr "Oversvømmelse / Kyst"
+
+msgid "Frost"
+msgstr "Frost"
+
+msgid "Other"
+msgstr "Andet"
+
+msgid "Saved place warning filters"
+msgstr "Advarselsfiltre for gemte steder"
+
+msgid "Snow / Ice"
+msgstr "Sne / Is"
+
+msgid "Override the minimum warning level or mute individual categories per saved place."
+msgstr "Tilsidesæt mindste advarselsniveau eller slå enkelte kategorier fra pr. gemt sted."
+
+msgid "Default"
+msgstr "Standard"

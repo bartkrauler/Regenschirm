@@ -130,6 +130,18 @@ private val kindNotes: Map<FfiMetricKind, String> = mapOf(
     FfiMetricKind.AURORA to "Only appears when aurora may be visible.",
 )
 
+private val alertFilterCategories: List<Pair<String, String>> = listOf(
+    "wind" to "Wind",
+    "thunderstorm" to "Thunderstorm",
+    "rain" to "Rain",
+    "snow_ice" to "Snow / Ice",
+    "frost" to "Frost",
+    "heat" to "Heat",
+    "fog" to "Fog",
+    "flood_coastal" to "Flood / Coastal",
+    "other" to "Other",
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -622,6 +634,7 @@ private fun NotificationsTab(
         enabled = settings.notifyWarnings,
         onChecked = { on -> setNotify(on) { it.copy(notifySavedPlaces = on) } },
     )
+    SavedPlaceFilters(viewModel, settings)
     SwitchRow(
         title = tr("Rain in the next hour"),
         subtitle = tr("Notify me when rain is expected within the next hour"),
@@ -747,6 +760,62 @@ private fun ChoiceRow(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun SavedPlaceFilters(
+    viewModel: WeatherViewModel,
+    settings: uniffi.regenschirm_ffi.FfiAppSettings,
+) {
+    val tr = viewModel::tr
+    val saved by viewModel.savedPreviews.collectAsState()
+    LaunchedEffect(Unit) { viewModel.loadSavedPreviews() }
+    if (saved.isEmpty()) return
+    Text(
+        text = tr("Saved place warning filters"),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
+    )
+    Text(
+        text = tr("Override the minimum warning level or mute individual categories per saved place."),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 4.dp),
+    )
+    val choices = listOf(
+        "" to tr("Default"),
+        "off" to tr("Off"),
+        "minor" to tr("All (Minor and above)"),
+        "moderate" to tr("Moderate and above"),
+        "severe" to tr("Severe and above"),
+        "extreme" to tr("Extreme only"),
+    )
+    saved.forEach { preview ->
+        var expanded by remember(preview.lat, preview.lon) { mutableStateOf(false) }
+        Text(
+            text = (if (expanded) "▾ " else "▸ ") +
+                formatPlaceName(preview.name, settings.showState, settings.showCountry),
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(vertical = 8.dp),
+        )
+        if (expanded) {
+            alertFilterCategories.forEach { (key, msgid) ->
+                ChoiceRow(
+                    title = tr(msgid),
+                    selectedValue = preview.alertFilter[key] ?: "",
+                    options = choices,
+                    onSelect = { value ->
+                        viewModel.setSavedAlertFilter(preview, key, value.ifEmpty { null })
+                    },
+                )
             }
         }
     }
