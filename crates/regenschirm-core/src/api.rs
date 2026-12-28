@@ -37,6 +37,9 @@ const BRIGHTSKY_BACKOFF_SECS: u64 = 60;
 
 /// Process-wide breaker deadline; `None` means Bright Sky is considered up.
 static BRIGHTSKY_DOWN_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+/// Serializes tests that manipulate the process-wide breaker.
+#[cfg(test)]
+pub(crate) static BREAKER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 /// Allow Bright Sky to be tried again immediately (e.g. manual refresh).
 pub fn reset_brightsky_backoff() {
@@ -45,7 +48,7 @@ pub fn reset_brightsky_backoff() {
     }
 }
 
-fn brightsky_is_down() -> bool {
+pub(crate) fn brightsky_is_down() -> bool {
     BRIGHTSKY_DOWN_UNTIL
         .lock()
         .ok()
@@ -114,6 +117,7 @@ pub(crate) enum BrightskyGetError {
 /// no circumstances opens or clears that breaker. Station tiles keep their
 /// own sources-only cooldown in `stations.rs`.
 pub(crate) fn brightsky_get(
+    base: &str,
     path: &str,
     params: &[(&str, String)],
     limit: u64,
@@ -121,7 +125,7 @@ pub(crate) fn brightsky_get(
     if brightsky_is_down() {
         return Err(BrightskyGetError::BreakerOpen);
     }
-    get_body_timeout(&format!("{BASE}{path}"), params, limit, Some(BRIGHTSKY_TIMEOUT))
+    get_body_timeout(&format!("{base}{path}"), params, limit, Some(BRIGHTSKY_TIMEOUT))
         .map_err(|e| BrightskyGetError::Request(format!("request failed: {e}")))
 }
 
@@ -632,6 +636,7 @@ mod tests {
 
     #[test]
     fn brightsky_breaker_skips_requests_and_respects_404() {
+        let _guard = BREAKER_TEST_LOCK.lock().unwrap();
         reset_brightsky_backoff();
         let call = |path: &str, status: u16| {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -669,7 +674,7 @@ mod tests {
         // and must not clear it.
         let started = Instant::now();
         assert!(matches!(
-            brightsky_get("/sources", &[], 1024),
+            brightsky_get(BASE, "/sources", &[], 1024),
             Err(BrightskyGetError::BreakerOpen)
         ));
         assert!(started.elapsed() < Duration::from_secs(1));
@@ -681,10 +686,17 @@ mod tests {
         let _ = brightsky_call(dead, "/weather", &[], 1024, Duration::from_secs(2)).unwrap_err();
         assert!(brightsky_is_down());
         assert!(matches!(
-            brightsky_get("/sources", &[], 1024),
+            brightsky_get(BASE, "/sources", &[], 1024),
             Err(BrightskyGetError::BreakerOpen)
         ));
         reset_brightsky_backoff();
+        assert!(!brightsky_is_down());
+        // A real station GET failure is reported as Request and never trips
+        // the weather breaker.
+        assert!(matches!(
+            brightsky_get(dead, "/sources", &[], 1024),
+            Err(BrightskyGetError::Request(_))
+        ));
         assert!(!brightsky_is_down());
     }
 

@@ -28,6 +28,11 @@ const SOURCES_TTL: Duration = Duration::from_secs(3600);
 /// not fetched — no adapter owns them yet; revisit when one plugs in.
 const DE_LAT: (f64, f64) = (47.2, 55.1);
 const DE_LON: (f64, f64) = (5.8, 15.1);
+/// SMHI/FMI coverage boxes including offshore islands outside the 1:50m
+/// country rings (Åland for FMI, Landsort/archipelago for SMHI), as
+/// `(min_lat, min_lon, max_lat, max_lon)`.
+const SMHI_COVERAGE: (f64, f64, f64, f64) = (55.0, 10.8, 69.3, 24.5);
+const FMI_COVERAGE: (f64, f64, f64, f64) = (59.5, 19.0, 70.4, 31.9);
 /// Live `/sources` rows for one physical station often differ by metres in
 /// the 4th decimal; anything within this distance is the same station.
 const NEAR_DUP_KM: f64 = 0.1;
@@ -466,6 +471,30 @@ fn parse_brightsky_tile(body: &str) -> ApiResult<Vec<StationMarker>> {
     }
 }
 
+fn fetch_brightsky_tile_body(base: &str, lat: f64, lon: f64, radius_m: u32) -> ApiResult<String> {
+    match crate::api::brightsky_get(
+        base,
+        "/sources",
+        &[
+            ("lat", format!("{lat:.3}")),
+            ("lon", format!("{lon:.3}")),
+            ("max_dist", radius_m.to_string()),
+        ],
+        MAX_SOURCE_BYTES,
+    ) {
+        Ok(body) => Ok(body),
+        Err(crate::api::BrightskyGetError::BreakerOpen) => {
+            // The weather breaker rejected locally; do not extend that outage
+            // into the station-sources cooldown.
+            Err("request failed: brightsky backoff active".into())
+        }
+        Err(crate::api::BrightskyGetError::Request(e)) => {
+            trip_sources_backoff();
+            Err(e)
+        }
+    }
+}
+
 fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMarker>> {
     let key = (
         (lat * 1000.0).round() as i64,
@@ -482,26 +511,7 @@ fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMar
     if sources_backoff_active() {
         return Err("request failed: station sources backoff active".into());
     }
-    let body = match crate::api::brightsky_get(
-        "/sources",
-        &[
-            ("lat", format!("{lat:.3}")),
-            ("lon", format!("{lon:.3}")),
-            ("max_dist", radius_m.to_string()),
-        ],
-        MAX_SOURCE_BYTES,
-    ) {
-        Ok(body) => body,
-        Err(crate::api::BrightskyGetError::BreakerOpen) => {
-            // The weather breaker rejected locally; do not extend that outage
-            // into the station-sources cooldown.
-            return Err("request failed: brightsky backoff active".into());
-        }
-        Err(crate::api::BrightskyGetError::Request(e)) => {
-            trip_sources_backoff();
-            return Err(e);
-        }
-    };
+    let body = fetch_brightsky_tile_body(crate::api::BASE, lat, lon, radius_m)?;
     let markers = parse_brightsky_tile(&body)?;
     if let Ok(mut cache) = SOURCES_CACHE.lock() {
         cache.retain(|_, (at, _)| at.elapsed() < SOURCES_TTL);
@@ -611,7 +621,11 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
             "FI" => ProviderId::Fmi,
             _ => continue,
         };
-        let (r_lat_lo, r_lon_lo, r_lat_hi, r_lon_hi) = region.bbox;
+        let (r_lat_lo, r_lon_lo, r_lat_hi, r_lon_hi) = match provider {
+            ProviderId::Smhi => SMHI_COVERAGE,
+            ProviderId::Fmi => FMI_COVERAGE,
+            _ => region.bbox,
+        };
         let lat_overlaps = lat_lo <= r_lat_hi && lat_hi >= r_lat_lo;
         let lon_overlaps = if west <= east {
             west <= r_lon_hi && east >= r_lon_lo
@@ -619,12 +633,19 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
             // Wrapped viewport: [west, 180] U [-180, east].
             west <= r_lon_hi || east >= r_lon_lo
         };
-        let vertex_inside = region
-            .rings
-            .iter()
-            .flatten()
-            .any(|&(lat, lon)| point_in_bbox(lat, lon, north, south, west, east));
-        if lat_overlaps && lon_overlaps && vertex_inside && !out.contains(&provider) {
+        let in_coverage = if provider == ProviderId::Dwd {
+            // The rectangular DE bbox includes Prague/Zurich; require a ring
+            // vertex inside the viewport for Germany.
+            region
+                .rings
+                .iter()
+                .flatten()
+                .any(|&(lat, lon)| point_in_bbox(lat, lon, north, south, west, east))
+        } else {
+            // SMHI/FMI coverage boxes already include their islands.
+            true
+        };
+        if lat_overlaps && lon_overlaps && in_coverage && !out.contains(&provider) {
             out.push(provider);
         }
     }
@@ -1033,6 +1054,16 @@ mod tests {
     }
 
     #[test]
+    fn island_stations_keep_their_provider_available() {
+        // Åland (FMI Jomala/Mariehamn) is outside the mainland Finland ring.
+        assert!(providers_in_bbox(60.3, 60.0, 19.5, 20.2).contains(&ProviderId::Fmi));
+        assert!(available_in_bbox(60.3, 60.0, 19.5, 20.2));
+        // Landsort (SMHI) is offshore outside the Sweden ring.
+        assert!(providers_in_bbox(58.9, 58.6, 17.6, 18.1).contains(&ProviderId::Smhi));
+        assert!(available_in_bbox(58.9, 58.6, 17.6, 18.1));
+    }
+
+    #[test]
     fn merge_results_keeps_successes_and_surfaces_first_error_on_all_fail() {
         let marker = |id: &str| StationMarker {
             id: id.into(),
@@ -1092,6 +1123,8 @@ mod tests {
 
     #[test]
     fn sources_backoff_trips_on_parse_failure_and_fails_tiles_fast() {
+        let _guard = crate::api::BREAKER_TEST_LOCK.lock().unwrap();
+        crate::api::reset_brightsky_backoff();
         *SOURCES_DOWN_UNTIL.lock().unwrap() = None;
         assert!(parse_brightsky_tile("not json").is_err());
         assert!(sources_backoff_active());
@@ -1103,6 +1136,16 @@ mod tests {
         assert!(err.contains("backoff"), "{err}");
         assert!(elapsed < Duration::from_secs(1));
         assert!(!sources_backoff_active());
+
+        // A real request failure trips the sources cooldown but must leave
+        // the weather breaker closed.
+        let err = fetch_brightsky_tile_body("http://127.0.0.1:1", 53.0, 9.0, 100_000);
+        let sources_down = sources_backoff_active();
+        let weather_down = crate::api::brightsky_is_down();
+        *SOURCES_DOWN_UNTIL.lock().unwrap() = None;
+        assert!(err.is_err());
+        assert!(sources_down);
+        assert!(!weather_down);
     }
 
     #[test]
