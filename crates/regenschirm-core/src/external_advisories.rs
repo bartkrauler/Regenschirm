@@ -34,6 +34,7 @@ pub const LAWINE_SALZBURG_URL: &str = "https://lawine.salzburg.at/";
 pub const LAWINE_STEIERMARK_URL: &str = "https://lawine-steiermark.at/";
 pub const LAWINE_CARINTHIA_URL: &str = "https://lawinenwarndienst.ktn.gv.at/";
 pub const LAWINE_UPPER_AUSTRIA_URL: &str = "https://oberoesterreich.avalanche-warnings.eu/";
+pub const LAWINE_LOWER_AUSTRIA_URL: &str = "https://lawinenwarndienst-niederoesterreich.at/";
 
 fn avalanche_season(now: DateTime<Utc>) -> bool {
     matches!(now.month(), 11 | 12 | 1 | 2 | 3 | 4 | 5)
@@ -54,8 +55,10 @@ const NORTH_SEA_COAST: &[(f64, f64)] = &[
     (53.42, 9.80),
     (53.45, 9.30),
     (53.45, 9.00),
-    (53.02, 8.95),
-    (53.02, 8.62),
+    (53.14, 8.88),
+    (53.06, 8.86),
+    (53.06, 8.72),
+    (53.14, 8.68),
     (53.40, 8.30),
     (53.35, 7.90),
     (53.30, 7.50),
@@ -117,92 +120,37 @@ const SWISS_JURA: &[(f64, f64)] = &[
     (47.35, 6.75),
 ];
 
-const SOUTH_TYROL_TRENTINO: &[(f64, f64)] = &[
-    (46.90, 10.40),
-    (47.10, 11.00),
-    (47.10, 12.20),
-    (46.95, 12.45),
-    (46.70, 12.45),
-    (46.66, 12.30),
-    (46.55, 12.05),
-    (46.45, 11.95),
-    (46.20, 11.75),
-    (45.85, 11.35),
-    (45.70, 11.05),
-    (45.72, 10.75),
-    (45.95, 10.45),
-    (46.40, 10.35),
-    (46.70, 10.45),
+// Alpine part of Austria; the province comes from the packed EMMA district
+// outlines (AT01-AT09), while this mask keeps lowland cities out.
+const AUSTRIAN_ALPS: &[(f64, f64)] = &[
+    (46.40, 9.50),
+    (47.55, 9.50),
+    (47.75, 10.50),
+    (47.75, 12.20),
+    (47.72, 12.60),
+    (47.76, 13.45),
+    (47.85, 14.50),
+    (47.85, 15.90),
+    (47.45, 15.90),
+    (47.35, 15.00),
+    (47.00, 14.80),
+    (46.40, 14.80),
 ];
-
-// Coarse Austrian province outlines, clipped to the alpine zone, so each
-// place links to its own provincial avalanche service.
-const VORARLBERG: &[&[(f64, f64)]] = &[
-    &[
-        (47.03, 10.13), (46.84, 10.11), (47.06, 9.61), (47.27, 9.53), (47.39, 9.67),
-        (47.51, 9.56), (47.60, 9.80), (47.36, 10.10), (47.39, 10.23), (47.03, 10.14),
-    ],
-];
-const TYROL: &[&[(f64, f64)]] = &[
-    &[
-        (46.86, 10.62), (46.86, 10.47), (47.00, 10.39), (46.87, 10.23), (46.92, 10.10),
-        (47.27, 10.18), (47.38, 10.44), (47.56, 10.45), (47.40, 11.27), (47.60, 11.64),
-        (47.61, 12.20), (47.70, 12.16), (47.70, 12.44), (47.48, 12.70), (47.32, 12.47),
-        (47.30, 12.11), (47.08, 12.13), (46.97, 11.16), (46.77, 11.02), (46.87, 10.65),
-    ],
-    &[
-        (46.71, 12.40), (47.01, 12.13), (47.16, 12.48), (47.04, 12.77), (46.79, 12.96),
-        (46.66, 12.69), (46.71, 12.40),
-    ],
-];
-const SALZBURG: &[&[(f64, f64)]] = &[
-    &[
-        (47.00, 13.70), (47.16, 12.48), (47.08, 12.14), (47.31, 12.12), (47.32, 12.47),
-        (47.48, 12.70), (47.67, 12.60), (47.67, 12.78), (47.46, 13.00), (47.70, 13.06),
-        (47.70, 13.54), (47.53, 13.48), (47.29, 13.60), (47.29, 13.82), (47.13, 14.00),
-        (46.95, 13.81), (47.00, 13.70),
-    ],
-];
-const CARINTHIA: &[&[(f64, f64)]] = &[
-    &[
-        (46.44, 14.44), (46.64, 12.73), (46.74, 12.72), (46.79, 12.97), (46.96, 12.75),
-        (47.13, 12.73), (47.01, 13.07), (47.06, 13.64), (46.91, 13.85), (47.08, 14.20),
-        (46.98, 14.39), (47.05, 14.85), (46.91, 15.03), (46.65, 15.07), (46.40, 14.59),
-        (46.44, 14.44),
-    ],
-];
-const STYRIA: &[&[(f64, f64)]] = &[
-    &[
-        (47.70, 15.20), (46.65, 15.20), (46.65, 15.08), (46.91, 15.03), (47.05, 14.84),
-        (46.98, 14.39), (47.08, 14.20), (46.94, 13.78), (47.13, 14.00), (47.29, 13.82),
-        (47.29, 13.60), (47.48, 13.59), (47.52, 13.76), (47.67, 13.71), (47.61, 14.31),
-        (47.70, 14.53),
-    ],
-];
-const UPPER_AUSTRIA: &[&[(f64, f64)]] = &[
-    &[
-        (47.58, 13.71), (47.46, 13.72), (47.51, 13.49), (47.70, 13.54), (47.70, 14.53),
-        (47.61, 14.31), (47.70, 13.76), (47.58, 13.70),
-    ],
-];
-
-fn in_polygons(lat: f64, lon: f64, polygons: &[&[(f64, f64)]]) -> bool {
-    polygons.iter().any(|ring| point_in_ring(lat, lon, ring))
-}
 
 fn austrian_service(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
-    [
-        (VORARLBERG, "Lawinenwarndienst Vorarlberg", LAWINE_VORARLBERG_URL),
-        (TYROL, "lawinen.report", LAWINEN_REPORT_URL),
-        (SALZBURG, "Lawinenwarndienst Salzburg", LAWINE_SALZBURG_URL),
-        (CARINTHIA, "Lawinenwarndienst Kärnten", LAWINE_CARINTHIA_URL),
-        (STYRIA, "Lawinenwarndienst Steiermark", LAWINE_STEIERMARK_URL),
-        (UPPER_AUSTRIA, "Lawinenwarndienst Oberösterreich", LAWINE_UPPER_AUSTRIA_URL),
-    ]
-    .into_iter()
-    .find_map(|(polygons, provider, url)| {
-        in_polygons(lat, lon, polygons).then_some((provider, url))
-    })
+    let code = crate::provider::emma::codes_for_point("AT", lat, lon)
+        .into_iter()
+        .next()?;
+    match code {
+        "AT08" => Some(("Lawinenwarndienst Vorarlberg", LAWINE_VORARLBERG_URL)),
+        "AT07" => Some(("lawinen.report", LAWINEN_REPORT_URL)),
+        "AT05" => Some(("Lawinenwarndienst Salzburg", LAWINE_SALZBURG_URL)),
+        "AT02" => Some(("Lawinenwarndienst Kärnten", LAWINE_CARINTHIA_URL)),
+        "AT06" => Some(("Lawinenwarndienst Steiermark", LAWINE_STEIERMARK_URL)),
+        "AT04" => Some(("Lawinenwarndienst Oberösterreich", LAWINE_UPPER_AUSTRIA_URL)),
+        "AT03" => Some(("Lawinenwarndienst Niederösterreich", LAWINE_LOWER_AUSTRIA_URL)),
+        _ => None,
+    }
 }
 
 fn german_north_sea(lat: f64, lon: f64) -> bool {
@@ -222,11 +170,11 @@ fn swiss_alps(lat: f64, lon: f64) -> bool {
 }
 
 fn austrian_alps(lat: f64, lon: f64) -> bool {
-    (46.4..=47.7).contains(&lat) && (9.5..=15.2).contains(&lon)
+    point_in_ring(lat, lon, AUSTRIAN_ALPS)
 }
 
 fn south_tyrol_trentino(lat: f64, lon: f64) -> bool {
-    point_in_ring(lat, lon, SOUTH_TYROL_TRENTINO)
+    crate::provider::emma::codes_for_point("IT", lat, lon).contains(&"IT002")
 }
 
 fn advisory(
@@ -380,8 +328,16 @@ mod tests {
             ("Lienz", 46.8289, 12.7694, LAWINEN_REPORT_URL),
             ("Schladming", 47.3923, 13.6889, LAWINE_STEIERMARK_URL),
             ("Villach", 46.6103, 13.8558, LAWINE_CARINTHIA_URL),
+            ("Birnbaum", 46.729, 12.779, LAWINE_CARINTHIA_URL),
+            ("Maria Luggau", 46.705, 12.735, LAWINE_CARINTHIA_URL),
+            ("Rennweg", 47.017, 13.617, LAWINE_CARINTHIA_URL),
+            ("Predlitz", 47.067, 13.916, LAWINE_STEIERMARK_URL),
+            ("Turracher Höhe", 46.92, 13.87, LAWINE_STEIERMARK_URL),
             ("Zell am See", 47.3233, 12.7967, LAWINE_SALZBURG_URL),
             ("Hallstatt", 47.5622, 13.6493, LAWINE_UPPER_AUSTRIA_URL),
+            ("Bad Ischl", 47.7115, 13.6217, LAWINE_UPPER_AUSTRIA_URL),
+            ("Windischgarsten", 47.721, 14.325, LAWINE_UPPER_AUSTRIA_URL),
+            ("Mürzzuschlag", 47.605, 15.673, LAWINE_STEIERMARK_URL),
             ("Bludenz", 47.1547, 9.8223, LAWINE_VORARLBERG_URL),
         ] {
             let list = single(lat, lon, winter());
@@ -390,7 +346,11 @@ mod tests {
         }
 
         // South Tyrol uses lawinen.report too, but only in season.
-        for (lat, lon) in [(46.6713, 11.1594), (46.7025, 12.3511)] {
+        for (lat, lon) in [
+            (46.6713, 11.1594),
+            (46.7025, 12.3511),
+            (45.8497, 10.5797),
+        ] {
             let list = single(lat, lon, winter());
             assert_eq!(list.len(), 1);
             assert_eq!(list[0].url, LAWINEN_REPORT_URL);
@@ -408,10 +368,15 @@ mod tests {
             (48.2082, 16.3738), // Vienna (outside the alpine box)
             (51.2277, 6.7735),  // Düsseldorf
             (53.1435, 8.2146),  // Oldenburg (inland behind the North Sea coast)
+            (53.0508, 8.6308),  // Delmenhorst (inland west of Bremen)
+            (53.0330, 8.7500),  // Stuhr (inland south of Bremen)
             (53.9378, 10.3616), // Bad Segeberg (inland behind the Baltic coast)
             (47.3769, 8.5417),  // Zurich (Swiss Mittelland)
             (47.4245, 9.3767),  // St. Gallen (Swiss Mittelland)
             (47.8095, 13.0550), // Salzburg (outside the Austrian Alps)
+            (48.3060, 14.2860), // Linz (outside the Austrian Alps)
+            (47.0700, 15.4400), // Graz (lowland east)
+            (46.2585, 10.5085), // Ponte di Legno (Lombardy)
             (46.5369, 12.1357), // Cortina d'Ampezzo (Veneto)
             (46.1425, 12.2167), // Belluno (Veneto)
         ] {

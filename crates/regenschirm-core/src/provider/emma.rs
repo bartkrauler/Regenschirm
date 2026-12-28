@@ -10,7 +10,9 @@
 //! The table is packed as one gzip chunk per country with a small index so
 //! each country is decoded only when a lookup needs it.
 //! Only the countries whose warnings come from MeteoAlarm are included;
-//! DE, AT, SE, NO, FI, IE and PL have their own national warning providers.
+//! DE, SE, NO, FI, IE and PL have their own national warning providers.
+//! AT is included as nine state-level regions (AT01-AT09) grouped from its
+//! district outlines, used only to route provincial avalanche-service links.
 //!
 //! Packed format (`emma_regions.bin`, version 4): `EMMA` magic, u16 version,
 //! u16 country count, then per country a 10-byte index entry (2-byte ISO,
@@ -342,6 +344,9 @@ mod tests {
         assert!(codes_for_point("LV", 56.9496, 24.1052).is_empty());
         // Far outside Europe matches nothing.
         assert!(codes_for_point("IT", 35.68, 139.69).is_empty());
+        assert!(codes_for_point("AT", 47.2692, 11.4041).contains(&"AT07"));
+        assert!(codes_for_point("AT", 46.729, 12.779).contains(&"AT02"));
+        assert!(codes_for_point("AT", 47.067, 13.916).contains(&"AT06"));
     }
 
     #[test]
