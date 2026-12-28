@@ -66,9 +66,8 @@ const BALTIC_COAST: &[(f64, f64)] = &[
     (54.05, 13.15),
     (54.08, 12.70),
     (54.05, 12.30),
-    (54.10, 11.80),
-    (54.12, 11.35),
-    (54.05, 11.00),
+    (54.08, 11.85),
+    (53.85, 11.72),
     (53.85, 10.72),
     (54.25, 10.02),
     (54.40, 9.85),
@@ -98,8 +97,9 @@ const SWISS_ALPS: &[(f64, f64)] = &[
 
 const SWISS_JURA: &[(f64, f64)] = &[
     (47.50, 7.05),
-    (47.50, 7.55),
-    (47.35, 7.50),
+    (47.53, 7.72),
+    (47.46, 7.86),
+    (47.30, 7.72),
     (47.15, 7.28),
     (47.05, 7.02),
     (46.94, 6.78),
@@ -237,6 +237,8 @@ mod tests {
             ("Rostock", 54.0924, 12.0991, BSH_BALTIC_SEA_URL),
             ("Rügen", 54.4200, 13.4000, BSH_BALTIC_SEA_URL),
             ("Kiel", 54.3233, 10.1228, BSH_BALTIC_SEA_URL),
+            ("Wismar", 53.8917, 11.4649, BSH_BALTIC_SEA_URL),
+            ("Boltenhagen", 53.9883, 11.2089, BSH_BALTIC_SEA_URL),
         ] {
             let list = single(lat, lon, winter());
             let surge: Vec<_> = list
@@ -260,6 +262,10 @@ mod tests {
         let zermatt = single(46.0207, 7.7491, winter());
         assert_eq!(zermatt.len(), 1);
         assert_eq!(zermatt[0].url, SLF_URL);
+
+        let liestal = single(47.4843, 7.7351, winter());
+        assert_eq!(liestal.len(), 1);
+        assert_eq!(liestal[0].url, SLF_URL);
 
         let innsbruck = single(47.2692, 11.4041, winter());
         assert_eq!(innsbruck.len(), 1);
