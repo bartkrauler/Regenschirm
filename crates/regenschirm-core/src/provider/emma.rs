@@ -260,6 +260,20 @@ fn region_contains(region: &Region, lat: f64, lon: f64) -> bool {
     region.exact_polys.iter().any(|rings| inside_poly(lat, lon, rings))
 }
 
+/// EMMA_ID region codes whose unmodified polygon contains `(lat, lon)`,
+/// without the coastal fallback.
+pub(crate) fn exact_codes_for_point(iso: &str, lat: f64, lon: f64) -> Vec<&'static str> {
+    let Ok(country) = <[u8; 2]>::try_from(iso.as_bytes()) else {
+        return Vec::new();
+    };
+    load_country(country)
+        .iter()
+        .filter(|region| in_bbox(region, lat, lon, 0.0))
+        .filter(|region| region_contains(region, lat, lon))
+        .map(|region| region.code.as_str())
+        .collect()
+}
+
 /// EMMA_ID region codes of country `iso` containing `(lat, lon)`.
 ///
 /// Exact matches return every region whose unmodified polygon contains the
@@ -268,22 +282,14 @@ fn region_contains(region: &Region, lat: f64, lon: f64) -> bool {
 /// the nearest non-sea land region within 5 km, so coastal cities keep their
 /// region while sea zones are never invented for land points.
 pub(crate) fn codes_for_point(iso: &str, lat: f64, lon: f64) -> Vec<&'static str> {
+    let exact = exact_codes_for_point(iso, lat, lon);
+    if !exact.is_empty() {
+        return exact;
+    }
     let Ok(country) = <[u8; 2]>::try_from(iso.as_bytes()) else {
         return Vec::new();
     };
     let regions = load_country(country);
-    let mut exact = Vec::new();
-    for region in regions
-        .iter()
-        .filter(|region| in_bbox(region, lat, lon, 0.0))
-    {
-        if region_contains(region, lat, lon) {
-            exact.push(region.code.as_str());
-        }
-    }
-    if !exact.is_empty() {
-        return exact;
-    }
     let pad = COAST_FALLBACK_KM / KM_PER_DEG_LAT;
     let mut best: Option<(&'static str, f64)> = None;
     for region in regions
@@ -347,6 +353,8 @@ mod tests {
         assert!(codes_for_point("AT", 47.2692, 11.4041).contains(&"AT07"));
         assert!(codes_for_point("AT", 46.729, 12.779).contains(&"AT02"));
         assert!(codes_for_point("AT", 47.067, 13.916).contains(&"AT06"));
+        assert!(exact_codes_for_point("AT", 47.5709, 10.4530).contains(&"AT07"));
+        assert!(exact_codes_for_point("AT", 47.6960, 13.0463).is_empty());
     }
 
     #[test]

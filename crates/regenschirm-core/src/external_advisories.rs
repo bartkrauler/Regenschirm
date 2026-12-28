@@ -98,21 +98,24 @@ const SWISS_ALPS: &[(f64, f64)] = &[
     (46.15, 10.30),
     (46.45, 10.55),
     (47.00, 10.55),
-    (47.39, 9.55),
+    (47.41, 9.55),
+    (47.40, 9.34),
     (47.29, 9.13),
     (47.15, 9.00),
     (47.16, 8.82),
     (47.10, 8.60),
     (47.00, 8.37),
-    (46.98, 8.05),
-    (46.97, 7.80),
+    (47.02, 8.10),
+    (46.98, 7.80),
     (46.86, 7.70),
     (46.73, 7.62),
     (46.76, 7.50),
     (46.88, 7.42),
     (46.83, 7.30),
-    (46.70, 7.16),
-    (46.62, 7.02),
+    (46.76, 7.20),
+    (46.72, 7.08),
+    (46.68, 6.97),
+    (46.55, 6.85),
     (46.42, 6.86),
     (46.30, 6.85),
 ];
@@ -206,7 +209,34 @@ fn austrian_alps(lat: f64, lon: f64) -> bool {
 }
 
 fn south_tyrol_trentino(lat: f64, lon: f64) -> bool {
-    crate::provider::emma::codes_for_point("IT", lat, lon).contains(&"IT002")
+    crate::provider::emma::exact_codes_for_point("IT", lat, lon).contains(&"IT002")
+}
+
+fn advisory_country(lat: f64, lon: f64) -> Option<&'static str> {
+    if !crate::provider::emma::exact_codes_for_point("AT", lat, lon).is_empty() {
+        return Some("AT");
+    }
+    if crate::provider::emma::exact_codes_for_point("IT", lat, lon).contains(&"IT002") {
+        return Some("IT");
+    }
+    match crate::provider::resolve(lat, lon) {
+        crate::provider::ProviderId::Dwd => Some("DE"),
+        crate::provider::ProviderId::MeteoSwiss => Some("CH"),
+        crate::provider::ProviderId::Dpc => Some("IT"),
+        // The coarse Natural Earth AT ring catches some German border towns.
+        crate::provider::ProviderId::GeoSphere if bavarian_alps(lat, lon) => Some("DE"),
+        crate::provider::ProviderId::GeoSphere => Some("AT"),
+        // Small German islands fall outside the weather-routing ring.
+        crate::provider::ProviderId::OpenMeteo
+            if crate::provider::geo::country_code(lat, lon) == Some("DE")
+                && (german_north_sea(lat, lon)
+                    || german_baltic_sea(lat, lon)
+                    || bavarian_alps(lat, lon)) =>
+        {
+            Some("DE")
+        }
+        _ => None,
+    }
 }
 
 // Provider names are official proper names; only BSH's sea qualifier is
@@ -230,7 +260,7 @@ pub fn advisories_for(lat: f64, lon: f64, now: DateTime<Utc>) -> Vec<ExternalAdv
     if !lat.is_finite() || !lon.is_finite() {
         return Vec::new();
     }
-    let country = crate::provider::geo::country_code(lat, lon);
+    let country = advisory_country(lat, lon);
     let mut out = Vec::new();
     match country {
         Some("DE") => {
@@ -353,6 +383,8 @@ mod tests {
         for (name, lat, lon) in [
             ("Scheidegg", 47.5830, 9.8420),
             ("Lindenberg", 47.6020, 9.8870),
+            ("Marktschellenberg", 47.6960, 13.0463),
+            ("Kiefersfelden", 47.6138, 12.1888),
         ] {
             let list = single(lat, lon, winter());
             assert_eq!(list.len(), 1, "{name}");
@@ -389,6 +421,12 @@ mod tests {
             ("Le Sentier", 46.6000, 6.2300),
             ("L'Abbaye", 46.6500, 6.3200),
             ("Saint-Cergue", 46.4440, 6.1580),
+            ("La Roche", 46.6967, 7.1393),
+            ("Vaulruz", 46.6208, 6.9883),
+            ("Entlebuch", 46.9922, 8.0646),
+            ("Hundwil", 47.3657, 9.3183),
+            ("Waldstatt", 47.3571, 9.2813),
+            ("Stein AR", 47.3780, 9.3417),
         ] {
             let list = single(lat, lon, winter());
             assert_eq!(list.len(), 1, "{name}");
@@ -397,6 +435,7 @@ mod tests {
 
         for (name, lat, lon, url) in [
             ("Innsbruck", 47.2692, 11.4041, LAWINEN_REPORT_URL),
+            ("Jungholz", 47.5709, 10.4530, LAWINEN_REPORT_URL),
             ("Lienz", 46.8289, 12.7694, LAWINEN_REPORT_URL),
             ("Schladming", 47.3923, 13.6889, LAWINE_STEIERMARK_URL),
             ("Villach", 46.6103, 13.8558, LAWINE_CARINTHIA_URL),
@@ -490,6 +529,8 @@ mod tests {
     fn foreign_places_inside_zone_shapes_are_ignored() {
         for (name, lat, lon) in [
             ("Chamonix (FR, inside Swiss Alps)", 45.9237, 6.8694),
+            ("Jougne (FR, inside Swiss Jura)", 46.7630, 6.3884),
+            ("Bois-d'Amont (FR, inside Swiss Jura)", 46.5372, 6.1364),
             ("Delfzijl (NL, inside North Sea coast)", 53.3311, 6.9246),
         ] {
             assert!(
