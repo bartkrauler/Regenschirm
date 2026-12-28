@@ -1749,6 +1749,7 @@ private fun RadarMap(
                     position.bearing.toDouble(),
                     view.width.toDouble(),
                     view.height.toDouble(),
+                    view.resources.displayMetrics.density.toDouble(),
                 )
             }
         }
@@ -1798,6 +1799,7 @@ private fun RadarMap(
                                         position.bearing.toDouble(),
                                         width.toDouble(),
                                         height.toDouble(),
+                                        view.resources.displayMetrics.density.toDouble(),
                                     )
                                 }
                             }
@@ -2325,6 +2327,7 @@ internal data class WindCamera(
     val centerLon: Double,
     val zoom: Double,
     val bearing: Double,
+    val density: Double,
     val north: Double,
     val south: Double,
     val west: Double,
@@ -2361,9 +2364,10 @@ internal fun windCameraFor(
     bearing: Double,
     width: Double,
     height: Double,
+    density: Double,
 ): WindCamera {
     val clampedLat = centerLat.coerceIn(-MAX_MERCATOR_LAT, MAX_MERCATOR_LAT)
-    val world = MAP_WORLD_SIZE * 2.0.pow(zoom.coerceIn(0.0, 22.0))
+    val world = MAP_WORLD_SIZE * density * 2.0.pow(zoom.coerceIn(0.0, 22.0))
     val cx = mercatorX(centerLon) * world
     val cy = mercatorY(clampedLat) * world
     val b = Math.toRadians(bearing)
@@ -2392,7 +2396,7 @@ internal fun windCameraFor(
         west = min(west, lon)
         east = max(east, lon)
     }
-    return WindCamera(clampedLat, centerLon, zoom, bearing, north, south, west, east)
+    return WindCamera(clampedLat, centerLon, zoom, bearing, density, north, south, west, east)
 }
 
 internal fun projectWindPoint(
@@ -2402,7 +2406,7 @@ internal fun projectWindPoint(
     width: Float,
     height: Float,
 ): androidx.compose.ui.geometry.Offset {
-    val world = MAP_WORLD_SIZE * 2.0.pow(camera.zoom.coerceIn(0.0, 22.0))
+    val world = MAP_WORLD_SIZE * camera.density * 2.0.pow(camera.zoom.coerceIn(0.0, 22.0))
     val dx = (mercatorX(lon) - mercatorX(camera.centerLon)) * world
     val dy = (mercatorY(lat) - mercatorY(camera.centerLat)) * world
     val b = Math.toRadians(camera.bearing)
@@ -2533,7 +2537,7 @@ internal fun stepWindParticles(
         return
     }
     val midLat = ((north + south) * 0.5).coerceIn(-MAX_MERCATOR_LAT, MAX_MERCATOR_LAT)
-    val world = MAP_WORLD_SIZE * 2.0.pow(camera.zoom.coerceIn(0.0, 22.0))
+    val world = MAP_WORLD_SIZE * camera.density * 2.0.pow(camera.zoom.coerceIn(0.0, 22.0))
     val metersPerPixel = max(40_075_016.686 * cos(Math.toRadians(midLat)) / world, 1.0)
     val dt = dtSeconds.coerceIn(0f, 0.1f).toDouble()
     val metresPerSpeed = dt * WIND_VISUAL_SPEED * metersPerPixel

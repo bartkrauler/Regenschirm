@@ -312,7 +312,7 @@ class RadarCardTest {
 
     @Test
     fun windCameraAndProjectionAreConsistent() {
-        val camera = windCameraFor(52.52, 13.405, 7.0, 0.0, 512.0, 512.0)
+        val camera = windCameraFor(52.52, 13.405, 7.0, 0.0, 512.0, 512.0, 2.0)
         assertTrue(camera.north > 52.52 && camera.south < 52.52)
         assertTrue(camera.east > 13.405 && camera.west < 13.405)
         val center = projectWindPoint(52.52, 13.405, camera, 512f, 512f)
@@ -322,7 +322,14 @@ class RadarCardTest {
         assertTrue(east.x > center.x)
         val north = projectWindPoint(52.7, 13.405, camera, 512f, 512f)
         assertTrue(north.y < center.y)
-        val rotated = windCameraFor(52.52, 13.405, 7.0, 90.0, 512.0, 512.0)
+        // MapLibre scales world pixels by display density; doubling density at
+        // the same zoom must match one zoom level in.
+        val zoomed = windCameraFor(52.52, 13.405, 8.0, 0.0, 512.0, 512.0, 1.0)
+        assertEquals(zoomed.east, camera.east, 1e-9)
+        assertEquals(zoomed.north, camera.north, 1e-9)
+        val zoomedEast = projectWindPoint(52.52, 13.6, zoomed, 512f, 512f)
+        assertEquals(zoomedEast.x, east.x, 0.001f)
+        val rotated = windCameraFor(52.52, 13.405, 7.0, 90.0, 512.0, 512.0, 2.0)
         val rotatedEast = projectWindPoint(52.52, 13.6, rotated, 512f, 512f)
         assertTrue(kotlin.math.abs(rotatedEast.x - 256f) < 0.5f)
         assertTrue(rotatedEast.y < 256f)
@@ -342,7 +349,7 @@ class RadarCardTest {
             timestamp = "t",
             attribution = "a",
         )
-        val camera = WindCamera(49.75, 10.375, 7.0, 0.0, 50.0, 49.5, 10.0, 10.75)
+        val camera = WindCamera(49.75, 10.375, 7.0, 0.0, 1.0, 50.0, 49.5, 10.0, 10.75)
         val particle = WindParticle(49.75, 10.375, 0f, 10f).apply {
             trailLat[0] = lat
             trailLon[0] = lon
