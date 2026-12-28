@@ -1765,3 +1765,53 @@ msgstr "Sade (HRDPS)"
 
 msgid "+{h} h"
 msgstr "+{h} h"
+msgid "Model forecast"
+msgstr "Malliennuste"
+
+msgid "3-hourly composite"
+msgstr "3 tunnin kooste"
+
+msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
+msgstr "Päivä: näkyvät pilvet (RGB) · Yö: infrapuna (IR)"
+
+msgid "2 m air temperature"
+msgstr "Ilman lämpötila 2 m korkeudella"
+
+msgid "Forecast air temperature at 2 m above ground"
+msgstr "Ennustettu ilman lämpötila 2 m maanpinnan yläpuolella"
+
+msgid "10 m mean wind"
+msgstr "Keskituuli 10 m korkeudella"
+
+msgid "Wind barbs point into the wind: circle = calm (<3 kt), half barb = 5 kt (~9 km/h), full barb = 10 kt (~19 km/h), pennant = 50 kt (~93 km/h)"
+msgstr "Tuulinuolet osoittavat tuuleen: ympyrä = tyyni (<3 kt), puolikas höyhen = 5 kt (~9 km/h), täysi höyhen = 10 kt (~19 km/h), viiri = 50 kt (~93 km/h)"
+
+msgid "10 m wind"
+msgstr "Tuuli 10 m korkeudella"
+
+msgid "Arrows show wind direction and speed in knots (circle = 0 kt, 1 kt ≈ 1.85 km/h)"
+msgstr "Nuolet näyttävät tuulen suunnan ja nopeuden solmuina (ympyrä = 0 kt, 1 kt ≈ 1,85 km/h)"
+
+msgid "3-hour precipitation total"
+msgstr "3 tunnin sademäärä"
+
+msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
+msgstr "Ennustettu kokonaissademäärä edellisiltä 3 tunnilta (LAWA-asteikko)"
+
+msgid "Accumulated since model run start"
+msgstr "Kertynyt malliajon alusta"
+
+msgid "Cumulative forecast precipitation since the start of the HRDPS model run"
+msgstr "Kumulatiivinen ennustettu sademäärä HRDPS-ajon alusta"
+
+msgid "Calm"
+msgstr "Tyyni"
+
+msgid "Half barb"
+msgstr "Puolikas höyhen"
+
+msgid "Full barb"
+msgstr "Täysi höyhen"
+
+msgid "Pennant"
+msgstr "Viiri"

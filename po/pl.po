@@ -1765,3 +1765,53 @@ msgstr "Opad (HRDPS)"
 
 msgid "+{h} h"
 msgstr "+{h} godz."
+msgid "Model forecast"
+msgstr "Prognoza modelowa"
+
+msgid "3-hourly composite"
+msgstr "Kompozyt 3-godzinny"
+
+msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
+msgstr "Dzień: widoczne chmury (RGB) · Noc: podczerwień (IR)"
+
+msgid "2 m air temperature"
+msgstr "Temperatura powietrza na 2 m"
+
+msgid "Forecast air temperature at 2 m above ground"
+msgstr "Prognozowana temperatura powietrza 2 m nad ziemią"
+
+msgid "10 m mean wind"
+msgstr "Średni wiatr na 10 m"
+
+msgid "Wind barbs point into the wind: circle = calm (<3 kt), half barb = 5 kt (~9 km/h), full barb = 10 kt (~19 km/h), pennant = 50 kt (~93 km/h)"
+msgstr "Grotki wiatrowe wskazują kierunek wiatru: koło = cisza (<3 kt), pół grotka = 5 kt (~9 km/h), pełny grot = 10 kt (~19 km/h), proporzec = 50 kt (~93 km/h)"
+
+msgid "10 m wind"
+msgstr "Wiatr na 10 m"
+
+msgid "Arrows show wind direction and speed in knots (circle = 0 kt, 1 kt ≈ 1.85 km/h)"
+msgstr "Strzałki pokazują kierunek i prędkość wiatru w węzłach (koło = 0 kt, 1 kt ≈ 1,85 km/h)"
+
+msgid "3-hour precipitation total"
+msgstr "Suma opadów 3 h"
+
+msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
+msgstr "Prognozowany całkowity opad z poprzednich 3 godzin (skala LAWA)"
+
+msgid "Accumulated since model run start"
+msgstr "Skumulowane od początku przebiegu modelu"
+
+msgid "Cumulative forecast precipitation since the start of the HRDPS model run"
+msgstr "Skumulowany prognozowany opad od początku przebiegu HRDPS"
+
+msgid "Calm"
+msgstr "Cisza"
+
+msgid "Half barb"
+msgstr "Pół grotka"
+
+msgid "Full barb"
+msgstr "Pełny grot"
+
+msgid "Pennant"
+msgstr "Proporzec"

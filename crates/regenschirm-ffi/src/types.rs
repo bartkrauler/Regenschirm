@@ -8,6 +8,7 @@
 
 use regenschirm_core::api::AlertSource;
 use regenschirm_core::daily::PrecipKind;
+use regenschirm_core::map_layers::{MapLayerKind, MapLayerLegendStyle};
 use regenschirm_core::notifications::{NotificationChannel as CoreChannel, NotificationEvent as CoreEvent};
 use regenschirm_core::viewmodel::{self, MetricKind};
 
@@ -458,14 +459,69 @@ pub struct FfiRadarOverlayImage {
     pub rgba: Vec<u8>,
 }
 
-#[derive(uniffi::Record, Debug, Clone)]
+#[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FfiMapLayerKind {
+    Satellite,
+    Temperature,
+    Wind,
+    Precipitation,
+}
+
+impl From<MapLayerKind> for FfiMapLayerKind {
+    fn from(kind: MapLayerKind) -> Self {
+        match kind {
+            MapLayerKind::Satellite => Self::Satellite,
+            MapLayerKind::Temperature => Self::Temperature,
+            MapLayerKind::Wind => Self::Wind,
+            MapLayerKind::Precipitation => Self::Precipitation,
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FfiMapLayerLegendStyle {
+    ColorScale,
+    WindBarbs,
+    WindArrows,
+    Qualitative,
+}
+
+impl From<MapLayerLegendStyle> for FfiMapLayerLegendStyle {
+    fn from(style: MapLayerLegendStyle) -> Self {
+        match style {
+            MapLayerLegendStyle::ColorScale => Self::ColorScale,
+            MapLayerLegendStyle::WindBarbs => Self::WindBarbs,
+            MapLayerLegendStyle::WindArrows => Self::WindArrows,
+            MapLayerLegendStyle::Qualitative => Self::Qualitative,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Debug, Clone, PartialEq, Eq)]
+pub struct FfiLegendStop {
+    pub color_hex: String,
+    pub label: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone, PartialEq, Eq)]
+pub struct FfiMapLayerLegend {
+    pub style: FfiMapLayerLegendStyle,
+    pub unit: String,
+    pub period: String,
+    pub description: String,
+    pub stops: Vec<FfiLegendStop>,
+}
+
+#[derive(uniffi::Record, Debug, Clone, PartialEq, Eq)]
 pub struct FfiMapLayerInfo {
     pub id: String,
     pub title: String,
     pub attribution: String,
+    pub kind: FfiMapLayerKind,
     pub supports_time: bool,
     pub step_hours: u32,
     pub max_hours: u32,
+    pub legend: FfiMapLayerLegend,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]

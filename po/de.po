@@ -1762,3 +1762,53 @@ msgstr "Niederschlag (HRDPS)"
 
 msgid "+{h} h"
 msgstr "+{h} Std."
+msgid "Model forecast"
+msgstr "Modellprognose"
+
+msgid "3-hourly composite"
+msgstr "3-stündiges Komposit"
+
+msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
+msgstr "Tag: sichtbare Wolken (RGB) · Nacht: Infrarot (IR)"
+
+msgid "2 m air temperature"
+msgstr "Lufttemperatur in 2 m"
+
+msgid "Forecast air temperature at 2 m above ground"
+msgstr "Prognostizierte Lufttemperatur 2 m über dem Boden"
+
+msgid "10 m mean wind"
+msgstr "Mittlerer Wind in 10 m"
+
+msgid "Wind barbs point into the wind: circle = calm (<3 kt), half barb = 5 kt (~9 km/h), full barb = 10 kt (~19 km/h), pennant = 50 kt (~93 km/h)"
+msgstr "Windpfeile zeigen in den Wind: Kreis = Windstille (<3 kt), halbe Feder = 5 kt (~9 km/h), volle Feder = 10 kt (~19 km/h), Wimpel = 50 kt (~93 km/h)"
+
+msgid "10 m wind"
+msgstr "Wind in 10 m"
+
+msgid "Arrows show wind direction and speed in knots (circle = 0 kt, 1 kt ≈ 1.85 km/h)"
+msgstr "Pfeile zeigen Windrichtung und -stärke in Knoten (Kreis = 0 kt, 1 kt ≈ 1,85 km/h)"
+
+msgid "3-hour precipitation total"
+msgstr "Niederschlagssumme 3 h"
+
+msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
+msgstr "Prognostizierter Gesamtniederschlag der vorangehenden 3 Stunden (LAWA-Skala)"
+
+msgid "Accumulated since model run start"
+msgstr "Seit Modelllaufbeginn akkumuliert"
+
+msgid "Cumulative forecast precipitation since the start of the HRDPS model run"
+msgstr "Kumulierter prognostizierter Niederschlag seit Beginn des HRDPS-Modelllaufs"
+
+msgid "Calm"
+msgstr "Windstille"
+
+msgid "Half barb"
+msgstr "Halbe Feder"
+
+msgid "Full barb"
+msgstr "Volle Feder"
+
+msgid "Pennant"
+msgstr "Wimpel"
