@@ -120,6 +120,8 @@ pub fn cell_size_deg(zoom: f64) -> f64 {
 }
 
 /// Cluster nearby station markers on a degree grid, capped at `max_items`.
+/// If the grid yields more cells than the cap, the cell size is doubled
+/// until it fits, so coarsening never drops a whole region of the map.
 pub fn cluster(
     stations: &[StationMarker],
     cell_deg: f64,
@@ -128,45 +130,50 @@ pub fn cluster(
     if stations.is_empty() || max_items == 0 {
         return Vec::new();
     }
-    let step = if cell_deg.is_finite() && cell_deg > 0.0 { cell_deg } else { 0.25 };
-    let mut buckets: BTreeMap<(i64, i64), Vec<&StationMarker>> = BTreeMap::new();
-    for s in stations {
-        if !s.lat.is_finite() || !s.lon.is_finite() {
-            continue;
-        }
-        let key = ((s.lat / step).floor() as i64, (s.lon / step).floor() as i64);
-        buckets.entry(key).or_default().push(s);
-    }
-    let mut out: Vec<StationCluster> = buckets
-        .into_values()
-        .map(|group| {
-            let count = group.len();
-            if count == 1 {
-                let s = group[0];
-                StationCluster {
-                    lat: s.lat,
-                    lon: s.lon,
-                    count: 1,
-                    station: Some(s.clone()),
-                }
-            } else {
-                let lat = group.iter().map(|s| s.lat).sum::<f64>() / count as f64;
-                let lon = group.iter().map(|s| s.lon).sum::<f64>() / count as f64;
-                StationCluster {
-                    lat,
-                    lon,
-                    count,
-                    station: None,
-                }
+    let mut step = if cell_deg.is_finite() && cell_deg > 0.0 { cell_deg } else { 0.25 };
+    loop {
+        let mut buckets: BTreeMap<(i64, i64), Vec<&StationMarker>> = BTreeMap::new();
+        for s in stations {
+            if !s.lat.is_finite() || !s.lon.is_finite() {
+                continue;
             }
-        })
-        .collect();
-    // Keep largest clusters first if capping is needed.
-    if out.len() > max_items {
-        out.sort_by(|a, b| b.count.cmp(&a.count));
-        out.truncate(max_items);
+            // Offset the grid so once step exceeds the coordinate range all
+            // remaining stations collapse into one cell and the loop ends.
+            let key = (
+                ((s.lat + 90.0) / step).floor() as i64,
+                ((s.lon + 180.0) / step).floor() as i64,
+            );
+            buckets.entry(key).or_default().push(s);
+        }
+        let out: Vec<StationCluster> = buckets
+            .into_values()
+            .map(|group| {
+                let count = group.len();
+                if count == 1 {
+                    let s = group[0];
+                    StationCluster {
+                        lat: s.lat,
+                        lon: s.lon,
+                        count: 1,
+                        station: Some(s.clone()),
+                    }
+                } else {
+                    let lat = group.iter().map(|s| s.lat).sum::<f64>() / count as f64;
+                    let lon = group.iter().map(|s| s.lon).sum::<f64>() / count as f64;
+                    StationCluster {
+                        lat,
+                        lon,
+                        count,
+                        station: None,
+                    }
+                }
+            })
+            .collect();
+        if out.len() <= max_items {
+            return out;
+        }
+        step *= 2.0;
     }
-    out
 }
 
 #[derive(Deserialize)]
@@ -594,6 +601,27 @@ mod tests {
 
         let capped = cluster(&stations, 0.01, 1);
         assert_eq!(capped.len(), 1);
+    }
+
+    #[test]
+    fn cluster_cap_coarsens_instead_of_dropping_regions() {
+        let stations: Vec<StationMarker> = (0..400)
+            .map(|i| {
+                let lat = 47.0 + (i % 20) as f64 * 0.4;
+                let lon = 6.0 + (i / 20) as f64 * 0.4;
+                StationMarker {
+                    id: format!("s{i}"),
+                    name: format!("S{i}"),
+                    lat,
+                    lon,
+                    elevation_m: None,
+                }
+            })
+            .collect();
+        let out = cluster(&stations, 0.25, 20);
+        assert!(out.len() <= 20);
+        assert_eq!(out.iter().map(|c| c.count).sum::<usize>(), stations.len());
+        assert!(out.iter().any(|c| c.lat > 52.0), "northern stations dropped");
     }
 
     #[test]
