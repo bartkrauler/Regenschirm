@@ -1660,6 +1660,7 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
             setFilter(Expression.gt(Expression.get("count"), 1))
             setProperties(
                 PropertyFactory.textField(Expression.toString(Expression.get("count"))),
+                PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
                 PropertyFactory.textSize(11f),
                 PropertyFactory.textColor(android.graphics.Color.WHITE),
                 PropertyFactory.textAllowOverlap(true),
