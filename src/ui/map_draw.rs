@@ -500,13 +500,44 @@ pub(super) fn model_legend_for(legend: &MapLayerLegend, comma: bool) -> gtk::Box
         MapLayerLegendStyle::ColorScale | MapLayerLegendStyle::WindArrows => {
             if !legend.stops.is_empty() {
                 let legend = *legend;
+                let long_labels = legend
+                    .stops
+                    .iter()
+                    .any(|stop| tr(stop.label).chars().count() > 6);
                 let bar = gtk::DrawingArea::new();
-                bar.set_content_height(38);
+                bar.set_content_height(if long_labels { 12 } else { 38 });
                 bar.set_hexpand(true);
                 bar.set_draw_func(move |area, cr, w, _h| {
-                    draw_model_bar(area, cr, w, &legend, comma);
+                    draw_model_bar(area, cr, w, &legend, comma, !long_labels);
                 });
                 root.append(&bar);
+                if long_labels {
+                    let flow = gtk::FlowBox::new();
+                    flow.set_selection_mode(gtk::SelectionMode::None);
+                    flow.set_column_spacing(12);
+                    flow.set_row_spacing(4);
+                    for stop in legend.stops {
+                        let item = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+                        let swatch = gtk::DrawingArea::new();
+                        swatch.set_content_width(10);
+                        swatch.set_content_height(10);
+                        swatch.set_valign(gtk::Align::Center);
+                        let color = stop.color_hex;
+                        swatch.set_draw_func(move |_a, cr, w, h| {
+                            let (r, g, b) = hex_rgb(color);
+                            cr.set_source_rgb(r, g, b);
+                            cr.rectangle(0.0, 0.0, w as f64, h as f64);
+                            let _ = cr.fill();
+                        });
+                        let label = gtk::Label::new(Some(&tr(stop.label)));
+                        label.add_css_class("caption");
+                        label.add_css_class("dim-label");
+                        item.append(&swatch);
+                        item.append(&label);
+                        flow.insert(&item, -1);
+                    }
+                    root.append(&flow);
+                }
             }
         }
         MapLayerLegendStyle::WindBarbs => {
@@ -561,6 +592,7 @@ fn draw_model_bar(
     w: i32,
     legend: &regenschirm_core::map_layers::MapLayerLegend,
     comma: bool,
+    show_labels: bool,
 ) {
     let stops = legend.stops;
     if stops.is_empty() || w <= 0 {
@@ -579,6 +611,9 @@ fn draw_model_bar(
     cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
     cr.set_font_size(10.0);
     cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.7);
+    if !show_labels {
+        return;
+    }
     for (i, stop) in stops.iter().enumerate() {
         if stop.label.is_empty() {
             continue;
