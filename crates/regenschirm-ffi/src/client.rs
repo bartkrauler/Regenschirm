@@ -2210,20 +2210,16 @@ impl RegenschirmClient {
             data.monitor_entries(lat, lon, Utc::now(), &s.units)
                 .into_iter()
                 .map(|entry| FfiStormMonitorEntry {
-                    id: entry.id,
-                    is_cluster: entry.is_cluster,
                     lat: entry.lat,
                     lon: entry.lon,
                     distance_km: entry.distance_km,
                     direction_from_user: entry.direction_from_user,
-                    severity: entry.severity.into(),
                     category_label: entry.category_label,
                     color_hex: entry.color_hex.to_string(),
                     movement_text: entry.movement_text,
                     lightning_text: entry.lightning_text,
                     hail_text: entry.hail_text,
                     detail_line: entry.detail_line,
-                    track_points: entry.track_points as u32,
                 })
                 .collect()
         })

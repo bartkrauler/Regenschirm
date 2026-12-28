@@ -131,6 +131,9 @@ msgstr "Dernier quartier"
 msgid "Light"
 msgstr "Clair"
 
+msgid "Light storm"
+msgstr "Léger"
+
 msgid "Loading…"
 msgstr "Chargement…"
 

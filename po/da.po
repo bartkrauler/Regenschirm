@@ -131,6 +131,9 @@ msgstr "Sidste halvmåne"
 msgid "Light"
 msgstr "Lys"
 
+msgid "Light storm"
+msgstr "Let"
+
 msgid "Loading…"
 msgstr "Indlæser…"
 

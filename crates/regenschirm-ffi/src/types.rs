@@ -10,7 +10,6 @@ use regenschirm_core::api::AlertSource;
 use regenschirm_core::daily::PrecipKind;
 use regenschirm_core::map_layers::{MapLayerKind, MapLayerLegendStyle};
 use regenschirm_core::notifications::{NotificationChannel as CoreChannel, NotificationEvent as CoreEvent};
-use regenschirm_core::storms::StormSeverity;
 use regenschirm_core::viewmodel::{self, MetricKind};
 
 #[derive(uniffi::Error, Debug)]
@@ -460,36 +459,18 @@ pub struct FfiRadarOverlayImage {
     pub rgba: Vec<u8>,
 }
 
-#[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FfiStormSeverity { Light, Moderate, Severe, Extreme }
-
-impl From<StormSeverity> for FfiStormSeverity {
-    fn from(severity: StormSeverity) -> Self {
-        match severity {
-            StormSeverity::Light => Self::Light,
-            StormSeverity::Moderate => Self::Moderate,
-            StormSeverity::Severe => Self::Severe,
-            StormSeverity::Extreme => Self::Extreme,
-        }
-    }
-}
-
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiStormMonitorEntry {
-    pub id: String,
-    pub is_cluster: bool,
     pub lat: f64,
     pub lon: f64,
     pub distance_km: f64,
     pub direction_from_user: String,
-    pub severity: FfiStormSeverity,
     pub category_label: String,
     pub color_hex: String,
     pub movement_text: Option<String>,
     pub lightning_text: Option<String>,
     pub hail_text: Option<String>,
     pub detail_line: String,
-    pub track_points: u32,
 }
 
 #[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]

@@ -130,6 +130,9 @@ msgstr "Letztes Viertel"
 msgid "Light"
 msgstr "Hell"
 
+msgid "Light storm"
+msgstr "Leicht"
+
 msgid "Loading…"
 msgstr "Lädt…"
 

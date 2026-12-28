@@ -1941,7 +1941,10 @@ fn show_storm_monitor(
             entry.direction_from_user,
         );
         row.set_title(&format!("{} · {}", entry.category_label, distance));
-        let mut details = vec![entry.detail_line.clone()];
+        let mut details = Vec::new();
+        if !entry.detail_line.is_empty() {
+            details.push(entry.detail_line.clone());
+        }
         for extra in [
             entry.movement_text.as_deref(),
             entry.lightning_text.as_deref(),

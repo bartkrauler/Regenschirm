@@ -56,6 +56,14 @@ impl StormSeverity {
         }
     }
 
+    /// Translated row label; `Light` alone is the theme name in the po files.
+    pub fn monitor_label_key(self) -> &'static str {
+        match self {
+            Self::Light => "Light storm",
+            other => other.label_key(),
+        }
+    }
+
     pub fn color_hex(self) -> &'static str {
         match self {
             Self::Light => "#FFEB3B",
@@ -99,7 +107,6 @@ pub struct StormCluster {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StormMonitorEntry {
     pub id: String,
-    pub is_cluster: bool,
     pub lat: f64,
     pub lon: f64,
     pub distance_km: f64,
@@ -111,7 +118,6 @@ pub struct StormMonitorEntry {
     pub lightning_text: Option<String>,
     pub hail_text: Option<String>,
     pub detail_line: String,
-    pub track_points: usize,
 }
 
 impl StormCell {
@@ -140,6 +146,12 @@ impl StormCell {
         let cos_lat = self.lat.to_radians().cos().abs().max(0.1);
         let dlon = (dist_km * bearing.sin()) / (111.32 * cos_lat);
         Some((self.lat + dlat, self.lon + dlon))
+    }
+
+    /// DMI/FMI store bare lightning strikes as `StormCell::point`; those have
+    /// no storm attributes and are not monitor rows.
+    fn is_monitor_cell(&self) -> bool {
+        *self != StormCell::point(self.lat, self.lon)
     }
 }
 
@@ -343,12 +355,15 @@ impl StormData {
         };
         let mut entries = Vec::new();
         for (idx, cell) in cells.iter().enumerate() {
+            if !cell.is_monitor_cell() {
+                continue;
+            }
             let distance = distance_km(lat, lon, cell.lat, cell.lon);
             let severity = cell.severity;
-            let category_label = tr(severity.label_key());
+            let category_label = tr(severity.monitor_label_key());
             let mut parts = Vec::new();
             if let Some(vil) = cell.vil_kg_m2 {
-                parts.push(tr_fmt("VIL {value} kg/m²", &[("value", &units.number(vil, 0))]));
+                parts.push(tr_fmt("VIL {value} kg/m²", &[("value", &units.number(vil, 1))]));
             }
             if let Some(gust) = cell.wind_gust_kmh {
                 parts.push(tr_fmt("Gusts {speed}", &[("speed", &units.wind(gust))]));
@@ -359,14 +374,8 @@ impl StormData {
                     &[("height", &units.number(cth, 1))],
                 ));
             }
-            let detail_line = if parts.is_empty() {
-                category_label.clone()
-            } else {
-                parts.join(" · ")
-            };
             entries.push(StormMonitorEntry {
                 id: format!("cell-{current}-{idx}-{}", cell.cell_number.unwrap_or(0)),
-                is_cluster: false,
                 lat: cell.lat,
                 lon: cell.lon,
                 distance_km: distance,
@@ -377,14 +386,13 @@ impl StormData {
                 movement_text: movement_text(cell.speed_kmh, cell.bearing_deg, units),
                 lightning_text: lightning_text(cell.lightning_rate, units),
                 hail_text: hail_text(cell.hail_level),
-                detail_line,
-                track_points: 0,
+                detail_line: parts.join(" · "),
             });
         }
         for cluster in &self.clusters {
             let distance = distance_km(lat, lon, cluster.lat, cluster.lon);
             let severity = cluster.severity;
-            let category_label = tr(severity.label_key());
+            let category_label = tr(severity.monitor_label_key());
             let track_points: usize = cluster.track.iter().map(Vec::len).sum();
             let mut parts = vec![tr("Storm cluster")];
             if track_points > 0 {
@@ -395,7 +403,6 @@ impl StormData {
             }
             entries.push(StormMonitorEntry {
                 id: format!("cluster-{}", cluster.id),
-                is_cluster: true,
                 lat: cluster.lat,
                 lon: cluster.lon,
                 distance_km: distance,
@@ -407,7 +414,6 @@ impl StormData {
                 lightning_text: None,
                 hail_text: None,
                 detail_line: parts.join(" · "),
-                track_points,
             });
         }
         entries.sort_by(|a, b| {
@@ -1206,7 +1212,10 @@ mod tests {
         assert_eq!(StormSeverity::from_dwd(Some(0), Some(3)), Severe);
         assert_eq!(StormSeverity::from_dwd(None, Some(4)), Extreme);
         assert_eq!(StormSeverity::from_dwd(None, None), Light);
+        assert_eq!(Light.label_key(), "Light");
+        assert_eq!(Light.monitor_label_key(), "Light storm");
         assert_eq!(Severe.label_key(), "Severe");
+        assert_eq!(Severe.monitor_label_key(), "Severe");
         assert_eq!(Extreme.color_hex(), "#8E24AA");
     }
 
@@ -1345,8 +1354,9 @@ mod tests {
             lightning_rate: Some(18.0), hail_level: Some(2),
             vil_kg_m2: Some(35.0), wind_gust_kmh: Some(80.0), cloud_top_km: Some(11.2),
         };
-        let light = StormCell::point(52.53, 13.41);
-        data.cells.insert(bucket, vec![light, severe]);
+        let light = StormCell { lightning_rate: Some(0.4), ..StormCell::point(52.53, 13.41) };
+        let strike = StormCell::point(52.515, 13.405);
+        data.cells.insert(bucket, vec![light, strike, severe]);
         data.clusters.push(StormCluster {
             id: "c1".into(), lat: 53.0, lon: 14.0,
             severity: StormSeverity::Extreme,
@@ -1358,10 +1368,9 @@ mod tests {
         assert_eq!(entries[0].severity, StormSeverity::Extreme);
         assert_eq!(entries[1].severity, StormSeverity::Severe);
         assert_eq!(entries[2].severity, StormSeverity::Light);
-        assert!(entries[0].is_cluster && entries[0].track_points == 3);
+        assert!(entries[0].detail_line.contains("Storm cluster"), "{}", entries[0].detail_line);
         assert!(entries[0].detail_line.contains("3 track points"), "{}", entries[0].detail_line);
         let severe = &entries[1];
-        assert!(!severe.is_cluster);
         assert_eq!(severe.direction_from_user, "E");
         assert_eq!(severe.category_label, "Severe");
         assert_eq!(severe.color_hex, "#E53935");
@@ -1372,14 +1381,32 @@ mod tests {
         assert!(severe.detail_line.contains("Gusts"), "{}", severe.detail_line);
         assert!(severe.distance_km > 0.0);
         assert!(entries[2].distance_km < severe.distance_km);
+        assert_eq!(entries[2].category_label, "Light storm");
+        assert!(entries[2].detail_line.is_empty(), "{}", entries[2].detail_line);
 
         // Fallback to the newest bucket within 20 minutes, not older ones.
+        let sample = StormCell { lightning_rate: Some(0.4), ..StormCell::point(52.5, 13.5) };
         let mut stale = StormData::default();
-        stale.cells.insert(bucket - 3, vec![StormCell::point(52.5, 13.5)]);
+        stale.cells.insert(bucket - 3, vec![sample]);
         assert_eq!(stale.monitor_entries(52.52, 13.405, now, &units).len(), 1);
         let mut too_old = StormData::default();
-        too_old.cells.insert(bucket - 5, vec![StormCell::point(52.5, 13.5)]);
+        too_old.cells.insert(bucket - 5, vec![sample]);
         assert!(too_old.monitor_entries(52.52, 13.405, now, &units).is_empty());
+    }
+
+    #[test]
+    fn monitor_entries_keep_small_vil_visible_and_skip_bare_strikes() {
+        let units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let now = parse_ts("2026-12-28T12:02:00Z").unwrap().with_timezone(&Utc);
+        let bucket = bucket_epoch(now.timestamp());
+        let mut data = StormData::default();
+        data.cells.insert(bucket, vec![
+            StormCell { vil_kg_m2: Some(0.42), ..StormCell::point(52.5, 13.5) },
+            StormCell::point(52.52, 13.405),
+        ]);
+        let entries = data.monitor_entries(52.52, 13.405, now, &units);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].detail_line.contains("VIL 0.4"), "{}", entries[0].detail_line);
     }
 }
 

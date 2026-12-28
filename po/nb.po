@@ -131,6 +131,9 @@ msgstr "Siste kvarter"
 msgid "Light"
 msgstr "Lys"
 
+msgid "Light storm"
+msgstr "Lett"
+
 msgid "Loading…"
 msgstr "Laster inn…"
 

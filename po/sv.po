@@ -131,6 +131,9 @@ msgstr "Sista kvarteret"
 msgid "Light"
 msgstr "Ljust"
 
+msgid "Light storm"
+msgstr "Lätt"
+
 msgid "Loading…"
 msgstr "Laddar…"
 

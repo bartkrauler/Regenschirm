@@ -132,6 +132,9 @@ msgstr "Cuarto menguante"
 msgid "Light"
 msgstr "Claro"
 
+msgid "Light storm"
+msgstr "Leve"
+
 msgid "Loading…"
 msgstr "Cargando…"
 

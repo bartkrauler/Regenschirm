@@ -130,6 +130,9 @@ msgstr "Ostatnia kwadra"
 msgid "Light"
 msgstr "Jasny"
 
+msgid "Light storm"
+msgstr "Lekki"
+
 msgid "Loading…"
 msgstr "Wczytywanie…"
 

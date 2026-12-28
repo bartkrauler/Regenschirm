@@ -467,6 +467,8 @@ mod tests {
     #[test]
     fn storm_monitor_and_cluster_tracks_expose_parsed_features() {
         let _guard = lock();
+        let prev_lang = regenschirm_core::i18n::lang();
+        regenschirm_core::i18n::set_lang(regenschirm_core::i18n::Lang::En);
         let client = test_client();
         let now = Utc::now();
         let stamp = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
@@ -492,15 +494,17 @@ mod tests {
         });
         let entries = client.storm_monitor();
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].severity, FfiStormSeverity::Extreme);
-        assert!(entries[0].is_cluster && entries[0].track_points == 2);
-        assert_eq!(entries[1].severity, FfiStormSeverity::Severe);
+        assert_eq!(entries[0].category_label, "Extreme");
+        assert!(entries[0].detail_line.contains("Storm cluster"));
+        assert!(entries[0].detail_line.contains("2 track points"));
+        assert_eq!(entries[1].category_label, "Severe");
         assert_eq!(entries[1].lightning_text.as_deref(), Some("12 / 5 min"));
         assert!(entries[1].hail_text.is_some());
         let geo = client.storms_geojson(0);
         assert!(geo.tracks.contains("\"type\":\"LineString\""), "{}", geo.tracks);
         assert!(geo.tracks.contains("\"color_hex\":\"#8E24AA\""), "{}", geo.tracks);
         assert!(geo.tracks.contains("\"id\":\"c1\""), "{}", geo.tracks);
+        regenschirm_core::i18n::set_lang(prev_lang);
     }
 
     #[test]
