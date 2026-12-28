@@ -322,6 +322,7 @@ fn station_list() -> Option<Vec<FmiStation>> {
             return cached.clone();
         }
     }
+    let fetch_started = Instant::now();
     let stations = crate::api::get_bytes_url_timeout(
         WFS,
         &[
@@ -337,7 +338,13 @@ fn station_list() -> Option<Vec<FmiStation>> {
     .ok()
     .map(|body| parse_station_list(&String::from_utf8_lossy(&body)))
     .filter(|stations| !stations.is_empty());
-    *cell.lock().unwrap() = Some((Instant::now(), stations.clone()));
+    let mut guard = cell.lock().unwrap();
+    let newer_success = stations.is_none()
+        && guard.as_ref().is_some_and(|(at, cached)| cached.is_some() && *at >= fetch_started);
+    if !newer_success {
+        *guard = Some((Instant::now(), stations.clone()));
+    }
+    drop(guard);
     stations
 }
 

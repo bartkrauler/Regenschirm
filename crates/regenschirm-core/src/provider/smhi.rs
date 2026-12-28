@@ -242,6 +242,7 @@ fn metobs_stations() -> ApiResult<Vec<MetobsStation>> {
             return cached.clone();
         }
     }
+    let fetch_started = Instant::now();
     let fetched = (|| -> ApiResult<Vec<MetobsStation>> {
         let body = crate::api::get_bytes_url_timeout(
             &format!("{METOBS}/parameter/1.json"),
@@ -257,7 +258,13 @@ fn metobs_stations() -> ApiResult<Vec<MetobsStation>> {
         }
         Ok(stations)
     })();
-    *cell.lock().unwrap() = Some((Instant::now(), fetched.clone()));
+    let mut guard = cell.lock().unwrap();
+    let newer_success = fetched.is_err()
+        && guard.as_ref().is_some_and(|(at, cached)| cached.is_ok() && *at >= fetch_started);
+    if !newer_success {
+        *guard = Some((Instant::now(), fetched.clone()));
+    }
+    drop(guard);
     fetched
 }
 
