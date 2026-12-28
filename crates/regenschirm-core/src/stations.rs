@@ -1078,14 +1078,17 @@ mod tests {
     }
 
     #[test]
-    fn sources_backoff_fails_tiles_fast() {
-        trip_sources_backoff();
+    fn sources_backoff_trips_on_parse_failure_and_fails_tiles_fast() {
+        *SOURCES_DOWN_UNTIL.lock().unwrap() = None;
+        assert!(parse_brightsky_tile("not json").is_err());
         assert!(sources_backoff_active());
         let started = Instant::now();
-        let err = brightsky_tile(53.0, 9.0, 100_000).unwrap_err();
-        assert!(err.contains("backoff"), "{err}");
-        assert!(started.elapsed() < Duration::from_secs(1));
+        let err = brightsky_tile(53.0, 9.0, 100_000);
+        let elapsed = started.elapsed();
         *SOURCES_DOWN_UNTIL.lock().unwrap() = None;
+        let err = err.unwrap_err();
+        assert!(err.contains("backoff"), "{err}");
+        assert!(elapsed < Duration::from_secs(1));
         assert!(!sources_backoff_active());
     }
 
@@ -1118,14 +1121,6 @@ mod tests {
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].name, "Tribsees");
         assert_eq!(a[0].lat, 54.0654);
-    }
-
-    #[test]
-    fn sources_backoff_trips_on_parse_failure() {
-        *SOURCES_DOWN_UNTIL.lock().unwrap() = None;
-        assert!(parse_brightsky_tile("not json").is_err());
-        assert!(sources_backoff_active());
-        *SOURCES_DOWN_UNTIL.lock().unwrap() = None;
     }
 
     #[test]
