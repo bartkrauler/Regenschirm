@@ -473,11 +473,11 @@ mod tests {
         let cells_json = format!(
             r#"{{"features":[{{"geometry":{{"type":"Point","coordinates":[13.5,52.5]}},
                 "properties":{{"AUTOWARN_RUNTIME":"{stamp}","LIGHTNING_RATE":12,"CELL_CATEGORY_KON":3,"II":46,
-                "HAIL_KON":1,"VIL":20,"WINDSPEED_ZVF":70,"CTH":9.5}}}}]}}"#
+                "HAIL_KON":1,"VIL":20,"WINDSPEED_ZVF":70,"CTH":950}}}}]}}"#
         );
         let clusters = regenschirm_core::storms::parse_clusters(
             r#"{"features":[{"geometry":{"type":"Point","coordinates":[14.0,53.0]},
-                "properties":{"ID":"c1","ONSET":"2026-12-28T12:00:00Z","STATUS":1,"II":48,
+                "properties":{"ID":"c1","STATUS":1,"II":48,
                 "SSPEED":45,"SDIR":270,"HIST":{"type":"LineString","coordinates":[[13.5,52.5],[14.0,53.0]]}}}]}"#,
         ).unwrap();
         let data = regenschirm_core::storms::StormData::from_parts(

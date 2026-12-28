@@ -89,11 +89,10 @@ pub struct StormCluster {
     pub lat: f64,
     pub lon: f64,
     pub severity: StormSeverity,
-    pub onset: Option<String>,
     pub speed_kmh: Option<f64>,
     pub bearing_deg: Option<f64>,
-    /// Historical track positions `(lat, lon)` oldest -> newest, from `HIST`.
-    pub track: Vec<(f64, f64)>,
+    /// Historical track parts of `(lat, lon)` positions oldest -> newest, from `HIST`.
+    pub track: Vec<Vec<(f64, f64)>>,
 }
 
 /// Preformatted storm-monitor row shared by desktop and Android.
@@ -104,7 +103,7 @@ pub struct StormMonitorEntry {
     pub lat: f64,
     pub lon: f64,
     pub distance_km: f64,
-    pub direction_from_user: &'static str,
+    pub direction_from_user: String,
     pub severity: StormSeverity,
     pub category_label: String,
     pub color_hex: &'static str,
@@ -225,15 +224,6 @@ impl StormData {
 
     pub fn clusters(&self) -> &[StormCluster] {
         &self.clusters
-    }
-
-    /// Historical cluster tracks with at least two points for map lines.
-    pub fn cluster_tracks(&self) -> Vec<&[(f64, f64)]> {
-        self.clusters
-            .iter()
-            .map(|cluster| cluster.track.as_slice())
-            .filter(|track| track.len() >= 2)
-            .collect()
     }
 
     /// Total storm cells across all buckets (tests/diagnostics).
@@ -395,11 +385,12 @@ impl StormData {
             let distance = distance_km(lat, lon, cluster.lat, cluster.lon);
             let severity = cluster.severity;
             let category_label = tr(severity.label_key());
+            let track_points: usize = cluster.track.iter().map(Vec::len).sum();
             let mut parts = vec![tr("Storm cluster")];
-            if !cluster.track.is_empty() {
+            if track_points > 0 {
                 parts.push(tr_fmt(
                     "{count} track points",
-                    &[("count", &cluster.track.len().to_string())],
+                    &[("count", &track_points.to_string())],
                 ));
             }
             entries.push(StormMonitorEntry {
@@ -416,7 +407,7 @@ impl StormData {
                 lightning_text: None,
                 hail_text: None,
                 detail_line: parts.join(" · "),
-                track_points: cluster.track.len(),
+                track_points,
             });
         }
         entries.sort_by(|a, b| {
@@ -430,13 +421,12 @@ impl StormData {
     }
 }
 
-fn direction_from_user(from_lat: f64, from_lon: f64, to_lat: f64, to_lon: f64) -> &'static str {
+fn direction_from_user(from_lat: f64, from_lon: f64, to_lat: f64, to_lon: f64) -> String {
     let dlat = to_lat - from_lat;
     let mid_lat = ((from_lat + to_lat) / 2.0).to_radians();
     let dlon = (to_lon - from_lon) * mid_lat.cos();
     let deg = dlon.atan2(dlat).to_degrees().rem_euclid(360.0);
-    let idx = ((deg + 22.5) / 45.0).floor() as usize % 8;
-    ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][idx]
+    units::direction(deg)
 }
 
 fn movement_text(speed: Option<f64>, bearing: Option<f64>, units: &Units) -> Option<String> {
@@ -532,7 +522,7 @@ fn fetch_window(
             if include_clusters {
                 get_wfs_with_retry::<ClusterProps>(
                     "dwd:Gewittercluster",
-                    "ID,ONSET,CREATED,STATUS,LATLON,TAO,II,SSPEED,SDIR,ESPEED,EDIR,HIST",
+                    "ID,STATUS,LATLON,II,SSPEED,SDIR,HIST",
                     &clusters_cql,
                 )
             } else {
@@ -782,7 +772,8 @@ fn cells_from_fc(fc: FeatureCollection<CellProps>) -> BTreeMap<i64, Vec<StormCel
             hail_level: positive_i64(p.hail_kon),
             vil_kg_m2: positive_f64(p.vil),
             wind_gust_kmh: positive_f64(p.windspeed_zvf),
-            cloud_top_km: positive_f64(p.cth),
+            // DWD `CTH` is in decameters (331 -> 3.31 km).
+            cloud_top_km: positive_f64(p.cth).map(|v| v / 100.0),
         });
     }
     map
@@ -792,8 +783,6 @@ fn cells_from_fc(fc: FeatureCollection<CellProps>) -> BTreeMap<i64, Vec<StormCel
 struct ClusterProps {
     #[serde(rename = "ID", default)]
     id: Option<String>,
-    #[serde(rename = "ONSET", default)]
-    onset: Option<String>,
     #[serde(rename = "STATUS", default)]
     status: Option<i64>,
     #[serde(rename = "II", default)]
@@ -806,15 +795,14 @@ struct ClusterProps {
     hist: Option<Value>,
 }
 
-fn parse_track_points(value: &Value) -> Vec<(f64, f64)> {
+fn parse_coords_list(value: &Value) -> Vec<(f64, f64)> {
     value
-        .get("coordinates")
-        .and_then(Value::as_array)
-        .map(|coords| coords.iter().filter_map(parse_coord).collect())
+        .as_array()
+        .map(|pts| pts.iter().filter_map(parse_coord).collect())
         .unwrap_or_default()
 }
 
-fn parse_cluster_track(value: &Value) -> Vec<(f64, f64)> {
+fn parse_cluster_track(value: &Value) -> Vec<Vec<(f64, f64)>> {
     let owned;
     let value = if let Some(text) = value.as_str() {
         owned = serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
@@ -824,22 +812,21 @@ fn parse_cluster_track(value: &Value) -> Vec<(f64, f64)> {
     };
     let geom = value.get("geometry").unwrap_or(value);
     match geom.get("type").and_then(Value::as_str) {
-        Some("LineString") | Some("MultiPoint") => parse_track_points(geom),
-        Some("MultiLineString") => {
-            let parts: Vec<&Value> = geom
-                .get("coordinates")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().collect())
-                .unwrap_or_default();
-            parts
-                .into_iter()
-                .flat_map(|line| {
-                    line.as_array()
-                        .map(|pts| pts.iter().filter_map(parse_coord).collect::<Vec<_>>())
-                        .unwrap_or_default()
-                })
-                .collect()
+        Some("LineString") | Some("MultiPoint") => {
+            let part = geom.get("coordinates").map(parse_coords_list).unwrap_or_default();
+            if part.is_empty() { Vec::new() } else { vec![part] }
         }
+        Some("MultiLineString") => geom
+            .get("coordinates")
+            .and_then(Value::as_array)
+            .map(|lines| {
+                lines
+                    .iter()
+                    .map(parse_coords_list)
+                    .filter(|part| !part.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -885,7 +872,6 @@ fn clusters_from_fc(fc: FeatureCollection<ClusterProps>) -> Vec<StormCluster> {
             lat,
             lon,
             severity: StormSeverity::from_dwd(p.ii, None),
-            onset: p.onset.clone().filter(|s| !s.trim().is_empty()),
             speed_kmh: speed,
             bearing_deg: bearing,
             track: p.hist.as_ref().map(parse_cluster_track).unwrap_or_default(),
@@ -1236,7 +1222,7 @@ mod tests {
                         "AUTOWARN_RUNTIME": "2026-12-28T12:00:00Z",
                         "LIGHTNING_RATE": 18.0, "CELL_CATEGORY_KON": 3, "II": 42,
                         "CELLNUMBER": 7, "HAIL_KON": 2, "VIL": 35.0,
-                        "WINDSPEED_ZVF": 80.0, "CTH": 11.2,
+                        "WINDSPEED_ZVF": 80.0, "CTH": 331,
                         "VELOCITY_ZVF": 42.0, "DIRECTION_ZVF": 225.0,
                         "VELOCITY_KON": -9, "DIRECTION_KON": -9,
                         "VELOCITY_ARSW": -9, "DIRECTION_ARSW": -9
@@ -1265,7 +1251,7 @@ mod tests {
         assert_eq!(severe.hail_level, Some(2));
         assert_eq!(severe.vil_kg_m2, Some(35.0));
         assert_eq!(severe.wind_gust_kmh, Some(80.0));
-        assert_eq!(severe.cloud_top_km, Some(11.2));
+        assert_eq!(severe.cloud_top_km, Some(3.31));
         assert_eq!(severe.lightning_rate, Some(18.0));
         assert_eq!(severe.speed_kmh, Some(42.0));
         assert_eq!(severe.bearing_deg, Some(45.0));
@@ -1288,18 +1274,18 @@ mod tests {
                 {
                     "type": "Feature",
                     "geometry": null,
-                    "properties": { "ID": "inactive", "ONSET": "2026-12-28T12:00:00Z", "STATUS": 0, "II": null, "HIST": null }
+                    "properties": { "ID": "inactive", "STATUS": 0, "II": null, "HIST": null }
                 },
                 {
                     "type": "Feature",
                     "geometry": null,
-                    "properties": { "ID": "no-geom", "ONSET": "2026-12-28T12:00:00Z", "STATUS": 1, "II": 46, "HIST": null }
+                    "properties": { "ID": "no-geom", "STATUS": 1, "II": 46, "HIST": null }
                 },
                 {
                     "type": "Feature",
                     "geometry": { "type": "Point", "coordinates": [10.0, 52.0] },
                     "properties": {
-                        "ID": "c1", "ONSET": "2026-12-28T12:00:00Z", "STATUS": 1, "II": 46,
+                        "ID": "c1", "STATUS": 1, "II": 46,
                         "SSPEED": 50.0, "SDIR": 270.0,
                         "HIST": { "type": "LineString", "coordinates": [[9.0, 51.0], [9.5, 51.5], [10.0, 52.0]] }
                     }
@@ -1308,26 +1294,42 @@ mod tests {
                     "type": "Feature",
                     "geometry": { "type": "Point", "coordinates": [11.0, 53.0] },
                     "properties": {
-                        "ID": "c2", "ONSET": "2026-12-28T12:05:00Z", "STATUS": 2, "II": 31,
+                        "ID": "c2", "STATUS": 2, "II": 31,
                         "SSPEED": -9, "SDIR": -9,
                         "HIST": { "type": "MultiPoint", "coordinates": [[10.5, 52.5], [11.0, 53.0]] }
+                    }
+                },
+                {
+                    "type": "Feature",
+                    "geometry": { "type": "Point", "coordinates": [12.0, 53.0] },
+                    "properties": {
+                        "ID": "c3", "STATUS": 1, "II": 33,
+                        "HIST": { "type": "MultiLineString", "coordinates": [
+                            [[11.0, 52.0], [11.2, 52.2]],
+                            [[11.8, 52.8], [12.0, 53.0]]
+                        ] }
                     }
                 }
             ]
         }"#;
         let clusters = parse_clusters(json).unwrap();
-        assert_eq!(clusters.len(), 2);
+        assert_eq!(clusters.len(), 3);
         let c1 = &clusters[0];
         assert_eq!(c1.id, "c1");
         assert_eq!(c1.severity, StormSeverity::Severe);
         assert_eq!(c1.speed_kmh, Some(50.0));
         assert_eq!(c1.bearing_deg, Some(90.0));
-        assert_eq!(c1.track, vec![(51.0, 9.0), (51.5, 9.5), (52.0, 10.0)]);
+        assert_eq!(c1.track, vec![vec![(51.0, 9.0), (51.5, 9.5), (52.0, 10.0)]]);
         let c2 = &clusters[1];
         assert_eq!(c2.severity, StormSeverity::Light);
         assert_eq!(c2.speed_kmh, None);
         assert_eq!(c2.bearing_deg, None);
-        assert_eq!(c2.track, vec![(52.5, 10.5), (53.0, 11.0)]);
+        assert_eq!(c2.track, vec![vec![(52.5, 10.5), (53.0, 11.0)]]);
+        let c3 = &clusters[2];
+        assert_eq!(c3.track, vec![
+            vec![(52.0, 11.0), (52.2, 11.2)],
+            vec![(52.8, 11.8), (53.0, 12.0)],
+        ]);
     }
 
     #[test]
@@ -1347,9 +1349,9 @@ mod tests {
         data.cells.insert(bucket, vec![light, severe]);
         data.clusters.push(StormCluster {
             id: "c1".into(), lat: 53.0, lon: 14.0,
-            severity: StormSeverity::Extreme, onset: None,
+            severity: StormSeverity::Extreme,
             speed_kmh: Some(60.0), bearing_deg: Some(180.0),
-            track: vec![(52.8, 13.8), (52.9, 13.9), (53.0, 14.0)],
+            track: vec![vec![(52.8, 13.8), (52.9, 13.9), (53.0, 14.0)]],
         });
         let entries = data.monitor_entries(52.52, 13.405, now, &units);
         assert_eq!(entries.len(), 3);
@@ -1360,6 +1362,7 @@ mod tests {
         assert!(entries[0].detail_line.contains("3 track points"), "{}", entries[0].detail_line);
         let severe = &entries[1];
         assert!(!severe.is_cluster);
+        assert_eq!(severe.direction_from_user, "E");
         assert_eq!(severe.category_label, "Severe");
         assert_eq!(severe.color_hex, "#E53935");
         assert_eq!(severe.lightning_text.as_deref(), Some("18 / 5 min"));
@@ -1430,27 +1433,31 @@ pub fn to_geojson(data: &StormData, bucket: Option<i64>) -> (String, String) {
     )
 }
 
-/// GeoJSON LineString features for storm-cluster history tracks.
+/// GeoJSON LineString features for storm-cluster history tracks (one per part).
 pub fn cluster_tracks_geojson(data: &StormData) -> String {
     let features: Vec<serde_json::Value> = data
         .clusters
         .iter()
-        .filter(|cluster| cluster.track.len() >= 2)
-        .map(|cluster| {
-            let coordinates: Vec<[f64; 2]> = cluster
+        .flat_map(|cluster| {
+            cluster
                 .track
                 .iter()
-                .map(|&(lat, lon)| [lon, lat])
-                .collect();
-            serde_json::json!({
-                "type": "Feature",
-                "geometry": { "type": "LineString", "coordinates": coordinates },
-                "properties": {
-                    "id": cluster.id,
-                    "color_hex": cluster.severity.color_hex(),
-                    "severity": cluster.severity.label_key(),
-                },
-            })
+                .filter(|part| part.len() >= 2)
+                .map(move |part| {
+                    let coordinates: Vec<[f64; 2]> = part
+                        .iter()
+                        .map(|&(lat, lon)| [lon, lat])
+                        .collect();
+                    serde_json::json!({
+                        "type": "Feature",
+                        "geometry": { "type": "LineString", "coordinates": coordinates },
+                        "properties": {
+                            "id": cluster.id,
+                            "color_hex": cluster.severity.color_hex(),
+                            "severity": cluster.severity.label_key(),
+                        },
+                    })
+                })
         })
         .collect();
     serde_json::json!({ "type": "FeatureCollection", "features": features }).to_string()
@@ -1566,15 +1573,15 @@ mod geojson_tests {
         let mut data = StormData::default();
         data.clusters.push(StormCluster {
             id: "c1".into(), lat: 52.0, lon: 10.0,
-            severity: StormSeverity::Severe, onset: None,
+            severity: StormSeverity::Severe,
             speed_kmh: None, bearing_deg: None,
-            track: vec![(51.0, 9.0), (52.0, 10.0)],
+            track: vec![vec![(51.0, 9.0), (52.0, 10.0)]],
         });
         data.clusters.push(StormCluster {
             id: "short".into(), lat: 52.0, lon: 10.0,
-            severity: StormSeverity::Light, onset: None,
+            severity: StormSeverity::Light,
             speed_kmh: None, bearing_deg: None,
-            track: vec![(51.0, 9.0)],
+            track: vec![vec![(51.0, 9.0)]],
         });
         let geo: serde_json::Value =
             serde_json::from_str(&cluster_tracks_geojson(&data)).unwrap();
@@ -1584,7 +1591,18 @@ mod geojson_tests {
         assert_eq!(features[0]["geometry"]["coordinates"][0], serde_json::json!([9.0, 51.0]));
         assert_eq!(features[0]["geometry"]["coordinates"][1], serde_json::json!([10.0, 52.0]));
         assert_eq!(features[0]["properties"]["color_hex"], "#E53935");
-        assert_eq!(data.cluster_tracks(), vec![&[(51.0, 9.0), (52.0, 10.0)][..]]);
+
+        // Multi-part tracks become one LineString per part, never joined across the gap.
+        data.clusters[0].track = vec![
+            vec![(51.0, 9.0), (51.5, 9.5)],
+            vec![(52.5, 10.5), (52.0, 10.0)],
+        ];
+        let geo: serde_json::Value =
+            serde_json::from_str(&cluster_tracks_geojson(&data)).unwrap();
+        let features = geo["features"].as_array().unwrap();
+        assert_eq!(features.len(), 2);
+        assert_eq!(features[1]["geometry"]["coordinates"][0], serde_json::json!([10.5, 52.5]));
+        assert_eq!(features[1]["geometry"]["coordinates"][1], serde_json::json!([10.0, 52.0]));
     }
 
     #[test]

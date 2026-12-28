@@ -318,30 +318,32 @@ pub(super) fn draw_storms(
 
     // Dashed historical cluster tracks, coloured by severity.
     for cluster in storms.clusters() {
-        if cluster.track.len() < 2 {
-            continue;
-        }
         let (r, g, b) = hex_rgb(cluster.severity.color_hex());
         cr.save().ok();
         cr.set_dash(&[5.0, 4.0], 0.0);
         cr.set_line_width(2.0);
         cr.set_source_rgba(r, g, b, 0.9);
-        cr.new_path();
-        let mut started = false;
-        for &(lat, lon) in &cluster.track {
-            let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
-            if !x.is_finite() || !y.is_finite() {
+        for part in &cluster.track {
+            if part.len() < 2 {
                 continue;
             }
-            if started {
-                cr.line_to(x, y);
-            } else {
-                cr.move_to(x, y);
-                started = true;
+            cr.new_path();
+            let mut started = false;
+            for &(lat, lon) in part {
+                let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
+                if !x.is_finite() || !y.is_finite() {
+                    continue;
+                }
+                if started {
+                    cr.line_to(x, y);
+                } else {
+                    cr.move_to(x, y);
+                    started = true;
+                }
             }
-        }
-        if started {
-            let _ = cr.stroke();
+            if started {
+                let _ = cr.stroke();
+            }
         }
         cr.restore().ok();
     }

@@ -2215,7 +2215,7 @@ impl RegenschirmClient {
                     lat: entry.lat,
                     lon: entry.lon,
                     distance_km: entry.distance_km,
-                    direction_from_user: entry.direction_from_user.to_string(),
+                    direction_from_user: entry.direction_from_user,
                     severity: entry.severity.into(),
                     category_label: entry.category_label,
                     color_hex: entry.color_hex.to_string(),
