@@ -1855,3 +1855,60 @@ msgstr "Pełny grot"
 
 msgid "Pennant"
 msgstr "Proporzec"
+
+msgid "Free stretch"
+msgstr "Wolny odcinek"
+
+msgid "Bridge"
+msgstr "Most"
+
+msgid "Asphalt"
+msgstr "Asfalt"
+
+msgid "Concrete"
+msgstr "Beton"
+
+msgid "Wet"
+msgstr "Mokro"
+
+msgid "Snow / Slush"
+msgstr "Śnieg / Błoto pośniegowe"
+
+msgid "Hoarfrost risk"
+msgstr "Ryzyko szronu"
+
+msgid "Ice risk"
+msgstr "Ryzyko oblodzenia"
+
+msgid "Freezing rain risk"
+msgstr "Ryzyko marznącego deszczu"
+
+msgid "Normal"
+msgstr "Normalny"
+
+msgid "Caution"
+msgstr "Ostrożnie"
+
+msgid "Rain {amount}"
+msgstr "Deszcz {amount}"
+
+msgid "Snow {amount}"
+msgstr "Śnieg {amount}"
+
+msgid "Road weather"
+msgstr "Pogoda drogowa"
+
+msgid "Road temperature"
+msgstr "Temperatura nawierzchni"
+
+msgid "Current condition"
+msgstr "Aktualny stan"
+
+msgid "Next 24 hours"
+msgstr "Następne 24 godziny"
+
+msgid "Time"
+msgstr "Czas"
+
+msgid "Condition"
+msgstr "Stan"

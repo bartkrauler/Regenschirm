@@ -174,6 +174,7 @@ impl Ctx {
             alert_source: s.have_location
                 .then(|| regenschirm_core::provider::alert_attribution_for(s.lat, s.lon))
                 .flatten(),
+            road_weather: false,
             hourly_open_meteo: s.weather.as_ref().is_some_and(|w| w.hourly_open_meteo),
             aurora: s.aurora.as_ref().is_some_and(|r| r.relevant()),
             confidence: self.settings.boolean("confidence-band")

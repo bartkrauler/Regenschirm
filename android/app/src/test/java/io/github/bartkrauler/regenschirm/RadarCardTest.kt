@@ -14,6 +14,7 @@ import io.github.bartkrauler.regenschirm.ui.resolveTimelineIndex
 import io.github.bartkrauler.regenschirm.ui.radarCardVisible
 import io.github.bartkrauler.regenschirm.ui.slotLabel
 import io.github.bartkrauler.regenschirm.ui.slotLabelWidthCandidates
+import io.github.bartkrauler.regenschirm.ui.roadClustersFeatureCollection
 import io.github.bartkrauler.regenschirm.ui.satelliteDimensionsAllowed
 import io.github.bartkrauler.regenschirm.ui.stationsFeatureCollection
 import okhttp3.MediaType
@@ -196,6 +197,51 @@ class RadarCardTest {
         )
         assertTrue(json.contains("\"count\":1"))
         assertTrue(json.contains("Berlin \\\"Tempelhof\\\""))
+        assertTrue(json.contains("\"count\":4"))
+        assertTrue(json.contains("[13.405,52.52]"))
+    }
+
+    @Test
+    fun roadClustersBecomeMapFeaturesWithRiskKeys() {
+        val json = roadClustersFeatureCollection(
+            listOf(
+                uniffi.regenschirm_ffi.FfiRoadCluster(
+                    lat = 52.52,
+                    lon = 13.405,
+                    count = 1u,
+                    risk = uniffi.regenschirm_ffi.FfiIceRisk.HIGH,
+                    id = "A357",
+                    name = "Levensauer \"Hochbrücke\"",
+                    roadTempText = "-1.5 °C",
+                    elevationM = 50.0,
+                ),
+                uniffi.regenschirm_ffi.FfiRoadCluster(
+                    lat = 52.0,
+                    lon = 13.0,
+                    count = 4u,
+                    risk = uniffi.regenschirm_ffi.FfiIceRisk.CAUTION,
+                    id = null,
+                    name = null,
+                    roadTempText = null,
+                    elevationM = null,
+                ),
+                uniffi.regenschirm_ffi.FfiRoadCluster(
+                    lat = 51.0,
+                    lon = 12.0,
+                    count = 2u,
+                    risk = uniffi.regenschirm_ffi.FfiIceRisk.NONE,
+                    id = null,
+                    name = null,
+                    roadTempText = null,
+                    elevationM = null,
+                ),
+            ),
+        )
+        assertTrue(json.contains("\"risk\":\"high\""))
+        assertTrue(json.contains("\"risk\":\"caution\""))
+        assertTrue(json.contains("\"risk\":\"none\""))
+        assertTrue(json.contains("\"id\":\"A357\""))
+        assertTrue(json.contains("Levensauer \\\"Hochbrücke\\\""))
         assertTrue(json.contains("\"count\":4"))
         assertTrue(json.contains("[13.405,52.52]"))
     }

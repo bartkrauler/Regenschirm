@@ -139,6 +139,9 @@ import uniffi.regenschirm_ffi.FfiMapLayerInfo
 import uniffi.regenschirm_ffi.FfiMapLayerKind
 import uniffi.regenschirm_ffi.FfiMapLayerLegend
 import uniffi.regenschirm_ffi.FfiMapLayerLegendStyle
+import uniffi.regenschirm_ffi.FfiIceRisk
+import uniffi.regenschirm_ffi.FfiRoadCluster
+import uniffi.regenschirm_ffi.FfiRoadStationDetail
 import uniffi.regenschirm_ffi.FfiStationCluster
 import uniffi.regenschirm_ffi.FfiStationDetail
 import uniffi.regenschirm_ffi.FfiTimelineSlot
@@ -169,6 +172,9 @@ private const val STATIONS_SOURCE = "regenschirm-stations"
 private const val STATIONS_SINGLE_LAYER = "regenschirm-stations-single"
 private const val STATIONS_CLUSTER_LAYER = "regenschirm-stations-cluster"
 private const val STATIONS_LABEL_LAYER = "regenschirm-stations-label"
+private const val ROAD_SOURCE = "regenschirm-road"
+private const val ROAD_CIRCLE_LAYER = "regenschirm-road-circle"
+private const val ROAD_LABEL_LAYER = "regenschirm-road-label"
 private const val USER_SOURCE = "regenschirm-user"
 private const val USER_LAYER = "regenschirm-user-layer"
 private const val STORM_ICON = "regenschirm-storm-icon"
@@ -331,6 +337,7 @@ fun RadarCard(
     hasWarnings: Boolean,
     hasSatellite: Boolean,
     hasStations: Boolean,
+    hasRoadWeather: Boolean = false,
     quotaNote: String? = null,
     focusToken: Int,
     dataVersion: Int,
@@ -486,6 +493,13 @@ fun RadarCard(
     var selectedStation by remember { mutableStateOf<FfiStationCluster?>(null) }
     var stationDetail by remember { mutableStateOf<FfiStationDetail?>(null) }
     var stationDetailLoading by remember { mutableStateOf(false) }
+    var showRoadWeather by remember(hasRoadWeather) { mutableStateOf(false) }
+    var roadViewport by remember(lat, lon) { mutableStateOf<StationViewport?>(null) }
+    var roadGeoJson by remember(lat, lon) { mutableStateOf("") }
+    var roadAttribution by remember(lat, lon) { mutableStateOf("") }
+    var selectedRoadId by remember { mutableStateOf<String?>(null) }
+    var roadDetail by remember { mutableStateOf<FfiRoadStationDetail?>(null) }
+    var roadDetailLoading by remember { mutableStateOf(false) }
     // Not keyed on visibility: wait here instead, so scrolling away does not
     // cancel a blocking FFI download and start a duplicate on return.
     LaunchedEffect(overlayKey, needMapLayer, lat, lon) {
@@ -592,6 +606,36 @@ fun RadarCard(
         }
         stationDetailLoading = false
     }
+    LaunchedEffect(showRoadWeather, hasRoadWeather, roadViewport) {
+        val vp = roadViewport
+        if (!showRoadWeather || !hasRoadWeather || vp == null) {
+            roadGeoJson = ""
+            roadAttribution = ""
+            return@LaunchedEffect
+        }
+        delay(250)
+        val clusters = withContext(Dispatchers.IO) {
+            viewModel.fetchRoadClusters(vp.north, vp.south, vp.west, vp.east, vp.zoom)
+        }
+        if (clusters != null) {
+            roadGeoJson = roadClustersFeatureCollection(clusters.clusters)
+            roadAttribution = clusters.attribution
+        }
+    }
+    LaunchedEffect(selectedRoadId) {
+        val id = selectedRoadId
+        if (id == null) {
+            roadDetail = null
+            roadDetailLoading = false
+            return@LaunchedEffect
+        }
+        roadDetailLoading = true
+        roadDetail = null
+        roadDetail = withContext(Dispatchers.IO) {
+            viewModel.fetchRoadStationDetail(id)
+        }
+        roadDetailLoading = false
+    }
     var popup by remember { mutableStateOf<FfiWarningPopup?>(null) }
     var warningsGeoJson by remember { mutableStateOf("") }
     var stormsPolygons by remember { mutableStateOf("") }
@@ -630,6 +674,7 @@ fun RadarCard(
             pendingModelJump = null
         }
         if (!hasStations) showStations = false
+        if (!hasRoadWeather) showRoadWeather = false
     }
 
     // Advance by timestamp so radar refreshes and model timeline loads preserve
@@ -730,6 +775,9 @@ fun RadarCard(
                         hasStations = hasStations,
                         showStations = showStations,
                         stationsGeoJson = stationsGeoJson,
+                        hasRoadWeather = hasRoadWeather,
+                        showRoadWeather = showRoadWeather,
+                        roadGeoJson = roadGeoJson,
                         onToggleRain = { showRain = !showRain },
                         onToggleStorms = { showStorms = !showStorms },
                         onToggleWarnings = {
@@ -757,6 +805,9 @@ fun RadarCard(
                         onToggleStations = { showStations = !showStations },
                         onStationsViewport = { stationViewport = it },
                         onStationTap = { selectedStation = it },
+                        onToggleRoadWeather = { showRoadWeather = !showRoadWeather },
+                        onRoadViewport = { roadViewport = it },
+                        onRoadTap = { id -> selectedRoadId = id },
                         warningsGeoJson = warningsGeoJson,
                         stormsPolygons = stormsPolygons,
                         stormsPoints = stormsPoints,
@@ -1000,6 +1051,22 @@ fun RadarCard(
                 quotaNote = quotaNote,
                 tr = tr,
             )
+            if (showRoadWeather && hasRoadWeather) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    RoadLegendDot(Color(0xFF2E7D32), tr("Normal"))
+                    RoadLegendDot(Color(0xFFF59E0B), tr("Caution"))
+                    RoadLegendDot(Color(0xFFE01B24), tr("Ice risk"))
+                }
+                Text(
+                    text = "${tr("Road weather")} · ${roadAttribution.ifBlank { "DWD SWSMOS" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
             Text(
                 text = "OpenFreeMap · © OpenMapTiles · Data from OpenStreetMap",
                 style = MaterialTheme.typography.labelSmall,
@@ -1089,6 +1156,115 @@ fun RadarCard(
                                         " · " + d.precipText,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    selectedRoadId?.let { id ->
+        ModalBottomSheet(onDismissRequest = { selectedRoadId = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+            ) {
+                if (roadDetailLoading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(tr("Loading…"), style = MaterialTheme.typography.bodyMedium)
+                    }
+                } else {
+                    val detail = roadDetail
+                    if (detail == null) {
+                        Text(
+                            text = tr("Could not load the forecast"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(text = detail.name, style = MaterialTheme.typography.titleLarge)
+                        val meta = listOfNotNull(
+                            detail.roadTypeLabel,
+                            detail.surfaceLabel,
+                            detail.elevationM?.let { h ->
+                                viewModel.trFmt(
+                                    "Elevation {h} m",
+                                    "h" to "%.0f".format(java.util.Locale.ROOT, h),
+                                )
+                            },
+                        )
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                text = meta.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        StationDetailRow(tr("Current condition"), detail.currentCondition)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(iceRiskColor(detail.currentRisk)),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = iceRiskLabel(detail.currentRisk, tr),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        if (detail.hours.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(tr("Next 24 hours"), style = MaterialTheme.typography.titleSmall)
+                            detail.hours.take(24).forEach { hour ->
+                                Column(modifier = Modifier.padding(vertical = 3.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(iceRiskColor(hour.risk)),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = hour.timeText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = hour.conditionLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    val measures = listOfNotNull(
+                                        hour.roadTempText?.let { "TS $it" },
+                                        hour.airTempText?.let { "TL $it" },
+                                        hour.dewPointText?.let { "TD $it" },
+                                        hour.precipText.takeIf { it.isNotBlank() },
+                                    )
+                                    if (measures.isNotEmpty()) {
+                                        Text(
+                                            text = measures.joinToString(" · "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (detail.attribution.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = detail.attribution,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -1602,6 +1778,9 @@ private fun RadarMap(
     satellite: RadarFrameImage?,
     showStations: Boolean,
     stationsGeoJson: String,
+    hasRoadWeather: Boolean,
+    showRoadWeather: Boolean,
+    roadGeoJson: String,
     onToggleRain: () -> Unit,
     onToggleStorms: () -> Unit,
     onToggleWarnings: () -> Unit,
@@ -1609,6 +1788,9 @@ private fun RadarMap(
     onToggleStations: () -> Unit,
     onStationsViewport: (StationViewport) -> Unit,
     onStationTap: (FfiStationCluster) -> Unit,
+    onToggleRoadWeather: () -> Unit,
+    onRoadViewport: (StationViewport) -> Unit,
+    onRoadTap: (String) -> Unit,
     warningsGeoJson: String,
     stormsPolygons: String,
     stormsPoints: String,
@@ -1625,12 +1807,15 @@ private fun RadarMap(
     val currentShowStations by rememberUpdatedState(showStations)
     val currentOnStationsViewport by rememberUpdatedState(onStationsViewport)
     val currentOnStationTap by rememberUpdatedState(onStationTap)
+    val currentShowRoadWeather by rememberUpdatedState(showRoadWeather)
+    val currentOnRoadViewport by rememberUpdatedState(onRoadViewport)
+    val currentOnRoadTap by rememberUpdatedState(onRoadTap)
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember(dark) { mutableStateOf<Style?>(null) }
     var bearing by remember(dark) { mutableFloatStateOf(0f) }
     var layersExpanded by remember { mutableStateOf(false) }
-    val anyLayer = hasRadar || hasStorms || hasWarnings || mapLayerOptions.isNotEmpty() || hasStations
+    val anyLayer = hasRadar || hasStorms || hasWarnings || mapLayerOptions.isNotEmpty() || hasStations || hasRoadWeather
     LaunchedEffect(anyLayer) { if (!anyLayer) layersExpanded = false }
     BackHandler(enabled = layersExpanded) { layersExpanded = false }
     // Theme flips replace the map; track destroyed views so pause/stop/destroy
@@ -1681,6 +1866,13 @@ private fun RadarMap(
             stationViewportFor(map, view)?.let(onStationsViewport)
         }
     }
+    LaunchedEffect(showRoadWeather, mapLibreMap, mapView) {
+        val map = mapLibreMap
+        val view = mapView
+        if (showRoadWeather && map != null && view != null) {
+            stationViewportFor(map, view)?.let(currentOnRoadViewport)
+        }
+    }
 
     val compassSouth = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val compassCenter = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
@@ -1717,6 +1909,31 @@ private fun RadarMap(
                                     layersExpanded = false
                                     true
                                 } else {
+                                    if (currentShowRoadWeather) {
+                                        val point = map.projection.toScreenLocation(latLng)
+                                        val feature = map.queryRenderedFeatures(
+                                            point,
+                                            ROAD_CIRCLE_LAYER,
+                                            ROAD_LABEL_LAYER,
+                                        ).firstOrNull()
+                                        if (feature != null) {
+                                            val count = feature.getNumberProperty("count")?.toInt() ?: 1
+                                            val geom = feature.geometry() as? org.maplibre.geojson.Point
+                                            if (geom != null) {
+                                                if (count > 1) {
+                                                    map.animateCamera(
+                                                        CameraUpdateFactory.newLatLngZoom(
+                                                            LatLng(geom.latitude(), geom.longitude()),
+                                                            (map.cameraPosition.zoom + 2.0).coerceAtMost(16.0),
+                                                        ),
+                                                    )
+                                                } else {
+                                                    feature.getStringProperty("id")?.let(currentOnRoadTap)
+                                                }
+                                            }
+                                            return@addOnMapClickListener true
+                                        }
+                                    }
                                     if (currentShowStations) {
                                         val point = map.projection.toScreenLocation(latLng)
                                         val feature = map.queryRenderedFeatures(
@@ -1766,6 +1983,9 @@ private fun RadarMap(
                             map.addOnCameraIdleListener {
                                 if (currentShowStations) {
                                     stationViewportFor(map, view)?.let(currentOnStationsViewport)
+                                }
+                                if (currentShowRoadWeather) {
+                                    stationViewportFor(map, view)?.let(currentOnRoadViewport)
                                 }
                             }
                             val styleUrl = if (dark) {
@@ -1864,6 +2084,14 @@ private fun RadarMap(
                                 icon = Icons.Filled.LocationOn,
                                 label = tr("Stations"),
                                 onClick = onToggleStations,
+                            )
+                        }
+                        if (hasRoadWeather) {
+                            MapLayerOption(
+                                selected = showRoadWeather,
+                                icon = Icons.Filled.DeviceThermostat,
+                                label = tr("Road weather"),
+                                onClick = onToggleRoadWeather,
                             )
                         }
                         mapLayerOptions.filter { !it.supportsTime }.forEach { layer ->
@@ -2197,6 +2425,25 @@ private fun RadarMap(
         current.getLayer(STATIONS_CLUSTER_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
         current.getLayer(STATIONS_LABEL_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
     }
+
+    LaunchedEffect(style, roadGeoJson, showRoadWeather) {
+        val current = style ?: return@LaunchedEffect
+        @Suppress("UNCHECKED_CAST")
+        val source = current.getSourceAs<GeoJsonSource>(ROAD_SOURCE)
+        if (source != null) {
+            source.setGeoJson(
+                if (roadGeoJson.isNotBlank()) roadGeoJson
+                else """{"type":"FeatureCollection","features":[]}""",
+            )
+        }
+        val visibility = if (showRoadWeather) {
+            org.maplibre.android.style.layers.Property.VISIBLE
+        } else {
+            org.maplibre.android.style.layers.Property.NONE
+        }
+        current.getLayer(ROAD_CIRCLE_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
+        current.getLayer(ROAD_LABEL_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
+    }
 }
 
 private fun userGeoJson(lat: Double, lon: Double): String =
@@ -2295,6 +2542,42 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
     )
     style.addLayer(
         SymbolLayer(STATIONS_LABEL_LAYER, STATIONS_SOURCE).apply {
+            setFilter(Expression.gt(Expression.get("count"), 1))
+            setProperties(
+                PropertyFactory.textField(Expression.toString(Expression.get("count"))),
+                PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                PropertyFactory.textSize(11f),
+                PropertyFactory.textColor(android.graphics.Color.WHITE),
+                PropertyFactory.textAllowOverlap(true),
+                PropertyFactory.textIgnorePlacement(true),
+            )
+        },
+    )
+
+    style.addSource(
+        GeoJsonSource(ROAD_SOURCE).apply {
+            setGeoJson("""{"type":"FeatureCollection","features":[]}""")
+        },
+    )
+    style.addLayer(
+        CircleLayer(ROAD_CIRCLE_LAYER, ROAD_SOURCE).apply {
+            setProperties(
+                PropertyFactory.circleRadius(7f),
+                PropertyFactory.circleColor(
+                    Expression.match(
+                        Expression.get("risk"),
+                        Expression.color(android.graphics.Color.parseColor("#2E7D32")),
+                        Expression.stop("caution", android.graphics.Color.parseColor("#F59E0B")),
+                        Expression.stop("high", android.graphics.Color.parseColor("#E01B24")),
+                    ),
+                ),
+                PropertyFactory.circleStrokeWidth(1.5f),
+                PropertyFactory.circleStrokeColor(android.graphics.Color.WHITE),
+            )
+        },
+    )
+    style.addLayer(
+        SymbolLayer(ROAD_LABEL_LAYER, ROAD_SOURCE).apply {
             setFilter(Expression.gt(Expression.get("count"), 1))
             setProperties(
                 PropertyFactory.textField(Expression.toString(Expression.get("count"))),
@@ -2421,6 +2704,58 @@ private fun jsonEscape(value: String): String = buildString {
             '\t' -> append("\\t")
             else -> if (ch >= ' ') append(ch)
         }
+    }
+}
+
+private fun iceRiskColor(risk: FfiIceRisk): Color = when (risk) {
+    FfiIceRisk.HIGH -> Color(0xFFE01B24)
+    FfiIceRisk.CAUTION -> Color(0xFFF59E0B)
+    FfiIceRisk.NONE -> Color(0xFF2E7D32)
+}
+
+private fun iceRiskLabel(risk: FfiIceRisk, tr: (String) -> String): String = when (risk) {
+    FfiIceRisk.HIGH -> tr("Ice risk")
+    FfiIceRisk.CAUTION -> tr("Caution")
+    FfiIceRisk.NONE -> tr("Normal")
+}
+
+private fun iceRiskKey(risk: FfiIceRisk): String = when (risk) {
+    FfiIceRisk.HIGH -> "high"
+    FfiIceRisk.CAUTION -> "caution"
+    FfiIceRisk.NONE -> "none"
+}
+
+internal fun roadClustersFeatureCollection(clusters: List<FfiRoadCluster>): String {
+    val features = clusters.joinToString(",") { cluster ->
+        val props = buildString {
+            append("\"count\":").append(cluster.count)
+            append(",\"risk\":\"").append(iceRiskKey(cluster.risk)).append("\"")
+            cluster.id?.let { append(",\"id\":\"").append(jsonEscape(it)).append("\"") }
+            cluster.name?.let { append(",\"name\":\"").append(jsonEscape(it)).append("\"") }
+        }
+        "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[${cluster.lon},${cluster.lat}]},\"properties\":{$props}}"
+    }
+    return "{\"type\":\"FeatureCollection\",\"features\":[$features]}"
+}
+
+@Composable
+private fun RoadLegendDot(color: Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(end = 10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Spacer(modifier = Modifier.width(3.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

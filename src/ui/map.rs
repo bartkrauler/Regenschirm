@@ -11,8 +11,9 @@
 //! disconnected by `dispose` on window destroy to break reference cycles.
 
 use super::map_draw::{
-    draw_compass, draw_stations, draw_storms, draw_warnings, layer_toggle, legend,
-    model_legend, now_frame_index, schedule_warning_expiry, warning_popover,
+    draw_compass, draw_road_weather, draw_stations, draw_storms, draw_warnings, layer_toggle,
+    legend, model_legend, now_frame_index, road_risk_color, schedule_warning_expiry,
+    warning_popover,
 };
 use super::map_tiles::{
     load_style, placeholder_renderer, LutKey, MapLayerCache, RadarRenderCache, VectorTileSource,
@@ -22,6 +23,7 @@ use crate::i18n::{tr, tr_fmt};
 use crate::radar::{self, RadarFrameData};
 use crate::settings::Settings;
 use crate::storms::{self, StormData};
+use regenschirm_core::road_weather::{self, RoadCluster, RoadStation, RoadStationDetail};
 use crate::units::Units;
 use crate::warning_map::WarningMap;
 use glib::prelude::*;
@@ -90,6 +92,15 @@ pub struct MapSection {
     stations_gen: Rc<Cell<u64>>,
     stations_timer: Rc<RefCell<Option<glib::SourceId>>>,
     stations_zoom_slot: Rc<RefCell<Option<Box<dyn Fn(f64, f64)>>>>,
+    road_area: gtk::DrawingArea,
+    road_toggle: gtk::ToggleButton,
+    road_credit: gtk::Label,
+    road_available: Rc<Cell<bool>>,
+    road_clusters: Rc<RefCell<Vec<RoadCluster>>>,
+    road_hits: Rc<RefCell<Vec<(f64, f64, usize)>>>,
+    road_gen: Rc<Cell<u64>>,
+    road_timer: Rc<RefCell<Option<glib::SourceId>>>,
+    road_zoom_slot: Rc<RefCell<Option<Box<dyn Fn(f64, f64)>>>>,
     slider: gtk::Scale,
     play_btn: gtk::Button,
     time_btn: gtk::Button,
@@ -372,6 +383,30 @@ impl MapSection {
             });
         }
 
+        let road_clusters: Rc<RefCell<Vec<RoadCluster>>> = Rc::new(RefCell::new(Vec::new()));
+        let road_hits: Rc<RefCell<Vec<(f64, f64, usize)>>> = Rc::new(RefCell::new(Vec::new()));
+        let road_gen = Rc::new(Cell::new(0));
+        let road_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let road_zoom_slot: Rc<RefCell<Option<Box<dyn Fn(f64, f64)>>>> =
+            Rc::new(RefCell::new(None));
+        let road_available = Rc::new(Cell::new(false));
+        let road_area = gtk::DrawingArea::new();
+        road_area.set_hexpand(true);
+        road_area.set_vexpand(true);
+        road_area.set_can_target(false);
+        road_area.set_can_focus(false);
+        road_area.set_visible(false);
+        {
+            let vp = viewport.clone();
+            let clusters = road_clusters.clone();
+            let hits = road_hits.clone();
+            road_area.set_draw_func(move |area, cr, w, h| {
+                let clusters = clusters.borrow();
+                let mut hits = hits.borrow_mut();
+                draw_road_weather(area, cr, w, h, &vp, &clusters, &mut hits);
+            });
+        }
+
         let viewport_changed_id = viewport.connect_changed({
             let radar_area = radar_area.clone();
             let map_layer_area = map_layer_area.clone();
@@ -380,6 +415,8 @@ impl MapSection {
             let storms = storms.clone();
             let stations_area = stations_area.clone();
             let stations = stations_clusters.clone();
+            let road_area = road_area.clone();
+            let road_clusters = road_clusters.clone();
             move |vp| {
                 let _ = vp;
                 if radar_area.is_visible() { radar_area.queue_draw(); }
@@ -388,6 +425,9 @@ impl MapSection {
                 if storm_area.is_visible() && !storms.borrow().is_empty() { storm_area.queue_draw(); }
                 if stations_area.is_visible() && !stations.borrow().is_empty() {
                     stations_area.queue_draw();
+                }
+                if road_area.is_visible() && !road_clusters.borrow().is_empty() {
+                    road_area.queue_draw();
                 }
             }
         });
@@ -404,6 +444,8 @@ impl MapSection {
         map_overlay.set_measure_overlay(&storm_area, false);
         map_overlay.add_overlay(&stations_area);
         map_overlay.set_measure_overlay(&stations_area, false);
+        map_overlay.add_overlay(&road_area);
+        map_overlay.set_measure_overlay(&road_area, false);
 
         // Layer button floats bottom-left above the map and opens a native
         // popover with the available layer toggles.
@@ -447,6 +489,9 @@ impl MapSection {
         let stations_toggle = layer_toggle("mark-location-symbolic", &tr("Stations"), false);
         stations_toggle.set_visible(false);
         stations_toggle.set_tooltip_text(Some(&tr("Weather stations")));
+        let road_toggle = layer_toggle("weather-fog-symbolic", &tr("Road weather"), false);
+        road_toggle.set_visible(false);
+        road_toggle.set_tooltip_text(Some(&tr("Road weather")));
 
         let layer_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
         layer_popover_box.set_margin_top(6);
@@ -458,6 +503,7 @@ impl MapSection {
         layer_popover_box.append(&warn_toggle);
         layer_popover_box.append(&layer_list_box);
         layer_popover_box.append(&stations_toggle);
+        layer_popover_box.append(&road_toggle);
 
         let layer_popover = gtk::Popover::new();
         layer_popover.set_has_arrow(true);
@@ -569,11 +615,34 @@ impl MapSection {
         map_overlay.add_overlay(&stations_credit);
         map_overlay.set_measure_overlay(&stations_credit, false);
 
+        let road_credit = gtk::Label::new(None);
+        road_credit.add_css_class("caption");
+        road_credit.add_css_class("dim-label");
+        road_credit.set_can_target(false);
+        road_credit.set_halign(gtk::Align::Center);
+        road_credit.set_valign(gtk::Align::End);
+        road_credit.set_margin_bottom(52);
+        road_credit.set_visible(false);
+        {
+            let escaped = |text: String| glib::markup_escape_text(&text).to_string();
+            road_credit.set_markup(&format!(
+                "<span foreground=\"#2E7D32\">●</span> {}  <span foreground=\"#F59E0B\">●</span> {}  <span foreground=\"#E01B24\">●</span> {}  · {} · DWD SWSMOS",
+                escaped(tr("Normal")),
+                escaped(tr("Caution")),
+                escaped(tr("Ice risk")),
+                escaped(tr("Road weather")),
+            ));
+        }
+        map_overlay.add_overlay(&road_credit);
+        map_overlay.set_measure_overlay(&road_credit, false);
+
         // Click on a warning polygon to inspect its details.
         {
             let press_xy = Rc::new(Cell::new((0.0_f64, 0.0_f64)));
             let active_popover: Rc<RefCell<Option<gtk::Popover>>> = Rc::new(RefCell::new(None));
             let station_popover_slot: Rc<RefCell<Option<gtk::Popover>>> =
+                Rc::new(RefCell::new(None));
+            let road_popover_slot: Rc<RefCell<Option<gtk::Popover>>> =
                 Rc::new(RefCell::new(None));
             let click = gtk::GestureClick::new();
             click.connect_pressed({
@@ -594,6 +663,11 @@ impl MapSection {
                 let stations_clusters = stations_clusters.clone();
                 let stations_hits = stations_hits.clone();
                 let stations_zoom_slot = stations_zoom_slot.clone();
+                let road_popover_slot = road_popover_slot.clone();
+                let road_toggle = road_toggle.clone();
+                let road_clusters = road_clusters.clone();
+                let road_hits = road_hits.clone();
+                let road_zoom_slot = road_zoom_slot.clone();
                 move |_, n_press, x, y| {
                     if n_press != 1 {
                         return;
@@ -603,6 +677,71 @@ impl MapSection {
                         return;
                     }
                     let Some(map_widget) = map_widget.upgrade() else { return; };
+                    if road_toggle.is_active() {
+                        let hit_idx = road_hits
+                            .borrow()
+                            .iter()
+                            .filter(|(hx, hy, _)| (x - *hx).hypot(y - *hy) <= 18.0)
+                            .min_by(|a, b| {
+                                (x - a.0).hypot(y - a.1)
+                                    .total_cmp(&(x - b.0).hypot(y - b.1))
+                            })
+                            .map(|(_, _, idx)| *idx);
+                        if let Some(idx) = hit_idx {
+                            let cluster = road_clusters.borrow().get(idx).cloned();
+                            if let Some(cluster) = cluster {
+                                if cluster.count > 1 {
+                                    if let Some(zoom) = road_zoom_slot.borrow().as_ref() {
+                                        zoom(cluster.lat, cluster.lon);
+                                    }
+                                    return;
+                                }
+                                if let Some(road_station) = cluster.station {
+                                    if let Some(old) = road_popover_slot.borrow_mut().take() {
+                                        old.popdown();
+                                        old.unparent();
+                                    }
+                                    let (pop, content) = road_popover(&road_station, units);
+                                    pop.set_parent(&map_widget);
+                                    pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
+                                        x.round() as i32,
+                                        y.round() as i32,
+                                        1,
+                                        1,
+                                    )));
+                                    let slot = road_popover_slot.clone();
+                                    pop.connect_closed(move |p| {
+                                        p.unparent();
+                                        let mut b = slot.borrow_mut();
+                                        if b.as_ref().is_some_and(|cur| cur == p) {
+                                            *b = None;
+                                        }
+                                    });
+                                    *road_popover_slot.borrow_mut() = Some(pop.clone());
+                                    pop.popup();
+                                    let id = road_station.id;
+                                    let content_for_task = content.clone();
+                                    glib::MainContext::default().spawn_local(async move {
+                                        let result = gio::spawn_blocking(move || {
+                                            road_weather::station_detail(&id, chrono::Utc::now())
+                                        })
+                                        .await;
+                                        match result {
+                                            Ok(Ok(Some(detail))) => {
+                                                fill_road_popover(&content_for_task, &detail, units);
+                                            }
+                                            _ => {
+                                                let err = gtk::Label::new(Some(&tr("Could not load the forecast")));
+                                                err.add_css_class("dim-label");
+                                                content_for_task.append(&err);
+                                            }
+                                        }
+                                    });
+                                    return;
+                                }
+                            }
+                        }
+                    }
                     if stations_toggle.is_active() {
                         let hit_idx = stations_hits
                             .borrow()
@@ -848,6 +987,15 @@ impl MapSection {
                 stations_gen: stations_gen.clone(),
                 stations_timer: stations_timer.clone(),
                 stations_zoom_slot: stations_zoom_slot.clone(),
+                road_area: road_area.clone(),
+                road_toggle: road_toggle.clone(),
+                road_credit: road_credit.clone(),
+                road_available: road_available.clone(),
+                road_clusters: road_clusters.clone(),
+                road_hits: road_hits.clone(),
+                road_gen: road_gen.clone(),
+                road_timer: road_timer.clone(),
+                road_zoom_slot: road_zoom_slot.clone(),
                 slider: slider.clone(), play_btn: play_btn.clone(),
                 time_btn: time_btn.clone(), time_label: time_label.clone(),
                 playing: playing.clone(), autoplay: autoplay.clone(), timer: timer.clone(),
@@ -920,6 +1068,8 @@ impl MapSection {
             storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
             stations_area, stations_toggle, stations_credit, stations_clusters, stations_hits,
             stations_gen, stations_timer, stations_zoom_slot,
+            road_area, road_toggle, road_credit, road_available, road_clusters, road_hits,
+            road_gen, road_timer, road_zoom_slot,
             slider, play_btn, time_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
             user_frame,
             handler_ids, dark, style_gen, cache_dir, location, recenter_btn,
@@ -941,6 +1091,21 @@ impl MapSection {
             station_viewport_id,
         ));
         *section.stations_zoom_slot.borrow_mut() = Some(Box::new({
+            let section = section.clone();
+            move |lat, lon| {
+                let zoom = (section.viewport.zoom_level() + 2.0).min(16.0);
+                section.map.go_to_full(lat, lon, zoom);
+            }
+        }));
+        let road_toggle_id = section.road_toggle.connect_toggled({
+            let section = section.clone();
+            move |button| section.set_road_visible(button.is_active())
+        });
+        section.handler_ids.borrow_mut().push((
+            section.road_toggle.clone().upcast(),
+            road_toggle_id,
+        ));
+        *section.road_zoom_slot.borrow_mut() = Some(Box::new({
             let section = section.clone();
             move |lat, lon| {
                 let zoom = (section.viewport.zoom_level() + 2.0).min(16.0);
@@ -980,6 +1145,13 @@ impl MapSection {
         *self.stations_zoom_slot.borrow_mut() = None;
         self.stations_clusters.borrow_mut().clear();
         self.stations_hits.borrow_mut().clear();
+        self.road_gen.set(self.road_gen.get().wrapping_add(1));
+        if let Some(id) = self.road_timer.borrow_mut().take() {
+            id.remove();
+        }
+        *self.road_zoom_slot.borrow_mut() = None;
+        self.road_clusters.borrow_mut().clear();
+        self.road_hits.borrow_mut().clear();
     }
 
     fn current_layer(&self, id: &str) -> Option<regenschirm_core::map_layers::MapLayer> {
@@ -1379,12 +1551,26 @@ impl MapSection {
                 self.stations_toggle.set_active(false);
             }
             self.stations_toggle.set_visible(false);
-            return;
+        } else {
+            self.stations_toggle.set_visible(true);
+            self.layer_btn.set_visible(true);
+            if self.stations_toggle.is_active() {
+                self.schedule_stations_fetch();
+            }
         }
-        self.stations_toggle.set_visible(true);
-        self.layer_btn.set_visible(true);
-        if self.stations_toggle.is_active() {
-            self.schedule_stations_fetch();
+        let road_available = self.road_available.get()
+            && road_weather::available_in_bbox(north, south, west, east);
+        if !road_available {
+            if self.road_toggle.is_active() {
+                self.road_toggle.set_active(false);
+            }
+            self.road_toggle.set_visible(false);
+        } else {
+            self.road_toggle.set_visible(true);
+            self.layer_btn.set_visible(true);
+            if self.road_toggle.is_active() {
+                self.schedule_road_fetch();
+            }
         }
     }
 
@@ -1448,6 +1634,60 @@ impl MapSection {
                 }
                 Ok(Err(error)) => eprintln!("regenschirm: stations: {error}"),
                 Err(_) => eprintln!("regenschirm: stations task failed"),
+            }
+        });
+    }
+
+    fn set_road_visible(&self, on: bool) {
+        self.road_area.set_visible(on);
+        self.road_credit.set_visible(on);
+        if !on {
+            self.road_gen.set(self.road_gen.get().wrapping_add(1));
+            if let Some(id) = self.road_timer.borrow_mut().take() {
+                id.remove();
+            }
+            return;
+        }
+        self.schedule_road_fetch();
+    }
+
+    fn schedule_road_fetch(&self) {
+        if let Some(id) = self.road_timer.borrow_mut().take() {
+            id.remove();
+        }
+        let this = self.clone();
+        let id = glib::timeout_add_local_once(Duration::from_millis(250), move || {
+            *this.road_timer.borrow_mut() = None;
+            this.fetch_road_weather();
+        });
+        *self.road_timer.borrow_mut() = Some(id);
+    }
+
+    fn fetch_road_weather(&self) {
+        let Some((north, south, west, east)) = self.stations_bbox() else { return; };
+        let zoom = self.viewport.zoom_level();
+        let generation = self.road_gen.get().wrapping_add(1);
+        self.road_gen.set(generation);
+        let clusters_ref = self.road_clusters.clone();
+        let area = self.road_area.clone();
+        let gen_ref = self.road_gen.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let result = gio::spawn_blocking(move || {
+                road_weather::fetch_clusters_in_bbox(
+                    north, south, west, east, zoom, chrono::Utc::now(),
+                )
+            })
+            .await;
+            if gen_ref.get() != generation {
+                return;
+            }
+            match result {
+                Ok(Ok(clusters)) => {
+                    *clusters_ref.borrow_mut() = clusters;
+                    area.queue_draw();
+                }
+                Ok(Err(error)) => eprintln!("regenschirm: road weather: {error}"),
+                Err(_) => eprintln!("regenschirm: road weather task failed"),
             }
         });
     }
@@ -1628,8 +1868,19 @@ impl MapSection {
     /// Show only the map layers the provider supplies. The playbar (radar
     /// timeline), rain toggle, intensity legend and radar-coverage note only
     /// appear with radar; warning polygons and lightning work without it.
-    pub fn set_layers_available(&self, radar: bool, warnings: bool, storms: bool, map_layers: bool) {
-        self.layer_btn.set_visible(radar || warnings || storms || map_layers);
+    pub fn set_layers_available(
+        &self,
+        radar: bool,
+        warnings: bool,
+        storms: bool,
+        map_layers: bool,
+        road_weather_available: bool,
+    ) {
+        self.road_available.set(road_weather_available);
+        self.layer_btn.set_visible(
+            radar || warnings || storms || map_layers || road_weather_available
+                || self.stations_toggle.is_visible(),
+        );
         self.radar_available.set(radar);
         self.layer_list_box
             .set_visible(map_layers && !self.layer_buttons.borrow().is_empty());
@@ -1659,6 +1910,12 @@ impl MapSection {
             self.storm_toggle.set_active(true);
         }
         self.section.set_title(&tr(if radar { "Precipitation radar" } else { "Weather map" }));
+        if !road_weather_available {
+            if self.road_toggle.is_active() {
+                self.road_toggle.set_active(false);
+            }
+            self.road_toggle.set_visible(false);
+        }
         self.update_model_legend();
         self.on_viewport_changed();
     }
@@ -1866,6 +2123,124 @@ impl MapSection {
             self.slider.set_value(idx as f64);
         }
     }
+}
+
+fn road_popover(station: &RoadStation, units: Units) -> (gtk::Popover, gtk::Box) {
+    let pop = gtk::Popover::new();
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    outer.set_size_request(360, -1);
+    outer.set_margin_top(10);
+    outer.set_margin_bottom(10);
+    outer.set_margin_start(12);
+    outer.set_margin_end(12);
+    let title = gtk::Label::new(Some(&station.name));
+    title.add_css_class("heading");
+    title.set_xalign(0.0);
+    title.set_wrap(true);
+    title.set_max_width_chars(44);
+    outer.append(&title);
+    let mut meta = Vec::new();
+    if let Some(kind) = station.road_type {
+        meta.push(kind.label());
+    }
+    if let Some(surface) = station.surface {
+        meta.push(surface.label());
+    }
+    if let Some(height) = station.elevation_m.filter(|h| h.is_finite()) {
+        meta.push(tr_fmt("Elevation {h} m", &[("h", &units.number(height, 0))]));
+    }
+    if !meta.is_empty() {
+        let sub = gtk::Label::new(Some(&meta.join(" · ")));
+        sub.add_css_class("caption");
+        sub.add_css_class("dim-label");
+        sub.set_xalign(0.0);
+        sub.set_wrap(true);
+        outer.append(&sub);
+    }
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    let loading = gtk::Label::new(Some(&tr("Loading…")));
+    loading.add_css_class("dim-label");
+    loading.set_xalign(0.0);
+    body.append(&loading);
+    outer.append(&body);
+    pop.set_child(Some(&outer));
+    (pop, body)
+}
+
+fn road_risk_hex(risk: road_weather::IceRisk) -> String {
+    let (r, g, b) = road_risk_color(risk);
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (b.clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
+fn fill_road_popover(body: &gtk::Box, detail: &RoadStationDetail, units: Units) {
+    while let Some(child) = body.first_child() {
+        body.remove(&child);
+    }
+    station_row(body, &tr("Current condition"), &detail.current_condition.label());
+    let risk_label = gtk::Label::new(None);
+    risk_label.set_markup(&format!(
+        "<span foreground=\"{}\" weight=\"bold\">● {}</span>",
+        road_risk_hex(detail.current_risk),
+        glib::markup_escape_text(&detail.current_risk.label()),
+    ));
+    risk_label.set_halign(gtk::Align::Start);
+    body.append(&risk_label);
+
+    if detail.hours.is_empty() {
+        return;
+    }
+    let heading = gtk::Label::new(Some(&tr("Next 24 hours")));
+    heading.add_css_class("heading");
+    heading.set_xalign(0.0);
+    heading.set_margin_top(6);
+    body.append(&heading);
+
+    let grid = gtk::Grid::new();
+    grid.set_column_spacing(10);
+    grid.set_row_spacing(2);
+    for (col, text) in [
+        tr("Time"),
+        tr("Road temperature"),
+        tr("Temperature"),
+        tr("Dew point"),
+        tr("Condition"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let label = gtk::Label::new(Some(&text));
+        label.add_css_class("caption");
+        label.add_css_class("dim-label");
+        label.set_xalign(0.0);
+        grid.attach(&label, col as i32, 0, 1, 1);
+    }
+    for (row, hour) in detail.hours.iter().take(24).enumerate() {
+        let text = road_weather::format_hour(hour, &units);
+        let cells = [
+            text.time_text,
+            text.road_temp_text.unwrap_or_else(|| "–".into()),
+            text.air_temp_text.unwrap_or_else(|| "–".into()),
+            text.dew_point_text.unwrap_or_else(|| "–".into()),
+            text.condition_label,
+        ];
+        for (col, value) in cells.into_iter().enumerate() {
+            let label = gtk::Label::new(Some(&value));
+            label.add_css_class("caption");
+            label.set_xalign(0.0);
+            grid.attach(&label, col as i32, row as i32 + 1, 1, 1);
+        }
+    }
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_min_content_height(120);
+    scroll.set_max_content_height(240);
+    scroll.set_child(Some(&grid));
+    body.append(&scroll);
 }
 
 fn fetch_station_detail(

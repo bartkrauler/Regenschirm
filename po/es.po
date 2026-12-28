@@ -1856,3 +1856,60 @@ msgstr "Barba completa"
 
 msgid "Pennant"
 msgstr "Banderín"
+
+msgid "Free stretch"
+msgstr "Tramo libre"
+
+msgid "Bridge"
+msgstr "Puente"
+
+msgid "Asphalt"
+msgstr "Asfalto"
+
+msgid "Concrete"
+msgstr "Hormigón"
+
+msgid "Wet"
+msgstr "Mojado"
+
+msgid "Snow / Slush"
+msgstr "Nieve / Aguanieve"
+
+msgid "Hoarfrost risk"
+msgstr "Riesgo de escarcha"
+
+msgid "Ice risk"
+msgstr "Riesgo de hielo"
+
+msgid "Freezing rain risk"
+msgstr "Riesgo de lluvia engelante"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "Caution"
+msgstr "Precaución"
+
+msgid "Rain {amount}"
+msgstr "Lluvia {amount}"
+
+msgid "Snow {amount}"
+msgstr "Nieve {amount}"
+
+msgid "Road weather"
+msgstr "Tiempo en carreteras"
+
+msgid "Road temperature"
+msgstr "Temperatura de la calzada"
+
+msgid "Current condition"
+msgstr "Estado actual"
+
+msgid "Next 24 hours"
+msgstr "Próximas 24 horas"
+
+msgid "Time"
+msgstr "Hora"
+
+msgid "Condition"
+msgstr "Estado"

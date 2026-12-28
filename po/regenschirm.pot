@@ -1852,3 +1852,60 @@ msgstr ""
 
 msgid "Pennant"
 msgstr ""
+
+msgid "Free stretch"
+msgstr ""
+
+msgid "Bridge"
+msgstr ""
+
+msgid "Asphalt"
+msgstr ""
+
+msgid "Concrete"
+msgstr ""
+
+msgid "Wet"
+msgstr ""
+
+msgid "Snow / Slush"
+msgstr ""
+
+msgid "Hoarfrost risk"
+msgstr ""
+
+msgid "Ice risk"
+msgstr ""
+
+msgid "Freezing rain risk"
+msgstr ""
+
+msgid "Normal"
+msgstr ""
+
+msgid "Caution"
+msgstr ""
+
+msgid "Rain {amount}"
+msgstr ""
+
+msgid "Snow {amount}"
+msgstr ""
+
+msgid "Road weather"
+msgstr ""
+
+msgid "Road temperature"
+msgstr ""
+
+msgid "Current condition"
+msgstr ""
+
+msgid "Next 24 hours"
+msgstr ""
+
+msgid "Time"
+msgstr ""
+
+msgid "Condition"
+msgstr ""

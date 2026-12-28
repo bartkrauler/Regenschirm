@@ -119,6 +119,19 @@
   {
     "type": "archive",
     "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/bzip2-rs/bzip2-rs-0.1.2.crate",
+    "sha256": "beeb59e7e4c811ab37cc73680c798c7a5da77fc9989c62b09138e31ee740f735",
+    "dest": "cargo/vendor/bzip2-rs-0.1.2"
+  },
+  {
+    "type": "inline",
+    "contents": "{\"package\": \"beeb59e7e4c811ab37cc73680c798c7a5da77fc9989c62b09138e31ee740f735\", \"files\": {}}",
+    "dest": "cargo/vendor/bzip2-rs-0.1.2",
+    "dest-filename": ".cargo-checksum.json"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
     "url": "https://static.crates.io/crates/cairo-rs/cairo-rs-0.22.11.crate",
     "sha256": "62bf7f026ae17fe688938438ec1da2b69f69832f1428a17258f6ee9a7f6e1815",
     "dest": "cargo/vendor/cairo-rs-0.22.11"
@@ -1401,6 +1414,19 @@
     "type": "inline",
     "contents": "{\"package\": \"32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd\", \"files\": {}}",
     "dest": "cargo/vendor/tempfile-3.27.0",
+    "dest-filename": ".cargo-checksum.json"
+  },
+  {
+    "type": "archive",
+    "archive-type": "tar-gzip",
+    "url": "https://static.crates.io/crates/tinyvec/tinyvec-1.13.3.crate",
+    "sha256": "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee",
+    "dest": "cargo/vendor/tinyvec-1.13.3"
+  },
+  {
+    "type": "inline",
+    "contents": "{\"package\": \"fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee\", \"files\": {}}",
+    "dest": "cargo/vendor/tinyvec-1.13.3",
     "dest-filename": ".cargo-checksum.json"
   },
   {

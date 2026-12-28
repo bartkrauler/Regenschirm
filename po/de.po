@@ -1852,3 +1852,60 @@ msgstr "Volle Feder"
 
 msgid "Pennant"
 msgstr "Wimpel"
+
+msgid "Free stretch"
+msgstr "Freie Strecke"
+
+msgid "Bridge"
+msgstr "Brücke"
+
+msgid "Asphalt"
+msgstr "Asphalt"
+
+msgid "Concrete"
+msgstr "Beton"
+
+msgid "Wet"
+msgstr "Nass"
+
+msgid "Snow / Slush"
+msgstr "Schnee / Matsch"
+
+msgid "Hoarfrost risk"
+msgstr "Reifglätte"
+
+msgid "Ice risk"
+msgstr "Glättegefahr"
+
+msgid "Freezing rain risk"
+msgstr "Gefrierregen-Gefahr"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "Caution"
+msgstr "Vorsicht"
+
+msgid "Rain {amount}"
+msgstr "Regen {amount}"
+
+msgid "Snow {amount}"
+msgstr "Schnee {amount}"
+
+msgid "Road weather"
+msgstr "Straßenwetter"
+
+msgid "Road temperature"
+msgstr "Fahrbahntemperatur"
+
+msgid "Current condition"
+msgstr "Aktueller Zustand"
+
+msgid "Next 24 hours"
+msgstr "Nächste 24 Stunden"
+
+msgid "Time"
+msgstr "Zeit"
+
+msgid "Condition"
+msgstr "Zustand"

@@ -810,6 +810,7 @@ impl ClientState {
                     alert_source: self.lat.zip(self.lon).and_then(|(la, lo)| {
                         regenschirm_core::provider::alert_attribution_for(la, lo)
                     }),
+                    road_weather: false,
                     hourly_open_meteo: self.weather.as_ref().is_some_and(|w| w.hourly_open_meteo),
                     aurora: self.aurora.as_ref().is_some_and(|r| r.relevant()),
                     confidence: self.settings.confidence_band
@@ -1455,6 +1456,88 @@ impl RegenschirmClient {
             .into_iter()
             .map(|s| FfiTimelineSlot { timestamp: s.timestamp, is_model: s.is_model })
             .collect()
+    }
+
+    pub fn road_weather_available(
+        &self,
+        north: f64,
+        south: f64,
+        west: f64,
+        east: f64,
+    ) -> bool {
+        regenschirm_core::road_weather::available_in_bbox(north, south, west, east)
+    }
+
+    pub fn fetch_road_clusters(
+        &self,
+        north: f64,
+        south: f64,
+        west: f64,
+        east: f64,
+        zoom: f64,
+    ) -> Result<FfiRoadClusterList, FfiError> {
+        let units = self.with_state(|s| s.units);
+        let clusters = regenschirm_core::road_weather::fetch_clusters_in_bbox(
+            north, south, west, east, zoom, Utc::now(),
+        ).map_err(err)?;
+        let clusters = clusters
+            .into_iter()
+            .map(|cluster| {
+                let (id, name, elevation_m) = match cluster.station {
+                    Some(station) => (Some(station.id), Some(station.name), station.elevation_m),
+                    None => (None, None, None),
+                };
+                FfiRoadCluster {
+                    lat: cluster.lat,
+                    lon: cluster.lon,
+                    count: cluster.count as u32,
+                    risk: cluster.risk.into(),
+                    id,
+                    name,
+                    road_temp_text: cluster.road_temp_c.map(|t| units.temperature(t)),
+                    elevation_m,
+                }
+            })
+            .collect();
+        Ok(FfiRoadClusterList {
+            clusters,
+            attribution: regenschirm_core::road_weather::ATTRIBUTION.to_string(),
+        })
+    }
+
+    pub fn fetch_road_station_detail(
+        &self,
+        id: String,
+    ) -> Result<Option<FfiRoadStationDetail>, FfiError> {
+        let units = self.with_state(|s| s.units);
+        let detail = regenschirm_core::road_weather::station_detail(&id, Utc::now())
+            .map_err(err)?;
+        Ok(detail.map(|detail| FfiRoadStationDetail {
+            id: detail.station.id.clone(),
+            name: detail.station.name.clone(),
+            road_type_label: detail.station.road_type.map(|t| t.label()),
+            surface_label: detail.station.surface.map(|s| s.label()),
+            elevation_m: detail.station.elevation_m,
+            current_condition: detail.current_condition.label(),
+            current_risk: detail.current_risk.into(),
+            hours: detail
+                .hours
+                .iter()
+                .map(|hour| {
+                    let text = regenschirm_core::road_weather::format_hour(hour, &units);
+                    FfiRoadHour {
+                        time_text: text.time_text,
+                        road_temp_text: text.road_temp_text,
+                        air_temp_text: text.air_temp_text,
+                        dew_point_text: text.dew_point_text,
+                        condition_label: text.condition_label,
+                        risk: text.risk.into(),
+                        precip_text: text.precip_text,
+                    }
+                })
+                .collect(),
+            attribution: regenschirm_core::road_weather::ATTRIBUTION.to_string(),
+        }))
     }
 
     /// True when at least one wired provider owns part of the given

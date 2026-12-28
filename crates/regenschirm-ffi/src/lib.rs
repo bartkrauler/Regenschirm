@@ -465,6 +465,22 @@ mod tests {
     }
 
     #[test]
+    fn road_weather_availability_and_capability_are_scoped_to_germany() {
+        let _guard = lock();
+        let client = test_client();
+        assert!(client.road_weather_available(55.0, 47.5, 6.0, 15.0));
+        assert!(!client.road_weather_available(48.0, 47.0, 2.0, 2.5));
+        let germany = FfiCapabilities::from(
+            regenschirm_core::provider::capabilities_for(52.52, 13.405),
+        );
+        assert!(germany.road_weather);
+        let france = FfiCapabilities::from(
+            regenschirm_core::provider::capabilities_for(48.8566, 2.3522),
+        );
+        assert!(!france.road_weather);
+    }
+
+    #[test]
     fn cached_meteoalarm_feed_loads_offline_for_the_new_point() {
         let _guard = lock();
         use std::sync::atomic::{AtomicU64, Ordering};
