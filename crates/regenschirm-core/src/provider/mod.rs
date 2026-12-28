@@ -128,6 +128,7 @@ pub fn map_ordered<T: Sync, R: Send>(
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results: Vec<std::sync::Mutex<Option<R>>> =
         (0..items.len()).map(|_| std::sync::Mutex::new(None)).collect();
+    let deadline = crate::api::http_deadline();
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
@@ -135,7 +136,7 @@ pub fn map_ordered<T: Sync, R: Send>(
                 if i >= items.len() {
                     break;
                 }
-                let value = work(&items[i]);
+                let value = crate::api::with_http_deadline_at(deadline, || work(&items[i]));
                 if let Ok(mut slot) = results[i].lock() {
                     *slot = Some(value);
                 }

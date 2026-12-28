@@ -521,9 +521,14 @@ fn request(layer: &MapLayer, bbox: &str, time_iso: Option<&str>) -> Vec<(&'stati
 }
 
 /// Model WMS images are 512 px; cap their coverage so wind barbs stay legible
-/// even when the user's radar-coverage setting is 500 km.
-pub fn fetch_radius_m(radar_radius_m: f64) -> f64 {
-    radar_radius_m.clamp(1_000.0, 110_000.0)
+/// even when the user's radar-coverage setting is 500 km. Static layers keep
+/// the full radar radius so the satellite overlay aligns with the radar.
+fn effective_radius_m(layer: &MapLayer, radar_radius_m: f64) -> f64 {
+    if layer.supports_time {
+        radar_radius_m.clamp(1_000.0, 110_000.0)
+    } else {
+        radar_radius_m
+    }
 }
 
 /// Fetch one layer around the place at its default/latest time.
@@ -532,7 +537,8 @@ pub fn fetch(id: &str, lat: f64, lon: f64, radius_m: f64) -> ApiResult<MapLayerI
 }
 
 /// Fetch one layer around the place for an optional ISO-8601 UTC `TIME` slot.
-/// `radius_m` matches the radar coverage so the image and radar overlay align.
+/// `radius_m` matches the radar coverage so the image and radar overlay align;
+/// timed model layers are capped to 110 km inside `fetch_at`.
 pub fn fetch_at(
     id: &str,
     lat: f64,
@@ -544,6 +550,7 @@ pub fn fetch_at(
         .iter()
         .find(|layer| layer.id == id)
         .ok_or_else(|| "map layer not available".to_string())?;
+    let radius_m = effective_radius_m(layer, radius_m);
     let (min_x, min_y, max_x, max_y, north, south, west, east) =
         crate::provider::wms_mercator_box(lat, lon, radius_m);
     let bbox = if layer.mercator_bbox {
@@ -743,10 +750,12 @@ mod tests {
     }
 
     #[test]
-    fn model_fetch_radius_stays_local_for_large_radar_coverage() {
-        assert_eq!(fetch_radius_m(500_000.0), 110_000.0);
-        assert_eq!(fetch_radius_m(150_000.0), 110_000.0);
-        assert_eq!(fetch_radius_m(100_000.0), 100_000.0);
+    fn model_fetch_radius_is_capped_but_static_layers_keep_radar_coverage() {
+        assert_eq!(effective_radius_m(&DWD_TEMP, 500_000.0), 110_000.0);
+        assert_eq!(effective_radius_m(&DWD_TEMP, 150_000.0), 110_000.0);
+        assert_eq!(effective_radius_m(&DWD_TEMP, 100_000.0), 100_000.0);
+        assert_eq!(effective_radius_m(&SATELLITE, 500_000.0), 500_000.0);
+        assert_eq!(effective_radius_m(&SATELLITE, 150_000.0), 150_000.0);
     }
 
     #[test]

@@ -10,6 +10,7 @@ use chrono::{DateTime, FixedOffset};
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::cell::Cell;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -160,6 +161,48 @@ pub fn http_agent() -> &'static ureq::Agent {
     &AGENT
 }
 
+thread_local! {
+    static HTTP_DEADLINE: Cell<Option<Instant>> = Cell::new(None);
+}
+
+/// Run `work` with every HTTP request it starts bounded by `timeout` from now.
+/// Used to keep a slow station provider from holding up the rest of the map.
+pub(crate) fn with_http_deadline<T>(timeout: Duration, work: impl FnOnce() -> T) -> T {
+    with_http_deadline_at(Some(Instant::now() + timeout), work)
+}
+
+pub(crate) fn with_http_deadline_at<T>(deadline: Option<Instant>, work: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Instant>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            HTTP_DEADLINE.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = HTTP_DEADLINE.with(|cell| cell.replace(deadline));
+    let _reset = Reset(previous);
+    work()
+}
+
+/// Current thread's HTTP deadline, if any; worker threads share it.
+pub(crate) fn http_deadline() -> Option<Instant> {
+    HTTP_DEADLINE.with(|cell| cell.get())
+}
+
+/// Cap an explicit request timeout by any active thread deadline.
+pub(crate) fn request_timeout(explicit: Option<Duration>) -> Option<Duration> {
+    let remaining = HTTP_DEADLINE.with(|cell| {
+        cell.get()
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+    });
+    match (explicit, remaining) {
+        (Some(explicit), Some(remaining)) => Some(explicit.min(remaining)),
+        (Some(explicit), None) => Some(explicit),
+        (None, Some(remaining)) => Some(remaining),
+        (None, None) => None,
+    }
+    .map(|timeout| timeout.max(Duration::from_millis(1)))
+}
+
 /// Parse RFC 3339 timestamps, tolerating providers that omit the seconds.
 pub fn parse_ts(s: &str) -> Option<DateTime<FixedOffset>> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
@@ -188,7 +231,7 @@ fn get_body_timeout(
     for (k, v) in params {
         req = req.query(k, v);
     }
-    let mut resp = match timeout {
+    let mut resp = match request_timeout(timeout) {
         Some(timeout) => req.config().timeout_global(Some(timeout)).build().call()?,
         None => req.call()?,
     };
@@ -205,7 +248,7 @@ fn get_bytes_url_inner(
     for (k, v) in params {
         req = req.query(k, v);
     }
-    let mut resp = match timeout {
+    let mut resp = match request_timeout(timeout) {
         Some(timeout) => req.config().timeout_global(Some(timeout)).build().call(),
         None => req.call(),
     }
@@ -243,7 +286,11 @@ pub fn get_bytes_url_optional(
     for (k, v) in params {
         req = req.query(k, v);
     }
-    let mut resp = match req.call() {
+    let response = match request_timeout(None) {
+        Some(timeout) => req.config().timeout_global(Some(timeout)).build().call(),
+        None => req.call(),
+    };
+    let mut resp = match response {
         Ok(resp) => resp,
         Err(ureq::Error::StatusCode(404)) => return Ok(None),
         Err(e) => return Err(format!("request failed: {e}")),
@@ -743,6 +790,36 @@ mod tests {
         assert!(parse_ts("2026-12-13T13:15+01:00").is_some());
         assert!(parse_ts("2026-12-13T13:00Z").is_some());
         assert!(parse_ts("not a date").is_none());
+    }
+
+    #[test]
+    fn http_deadline_caps_slow_requests() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read(&mut byte).unwrap_or(0) == 0 { break; }
+                    head.push(byte[0]);
+                }
+                std::thread::sleep(Duration::from_millis(400));
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                );
+            }
+        });
+        let started = Instant::now();
+        let result = with_http_deadline(Duration::from_millis(80), || {
+            get_bytes_url(&format!("http://{addr}/slow"), &[], 1024)
+        });
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_millis(350), "{:?}", started.elapsed());
+        server.join().unwrap();
+        // The thread-local deadline is cleared once the closure returns.
+        assert_eq!(request_timeout(Some(Duration::from_secs(5))), Some(Duration::from_secs(5)));
     }
 
     /// A radar answer over ureq's 10 MiB default (rain over the whole grid)

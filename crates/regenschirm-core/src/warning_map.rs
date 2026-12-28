@@ -11,11 +11,22 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
 const BODY_LIMIT: u64 = 8 * 1024 * 1024;
+// AREADESC exists on the marine layers but not on the commune layer; asking
+// for it there makes GeoServer reject the whole GetFeature.
 const WARNING_PROPERTIES: &str = "THE_GEOM,IDENTIFIER,EVENT,SEVERITY,EC_AREA_COLOR,HEADLINE,\
+    DESCRIPTION,INSTRUCTION,EXPIRES,ONSET,SENDERNAME";
+const MARINE_WARNING_PROPERTIES: &str = "THE_GEOM,IDENTIFIER,EVENT,SEVERITY,EC_AREA_COLOR,HEADLINE,\
     DESCRIPTION,INSTRUCTION,EXPIRES,AREADESC,ONSET,SENDERNAME";
 const COMMUNE_LAYER: &str = "dwd:Warnungen_Gemeinden_vereinigt";
 const COASTAL_LAYER: &str = "dwd:Warnungen_Kueste";
 const INLAND_LAKE_LAYER: &str = "dwd:Warnungen_Binnenseen";
+
+fn warning_properties(scope: WarningScope) -> &'static str {
+    match scope {
+        WarningScope::Commune => WARNING_PROPERTIES,
+        WarningScope::Coastal | WarningScope::InlandLake => MARINE_WARNING_PROPERTIES,
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct WarningPoly {
@@ -290,12 +301,13 @@ fn fetch_layer(
     count: u32,
     now: DateTime<Utc>,
 ) -> ApiResult<WarningMap> {
-    let mut fc = fetch_page(type_name, bbox, count)?;
+    let properties = warning_properties(scope);
+    let mut fc = fetch_page(type_name, properties, bbox, count)?;
     // A hard `count` cap can silently drop polygons in a nationwide storm.
     // GeoServer reports the full match count, so retry once when truncated.
     if let Some(matched) = fc.truncated_count() {
         eprintln!("DWD {type_name} truncated at {count} of {matched}; refetching");
-        match fetch_page(type_name, bbox, matched.min(10_000) as u32) {
+        match fetch_page(type_name, properties, bbox, matched.min(10_000) as u32) {
             Ok(full) => fc = full,
             Err(error) => eprintln!("DWD {type_name} refetch failed: {error}"),
         }
@@ -305,6 +317,7 @@ fn fetch_layer(
 
 fn fetch_page(
     type_name: &str,
+    properties: &str,
     bbox: &str,
     count: u32,
 ) -> ApiResult<FeatureCollection<Props>> {
@@ -314,7 +327,7 @@ fn fetch_page(
         ("request", "GetFeature".to_string()),
         ("typeNames", type_name.to_string()),
         ("outputFormat", "application/json".to_string()),
-        ("propertyName", WARNING_PROPERTIES.to_string()),
+        ("propertyName", properties.to_string()),
         ("count", count.to_string()),
         ("CQL_FILTER", bbox.to_string()),
     ];
@@ -601,6 +614,16 @@ mod tests {
         };
         let map = WarningMap { areas: vec![area.clone(), area] };
         assert_eq!(alerts_for_point(&map, 54.5, 10.0, now).len(), 1);
+    }
+
+    #[test]
+    fn commune_layer_does_not_request_marine_only_areadesc() {
+        let has_areadesc = |scope| {
+            warning_properties(scope).split(',').any(|p| p.trim() == "AREADESC")
+        };
+        assert!(!has_areadesc(WarningScope::Commune));
+        assert!(has_areadesc(WarningScope::Coastal));
+        assert!(has_areadesc(WarningScope::InlandLake));
     }
 
     #[test]

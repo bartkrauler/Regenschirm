@@ -1663,9 +1663,7 @@ impl RegenschirmClient {
     ) -> Result<FfiMapLayerImage, FfiError> {
         let (lat, lon, _) = self.loc()?;
         let radius = self.with_state(|s| {
-            regenschirm_core::map_layers::fetch_radius_m(
-                regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64,
-            )
+            regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64
         });
         let attribution = regenschirm_core::map_layers::layers(lat, lon)
             .iter()

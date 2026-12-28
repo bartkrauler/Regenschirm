@@ -618,32 +618,59 @@ fn parse_meteoam_station_markers(
     }
 }
 
-/// MeteoAM station markers sampled on a small grid (the API is radius-based).
+const STATION_SAMPLE_STEP_DEG: f64 = 0.25;
+const STATION_SAMPLE_LIMIT: usize = 16;
+
+/// Fixed grid-cell centres covering the Italian part of the viewport. Centres
+/// stay put while panning so the URL cache is reused, and the cell size doubles
+/// until at most `STATION_SAMPLE_LIMIT` points are needed.
+fn station_sample_points(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64)> {
+    let lat_lo = south.min(north).clamp(30.0, 48.0);
+    let lat_hi = south.max(north).clamp(30.0, 48.0);
+    let lon_lo = west.min(east).clamp(6.0, 19.0);
+    let lon_hi = west.max(east).clamp(6.0, 19.0);
+    if lat_lo >= lat_hi || lon_lo >= lon_hi {
+        return Vec::new();
+    }
+    let mut step = STATION_SAMPLE_STEP_DEG;
+    loop {
+        let row0 = (lat_lo / step).floor() as i64;
+        let row1 = ((lat_hi - 1e-9) / step).floor() as i64;
+        let col0 = (lon_lo / step).floor() as i64;
+        let col1 = ((lon_hi - 1e-9) / step).floor() as i64;
+        let rows = (row1 - row0 + 1).max(1) as usize;
+        let cols = (col1 - col0 + 1).max(1) as usize;
+        if rows * cols <= STATION_SAMPLE_LIMIT || step >= 8.0 {
+            let mut points = Vec::with_capacity(rows * cols);
+            for row in row0..=row1 {
+                for col in col0..=col1 {
+                    let lat = ((row as f64 + 0.5) * step).clamp(30.0, 48.0);
+                    let lon = ((col as f64 + 0.5) * step).clamp(6.0, 19.0);
+                    points.push((lat, lon));
+                }
+            }
+            return points;
+        }
+        step *= 2.0;
+    }
+}
+
+/// MeteoAM station markers sampled on a fixed grid (the API is radius-based).
 pub fn station_markers_in_bbox(
     north: f64,
     south: f64,
     west: f64,
     east: f64,
 ) -> ApiResult<Vec<crate::stations::StationMarker>> {
-    let lat_lo = south.min(north).clamp(30.0, 48.0);
-    let lat_hi = south.max(north).clamp(30.0, 48.0);
-    let lon_lo = west.min(east).clamp(6.0, 19.0);
-    let lon_hi = west.max(east).clamp(6.0, 19.0);
-    if lat_lo >= lat_hi || lon_lo >= lon_hi {
-        return Ok(Vec::new());
-    }
-    const GRID: usize = 4;
+    let points = station_sample_points(north, south, west, east);
+    let fetched = map_ordered(&points, 4, |&(lat, lon)| {
+        let url = format!("{METEOAM_BASE}/deda-ows/api/GetStationRadius/{lat:.4}/{lon:.4}");
+        cached_get_bytes(&url, &[], 512 * 1024, StdDuration::from_secs(600)).ok()
+    });
     let mut out = HashMap::new();
-    for row in 0..GRID {
-        for col in 0..GRID {
-            let lat = lat_lo + (lat_hi - lat_lo) * ((row as f64 + 0.5) / GRID as f64);
-            let lon = lon_lo + (lon_hi - lon_lo) * ((col as f64 + 0.5) / GRID as f64);
-            let url = format!("{METEOAM_BASE}/deda-ows/api/GetStationRadius/{lat:.4}/{lon:.4}");
-            if let Ok(bytes) = cached_get_bytes(&url, &[], 512 * 1024, StdDuration::from_secs(600)) {
-                if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
-                    parse_meteoam_station_markers(&v, &mut out);
-                }
-            }
+    for bytes in fetched.into_iter().flatten() {
+        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+            parse_meteoam_station_markers(&v, &mut out);
         }
     }
     Ok(out.into_values().collect())
@@ -652,6 +679,23 @@ pub fn station_markers_in_bbox(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn station_grid_reuses_fixed_centres_and_limits_requests() {
+        // A tiny city viewport needs a single query at a fixed cell centre.
+        let tiny = station_sample_points(41.95, 41.9, 12.51, 12.54);
+        assert_eq!(tiny.len(), 1);
+        // Nearby pans inside the same cells reuse the same URL coordinates.
+        let a = station_sample_points(43.4, 43.0, 11.0, 11.4);
+        let b = station_sample_points(43.45, 43.05, 11.05, 11.45);
+        assert_eq!(a, b);
+        // A pan crossing a cell boundary keeps the shared cell centre.
+        let c = station_sample_points(43.6, 43.2, 11.2, 11.6);
+        assert!(c.iter().any(|point| a.contains(point)));
+        // Whole-Italy viewports stay capped.
+        let all = station_sample_points(48.0, 30.0, 6.0, 19.0);
+        assert!(!all.is_empty() && all.len() <= STATION_SAMPLE_LIMIT);
+    }
 
     #[test]
     fn parses_last_product_and_tile_limits() {

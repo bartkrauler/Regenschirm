@@ -2416,25 +2416,58 @@ private fun stationViewportFor(map: MapLibreMap, view: MapView): StationViewport
         PointF(0f, height.toFloat()),
         PointF(width.toFloat(), height.toFloat()),
     )
-    var north = -90.0
-    var south = 90.0
-    var east = -180.0
-    var west = 180.0
+    val lats = ArrayList<Double>(points.size)
+    val lons = ArrayList<Double>(points.size)
     for (point in points) {
         val ll = projection.fromScreenLocation(point)
         if (!ll.latitude.isFinite() || !ll.longitude.isFinite()) return null
-        north = maxOf(north, ll.latitude)
-        south = minOf(south, ll.latitude)
-        east = maxOf(east, ll.longitude)
-        west = minOf(west, ll.longitude)
+        lats.add(ll.latitude)
+        lons.add(ll.longitude)
     }
-    val pad = 0.05
+    val centre = projection.fromScreenLocation(PointF(width / 2f, height / 2f))
+    if (!centre.latitude.isFinite() || !centre.longitude.isFinite()) return null
+    return stationViewportBounds(
+        lats = lats,
+        lons = lons,
+        centreLon = centre.longitude,
+        zoom = map.cameraPosition.zoom.toDouble(),
+    )
+}
+
+private fun normalizeLongitude(lon: Double): Double =
+    ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+
+internal fun stationViewportBounds(
+    lats: List<Double>,
+    lons: List<Double>,
+    centreLon: Double,
+    zoom: Double,
+    pad: Double = 0.05,
+): StationViewport? {
+    if (lats.isEmpty() || lats.size != lons.size) return null
+    if (lats.any { !it.isFinite() } || lons.any { !it.isFinite() } || !centreLon.isFinite()) return null
+    val north = lats.maxOrNull()!!
+    val south = lats.minOrNull()!!
+    val rawWest = lons.minOrNull()!!
+    val rawEast = lons.maxOrNull()!!
+    val (west, east) = if (rawEast - rawWest >= 359.0) {
+        -180.0 to 180.0
+    } else {
+        val deltas = lons.map { normalizeLongitude(it - centreLon) }
+        val minLon = centreLon + deltas.minOrNull()!!
+        val maxLon = centreLon + deltas.maxOrNull()!!
+        if (maxLon - minLon + 2 * pad >= 360.0) {
+            -180.0 to 180.0
+        } else {
+            normalizeLongitude(minLon - pad) to normalizeLongitude(maxLon + pad)
+        }
+    }
     return StationViewport(
         north = (north + pad).coerceAtMost(90.0),
         south = (south - pad).coerceAtLeast(-90.0),
-        west = (west - pad).coerceAtLeast(-180.0),
-        east = (east + pad).coerceAtMost(180.0),
-        zoom = map.cameraPosition.zoom.toDouble(),
+        west = west,
+        east = east,
+        zoom = zoom,
     )
 }
 
