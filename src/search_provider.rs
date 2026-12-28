@@ -1659,7 +1659,7 @@ mod tests {
         let storms = StormData::from_parts(
             BTreeMap::from([(
                 bucket,
-                vec![regenschirm_core::storms::StormCell { lat: 52.52, lon: 13.405, speed_kmh: None, bearing_deg: None }],
+                vec![regenschirm_core::storms::StormCell::point(52.52, 13.405)],
             )]),
             BTreeMap::new(),
         );

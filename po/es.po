@@ -1856,3 +1856,30 @@ msgstr "Barba completa"
 
 msgid "Pennant"
 msgstr "Banderín"
+
+msgid "Severe"
+msgstr "Grave"
+
+msgid "Storm cluster"
+msgstr "Clúster de tormentas"
+
+msgid "Hail risk"
+msgstr "Riesgo de granizo"
+
+msgid "VIL {value} kg/m²"
+msgstr "VIL {value} kg/m²"
+
+msgid "Gusts {speed}"
+msgstr "Rachas {speed}"
+
+msgid "Cloud top {height} km"
+msgstr "Tope de nube {height} km"
+
+msgid "{count} track points"
+msgstr "{count} puntos de trayectoria"
+
+msgid "Storm monitor"
+msgstr "Monitor de tormentas"
+
+msgid "Storm monitor ({count})"
+msgstr "Monitor de tormentas ({count})"

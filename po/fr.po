@@ -1855,3 +1855,30 @@ msgstr "Barbule complète"
 
 msgid "Pennant"
 msgstr "Fanion"
+
+msgid "Severe"
+msgstr "Grave"
+
+msgid "Storm cluster"
+msgstr "Amas orageux"
+
+msgid "Hail risk"
+msgstr "Risque de grêle"
+
+msgid "VIL {value} kg/m²"
+msgstr "VIL {value} kg/m²"
+
+msgid "Gusts {speed}"
+msgstr "Rafales {speed}"
+
+msgid "Cloud top {height} km"
+msgstr "Sommet nuageux {height} km"
+
+msgid "{count} track points"
+msgstr "{count} points de trajectoire"
+
+msgid "Storm monitor"
+msgstr "Moniteur d'orages"
+
+msgid "Storm monitor ({count})"
+msgstr "Moniteur d'orages ({count})"

@@ -1855,3 +1855,30 @@ msgstr "Hel fjær"
 
 msgid "Pennant"
 msgstr "Flagg"
+
+msgid "Severe"
+msgstr "Alvorlig"
+
+msgid "Storm cluster"
+msgstr "Tordensky"
+
+msgid "Hail risk"
+msgstr "Hagelrisiko"
+
+msgid "VIL {value} kg/m²"
+msgstr "VIL {value} kg/m²"
+
+msgid "Gusts {speed}"
+msgstr "Kuler {speed}"
+
+msgid "Cloud top {height} km"
+msgstr "Skytop {height} km"
+
+msgid "{count} track points"
+msgstr "{count} sporingspunkter"
+
+msgid "Storm monitor"
+msgstr "Tordenvakt"
+
+msgid "Storm monitor ({count})"
+msgstr "Tordenvakt ({count})"

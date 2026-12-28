@@ -1852,3 +1852,30 @@ msgstr "Volle Feder"
 
 msgid "Pennant"
 msgstr "Wimpel"
+
+msgid "Severe"
+msgstr "Schwer"
+
+msgid "Storm cluster"
+msgstr "Gewittercluster"
+
+msgid "Hail risk"
+msgstr "Hagelgefahr"
+
+msgid "VIL {value} kg/m²"
+msgstr "VIL {value} kg/m²"
+
+msgid "Gusts {speed}"
+msgstr "Böen {speed}"
+
+msgid "Cloud top {height} km"
+msgstr "Wolkenobergrenze {height} km"
+
+msgid "{count} track points"
+msgstr "{count} Zugbahnpunkte"
+
+msgid "Storm monitor"
+msgstr "Gewitter-Monitor"
+
+msgid "Storm monitor ({count})"
+msgstr "Gewitter-Monitor ({count})"

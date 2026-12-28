@@ -473,7 +473,7 @@ fn parse_lightning_xml(xml: &str, now: DateTime<Utc>) -> StormData {
         let ts_utc = ts.with_timezone(&Utc);
         if ts_utc >= now - Duration::minutes(130) && ts_utc <= now + Duration::minutes(5) {
             let bucket = crate::storms::bucket_epoch(ts_utc.timestamp());
-            cells.entry(bucket).or_default().push(StormCell { lat: e.lat, lon: e.lon, speed_kmh: None, bearing_deg: None });
+            cells.entry(bucket).or_default().push(StormCell::point(e.lat, e.lon));
         }
     }
     StormData::from_parts(cells, BTreeMap::new())

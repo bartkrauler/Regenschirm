@@ -1855,3 +1855,30 @@ msgstr "Pełny grot"
 
 msgid "Pennant"
 msgstr "Proporzec"
+
+msgid "Severe"
+msgstr "Poważny"
+
+msgid "Storm cluster"
+msgstr "Klaster burzowy"
+
+msgid "Hail risk"
+msgstr "Ryzyko gradu"
+
+msgid "VIL {value} kg/m²"
+msgstr "VIL {value} kg/m²"
+
+msgid "Gusts {speed}"
+msgstr "Porywy {speed}"
+
+msgid "Cloud top {height} km"
+msgstr "Wierzchołek chmur {height} km"
+
+msgid "{count} track points"
+msgstr "{count} punktów trasy"
+
+msgid "Storm monitor"
+msgstr "Monitor burz"
+
+msgid "Storm monitor ({count})"
+msgstr "Monitor burz ({count})"

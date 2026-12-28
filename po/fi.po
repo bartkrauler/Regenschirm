@@ -1855,3 +1855,30 @@ msgstr "Täysi höyhen"
 
 msgid "Pennant"
 msgstr "Viiri"
+
+msgid "Severe"
+msgstr "Vakava"
+
+msgid "Storm cluster"
+msgstr "Ukkosrypäs"
+
+msgid "Hail risk"
+msgstr "Raesaderiski"
+
+msgid "VIL {value} kg/m²"
+msgstr "VIL {value} kg/m²"
+
+msgid "Gusts {speed}"
+msgstr "Puuskat {speed}"
+
+msgid "Cloud top {height} km"
+msgstr "Pilvenhuippu {height} km"
+
+msgid "{count} track points"
+msgstr "{count} reittipistettä"
+
+msgid "Storm monitor"
+msgstr "Ukkosvahti"
+
+msgid "Storm monitor ({count})"
+msgstr "Ukkosvahti ({count})"

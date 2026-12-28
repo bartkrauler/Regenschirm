@@ -294,7 +294,7 @@ pub(super) fn draw_storms(
                 (&all_cells, &[])
             }
         };
-    if cells.is_empty() && areas.is_empty() {
+    if cells.is_empty() && areas.is_empty() && storms.clusters().is_empty() {
         return;
     }
     let (wf, hf) = (w as f64, h as f64);
@@ -314,6 +314,36 @@ pub(super) fn draw_storms(
             (0.753, 0.380, 0.796, 0.24),
             (0.753, 0.380, 0.796, 0.92),
         );
+    }
+
+    // Dashed historical cluster tracks, coloured by severity.
+    for cluster in storms.clusters() {
+        if cluster.track.len() < 2 {
+            continue;
+        }
+        let (r, g, b) = hex_rgb(cluster.severity.color_hex());
+        cr.save().ok();
+        cr.set_dash(&[5.0, 4.0], 0.0);
+        cr.set_line_width(2.0);
+        cr.set_source_rgba(r, g, b, 0.9);
+        cr.new_path();
+        let mut started = false;
+        for &(lat, lon) in &cluster.track {
+            let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
+            if !x.is_finite() || !y.is_finite() {
+                continue;
+            }
+            if started {
+                cr.line_to(x, y);
+            } else {
+                cr.move_to(x, y);
+                started = true;
+            }
+        }
+        if started {
+            let _ = cr.stroke();
+        }
+        cr.restore().ok();
     }
 
     for cell in cells {

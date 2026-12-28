@@ -753,9 +753,13 @@ class WeatherViewModel internal constructor(
                     polygons = """{"type":"FeatureCollection","features":[]}""",
                     points = """{"type":"FeatureCollection","features":[]}""",
                     arrows = """{"type":"FeatureCollection","features":[]}""",
+                    tracks = """{"type":"FeatureCollection","features":[]}""",
                     hasAreas = false,
                 ),
             )
+
+    fun stormMonitor(): List<uniffi.regenschirm_ffi.FfiStormMonitorEntry> =
+        runCatching { client.stormMonitor() }.getOrDefault(emptyList())
 
     fun renderRadarFrame(index: Int, maxDim: Int): uniffi.regenschirm_ffi.FfiRadarOverlayImage? =
         runCatching { client.renderRadarFrame(index.toUInt(), maxDim.toUInt()) }.getOrNull()

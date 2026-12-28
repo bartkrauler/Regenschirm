@@ -24,7 +24,7 @@ use crate::settings::Settings;
 use crate::storms::{self, StormData};
 use crate::units::Units;
 use crate::warning_map::WarningMap;
-use glib::prelude::*;
+use adw::prelude::*;
 use shumate::prelude::*;
 use chrono::Datelike;
 use std::cell::{Cell, RefCell};
@@ -90,6 +90,8 @@ pub struct MapSection {
     stations_gen: Rc<Cell<u64>>,
     stations_timer: Rc<RefCell<Option<glib::SourceId>>>,
     stations_zoom_slot: Rc<RefCell<Option<Box<dyn Fn(f64, f64)>>>>,
+    storm_monitor_btn: gtk::Button,
+    storm_monitor_entries: Rc<RefCell<Vec<regenschirm_core::storms::StormMonitorEntry>>>,
     slider: gtk::Scale,
     play_btn: gtk::Button,
     time_btn: gtk::Button,
@@ -763,6 +765,25 @@ impl MapSection {
         let legend_model = gtk::Box::new(gtk::Orientation::Vertical, 6);
         legend_model.set_visible(false);
         section.content.append(&legend_model);
+        let storm_monitor_entries: Rc<RefCell<Vec<regenschirm_core::storms::StormMonitorEntry>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let storm_monitor_btn = gtk::Button::new();
+        storm_monitor_btn.add_css_class("flat");
+        storm_monitor_btn.set_halign(gtk::Align::Start);
+        storm_monitor_btn.set_visible(false);
+        storm_monitor_btn.connect_clicked({
+            let entries = storm_monitor_entries.clone();
+            let root = section.root.downgrade();
+            let map_weak = map.downgrade();
+            move |_| {
+                let (Some(root), Some(map)) = (root.upgrade(), map_weak.upgrade()) else { return };
+                let list = entries.borrow().clone();
+                if !list.is_empty() {
+                    show_storm_monitor(&root, &list, &map, units);
+                }
+            }
+        });
+        section.content.append(&storm_monitor_btn);
         storm_toggle.connect_toggled({
             let bolt = legend.storm.clone();
             let area = legend.area.clone();
@@ -848,6 +869,8 @@ impl MapSection {
                 stations_gen: stations_gen.clone(),
                 stations_timer: stations_timer.clone(),
                 stations_zoom_slot: stations_zoom_slot.clone(),
+                storm_monitor_btn: storm_monitor_btn.clone(),
+                storm_monitor_entries: storm_monitor_entries.clone(),
                 slider: slider.clone(), play_btn: play_btn.clone(),
                 time_btn: time_btn.clone(), time_label: time_label.clone(),
                 playing: playing.clone(), autoplay: autoplay.clone(), timer: timer.clone(),
@@ -920,6 +943,7 @@ impl MapSection {
             storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
             stations_area, stations_toggle, stations_credit, stations_clusters, stations_hits,
             stations_gen, stations_timer, stations_zoom_slot,
+            storm_monitor_btn, storm_monitor_entries,
             slider, play_btn, time_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
             user_frame,
             handler_ids, dark, style_gen, cache_dir, location, recenter_btn,
@@ -947,6 +971,14 @@ impl MapSection {
                 section.map.go_to_full(lat, lon, zoom);
             }
         }));
+        let storm_monitor_toggle_id = section.storm_toggle.connect_toggled({
+            let section = section.clone();
+            move |_| section.refresh_storm_monitor()
+        });
+        section.handler_ids.borrow_mut().push((
+            section.storm_toggle.clone().upcast(),
+            storm_monitor_toggle_id,
+        ));
         section
     }
 
@@ -1020,6 +1052,18 @@ impl MapSection {
         self.legend_model.set_visible(show_model);
         self.legend_intensity
             .set_visible(self.radar_available.get() && !model_slot_active);
+    }
+
+    fn refresh_storm_monitor(&self) {
+        let count = self.storm_monitor_entries.borrow().len();
+        let visible = count > 0 && self.storm_toggle.is_visible() && self.storm_toggle.is_active();
+        if visible {
+            self.storm_monitor_btn.set_label(&tr_fmt(
+                "Storm monitor ({count})",
+                &[("count", &count.to_string())],
+            ));
+        }
+        self.storm_monitor_btn.set_visible(visible);
     }
 
     fn add_layer_button(&self, layer: regenschirm_core::map_layers::MapLayer) {
@@ -1660,6 +1704,7 @@ impl MapSection {
         }
         self.section.set_title(&tr(if radar { "Precipitation radar" } else { "Weather map" }));
         self.update_model_legend();
+        self.refresh_storm_monitor();
         self.on_viewport_changed();
     }
 
@@ -1671,10 +1716,17 @@ impl MapSection {
 
     pub fn update_storms(&self, data: StormData) {
         let has_areas = data.has_areas();
+        let entries = self
+            .location
+            .get()
+            .map(|(lat, lon)| data.monitor_entries(lat, lon, chrono::Utc::now(), &self.units))
+            .unwrap_or_default();
+        *self.storm_monitor_entries.borrow_mut() = entries;
         *self.storms.borrow_mut() = data;
         self.legend_area.set_visible(
             has_areas && self.storm_toggle.is_visible() && self.storm_toggle.is_active(),
         );
+        self.refresh_storm_monitor();
         self.storm_area.queue_draw();
     }
 
@@ -1866,6 +1918,60 @@ impl MapSection {
             self.slider.set_value(idx as f64);
         }
     }
+}
+
+fn show_storm_monitor(
+    parent: &impl IsA<gtk::Widget>,
+    entries: &[regenschirm_core::storms::StormMonitorEntry],
+    map: &shumate::Map,
+    units: Units,
+) {
+    let win = adw::PreferencesDialog::builder().title(&tr("Storm monitor")).build();
+    win.set_search_enabled(false);
+    win.set_content_width(460);
+    win.set_content_height(520);
+    win.set_size_request(320, 280);
+    let page = adw::PreferencesPage::new();
+    let group = adw::PreferencesGroup::new();
+    for entry in entries {
+        let row = adw::ActionRow::new();
+        let distance = format!(
+            "{} km {}",
+            units.number(entry.distance_km, 0),
+            entry.direction_from_user,
+        );
+        row.set_title(&format!("{} · {}", entry.category_label, distance));
+        let mut details = vec![entry.detail_line.clone()];
+        for extra in [
+            entry.movement_text.as_deref(),
+            entry.lightning_text.as_deref(),
+            entry.hail_text.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        {
+            details.push(extra.to_string());
+        }
+        row.set_subtitle(&details.join(" · "));
+        row.set_activatable(true);
+        let dot = gtk::Label::new(None);
+        dot.set_markup(&format!("<span foreground=\"{}\">●</span>", entry.color_hex));
+        row.add_prefix(&dot);
+        let win_weak = win.downgrade();
+        let map = map.clone();
+        let (lat, lon) = (entry.lat, entry.lon);
+        row.connect_activated(move |_| {
+            map.go_to_full(lat, lon, 9.0);
+            if let Some(win) = win_weak.upgrade() {
+                let _ = win.close();
+            }
+        });
+        group.add(&row);
+    }
+    page.add(&group);
+    win.add(&page);
+    win.present(Some(parent));
 }
 
 fn fetch_station_detail(

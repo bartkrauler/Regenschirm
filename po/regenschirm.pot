@@ -1852,3 +1852,30 @@ msgstr ""
 
 msgid "Pennant"
 msgstr ""
+
+msgid "Severe"
+msgstr ""
+
+msgid "Storm cluster"
+msgstr ""
+
+msgid "Hail risk"
+msgstr ""
+
+msgid "VIL {value} kg/m²"
+msgstr ""
+
+msgid "Gusts {speed}"
+msgstr ""
+
+msgid "Cloud top {height} km"
+msgstr ""
+
+msgid "{count} track points"
+msgstr ""
+
+msgid "Storm monitor"
+msgstr ""
+
+msgid "Storm monitor ({count})"
+msgstr ""

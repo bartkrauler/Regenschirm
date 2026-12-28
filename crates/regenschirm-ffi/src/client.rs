@@ -2185,15 +2185,47 @@ impl RegenschirmClient {
                 Some(data) => {
                     let (polygons, points) = storms::to_geojson(data, bucket);
                     let arrows = storms::motion_arrows_geojson(data, bucket);
-                    FfiStormGeoJson { polygons, points, arrows, has_areas: data.has_areas() }
+                    let tracks = storms::cluster_tracks_geojson(data);
+                    FfiStormGeoJson {
+                        polygons, points, arrows, tracks, has_areas: data.has_areas(),
+                    }
                 }
                 None => FfiStormGeoJson {
                     polygons: r#"{"type":"FeatureCollection","features":[]}"#.into(),
                     points: r#"{"type":"FeatureCollection","features":[]}"#.into(),
                     arrows: r#"{"type":"FeatureCollection","features":[]}"#.into(),
+                    tracks: r#"{"type":"FeatureCollection","features":[]}"#.into(),
                     has_areas: false,
                 },
             }
+        })
+    }
+
+    /// Active storm cells and clusters around the current location, sorted by
+    /// severity and distance with preformatted labels.
+    pub fn storm_monitor(&self) -> Vec<FfiStormMonitorEntry> {
+        self.with_state(|s| {
+            let (Some(lat), Some(lon)) = (s.lat, s.lon) else { return Vec::new() };
+            let Some(data) = s.storms.as_ref() else { return Vec::new() };
+            data.monitor_entries(lat, lon, Utc::now(), &s.units)
+                .into_iter()
+                .map(|entry| FfiStormMonitorEntry {
+                    id: entry.id,
+                    is_cluster: entry.is_cluster,
+                    lat: entry.lat,
+                    lon: entry.lon,
+                    distance_km: entry.distance_km,
+                    direction_from_user: entry.direction_from_user.to_string(),
+                    severity: entry.severity.into(),
+                    category_label: entry.category_label,
+                    color_hex: entry.color_hex.to_string(),
+                    movement_text: entry.movement_text,
+                    lightning_text: entry.lightning_text,
+                    hail_text: entry.hail_text,
+                    detail_line: entry.detail_line,
+                    track_points: entry.track_points as u32,
+                })
+                .collect()
         })
     }
 
