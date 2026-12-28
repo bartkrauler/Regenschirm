@@ -112,7 +112,7 @@ pub struct MapSection {
     timestamps: Rc<RefCell<Vec<String>>>,
     /// The user moved the frame slider by hand: keep that frame across updates.
     user_frame: Rc<Cell<bool>>,
-    units: Units,
+    units: Rc<Cell<Units>>,
     /// Signal handlers whose closures capture `MapSection`; disposed on destroy.
     handler_ids: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>>,
     /// Last successful dark-style request; `None` allows a retry on the next call.
@@ -126,6 +126,7 @@ pub struct MapSection {
 
 impl MapSection {
     pub fn new(settings: &Settings, units: Units) -> Self {
+        let units = Rc::new(Cell::new(units));
         let section = Section::new(&tr("Precipitation radar"));
         let map = shumate::Map::new();
         map.set_height_request(480);
@@ -668,6 +669,7 @@ impl MapSection {
                 let road_clusters = road_clusters.clone();
                 let road_hits = road_hits.clone();
                 let road_zoom_slot = road_zoom_slot.clone();
+                let units = units.clone();
                 move |_, n_press, x, y| {
                     if n_press != 1 {
                         return;
@@ -701,7 +703,7 @@ impl MapSection {
                                         old.popdown();
                                         old.unparent();
                                     }
-                                    let (pop, content) = road_popover(&road_station, units);
+                                    let (pop, content) = road_popover(&road_station, units.get());
                                     pop.set_parent(&map_widget);
                                     pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
                                         x.round() as i32,
@@ -721,6 +723,7 @@ impl MapSection {
                                     pop.popup();
                                     let id = road_station.id;
                                     let content_for_task = content.clone();
+                                    let units = units.clone();
                                     glib::MainContext::default().spawn_local(async move {
                                         let result = gio::spawn_blocking(move || {
                                             road_weather::station_detail(&id, chrono::Utc::now())
@@ -728,9 +731,10 @@ impl MapSection {
                                         .await;
                                         match result {
                                             Ok(Ok(Some(detail))) => {
-                                                fill_road_popover(&content_for_task, &detail, units);
+                                                fill_road_popover(&content_for_task, &detail, units.get());
                                             }
                                             _ => {
+                                                clear_body(&content_for_task);
                                                 let err = gtk::Label::new(Some(&tr("Could not load the forecast")));
                                                 err.add_css_class("dim-label");
                                                 content_for_task.append(&err);
@@ -767,7 +771,7 @@ impl MapSection {
                                         old.unparent();
                                     }
                                     let (pop, content) =
-                                        station_popover(&station.name, station.elevation_m, units);
+                                        station_popover(&station.name, station.elevation_m, units.get());
                                     pop.set_parent(&map_widget);
                                     pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
                                         x.round() as i32,
@@ -788,6 +792,7 @@ impl MapSection {
                                     let lat = station.lat;
                                     let lon = station.lon;
                                     let content_for_task = content.clone();
+                                    let units = units.clone();
                                     glib::MainContext::default().spawn_local(async move {
                                         let result = gio::spawn_blocking(move || {
                                             fetch_station_detail(lat, lon)
@@ -795,9 +800,10 @@ impl MapSection {
                                         .await;
                                         match result {
                                             Ok(Ok((cur, weather))) => {
-                                                fill_station_popover(&content_for_task, &cur, &weather, units);
+                                                fill_station_popover(&content_for_task, &cur, &weather, units.get());
                                             }
                                             _ => {
+                                                clear_body(&content_for_task);
                                                 let err = gtk::Label::new(Some(&tr("Could not load the forecast")));
                                                 err.add_css_class("dim-label");
                                                 content_for_task.append(&err);
@@ -819,7 +825,7 @@ impl MapSection {
                         old.popdown();
                         old.unparent();
                     }
-                    let pop = warning_popover(hit, units);
+                    let pop = warning_popover(hit, units.get());
                     pop.set_parent(&map_widget);
                     pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
                         x.round() as i32,
@@ -890,7 +896,7 @@ impl MapSection {
         map_card.append(&playbar_wrap);
 
         // Legend + coverage note.
-        let legend = legend(units.comma);
+        let legend = legend(units.get().comma);
         legend.storm.set_visible(true);
         legend.area.set_visible(true);
         legend.warn.set_visible(show_warnings.get());
@@ -1000,7 +1006,7 @@ impl MapSection {
                 time_btn: time_btn.clone(), time_label: time_label.clone(),
                 playing: playing.clone(), autoplay: autoplay.clone(), timer: timer.clone(),
                 user_frame: user_frame.clone(),
-                grids: grids.clone(), timestamps: timestamps.clone(), units,
+                grids: grids.clone(), timestamps: timestamps.clone(), units: units.clone(),
                 handler_ids: handler_ids.clone(),
                 dark: dark.clone(), style_gen: style_gen.clone(), cache_dir: cache_dir.clone(),
                 location: location.clone(), recenter_btn: recenter_btn.clone(),
@@ -1186,7 +1192,7 @@ impl MapSection {
         if show_model {
             if let Some(layer) = layer {
                 self.legend_model
-                    .append(&model_legend(&layer, self.units.comma));
+                    .append(&model_legend(&layer, self.units.get().comma));
             }
         }
         self.legend_model.set_visible(show_model);
@@ -1809,6 +1815,10 @@ impl MapSection {
         }
     }
 
+    pub fn set_units(&self, units: Units) {
+        self.units.set(units);
+    }
+
     pub fn set_autoplay(&self, on: bool) {
         self.autoplay.set(on);
         if !on {
@@ -2076,7 +2086,7 @@ impl MapSection {
         }
         if let Some(ts) = crate::api::parse_ts(&slot.timestamp) {
             self.storm_bucket.set(Some(storms::bucket_epoch(ts.timestamp())));
-            let clock = self.units.clock(&ts);
+            let clock = self.units.get().clock(&ts);
             if slot.is_model {
                 let hours = ((ts.timestamp() - chrono::Utc::now().timestamp()) as f64 / 3600.0).round() as i64;
                 self.time_label.set_text(&format!(
@@ -2177,10 +2187,14 @@ fn road_risk_hex(risk: road_weather::IceRisk) -> String {
     )
 }
 
-fn fill_road_popover(body: &gtk::Box, detail: &RoadStationDetail, units: Units) {
+fn clear_body(body: &gtk::Box) {
     while let Some(child) = body.first_child() {
         body.remove(&child);
     }
+}
+
+fn fill_road_popover(body: &gtk::Box, detail: &RoadStationDetail, units: Units) {
+    clear_body(body);
     station_row(body, &tr("Current condition"), &detail.current_condition.label());
     let risk_label = gtk::Label::new(None);
     risk_label.set_markup(&format!(
@@ -2320,9 +2334,7 @@ fn fill_station_popover(
     weather: &crate::api::WeatherResponse,
     units: Units,
 ) {
-    while let Some(child) = body.first_child() {
-        body.remove(&child);
-    }
+    clear_body(body);
     let w = &cur.weather;
     if let Some(cond) = w.condition.as_deref().filter(|s| !s.is_empty()) {
         let label = regenschirm_core::viewmodel::condition_text(Some(cond));
