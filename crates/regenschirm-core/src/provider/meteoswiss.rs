@@ -784,6 +784,20 @@ pub fn pollen(lat: f64, lon: f64) -> ApiResult<Option<PollenReport>> {
     Ok(None)
 }
 
+/// SwissMetNet stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(smn_stations()?
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("meteoswiss:{}", s.abbr),
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: s.height.filter(|h| h.is_finite()),
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

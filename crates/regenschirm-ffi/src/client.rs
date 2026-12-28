@@ -1441,6 +1441,139 @@ impl RegenschirmClient {
         Ok(FfiStationClusters { clusters, attribution })
     }
 
+    /// Current observation and forecast at a station's coordinates without
+    /// changing the active location (used by the map station detail view).
+    pub fn fetch_station_detail(&self, lat: f64, lon: f64) -> Result<FfiStationDetail, FfiError> {
+        let (cache, tz, u, settings) = self.with_state(|s| {
+            (
+                s.cache.clone(),
+                if s.tz.is_empty() { "Etc/UTC".to_string() } else { s.tz.clone() },
+                s.units,
+                s.settings.clone(),
+            )
+        });
+        let now = chrono::Local::now();
+        let today = now.date_naive().to_string();
+        let cur = regenschirm_core::provider::current_weather(lat, lon, &tz).map_err(err)?;
+        let weather = regenschirm_core::provider::weather(
+            &cache,
+            lat,
+            lon,
+            &today,
+            &(now.date_naive() + chrono::Duration::days(10)).to_string(),
+            &tz,
+            settings.horizon_extend,
+            false,
+        )
+        .map_err(err)?;
+        let w = &cur.weather;
+        let now_fixed = now.fixed_offset();
+        let hourly = viewmodel::next_48(&weather.weather, now_fixed)
+            .iter()
+            .map(|r| FfiHourlyRecord {
+                timestamp: r.timestamp.clone(),
+                time_text: api::parse_ts(&r.timestamp)
+                    .map(|ts| u.clock(&ts))
+                    .unwrap_or_else(|| r.timestamp.clone()),
+                temp_text: r.temperature.map(|t| u.temperature(t)),
+                summary: viewmodel::hour_summary(r, &u),
+                temp_c: r.temperature,
+                precip_prob: r.precipitation_probability,
+                humidity: r.relative_humidity,
+                wind_kmh: r.wind_speed,
+                wind_dir: r.wind_direction,
+                gust_kmh: r.wind_gust_speed,
+                icon: r.icon.clone(),
+                solar: r.solar,
+                sunshine_min: r.sunshine,
+                temp_p10_c: None,
+                temp_p90_c: None,
+                wind_text: r.wind_speed.map(|v| u.wind(v)),
+                wind_dir_text: r.wind_direction.map(units::direction),
+            })
+            .collect();
+        let daily = daily::days_for(&weather)
+            .iter()
+            .map(|d| FfiDailyRow {
+                date: d.date.to_string(),
+                weekday: viewmodel::weekday_short(d.date.weekday()),
+                tmin: d.tmin,
+                tmax: d.tmax,
+                precip_sum: d.precip_sum,
+                prob_max: d.prob_max,
+                prob_text: if d.prob_known { u.percent(d.prob_max) } else { "–".into() },
+                tmin_text: d.tmin.map(|v| u.temperature(v)),
+                tmax_text: d.tmax.map(|v| u.temperature(v)),
+                precip_text: if d.precip_known { u.precip(d.precip_sum) } else { "–".into() },
+                wind_text: d.wind_max.map(|v| u.wind(v)),
+                gust_text: d.gust_max.map(|v| u.wind(v)),
+                sunshine_text: d.sunshine_min.map(|m| format!("{} h", u.number(m / 60.0, 1))),
+                icon: d.icon.clone(),
+                wind_max: d.wind_max,
+                gust_max: d.gust_max,
+                sunshine_min: d.sunshine_min,
+                precip_q10: d.precip_q10,
+                precip_q90: d.precip_q90,
+                precip_range_text: d
+                    .precip_q10
+                    .zip(d.precip_q90)
+                    .filter(|(_, hi)| *hi > 0.0)
+                    .map(|(lo, hi)| format!("{} – {}", u.precip(lo), u.precip(hi))),
+                periods: d
+                    .periods
+                    .iter()
+                    .map(|p| match p {
+                        Some(p) => FfiDayPeriod {
+                            temp_max: p.temp_max,
+                            precip_sum: p.precip_sum,
+                            temp_text: p.temp_max.map(|v| u.temperature(v)),
+                            precip_text: if p.precip_known { u.precip(p.precip_sum) } else { "–".into() },
+                            kind: p.precip_kind.map(|k| match k {
+                                daily::PrecipKind::Rain => "rain".into(),
+                                daily::PrecipKind::Sleet => "sleet".into(),
+                                daily::PrecipKind::Snow => "snow".into(),
+                                daily::PrecipKind::Hail => "hail".into(),
+                            }),
+                            icon: p.icon.clone(),
+                        },
+                        None => FfiDayPeriod {
+                            temp_max: None,
+                            precip_sum: 0.0,
+                            temp_text: None,
+                            precip_text: u.precip(0.0),
+                            kind: None,
+                            icon: None,
+                        },
+                    })
+                    .collect(),
+            })
+            .collect();
+        Ok(FfiStationDetail {
+            station: cur.primary_source().and_then(|s| s.station_name.clone()),
+            condition: w.condition.clone(),
+            icon: w.icon.clone(),
+            timestamp_text: api::parse_ts(&w.timestamp).map(|ts| u.clock(&ts)),
+            temp_text: w.temperature.map(|v| u.temperature(v)),
+            feels_like_text: w.temperature.map(|t| {
+                u.temperature(units::apparent_temperature(
+                    t,
+                    w.relative_humidity,
+                    w.wind_speed_10,
+                ))
+            }),
+            wind_text: w.wind_speed_10.map(|v| u.wind(v)),
+            gust_text: w.wind_gust_speed_10.map(|v| u.wind(v)),
+            humidity_text: w.relative_humidity.map(|v| u.percent(v)),
+            pressure_text: w.pressure_msl.map(|v| u.pressure(v)),
+            precipitation_text: w.precipitation_60.map(|v| u.precip(v)),
+            visibility_text: w.visibility.map(|v| u.visibility(v)),
+            dew_point_text: w.dew_point.map(|v| u.temperature(v)),
+            cloud_cover_text: w.cloud_cover.map(|v| u.percent(v)),
+            hourly,
+            daily,
+        })
+    }
+
     /// Fetch one raster layer as a PNG plus its geographic bounds. The
     /// frontends decode it exactly like a radar overlay image.
     pub fn fetch_map_layer(&self, id: String) -> Result<FfiMapLayerImage, FfiError> {

@@ -629,6 +629,21 @@ pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<RadarFrames> {
     })
 }
 
+/// ARSO observation stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let xml = fetch_obs_xml()?;
+    Ok(parse_obs(&xml)
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("arso:{:.4},{:.4}", s.lat, s.lon),
+            name: s.long_name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: s.altitude.filter(|h| h.is_finite()),
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

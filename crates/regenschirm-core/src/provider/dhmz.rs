@@ -407,6 +407,20 @@ fn parse_forecast_block(block: &str, lat: f64, lon: f64) -> ApiResult<Vec<Weathe
     Ok(records)
 }
 
+/// DHMZ observation stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(fetch_obs()?
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("dhmz:{}", s.name),
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: None,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 fn parse_forecast(xml: &str, station_name: &str, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord>> {
     let entries = forecast_station_entries(xml);

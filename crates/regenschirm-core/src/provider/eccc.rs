@@ -772,6 +772,64 @@ fn nowcast_from_frames(
     }
 }
 
+static SWOB_STATIONS: OnceLock<Mutex<Option<(Instant, Vec<crate::stations::StationMarker>)>>> =
+    OnceLock::new();
+
+fn parse_swob_stations(resp: &Value) -> Vec<crate::stations::StationMarker> {
+    resp.get("features")
+        .and_then(|f| f.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            let p = f.get("properties")?;
+            let coords = f.get("geometry")?.get("coordinates")?.as_array()?;
+            let lon = coords.first()?.as_f64()?;
+            let lat = coords.get(1)?.as_f64()?;
+            if !lat.is_finite() || !lon.is_finite() {
+                return None;
+            }
+            let name = p.get("name").and_then(|v| v.as_str())?.trim();
+            if name.is_empty() {
+                return None;
+            }
+            let id = p
+                .get("msc_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| p.get("iata_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
+                .unwrap_or(name);
+            Some(crate::stations::StationMarker {
+                id: format!("eccc:{id}"),
+                name: name.to_string(),
+                lat,
+                lon,
+                elevation_m: coords.get(2).and_then(|v| v.as_f64()).filter(|h| h.is_finite()),
+            })
+        })
+        .collect()
+}
+
+/// SWOB station network markers, cached in-process for 24 h.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let cell = SWOB_STATIONS.get_or_init(|| Mutex::new(None));
+    if let Some((at, stations)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if at.elapsed().as_secs() < 24 * 3600 {
+            return Ok(stations.clone());
+        }
+    }
+    let resp: Value = get_json_url_limited(
+        &format!("{BASE}/collections/swob-stations/items"),
+        &[("f", "json".to_string()), ("limit", "10000".to_string())],
+        BODY_LIMIT,
+    )?;
+    let stations = parse_swob_stations(&resp);
+    if stations.is_empty() {
+        return Err("ECCC SWOB station list is empty".to_string());
+    }
+    *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), stations.clone()));
+    Ok(stations)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -959,5 +1017,28 @@ mod tests {
         let map_fr = warning_map_from_features(alerts["features"].as_array().unwrap(), 43.65, -79.38, true);
         assert_eq!(map_en.areas[0].event, "special weather statement");
         assert_eq!(map_fr.areas[0].event, "bulletin météorologique spécial");
+    }
+}
+
+
+#[cfg(test)]
+mod station_marker_tests {
+    use super::*;
+
+    #[test]
+    fn parses_swob_station_collection() {
+        let v: Value = serde_json::from_str(r#"{
+            "features": [{
+                "geometry": {"type": "Point", "coordinates": [-55.861122, 47.85773, 186.874]},
+                "properties": {"iata_id": "CAAB", "name": "ST ALBAN'S", "msc_id": "8400416"}
+            }]
+        }"#).unwrap();
+        let markers = parse_swob_stations(&v);
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].id, "eccc:8400416");
+        assert_eq!(markers[0].name, "ST ALBAN'S");
+        assert_eq!(markers[0].lat, 47.85773);
+        assert_eq!(markers[0].lon, -55.861122);
+        assert_eq!(markers[0].elevation_m, Some(186.874));
     }
 }

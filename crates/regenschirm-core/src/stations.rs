@@ -592,30 +592,31 @@ fn fetch_brightsky(north: f64, south: f64, west: f64, east: f64) -> ApiResult<Ve
         brightsky_tile(lat, lon, radius_m)
     });
     let markers = merge_results(results, true)?;
-    Ok(drop_smhi_fmi_owned(markers))
+    Ok(drop_other_provider_owned(markers))
 }
 
-/// Bright Sky also lists Swedish/Finnish stations near the border; the
-/// SMHI/FMI adapters own those (SMHI also carries elevation), so drop
-/// Bright Sky rows resolving there to avoid duplicate pins. Rows resolving
-/// elsewhere stay as near-border synop markers.
-fn drop_smhi_fmi_owned(mut markers: Vec<StationMarker>) -> Vec<StationMarker> {
+/// Bright Sky also lists nearby foreign stations (e.g. Swedish/Finnish rows
+/// near the border); the local provider adapters own those, so drop Bright
+/// Sky rows resolving to another wired station provider to avoid duplicate
+/// pins. Rows resolving to a provider without station markers stay.
+fn drop_other_provider_owned(mut markers: Vec<StationMarker>) -> Vec<StationMarker> {
     markers.retain(|m| {
-        !matches!(
-            crate::provider::resolve(m.lat, m.lon),
-            ProviderId::Smhi | ProviderId::Fmi
-        )
+        let provider = crate::provider::resolve(m.lat, m.lon);
+        provider == ProviderId::Dwd || !crate::provider::capabilities(provider).station
     });
     markers
 }
 
-/// Wired providers covering a bbox: every wired country bbox that overlaps
-/// the viewport is included (so a coarsened grid can never step over
-/// Germany, Sweden or Finland), plus providers resolved from a sampled grid
-/// over the box (centre, corners, edge midpoints and <=2° points capped at
-/// `MAX_TILES`) for border/coastal tolerance cases. Resolving only the
-/// centre misses border/sea-centred viewports, and a fixed 3x3 can still
-/// miss a whole wired country in a large viewport.
+/// Every station provider wired into `fetch_in_bbox_with_providers`.
+fn is_wired_station_provider(provider: ProviderId) -> bool {
+    crate::provider::capabilities(provider).station
+}
+
+/// Station providers covering a bbox: every provider country bbox that
+/// overlaps the viewport is included (so a coarsened grid can never step over
+/// a whole country), plus providers resolved from a sampled grid over the box
+/// (centre, corners, edge midpoints and <=2° points capped at `MAX_TILES`)
+/// for border/coastal tolerance cases.
 fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<ProviderId> {
     if ![north, south, west, east].iter().all(|v| v.is_finite())
         || !(-180.0..=180.0).contains(&west)
@@ -630,12 +631,10 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
     let lon_hi = if west <= east { east } else { east + 360.0 };
     let mut out: Vec<ProviderId> = Vec::new();
     for region in crate::provider::geo_regions::countries() {
-        let provider = match region.code.as_str() {
-            "DE" => ProviderId::Dwd,
-            "SE" => ProviderId::Smhi,
-            "FI" => ProviderId::Fmi,
-            _ => continue,
-        };
+        let provider = crate::provider::geo::provider_for(&region.code);
+        if !is_wired_station_provider(provider) {
+            continue;
+        }
         let (r_lat_lo, r_lon_lo, r_lat_hi, r_lon_hi) = region.bbox;
         let lat_overlaps = lat_lo <= r_lat_hi && lat_hi >= r_lat_lo;
         let lon_overlaps = if west <= east {
@@ -649,9 +648,9 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
             ProviderId::Fmi => FMI_ISLAND_BOXES,
             _ => &[],
         };
-        // The rectangular country bbox includes neighbours (Prague/Zurich,
-        // Oslo/Copenhagen/Russia); require a ring vertex in view. Small
-        // island boxes cover wired stations outside the 1:50m rings.
+        // The rectangular country bbox includes neighbours; require a ring
+        // vertex in view. Small island boxes cover wired stations outside
+        // the 1:50m rings.
         let vertex_inside = region
             .rings
             .iter()
@@ -668,9 +667,7 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
     }
     let consider = |lat: f64, lon: f64, out: &mut Vec<ProviderId>| {
         let provider = crate::provider::resolve(lat, lon);
-        if matches!(provider, ProviderId::Dwd | ProviderId::Smhi | ProviderId::Fmi)
-            && !out.contains(&provider)
-        {
+        if is_wired_station_provider(provider) && !out.contains(&provider) {
             out.push(provider);
         }
     };
@@ -709,15 +706,37 @@ fn fetch_in_bbox_with_providers(
     if ![north, south, west, east].iter().all(|v| v.is_finite()) {
         return Ok((Vec::new(), Vec::new()));
     }
-    // Providers fetch concurrently: on a cold cache an SMHI/FMI outage must
+    // Providers fetch concurrently: on a cold cache one provider outage must
     // not delay markers another provider already returned (merge_results
     // keeps whatever succeeded).
     let providers = providers_in_bbox(north, south, west, east);
-    let results = crate::provider::map_ordered(&providers, providers.len(), |&provider| {
+    let results = crate::provider::map_ordered(&providers, providers.len().min(8), |&provider| {
         match provider {
             ProviderId::Dwd => fetch_brightsky(north, south, west, east),
             ProviderId::Smhi => crate::provider::smhi::station_markers(),
             ProviderId::Fmi => crate::provider::fmi::station_markers(),
+            ProviderId::GeoSphere => crate::provider::geosphere::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Nws => crate::provider::nws::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Eccc => crate::provider::eccc::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Dmi => crate::provider::dmi::station_markers_in_bbox(north, south, west, east),
+            ProviderId::MeteoSwiss => crate::provider::meteoswiss::station_markers_in_bbox(north, south, west, east),
+            ProviderId::MetEireann => crate::provider::met_eireann::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Imgw => crate::provider::imgw::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Lhmt => crate::provider::lhmt::station_markers_in_bbox(north, south, west, east),
+            ProviderId::MeteoLux => crate::provider::meteolux::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Hko => crate::provider::hko::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Nea => crate::provider::nea::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Chmi => crate::provider::chmi::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Dhmz => crate::provider::dhmz::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Arso => crate::provider::arso::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Imo => crate::provider::imo::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Rmi => crate::provider::rmi::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Ilmateenistus => crate::provider::ilmateenistus::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Anm => crate::provider::anm::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Dpc => crate::provider::dpc::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Jma => crate::provider::jma::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Ipma => crate::provider::ipma::station_markers_in_bbox(north, south, west, east),
+            ProviderId::Lvgmc => crate::provider::lvgmc::station_markers_in_bbox(north, south, west, east),
             _ => Ok(Vec::new()),
         }
     });
@@ -1012,10 +1031,11 @@ mod tests {
             lon,
             elevation_m: None,
         };
-        let kept = drop_smhi_fmi_owned(vec![
+        let kept = drop_other_provider_owned(vec![
             marker("berlin", 52.52, 13.405),
             marker("visby", 57.67, 18.35),    // SMHI-owned
             marker("helsinki", 60.32, 24.97), // FMI-owned
+            marker("vienna", 48.21, 16.37),   // GeoSphere-owned
         ]);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].id, "berlin");
@@ -1078,10 +1098,12 @@ mod tests {
         // Landsort (SMHI) is offshore outside the Sweden ring.
         assert!(providers_in_bbox(58.9, 58.6, 17.6, 18.1).contains(&ProviderId::Smhi));
         assert!(available_in_bbox(58.9, 58.6, 17.6, 18.1));
-        // Neighbouring countries in the ring bboxes stay unwired.
-        assert!(!available_in_bbox(60.1, 59.8, 10.9, 11.2)); // Oslo
+        // Oslo (MetNo has no station markers) stays unavailable; Copenhagen
+        // is covered by the wired DMI network.
+        assert!(!available_in_bbox(60.1, 59.8, 10.9, 11.2));
         assert!(!providers_in_bbox(60.1, 59.8, 10.9, 11.2).contains(&ProviderId::Smhi));
-        assert!(!available_in_bbox(55.8, 55.6, 12.4, 12.6)); // Copenhagen
+        assert!(available_in_bbox(55.8, 55.6, 12.4, 12.6));
+        assert!(providers_in_bbox(55.8, 55.6, 12.4, 12.6).contains(&ProviderId::Dmi));
     }
 
     #[test]
@@ -1120,14 +1142,17 @@ mod tests {
     fn availability_in_bbox_uses_the_same_sampling_as_the_fetch() {
         // Full DE viewport: available regardless of the home place.
         assert!(available_in_bbox(55.1, 47.2, 5.8, 15.1));
-        // Fully KNMI viewport: not available.
-        assert!(!available_in_bbox(53.5, 51.5, 3.0, 5.5));
+        // Central France (Open-Meteo fallback): no station markers.
+        assert!(!available_in_bbox(47.5, 47.0, 2.0, 2.5));
         // DE/NL border viewport: available for the DWD part.
         assert!(available_in_bbox(54.0, 52.0, 4.0, 8.0));
         // Non-finite bounds: same as fetch_in_bbox returning empty.
         assert!(!available_in_bbox(f64::NAN, 52.0, 4.0, 8.0));
-        // Prague overlaps the DE bbox rectangle but contains no DWD ring vertex.
-        assert!(!available_in_bbox(50.2, 50.0, 14.2, 14.6));
+        // Prague is covered by CHMI now; central France (Open-Meteo) is
+        // still outside any station network.
+        assert!(available_in_bbox(50.2, 50.0, 14.2, 14.6));
+        assert!(providers_in_bbox(50.2, 50.0, 14.2, 14.6).contains(&ProviderId::Chmi));
+        assert!(!available_in_bbox(47.5, 47.0, 2.0, 2.5));
     }
 
     #[test]
@@ -1200,6 +1225,31 @@ mod tests {
         crate::api::reset_brightsky_backoff();
         assert!(weather_ok.is_ok());
         assert!(sources_still_down, "weather success cleared the sources cooldown");
+    }
+
+    #[test]
+    fn all_station_capable_providers_are_wired() {
+        let providers = [
+            ProviderId::Dwd, ProviderId::GeoSphere, ProviderId::Smhi, ProviderId::Nws,
+            ProviderId::Eccc, ProviderId::Dmi, ProviderId::Fmi, ProviderId::MeteoSwiss,
+            ProviderId::MetEireann, ProviderId::Imgw, ProviderId::Lhmt, ProviderId::MeteoLux,
+            ProviderId::Hko, ProviderId::Nea, ProviderId::Chmi, ProviderId::Dhmz,
+            ProviderId::Arso, ProviderId::Imo, ProviderId::Rmi, ProviderId::Ilmateenistus,
+            ProviderId::Anm, ProviderId::Dpc, ProviderId::Jma, ProviderId::Ipma,
+            ProviderId::Lvgmc,
+        ];
+        for provider in providers {
+            assert!(crate::provider::capabilities(provider).station, "{provider:?}");
+            assert!(is_wired_station_provider(provider), "{provider:?}");
+        }
+        // A few capital-city viewports resolve to the expected wired network.
+        assert!(providers_in_bbox(48.4, 48.0, 16.1, 16.6).contains(&ProviderId::GeoSphere));
+        assert!(providers_in_bbox(46.0, 45.6, 14.3, 14.8).contains(&ProviderId::Arso));
+        assert!(providers_in_bbox(1.5, 1.2, 103.6, 104.0).contains(&ProviderId::Nea));
+        assert!(providers_in_bbox(23.0, 22.0, 113.8, 114.5).contains(&ProviderId::Hko));
+        assert!(providers_in_bbox(49.7, 49.4, 6.0, 6.4).contains(&ProviderId::MeteoLux));
+        assert!(providers_in_bbox(44.0, 43.6, -79.8, -79.2).contains(&ProviderId::Eccc));
+        assert!(providers_in_bbox(41.0, 40.5, -74.5, -73.5).contains(&ProviderId::Nws));
     }
 
     #[test]

@@ -565,6 +565,90 @@ fn radar_frames_limited(
     Ok(RadarFrames { frames, has_forecast: false, quota: None })
 }
 
+fn parse_meteoam_station_markers(
+    v: &Value,
+    out: &mut HashMap<String, crate::stations::StationMarker>,
+) {
+    let Some(points) = v.get("pointlist").and_then(|p| p.as_array()) else {
+        return;
+    };
+    let names = v
+        .get("extrainfo")
+        .and_then(|e| e.get("station_name"))
+        .and_then(|n| n.as_array());
+    let icaos = v
+        .get("extrainfo")
+        .and_then(|e| e.get("station_icao"))
+        .and_then(|n| n.as_array());
+    for (i, point) in points.iter().enumerate() {
+        let Some(arr) = point.as_array() else { continue };
+        let (Some(lat), Some(lon)) = (
+            arr.first().and_then(|v| v.as_f64()),
+            arr.get(1).and_then(|v| v.as_f64()),
+        ) else {
+            continue;
+        };
+        if !lat.is_finite() || !lon.is_finite() {
+            continue;
+        }
+        let name = names
+            .and_then(|n| n.get(i))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let id = icaos
+            .and_then(|a| a.get(i))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{lat:.4},{lon:.4}"));
+        let key = format!("dpc:{id}");
+        out.entry(key.clone()).or_insert(crate::stations::StationMarker {
+            id: key,
+            name,
+            lat,
+            lon,
+            elevation_m: None,
+        });
+    }
+}
+
+/// MeteoAM station markers sampled on a small grid (the API is radius-based).
+pub fn station_markers_in_bbox(
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    let lat_lo = south.min(north).clamp(30.0, 48.0);
+    let lat_hi = south.max(north).clamp(30.0, 48.0);
+    let lon_lo = west.min(east).clamp(6.0, 19.0);
+    let lon_hi = west.max(east).clamp(6.0, 19.0);
+    if lat_lo >= lat_hi || lon_lo >= lon_hi {
+        return Ok(Vec::new());
+    }
+    const GRID: usize = 4;
+    let mut out = HashMap::new();
+    for row in 0..GRID {
+        for col in 0..GRID {
+            let lat = lat_lo + (lat_hi - lat_lo) * ((row as f64 + 0.5) / GRID as f64);
+            let lon = lon_lo + (lon_hi - lon_lo) * ((col as f64 + 0.5) / GRID as f64);
+            let url = format!("{METEOAM_BASE}/deda-ows/api/GetStationRadius/{lat:.4}/{lon:.4}");
+            if let Ok(bytes) = cached_get_bytes(&url, &[], 512 * 1024, StdDuration::from_secs(600)) {
+                if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                    parse_meteoam_station_markers(&v, &mut out);
+                }
+            }
+        }
+    }
+    Ok(out.into_values().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,5 +777,29 @@ mod tests {
         }
         let _ = crate::provider::alerts(41.9028, 12.4964, "Europe/Rome").expect("live alerts");
         let _ = crate::provider::warning_map(41.9028, 12.4964, Utc::now()).expect("live map");
+    }
+}
+
+
+#[cfg(test)]
+mod station_marker_tests {
+    use super::*;
+
+    #[test]
+    fn parses_meteoam_radius_stations() {
+        let v: Value = serde_json::from_str(r#"{
+            "pointlist": [[41.95, 12.50], [41.81, 12.58]],
+            "extrainfo": {
+                "station_name": ["Roma - Urbe", "Roma - Ciampino"],
+                "station_icao": ["LIRU", "LIRA"]
+            }
+        }"#).unwrap();
+        let mut out = HashMap::new();
+        parse_meteoam_station_markers(&v, &mut out);
+        assert_eq!(out.len(), 2);
+        let urbe = out.get("dpc:LIRU").unwrap();
+        assert_eq!(urbe.name, "Roma - Urbe");
+        assert_eq!(urbe.lat, 41.95);
+        assert_eq!(urbe.lon, 12.50);
     }
 }

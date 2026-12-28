@@ -660,6 +660,20 @@ pub fn report(lat: f64, lon: f64) -> ApiResult<Option<TextReport>> {
     }))
 }
 
+/// Met Éireann observation stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(STATIONS
+        .iter()
+        .map(|&(name, lat, lon)| crate::stations::StationMarker {
+            id: format!("meteireann:{name}"),
+            name: name.to_string(),
+            lat,
+            lon,
+            elevation_m: None,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

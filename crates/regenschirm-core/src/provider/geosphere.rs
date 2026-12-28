@@ -257,6 +257,20 @@ fn title_case(s: &str) -> String {
         .join(" ")
 }
 
+/// Active TAWES stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(tawes_stations()?
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("geosphere:{}", s.id),
+            name: title_case(&s.name),
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: s.height.filter(|h| h.is_finite()),
+        })
+        .collect())
+}
+
 #[cfg(test)]
 fn parse_tawes(body: &str) -> ApiResult<TsResp> {
     serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))

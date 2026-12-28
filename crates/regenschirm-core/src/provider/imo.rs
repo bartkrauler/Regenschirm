@@ -646,6 +646,20 @@ pub fn warning_map(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<WarningM
     Ok(warning_map_from_warnings(&warnings, lat, lon, now))
 }
 
+/// Active automatic IMO weather stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(load_stations()?
+        .into_iter()
+        .map(|s| crate::stations::StationMarker {
+            id: format!("imo:{}", s.station),
+            name: s.name,
+            lat: s.lat,
+            lon: s.lon,
+            elevation_m: s.ele.filter(|h| h.is_finite()),
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

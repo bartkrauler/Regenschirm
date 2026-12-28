@@ -263,6 +263,40 @@ pub fn history_day(lat: f64, lon: f64, day: &str) -> ApiResult<Option<WeatherRes
     crate::provider::open_meteo::history_day(lat, lon, day)
 }
 
+fn load_station_features() -> ApiResult<Vec<StationFeature>> {
+    let st_bytes = crate::provider::cached_get_bytes(
+        &format!("{BASE}/observation/meteorology/stations/stations.json"),
+        &[],
+        BODY_LIMIT,
+        StdDuration::from_secs(24 * 3600),
+    )?;
+    serde_json::from_slice(&st_bytes).map_err(|e| format!("IPMA stations: {e}"))
+}
+
+/// IPMA observation stations as map markers.
+pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
+    Ok(load_station_features()?
+        .into_iter()
+        .filter_map(|f| {
+            if f.properties.id_estacao <= 0 || f.geometry.coordinates.len() < 2 {
+                return None;
+            }
+            let lon = f.geometry.coordinates[0];
+            let lat = f.geometry.coordinates[1];
+            if !lat.is_finite() || !lon.is_finite() || !(-90.0..=90.0).contains(&lat) {
+                return None;
+            }
+            Some(crate::stations::StationMarker {
+                id: format!("ipma:{}", f.properties.id_estacao),
+                name: f.properties.local_estacao,
+                lat,
+                lon,
+                elevation_m: None,
+            })
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

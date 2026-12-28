@@ -46,7 +46,7 @@ const KM_PER_DEG_LAT: f64 = 111.32;
 /// Open-Meteo. Keep in sync with `ProviderId`, `capabilities.rs`,
 /// `fetch.rs`, `attribution.rs` and `time::local_offset`, and ensure the
 /// packed `countries` table has a ring for every code mapped here.
-fn provider_for(code: &str) -> ProviderId {
+pub(crate) fn provider_for(code: &str) -> ProviderId {
     match code {
         "DE" => ProviderId::Dwd,
         "AT" => ProviderId::GeoSphere,
