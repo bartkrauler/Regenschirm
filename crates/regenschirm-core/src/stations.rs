@@ -36,6 +36,9 @@ const DE_LON: (f64, f64) = (5.8, 15.1);
 /// Live `/sources` rows for one physical station often differ by metres in
 /// the 4th decimal; anything within this distance is the same station.
 const NEAR_DUP_KM: f64 = 0.1;
+/// `/sources` keeps retired `current`/`synop` rows with an old `last_record`;
+/// only keep rows that reported within this many days.
+const SOURCE_FRESH_DAYS: i64 = 30;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StationMarker {
@@ -189,11 +192,13 @@ struct BrightSkySource {
     #[serde(default)]
     observation_type: String,
     #[serde(default)]
-    station_name: String,
+    station_name: Option<String>,
     lat: f64,
     lon: f64,
     #[serde(default)]
     height: Option<f64>,
+    #[serde(default)]
+    last_record: Option<String>,
 }
 
 /// Parse Bright Sky `/sources`, keeping active observation stations only
@@ -242,6 +247,7 @@ impl ProximityDedup {
 }
 
 fn filter_brightsky_sources(sources: Vec<BrightSkySource>) -> Vec<StationMarker> {
+    let fresh_cutoff = chrono::Utc::now() - chrono::Duration::days(SOURCE_FRESH_DAYS);
     let mut dedup = ProximityDedup::default();
     let mut out = Vec::new();
     for s in sources {
@@ -255,9 +261,19 @@ fn filter_brightsky_sources(sources: Vec<BrightSkySource>) -> Vec<StationMarker>
         {
             continue;
         }
+        // Retired rows keep their old observation type; drop anything that
+        // has not reported within the freshness window. Missing/unparseable
+        // last_record stays (treated as unknown, not stale).
+        if s.last_record
+            .as_deref()
+            .and_then(crate::api::parse_ts)
+            .is_some_and(|t| t.with_timezone(&chrono::Utc) < fresh_cutoff)
+        {
+            continue;
+        }
         // Before the dedup inserts: a blank-name row must not claim the
         // station and shadow a later named row for the same station.
-        let name = s.station_name.trim();
+        let name = s.station_name.as_deref().unwrap_or("").trim();
         if name.is_empty() {
             continue;
         }
@@ -661,6 +677,39 @@ mod tests {
             "sources": [
                 {"id": 9, "dwd_station_id": "00399", "observation_type": "synop", "station_name": "", "lat": 52.5205, "lon": 13.4101},
                 {"id": 10, "dwd_station_id": "00399", "observation_type": "current", "station_name": "Berlin-Alexanderplatz", "lat": 52.5205, "lon": 13.4101}
+            ]
+        }"#;
+        let stations = parse_brightsky_sources(json).unwrap();
+        assert_eq!(stations.len(), 1);
+        assert_eq!(stations[0].name, "Berlin-Alexanderplatz");
+    }
+
+    #[test]
+    fn brightsky_stale_sources_are_skipped() {
+        let fresh = chrono::Utc::now().to_rfc3339();
+        // A retired row with the same station id must not claim the id and
+        // hide the fresh row; a null last_record stays unknown.
+        let json = format!(
+            r#"{{
+                "sources": [
+                    {{"id": 1, "dwd_station_id": "01234", "observation_type": "synop", "station_name": "Rotenburg-Braach", "lat": 51.0031, "lon": 9.69885, "last_record": "2021-04-10T06:00:00+00:00"}},
+                    {{"id": 2, "dwd_station_id": "01234", "observation_type": "current", "station_name": "Rotenburg-Braach", "lat": 51.0084, "lon": 9.68814, "last_record": "{fresh}"}},
+                    {{"id": 3, "dwd_station_id": "09999", "observation_type": "synop", "station_name": "Unknown time", "lat": 50.5, "lon": 10.5, "last_record": null}}
+                ]
+            }}"#
+        );
+        let stations = parse_brightsky_sources(&json).unwrap();
+        assert_eq!(stations.len(), 2);
+        assert_eq!(stations[0].lat, 51.0084);
+        assert_eq!(stations[1].name, "Unknown time");
+    }
+
+    #[test]
+    fn brightsky_null_station_name_is_ignored() {
+        let json = r#"{
+            "sources": [
+                {"id": 1, "dwd_station_id": "00399", "observation_type": "synop", "station_name": null, "lat": 52.5205, "lon": 13.4101},
+                {"id": 2, "dwd_station_id": "00399", "observation_type": "current", "station_name": "Berlin-Alexanderplatz", "lat": 52.5205, "lon": 13.4101}
             ]
         }"#;
         let stations = parse_brightsky_sources(json).unwrap();
