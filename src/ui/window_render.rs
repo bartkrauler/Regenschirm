@@ -272,7 +272,7 @@ impl Ctx {
             self.alerts.update(
                 a, alerts_note.as_deref(), &units, &advisories, &self.toast,
             );
-        } else if !advisories.is_empty() {
+        } else if !advisories.is_empty() && !s.alerts_failed {
             let empty = api::AlertsResponse {
                 alerts: Vec::new(),
                 location: None,
