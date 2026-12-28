@@ -173,7 +173,6 @@ pub struct RoadCluster {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoadStationDetail {
     pub station: RoadStation,
-    pub run_timestamp: Option<String>,
     pub current_risk: IceRisk,
     pub current_condition: RoadCondition,
     pub hours: Vec<RoadHour>,
@@ -181,11 +180,10 @@ pub struct RoadStationDetail {
 
 #[derive(Debug, Clone, Default)]
 pub struct ForecastSnapshot {
-    pub run_timestamp: Option<String>,
     pub hours: HashMap<String, Vec<RoadHour>>,
 }
 
-static CATALOG_CACHE: LazyLock<Mutex<Option<(Instant, Vec<RoadStation>)>>> =
+static CATALOG_CACHE: LazyLock<Mutex<Option<(Instant, Arc<Vec<RoadStation>>)>>> =
     LazyLock::new(|| Mutex::new(None));
 static FORECAST_CACHE: LazyLock<Mutex<Option<(Instant, Arc<ForecastSnapshot>)>>> =
     LazyLock::new(|| Mutex::new(None));
@@ -358,7 +356,6 @@ pub fn parse_forecast_stream<R: BufRead>(
             continue;
         }
         if line_no == 2 && !text.contains(';') {
-            snapshot.run_timestamp = parse_model_stamp(text).map(rfc3339_utc);
             continue;
         }
         let fields: Vec<&str> = text.split(';').collect();
@@ -396,14 +393,17 @@ pub fn parse_forecast_stream<R: BufRead>(
     Ok(snapshot)
 }
 
-fn load_catalog() -> ApiResult<Vec<RoadStation>> {
-    if let Ok(guard) = CATALOG_CACHE.lock() {
-        if let Some((at, stations)) = guard.as_ref() {
-            if at.elapsed() < CATALOG_TTL {
-                return Ok(stations.clone());
-            }
+fn load_catalog() -> ApiResult<Arc<Vec<RoadStation>>> {
+    let mut guard = CATALOG_CACHE
+        .lock()
+        .map_err(|_| "catalog cache poisoned".to_string())?;
+    if let Some((at, stations)) = guard.as_ref() {
+        if at.elapsed() < CATALOG_TTL {
+            return Ok(Arc::clone(stations));
         }
     }
+    // Hold the lock across the download so concurrent callers wait for this
+    // parse instead of each fetching and decoding the catalog.
     let bytes = get_bytes_url(CATALOG_URL, &[], CATALOG_BODY_LIMIT)?;
     let decoder = DecoderReader::new(Cursor::new(bytes));
     let mut limited = decoder.take(CATALOG_DECOMP_LIMIT);
@@ -411,10 +411,8 @@ fn load_catalog() -> ApiResult<Vec<RoadStation>> {
     limited
         .read_to_end(&mut decompressed)
         .map_err(|e| format!("swsKatalog decompress: {e}"))?;
-    let stations = parse_catalog_latin1(&decompressed)?;
-    if let Ok(mut guard) = CATALOG_CACHE.lock() {
-        *guard = Some((Instant::now(), stations.clone()));
-    }
+    let stations = Arc::new(parse_catalog_latin1(&decompressed)?);
+    *guard = Some((Instant::now(), Arc::clone(&stations)));
     Ok(stations)
 }
 
@@ -566,14 +564,22 @@ fn hours_from_current_hour(hours: &[RoadHour], now: DateTime<Utc>) -> Vec<RoadHo
         .collect()
 }
 
+fn local_timestamp(timestamp: &str, lat: f64, lon: f64) -> String {
+    let Some(ts) = crate::api::parse_ts(timestamp) else {
+        return timestamp.to_string();
+    };
+    let offset = crate::provider::place_offset(lat, lon, ts.with_timezone(&Utc));
+    ts.with_timezone(&offset).to_rfc3339()
+}
+
 /// Full 48-hour detail for one catalog station from the cached SWSMOS snapshot.
 pub fn station_detail(id: &str, now: DateTime<Utc>) -> ApiResult<Option<RoadStationDetail>> {
     let stations = load_catalog()?;
-    let Some(station) = stations.into_iter().find(|station| station.id == id) else {
+    let Some(station) = stations.iter().find(|station| station.id == id).cloned() else {
         return Ok(None);
     };
     let snapshot = load_forecast(now)?;
-    let hours = snapshot
+    let mut hours = snapshot
         .hours
         .get(id)
         .map(|rows| hours_from_current_hour(rows, now))
@@ -585,9 +591,11 @@ pub fn station_detail(id: &str, now: DateTime<Utc>) -> ApiResult<Option<RoadStat
     let current_risk = current
         .map(|hour| IceRisk::from_condition(hour.condition, hour.road_temp_c))
         .unwrap_or(IceRisk::None);
+    for hour in &mut hours {
+        hour.timestamp = local_timestamp(&hour.timestamp, station.lat, station.lon);
+    }
     Ok(Some(RoadStationDetail {
         station,
-        run_timestamp: snapshot.run_timestamp.clone(),
         current_risk,
         current_condition,
         hours,
@@ -697,10 +705,6 @@ A006;54.889156;8.908735;202612281800;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;7;0.0
 A006;54.889156;8.908735;202612281000;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;1;7.4;5.7
 ";
         let snapshot = parse_forecast_stream(Cursor::new(csv.as_bytes()), now).unwrap();
-        assert_eq!(
-            snapshot.run_timestamp.as_deref(),
-            Some("2026-12-28T12:00:00Z")
-        );
         let hours = &snapshot.hours["A006"];
         assert_eq!(hours.len(), 7);
         assert_eq!(hours[0].timestamp, "2026-12-28T11:00:00Z");
@@ -771,10 +775,6 @@ A006;54.889156;8.908735;202612281900;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;3;-0.
         let decoder = DecoderReader::new(Cursor::new(&compressed[..]));
         let reader = BufReader::new(decoder.take(FORECAST_DECOMP_LIMIT));
         let snapshot = parse_forecast_stream(reader, now).unwrap();
-        assert_eq!(
-            snapshot.run_timestamp.as_deref(),
-            Some("2026-12-28T12:00:00Z")
-        );
         assert_eq!(snapshot.hours["A006"].len(), 2);
     }
 
@@ -819,6 +819,24 @@ A006;54.889156;8.908735;202612281900;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;3;-0.
         assert!(!available_in_bbox(48.0, 47.5, 2.0, 2.5));
         assert!(!available_in_bbox(f64::NAN, 47.0, 6.0, 15.0));
         assert!(available_in_bbox(55.5, 54.5, 4.0, 8.0));
+    }
+
+    #[test]
+    fn format_hour_shows_station_local_time() {
+        let units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let hour = RoadHour {
+            timestamp: local_timestamp("2026-12-28T13:00:00Z", 52.52, 13.405),
+            air_temp_c: None,
+            road_temp_c: None,
+            dew_point_c: None,
+            rain_1h_mm: None,
+            snow_1h_mm: None,
+            precip_prob_liquid_6h: None,
+            precip_prob_solid_3h: None,
+            condition: RoadCondition::Dry,
+        };
+        let text = format_hour(&hour, &units);
+        assert_eq!(text.time_text, "14:00");
     }
 
     #[test]
