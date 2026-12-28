@@ -6,6 +6,7 @@
 //! are kept separate from the widget wiring in map.rs.
 
 use crate::i18n::tr;
+use regenschirm_core::map_layers::{legend_label, MapLayer, MapLayerLegendStyle};
 use regenschirm_core::stations::StationCluster;
 use crate::storms::StormData;
 use crate::units::Units;
@@ -471,6 +472,165 @@ pub(super) fn layer_toggle_with_label(
 pub(super) fn layer_toggle(icon: &str, label: &str, active: bool) -> gtk::ToggleButton {
     layer_toggle_with_label(icon, label, active).0
 }
+/// Build the model-layer legend from the same verified metadata the Android
+/// app uses (units, color stops, wind-barb/arrow explanation).
+pub(super) fn model_legend(layer: &MapLayer, comma: bool) -> gtk::Box {
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let title = gtk::Label::new(Some(&tr(layer.legend.period_key)));
+    title.add_css_class("caption");
+    title.add_css_class("dim-label");
+    title.set_xalign(0.0);
+    title.set_hexpand(true);
+    head.append(&title);
+    if !layer.legend.unit.is_empty() {
+        let unit = gtk::Label::new(Some(layer.legend.unit));
+        unit.add_css_class("caption");
+        unit.add_css_class("dim-label");
+        head.append(&unit);
+    }
+    root.append(&head);
+    match layer.legend.style {
+        MapLayerLegendStyle::ColorScale | MapLayerLegendStyle::WindArrows => {
+            if !layer.legend.stops.is_empty() {
+                let legend = layer.legend;
+                let bar = gtk::DrawingArea::new();
+                bar.set_content_height(38);
+                bar.set_hexpand(true);
+                bar.set_draw_func(move |area, cr, w, _h| {
+                    draw_model_bar(area, cr, w, &legend, comma);
+                });
+                root.append(&bar);
+            }
+        }
+        MapLayerLegendStyle::WindBarbs => {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            for (kind, key) in [
+                (0, "Calm"),
+                (1, "Half barb"),
+                (2, "Full barb"),
+                (3, "Pennant"),
+            ] {
+                let item = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                item.set_halign(gtk::Align::Start);
+                let swatch = gtk::DrawingArea::new();
+                swatch.set_content_width(28);
+                swatch.set_content_height(28);
+                swatch.set_draw_func(move |area, cr, w, h| {
+                    draw_wind_barb_legend(area, cr, w, h, kind);
+                });
+                let label = gtk::Label::new(Some(&tr(key)));
+                label.add_css_class("caption");
+                label.add_css_class("dim-label");
+                item.append(&swatch);
+                item.append(&label);
+                row.append(&item);
+            }
+            root.append(&row);
+        }
+        MapLayerLegendStyle::Qualitative => {}
+    }
+    let description = gtk::Label::new(Some(&tr(layer.legend.description_key)));
+    description.add_css_class("caption");
+    description.add_css_class("dim-label");
+    description.set_xalign(0.0);
+    description.set_wrap(true);
+    description.set_max_width_chars(64);
+    root.append(&description);
+    root
+}
+
+fn hex_rgb(hex: &str) -> (f64, f64, f64) {
+    let raw = hex.trim_start_matches('#');
+    if raw.len() != 6 {
+        return (0.5, 0.5, 0.5);
+    }
+    let parse = |start: usize| u8::from_str_radix(&raw[start..start + 2], 16).unwrap_or(128) as f64 / 255.0;
+    (parse(0), parse(2), parse(4))
+}
+
+fn draw_model_bar(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    legend: &regenschirm_core::map_layers::MapLayerLegend,
+    comma: bool,
+) {
+    let stops = legend.stops;
+    if stops.is_empty() || w <= 0 {
+        return;
+    }
+    let wf = w as f64;
+    let seg = wf / stops.len() as f64;
+    let bar_h = 10.0;
+    for (i, stop) in stops.iter().enumerate() {
+        let (r, g, b) = hex_rgb(stop.color_hex);
+        cr.set_source_rgb(r, g, b);
+        cr.rectangle(i as f64 * seg, 0.0, seg + 0.5, bar_h);
+        let _ = cr.fill();
+    }
+    let fg = area.color();
+    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Normal);
+    cr.set_font_size(10.0);
+    cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.7);
+    for (i, stop) in stops.iter().enumerate() {
+        if stop.label.is_empty() {
+            continue;
+        }
+        let label = legend_label(stop.label, comma);
+        if let Ok(ext) = cr.text_extents(&label) {
+            let x = seg * (i as f64 + 0.5) - ext.x_advance() / 2.0;
+            let x = x.clamp(0.0, (wf - ext.x_advance()).max(0.0));
+            cr.move_to(x, 28.0);
+            let _ = cr.show_text(&label);
+        }
+    }
+}
+
+fn draw_wind_barb_legend(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    kind: u8,
+) {
+    let (wf, hf) = (w as f64, h as f64);
+    let fg = area.color();
+    cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.9);
+    cr.set_line_width(1.6);
+    cr.set_line_cap(gtk::cairo::LineCap::Round);
+    let cx = wf / 2.0;
+    if kind == 0 {
+        cr.arc(cx, hf / 2.0, wf.min(hf) * 0.2, 0.0, std::f64::consts::TAU);
+        let _ = cr.stroke();
+        return;
+    }
+    let top = 3.0;
+    let bottom = hf - 3.0;
+    cr.move_to(cx, bottom);
+    cr.line_to(cx, top);
+    let _ = cr.stroke();
+    match kind {
+        1 => {
+            cr.move_to(cx, top);
+            cr.line_to(cx + wf * 0.18, top + hf * 0.10);
+            let _ = cr.stroke();
+        }
+        2 => {
+            cr.move_to(cx, top);
+            cr.line_to(cx + wf * 0.40, top + hf * 0.24);
+            let _ = cr.stroke();
+        }
+        _ => {
+            cr.move_to(cx, top);
+            cr.line_to(cx + wf * 0.36, top + hf * 0.20);
+            cr.line_to(cx, top + hf * 0.20);
+            cr.close_path();
+            let _ = cr.fill();
+        }
+    }
+}
+
 pub(super) struct Legend {
     pub(super) root: gtk::Widget,
     pub(super) intensity: gtk::Widget,
