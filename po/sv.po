@@ -1744,3 +1744,15 @@ msgstr "Varningarna kunde inte uppdateras"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Varningarna kunde inte uppdateras — visar status från {time}"
+
+msgid "Stations"
+msgstr "Stationer"
+
+msgid "Weather stations"
+msgstr "Väderstationer"
+
+msgid "Elevation {h} m"
+msgstr "Höjd {h} m"
+
+msgid "Station data: {sources}"
+msgstr "Stationsdata: {sources}"

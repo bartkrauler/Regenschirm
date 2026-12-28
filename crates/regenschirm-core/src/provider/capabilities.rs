@@ -90,7 +90,7 @@ impl Capabilities {
     /// The map section carries any layer: radar frames, warning polygons or
     /// lightning. Frontends gate the whole map section on this.
     pub fn has_map(self) -> bool {
-        self.radar || self.warning_map || self.lightning_map || self.map_layers
+        self.radar || self.warning_map || self.lightning_map || self.map_layers || self.station
     }
 }
 

@@ -1744,3 +1744,15 @@ msgstr "Varoituksia ei voitu päivittää"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Varoituksia ei voitu päivittää — näytetään tila ajalta {time}"
+
+msgid "Stations"
+msgstr "Asemat"
+
+msgid "Weather stations"
+msgstr "Sääasemat"
+
+msgid "Elevation {h} m"
+msgstr "Korkeus {h} m"
+
+msgid "Station data: {sources}"
+msgstr "Asematiedot: {sources}"

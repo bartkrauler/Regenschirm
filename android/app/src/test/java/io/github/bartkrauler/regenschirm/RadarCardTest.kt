@@ -10,6 +10,7 @@ import io.github.bartkrauler.regenschirm.ui.frameLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.nowFrameIndex
 import io.github.bartkrauler.regenschirm.ui.radarCardVisible
 import io.github.bartkrauler.regenschirm.ui.satelliteDimensionsAllowed
+import io.github.bartkrauler.regenschirm.ui.stationsFeatureCollection
 import okhttp3.MediaType
 import okhttp3.Protocol
 import okhttp3.Request
@@ -85,6 +86,34 @@ class RadarCardTest {
         assertTrue(frameLabel("2026-01-01T14:09:00Z", { it }, { it }, now).contains("+5"))
         assertTrue(frameLabel("2026-01-01T13:59:00Z", { it }, { it }, now).contains("-5"))
         assertEquals("", frameLabel(null, { it }, { it }, now))
+    }
+
+    @Test
+    fun stationClustersBecomeMapFeaturesWithEscapedNames() {
+        val json = stationsFeatureCollection(
+            listOf(
+                uniffi.regenschirm_ffi.FfiStationCluster(
+                    lat = 52.52,
+                    lon = 13.405,
+                    count = 1u,
+                    id = "dwd:1",
+                    name = "Berlin \"Tempelhof\"",
+                    elevationM = 49.0,
+                ),
+                uniffi.regenschirm_ffi.FfiStationCluster(
+                    lat = 52.0,
+                    lon = 13.0,
+                    count = 4u,
+                    id = null,
+                    name = null,
+                    elevationM = null,
+                ),
+            ),
+        )
+        assertTrue(json.contains("\"count\":1"))
+        assertTrue(json.contains("Berlin \\\"Tempelhof\\\""))
+        assertTrue(json.contains("\"count\":4"))
+        assertTrue(json.contains("[13.405,52.52]"))
     }
 
     @Test

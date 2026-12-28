@@ -14,6 +14,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -38,7 +39,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -127,6 +131,8 @@ import kotlinx.coroutines.withContext
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.Response
+import uniffi.regenschirm_ffi.FfiStationCluster
+import uniffi.regenschirm_ffi.FfiStationDetail
 import uniffi.regenschirm_ffi.FfiWarningPopup
 import java.io.File
 import java.io.IOException
@@ -147,6 +153,10 @@ private const val STORMS_POINTS_SOURCE = "regenschirm-storms-points"
 private const val STORMS_FILL = "regenschirm-storms-fill"
 private const val STORMS_LINE = "regenschirm-storms-line"
 private const val STORMS_SYMBOL = "regenschirm-storms-symbol"
+private const val STATIONS_SOURCE = "regenschirm-stations"
+private const val STATIONS_SINGLE_LAYER = "regenschirm-stations-single"
+private const val STATIONS_CLUSTER_LAYER = "regenschirm-stations-cluster"
+private const val STATIONS_LABEL_LAYER = "regenschirm-stations-label"
 private const val USER_SOURCE = "regenschirm-user"
 private const val USER_LAYER = "regenschirm-user-layer"
 private const val STORM_ICON = "regenschirm-storm-icon"
@@ -284,6 +294,14 @@ internal fun RadarMapSlot(
     }
 }
 
+internal data class StationViewport(
+    val north: Double,
+    val south: Double,
+    val west: Double,
+    val east: Double,
+    val zoom: Double,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RadarCard(
@@ -300,6 +318,7 @@ fun RadarCard(
     hasStorms: Boolean,
     hasWarnings: Boolean,
     hasSatellite: Boolean,
+    hasStations: Boolean,
     quotaNote: String? = null,
     focusToken: Int,
     dataVersion: Int,
@@ -321,6 +340,13 @@ fun RadarCard(
         mutableStateOf(mapShowWarnings && hasWarnings)
     }
     var showSatellite by remember(hasSatellite) { mutableStateOf(false) }
+    var showStations by remember(hasStations) { mutableStateOf(false) }
+    var stationViewport by remember(lat, lon) { mutableStateOf<StationViewport?>(null) }
+    var stationsGeoJson by remember(lat, lon) { mutableStateOf("") }
+    var stationsAttribution by remember(lat, lon) { mutableStateOf("") }
+    var selectedStation by remember { mutableStateOf<FfiStationCluster?>(null) }
+    var stationDetail by remember { mutableStateOf<FfiStationDetail?>(null) }
+    var stationDetailLoading by remember { mutableStateOf(false) }
     var satelliteImage by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
     // Not keyed on visibility: wait here instead, so scrolling away does not
     // cancel a blocking FFI download and start a duplicate on return.
@@ -335,6 +361,36 @@ fun RadarCard(
         }
         satelliteImage = image
         if (image == null) showSatellite = false
+    }
+    LaunchedEffect(showStations, stationViewport) {
+        val vp = stationViewport
+        if (!showStations || vp == null) {
+            stationsGeoJson = ""
+            stationsAttribution = ""
+            return@LaunchedEffect
+        }
+        delay(250)
+        val clusters = withContext(Dispatchers.IO) {
+            viewModel.fetchStationClusters(vp.north, vp.south, vp.west, vp.east, vp.zoom)
+        }
+        if (clusters != null) {
+            stationsGeoJson = stationsFeatureCollection(clusters.clusters)
+            stationsAttribution = clusters.attribution.joinToString(" · ") { it.name }
+        }
+    }
+    LaunchedEffect(selectedStation?.lat, selectedStation?.lon) {
+        val station = selectedStation
+        if (station == null) {
+            stationDetail = null
+            stationDetailLoading = false
+            return@LaunchedEffect
+        }
+        stationDetailLoading = true
+        stationDetail = null
+        stationDetail = withContext(Dispatchers.IO) {
+            viewModel.fetchStationDetail(station.lat, station.lon)
+        }
+        stationDetailLoading = false
     }
     var popup by remember { mutableStateOf<FfiWarningPopup?>(null) }
     var warningsGeoJson by remember { mutableStateOf("") }
@@ -374,6 +430,7 @@ fun RadarCard(
         if (!hasStorms) showStorms = false
         if (!hasRadar) showRain = false
         if (!hasSatellite) showSatellite = false
+        if (!hasStations) showStations = false
     }
 
     // Keyed by the frames: new frames also create a new `frameIndex` state,
@@ -452,8 +509,11 @@ fun RadarCard(
                         hasStorms = hasStorms,
                         hasWarnings = hasWarnings,
                         hasSatellite = hasSatellite,
+                        hasStations = hasStations,
                         showSatellite = showSatellite,
                         satellite = satelliteImage,
+                        showStations = showStations,
+                        stationsGeoJson = stationsGeoJson,
                         onToggleRain = { showRain = !showRain },
                         onToggleStorms = { showStorms = !showStorms },
                         onToggleWarnings = {
@@ -461,6 +521,9 @@ fun RadarCard(
                             viewModel.setMapShowWarnings(showWarnings)
                         },
                         onToggleSatellite = { showSatellite = !showSatellite },
+                        onToggleStations = { showStations = !showStations },
+                        onStationsViewport = { stationViewport = it },
+                        onStationTap = { selectedStation = it },
                         warningsGeoJson = warningsGeoJson,
                         stormsPolygons = stormsPolygons,
                         stormsPoints = stormsPoints,
@@ -594,6 +657,14 @@ fun RadarCard(
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            if (showStations && stationsAttribution.isNotBlank()) {
+                Text(
+                    text = "${tr("Stations")} · $stationsAttribution",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             RadarLegend(
                 showRadar = hasRadar,
                 showStorms = showStorms && hasStorms,
@@ -609,6 +680,93 @@ fun RadarCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),
             )
+        }
+    }
+
+    selectedStation?.let { station ->
+        ModalBottomSheet(onDismissRequest = { selectedStation = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+            ) {
+                Text(
+                    text = station.name ?: tr("Station"),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                station.elevationM?.let { h ->
+                    Text(
+                        text = viewModel.trFmt("Elevation {h} m", "h" to "%.0f".format(java.util.Locale.ROOT, h)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                if (stationDetailLoading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(tr("Loading…"), style = MaterialTheme.typography.bodyMedium)
+                    }
+                } else {
+                    val detail = stationDetail
+                    if (detail == null) {
+                        Text(
+                            text = tr("Could not load the forecast"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        detail.condition?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, style = MaterialTheme.typography.titleMedium)
+                        }
+                        detail.timestampText?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        detail.tempText?.let { temp ->
+                            val value = buildString {
+                                append(temp)
+                                detail.feelsLikeText?.let {
+                                    append(" · ")
+                                    append(viewModel.trFmt("Feels like {temp}", "temp" to it))
+                                }
+                            }
+                            StationDetailRow(tr("Temperature"), value)
+                        }
+                        detail.windText?.let { StationDetailRow(tr("Wind"), it) }
+                        detail.gustText?.let { StationDetailRow(tr("Gusts"), it) }
+                        detail.humidityText?.let { StationDetailRow(tr("Humidity"), it) }
+                        detail.pressureText?.let { StationDetailRow(tr("Pressure"), it) }
+                        detail.precipitationText?.let { StationDetailRow(tr("Precipitation (1 h)"), it) }
+                        detail.visibilityText?.let { StationDetailRow(tr("Visibility"), it) }
+                        detail.dewPointText?.let { StationDetailRow(tr("Dew point"), it) }
+                        detail.cloudCoverText?.let { StationDetailRow(tr("Cloud cover"), it) }
+                        if (detail.hourly.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(tr("Next 48 hours"), style = MaterialTheme.typography.titleSmall)
+                            detail.hourly.take(8).forEach { h ->
+                                StationDetailRow(h.timeText, h.summary)
+                            }
+                        }
+                        if (detail.daily.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(tr("Next days"), style = MaterialTheme.typography.titleSmall)
+                            detail.daily.take(5).forEach { d ->
+                                StationDetailRow(
+                                    "${d.weekday} ${d.date}",
+                                    listOfNotNull(d.tminText, d.tmaxText).joinToString(" / ") +
+                                        " · " + d.precipText,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -841,12 +999,18 @@ private fun RadarMap(
     hasStorms: Boolean,
     hasWarnings: Boolean,
     hasSatellite: Boolean,
+    hasStations: Boolean,
     showSatellite: Boolean,
     satellite: RadarFrameImage?,
+    showStations: Boolean,
+    stationsGeoJson: String,
     onToggleRain: () -> Unit,
     onToggleStorms: () -> Unit,
     onToggleWarnings: () -> Unit,
     onToggleSatellite: () -> Unit,
+    onToggleStations: () -> Unit,
+    onStationsViewport: (StationViewport) -> Unit,
+    onStationTap: (FfiStationCluster) -> Unit,
     warningsGeoJson: String,
     stormsPolygons: String,
     stormsPoints: String,
@@ -859,12 +1023,15 @@ private fun RadarMap(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnMapTap by rememberUpdatedState(onMapTap)
+    val currentShowStations by rememberUpdatedState(showStations)
+    val currentOnStationsViewport by rememberUpdatedState(onStationsViewport)
+    val currentOnStationTap by rememberUpdatedState(onStationTap)
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember(dark) { mutableStateOf<Style?>(null) }
     var bearing by remember(dark) { mutableFloatStateOf(0f) }
     var layersExpanded by remember { mutableStateOf(false) }
-    val anyLayer = hasRadar || hasStorms || hasWarnings || hasSatellite
+    val anyLayer = hasRadar || hasStorms || hasWarnings || hasSatellite || hasStations
     LaunchedEffect(anyLayer) { if (!anyLayer) layersExpanded = false }
     BackHandler(enabled = layersExpanded) { layersExpanded = false }
     // Theme flips replace the map; track destroyed views so pause/stop/destroy
@@ -908,6 +1075,14 @@ private fun RadarMap(
         }
     }
 
+    LaunchedEffect(showStations, mapLibreMap, mapView) {
+        val map = mapLibreMap
+        val view = mapView
+        if (showStations && map != null && view != null) {
+            stationViewportFor(map, view)?.let(onStationsViewport)
+        }
+    }
+
     val compassSouth = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val compassCenter = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
 
@@ -943,6 +1118,40 @@ private fun RadarMap(
                                     layersExpanded = false
                                     true
                                 } else {
+                                    if (currentShowStations) {
+                                        val point = map.projection.toScreenLocation(latLng)
+                                        val feature = map.queryRenderedFeatures(
+                                            point,
+                                            STATIONS_SINGLE_LAYER,
+                                            STATIONS_CLUSTER_LAYER,
+                                        ).firstOrNull()
+                                        if (feature != null) {
+                                            val count = feature.getNumberProperty("count")?.toInt() ?: 1
+                                            val geom = feature.geometry() as? org.maplibre.geojson.Point
+                                            if (geom != null) {
+                                                if (count > 1) {
+                                                    map.animateCamera(
+                                                        CameraUpdateFactory.newLatLngZoom(
+                                                            LatLng(geom.latitude(), geom.longitude()),
+                                                            (map.cameraPosition.zoom + 2.0).coerceAtMost(16.0),
+                                                        ),
+                                                    )
+                                                } else {
+                                                    currentOnStationTap(
+                                                        FfiStationCluster(
+                                                            lat = geom.latitude(),
+                                                            lon = geom.longitude(),
+                                                            count = count.toUInt(),
+                                                            id = feature.getStringProperty("id"),
+                                                            name = feature.getStringProperty("name"),
+                                                            elevationM = feature.getNumberProperty("elevation")?.toDouble(),
+                                                        ),
+                                                    )
+                                                }
+                                            }
+                                            return@addOnMapClickListener true
+                                        }
+                                    }
                                     currentOnMapTap(latLng.latitude, latLng.longitude)
                                     true
                                 }
@@ -954,6 +1163,11 @@ private fun RadarMap(
                             map.uiSettings.isAttributionEnabled = false
                             map.addOnCameraMoveListener {
                                 bearing = map.cameraPosition.bearing.toFloat()
+                            }
+                            map.addOnCameraIdleListener {
+                                if (currentShowStations) {
+                                    stationViewportFor(map, view)?.let(currentOnStationsViewport)
+                                }
                             }
                             val styleUrl = if (dark) {
                                 "https://tiles.openfreemap.org/styles/fiord"
@@ -1040,6 +1254,14 @@ private fun RadarMap(
                                 icon = Icons.Filled.Warning,
                                 label = tr("Warnings"),
                                 onClick = onToggleWarnings,
+                            )
+                        }
+                        if (hasStations) {
+                            MapLayerOption(
+                                selected = showStations,
+                                icon = Icons.Filled.LocationOn,
+                                label = tr("Stations"),
+                                onClick = onToggleStations,
                             )
                         }
                         if (hasSatellite) {
@@ -1330,6 +1552,26 @@ private fun RadarMap(
         current.getLayer(STORMS_LINE)?.setProperties(PropertyFactory.visibility(visibility))
         current.getLayer(STORMS_SYMBOL)?.setProperties(PropertyFactory.visibility(visibility))
     }
+
+    LaunchedEffect(style, stationsGeoJson, showStations) {
+        val current = style ?: return@LaunchedEffect
+        @Suppress("UNCHECKED_CAST")
+        val source = current.getSourceAs<GeoJsonSource>(STATIONS_SOURCE)
+        if (source != null) {
+            source.setGeoJson(
+                if (stationsGeoJson.isNotBlank()) stationsGeoJson
+                else """{"type":"FeatureCollection","features":[]}""",
+            )
+        }
+        val visibility = if (showStations) {
+            org.maplibre.android.style.layers.Property.VISIBLE
+        } else {
+            org.maplibre.android.style.layers.Property.NONE
+        }
+        current.getLayer(STATIONS_SINGLE_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
+        current.getLayer(STATIONS_CLUSTER_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
+        current.getLayer(STATIONS_LABEL_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
+    }
 }
 
 private fun userGeoJson(lat: Double, lon: Double): String =
@@ -1382,6 +1624,46 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
                 PropertyFactory.iconImage(STORM_ICON),
                 PropertyFactory.iconSize(0.8f),
                 PropertyFactory.iconAllowOverlap(true),
+            )
+        },
+    )
+
+    style.addSource(
+        GeoJsonSource(STATIONS_SOURCE).apply {
+            setGeoJson("""{"type":"FeatureCollection","features":[]}""")
+        },
+    )
+    style.addLayer(
+        CircleLayer(STATIONS_SINGLE_LAYER, STATIONS_SOURCE).apply {
+            setFilter(Expression.eq(Expression.get("count"), 1))
+            setProperties(
+                PropertyFactory.circleRadius(5.5f),
+                PropertyFactory.circleColor(android.graphics.Color.parseColor("#1C73DB")),
+                PropertyFactory.circleStrokeWidth(1.5f),
+                PropertyFactory.circleStrokeColor(android.graphics.Color.WHITE),
+            )
+        },
+    )
+    style.addLayer(
+        CircleLayer(STATIONS_CLUSTER_LAYER, STATIONS_SOURCE).apply {
+            setFilter(Expression.gt(Expression.get("count"), 1))
+            setProperties(
+                PropertyFactory.circleRadius(10f),
+                PropertyFactory.circleColor(android.graphics.Color.parseColor("#1C73DB")),
+                PropertyFactory.circleStrokeWidth(1.5f),
+                PropertyFactory.circleStrokeColor(android.graphics.Color.WHITE),
+            )
+        },
+    )
+    style.addLayer(
+        SymbolLayer(STATIONS_LABEL_LAYER, STATIONS_SOURCE).apply {
+            setFilter(Expression.gt(Expression.get("count"), 1))
+            setProperties(
+                PropertyFactory.textField(Expression.toString(Expression.get("count"))),
+                PropertyFactory.textSize(11f),
+                PropertyFactory.textColor(android.graphics.Color.WHITE),
+                PropertyFactory.textAllowOverlap(true),
+                PropertyFactory.textIgnorePlacement(true),
             )
         },
     )
@@ -1454,4 +1736,88 @@ private fun MapLayerOption(
             null
         },
     )
+}
+
+
+private fun stationViewportFor(map: MapLibreMap, view: MapView): StationViewport? {
+    val width = view.width
+    val height = view.height
+    if (width <= 0 || height <= 0) return null
+    val projection = map.projection
+    val points = listOf(
+        PointF(0f, 0f),
+        PointF(width.toFloat(), 0f),
+        PointF(0f, height.toFloat()),
+        PointF(width.toFloat(), height.toFloat()),
+    )
+    var north = -90.0
+    var south = 90.0
+    var east = -180.0
+    var west = 180.0
+    for (point in points) {
+        val ll = projection.fromScreenLocation(point)
+        if (!ll.latitude.isFinite() || !ll.longitude.isFinite()) return null
+        north = maxOf(north, ll.latitude)
+        south = minOf(south, ll.latitude)
+        east = maxOf(east, ll.longitude)
+        west = minOf(west, ll.longitude)
+    }
+    val pad = 0.05
+    return StationViewport(
+        north = (north + pad).coerceAtMost(90.0),
+        south = (south - pad).coerceAtLeast(-90.0),
+        west = (west - pad).coerceAtLeast(-180.0),
+        east = (east + pad).coerceAtMost(180.0),
+        zoom = map.cameraPosition.zoom.toDouble(),
+    )
+}
+
+private fun jsonEscape(value: String): String = buildString {
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (ch >= ' ') append(ch)
+        }
+    }
+}
+
+internal fun stationsFeatureCollection(clusters: List<FfiStationCluster>): String {
+    val features = clusters.joinToString(",") { cluster ->
+        val props = buildString {
+            append("\"count\":").append(cluster.count)
+            cluster.id?.let { append(",\"id\":\"").append(jsonEscape(it)).append("\"") }
+            cluster.name?.let { append(",\"name\":\"").append(jsonEscape(it)).append("\"") }
+            cluster.elevationM?.takeIf { it.isFinite() }?.let {
+                append(",\"elevation\":").append(it)
+            }
+        }
+        "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[${cluster.lon},${cluster.lat}]},\"properties\":{$props}}"
+    }
+    return "{\"type\":\"FeatureCollection\",\"features\":[$features]}"
+}
+
+@Composable
+private fun StationDetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1.4f),
+        )
+    }
 }

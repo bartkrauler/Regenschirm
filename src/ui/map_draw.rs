@@ -6,6 +6,7 @@
 //! are kept separate from the widget wiring in map.rs.
 
 use crate::i18n::tr;
+use regenschirm_core::stations::StationCluster;
 use crate::storms::StormData;
 use crate::units::Units;
 use crate::warning_map::{WarningArea, WarningMap};
@@ -215,6 +216,53 @@ pub(super) fn warning_popover(area: &WarningArea, units: Units) -> gtk::Popover 
 }
 /// Draw lightning forecast areas and storm-cell bolts for the active radar time
 /// bucket (or the whole recent window when no radar timeline exists).
+/// Draw clustered station markers and record their widget-space hit targets.
+pub(super) fn draw_stations(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    viewport: &shumate::Viewport,
+    clusters: &[StationCluster],
+    hits: &mut Vec<(f64, f64, usize)>,
+) {
+    hits.clear();
+    if w <= 0 || h <= 0 || clusters.is_empty() {
+        return;
+    }
+    for (idx, cluster) in clusters.iter().enumerate() {
+        let (x, y) = viewport.location_to_widget_coords(area, cluster.lat, cluster.lon);
+        if !x.is_finite() || !y.is_finite() || x < -24.0 || x > w as f64 + 24.0 || y < -24.0 || y > h as f64 + 24.0 {
+            continue;
+        }
+        let count = cluster.count;
+        let radius: f64 = if count > 1 { (7.0_f64 + (count as f64).sqrt() * 2.0).min(18.0_f64) } else { 5.5_f64 };
+        cr.new_path();
+        cr.arc(x, y, radius + 1.5, 0.0, std::f64::consts::TAU);
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.92);
+        let _ = cr.fill();
+        cr.new_path();
+        cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
+        cr.set_source_rgba(0.11, 0.45, 0.86, 0.95);
+        let _ = cr.fill();
+        if count > 1 {
+            let text = count.to_string();
+            cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
+            cr.set_font_size(11.0);
+            if let Ok(ext) = cr.text_extents(&text) {
+                cr.move_to(
+                    x - ext.width() / 2.0 - ext.x_bearing(),
+                    y - ext.height() / 2.0 - ext.y_bearing(),
+                );
+                cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+                let _ = cr.show_text(&text);
+            }
+            cr.new_path();
+        }
+        hits.push((x, y, idx));
+    }
+}
+
 pub(super) fn draw_storms(
     area: &gtk::DrawingArea,
     cr: &gtk::cairo::Context,

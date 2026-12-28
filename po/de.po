@@ -1741,3 +1741,15 @@ msgstr "Warnungen konnten nicht aktualisiert werden"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Warnungen konnten nicht aktualisiert werden – Stand {time}"
+
+msgid "Stations"
+msgstr "Stationen"
+
+msgid "Weather stations"
+msgstr "Wetterstationen"
+
+msgid "Elevation {h} m"
+msgstr "Höhe {h} m"
+
+msgid "Station data: {sources}"
+msgstr "Stationsdaten: {sources}"
