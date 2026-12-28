@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1338,6 +1339,9 @@ private fun RadarMap(
                     ),
                 ) {
                     Column(
+                        modifier = Modifier
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalAlignment = Alignment.Start,
                     ) {
@@ -1786,6 +1790,7 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
             setFilter(Expression.gt(Expression.get("count"), 1))
             setProperties(
                 PropertyFactory.textField(Expression.toString(Expression.get("count"))),
+                PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
                 PropertyFactory.textSize(11f),
                 PropertyFactory.textColor(android.graphics.Color.WHITE),
                 PropertyFactory.textAllowOverlap(true),

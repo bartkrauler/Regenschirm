@@ -1600,7 +1600,10 @@ impl RegenschirmClient {
             .collect();
         Ok(FfiStationDetail {
             station: cur.primary_source().and_then(|s| s.station_name.clone()),
-            condition: w.condition.clone(),
+            condition: w
+                .condition
+                .as_deref()
+                .map(|c| viewmodel::condition_text(Some(c))),
             icon: w.icon.clone(),
             timestamp_text: api::parse_ts(&w.timestamp).map(|ts| u.clock(&ts)),
             temp_text: w.temperature.map(|v| u.temperature(v)),

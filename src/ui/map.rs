@@ -1810,7 +1810,8 @@ fn fill_station_popover(
     }
     let w = &cur.weather;
     if let Some(cond) = w.condition.as_deref().filter(|s| !s.is_empty()) {
-        let head = gtk::Label::new(Some(cond));
+        let label = regenschirm_core::viewmodel::condition_text(Some(cond));
+        let head = gtk::Label::new(Some(&label));
         head.add_css_class("heading");
         head.set_xalign(0.0);
         body.append(&head);
