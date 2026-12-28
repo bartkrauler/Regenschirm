@@ -12,7 +12,7 @@
 
 use super::map_draw::{
     draw_compass, draw_storms, draw_warnings, layer_toggle, legend,
-    now_frame_index, schedule_warning_expiry, warning_popover,
+    model_legend, now_frame_index, schedule_warning_expiry, warning_popover,
 };
 use super::map_tiles::{
     load_style, placeholder_renderer, LutKey, MapLayerCache, RadarRenderCache, VectorTileSource,
@@ -48,6 +48,7 @@ pub struct MapSection {
     map_layer_area: gtk::DrawingArea,
     map_layer: Rc<RefCell<Option<radar::RadarOverlayImage>>>,
     map_layer_gen: Rc<Cell<u64>>,
+    map_layer_loading: Rc<Cell<bool>>,
     map_layer_cache: Rc<RefCell<MapLayerCache>>,
     layer_list_box: gtk::Box,
     layer_buttons: Rc<RefCell<Vec<(String, gtk::ToggleButton)>>>,
@@ -68,6 +69,7 @@ pub struct MapSection {
     warn_toggle: gtk::ToggleButton,
     playbar: gtk::Widget,
     legend_intensity: gtk::Widget,
+    legend_model: gtk::Box,
     legend_storm: gtk::Widget,
     legend_area: gtk::Widget,
     legend_warn: gtk::Widget,
@@ -249,6 +251,7 @@ impl MapSection {
         // below the radar so turning radar off keeps the layer visible.
         let map_layer: Rc<RefCell<Option<radar::RadarOverlayImage>>> = Rc::new(RefCell::new(None));
         let map_layer_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let map_layer_loading: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let map_layer_cache: Rc<RefCell<MapLayerCache>> = Rc::new(RefCell::new(MapLayerCache::default()));
         let map_layer_area = gtk::DrawingArea::new();
         map_layer_area.set_hexpand(true);
@@ -624,6 +627,9 @@ impl MapSection {
         let legend_warn = legend.warn.clone();
         let legend_intensity = legend.intensity.clone();
         section.content.append(&legend.root);
+        let legend_model = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        legend_model.set_visible(false);
+        section.content.append(&legend_model);
         storm_toggle.connect_toggled({
             let bolt = legend.storm.clone();
             let area = legend.area.clone();
@@ -675,6 +681,7 @@ impl MapSection {
                 radar_area: radar_area.clone(), radar_cache: radar_cache.clone(),
                 map_layer_area: map_layer_area.clone(),
                 map_layer: map_layer.clone(), map_layer_gen: map_layer_gen.clone(),
+                map_layer_loading: map_layer_loading.clone(),
                 map_layer_cache: map_layer_cache.clone(),
                 layer_list_box: layer_list_box.clone(),
                 layer_buttons: layer_buttons.clone(),
@@ -692,6 +699,7 @@ impl MapSection {
                 storm_toggle: storm_toggle.clone(), warn_toggle: warn_toggle.clone(),
                 playbar: playbar_wrap.clone().upcast(),
                 legend_intensity: legend_intensity.clone(),
+                legend_model: legend_model.clone(),
                 legend_storm: legend_storm.clone(), legend_area: legend_area.clone(),
                 legend_warn: legend_warn.clone(), coverage_note: coverage_note.clone(), quota_note: quota_note.clone(),
                 storms: storms.clone(), warnings: warnings.clone(),
@@ -760,13 +768,13 @@ impl MapSection {
         let section = Self {
             section, map, viewport, tile_source, base_layer,
             radar_area, radar_cache, current_frame, data_gen,
-            map_layer_area, map_layer, map_layer_gen, map_layer_cache,
+            map_layer_area, map_layer, map_layer_gen, map_layer_loading, map_layer_cache,
             layer_list_box, layer_buttons, layer_updating, selected_layer,
             current_overlay_key, slot_overlays, timeline,
             layer_btn, map_layer_credit, settings: settings.clone(),
             warnings_area, storm_area, rain_toggle, storm_toggle, warn_toggle,
             playbar: playbar_wrap.clone().upcast(),
-            legend_intensity, legend_storm, legend_area,
+            legend_intensity, legend_model, legend_storm, legend_area,
             legend_warn, coverage_note, quota_note,
             storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
             slider, play_btn, time_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
@@ -792,6 +800,7 @@ impl MapSection {
         self.radar_cache.borrow_mut().clear();
         self.map_layer_gen.set(self.map_layer_gen.get().wrapping_add(1));
         self.map_layer.borrow_mut().take();
+        self.map_layer_loading.set(false);
         self.map_layer_cache.borrow_mut().clear();
         self.slot_overlays.borrow_mut().clear();
         self.timeline.borrow_mut().clear();
@@ -808,15 +817,84 @@ impl MapSection {
             .find(|layer| layer.id == id)
     }
 
+    fn update_model_legend(&self) {
+        while let Some(child) = self.legend_model.first_child() {
+            self.legend_model.remove(&child);
+        }
+        let layer = self
+            .selected_layer
+            .borrow()
+            .as_deref()
+            .and_then(|id| self.current_layer(id));
+        let slot = self
+            .timeline
+            .borrow()
+            .get(self.slider.value() as usize)
+            .cloned();
+        let show_model = match (&layer, &slot) {
+            (Some(l), _) if !l.supports_time => true,
+            (Some(_), Some(slot)) => slot.is_model,
+            _ => false,
+        };
+        let model_slot_active = show_model
+            && layer.as_ref().map(|l| l.supports_time).unwrap_or(false);
+        if show_model {
+            if let Some(layer) = layer {
+                self.legend_model
+                    .append(&model_legend(&layer, self.units.comma));
+            }
+        }
+        self.legend_model.set_visible(show_model);
+        self.legend_intensity
+            .set_visible(self.radar_available.get() && !model_slot_active);
+    }
+
+    fn add_layer_button(&self, layer: regenschirm_core::map_layers::MapLayer) {
+        let title = tr(layer.title_key);
+        let unit = layer.legend.unit.trim();
+        let label = if unit.is_empty() {
+            title.clone()
+        } else {
+            format!("{title} · {unit}")
+        };
+        let credit = format!("{title} · {}", layer.attribution);
+        let icon = match layer.kind {
+            regenschirm_core::map_layers::MapLayerKind::Wind => "weather-windy-symbolic",
+            regenschirm_core::map_layers::MapLayerKind::Precipitation => "weather-showers-symbolic",
+            _ => "weather-clear-symbolic",
+        };
+        let button = layer_toggle(icon, &label, false);
+        button.set_tooltip_text(Some(&credit));
+        button.update_property(&[gtk::accessible::Property::Label(&credit)]);
+        let this = self.clone();
+        let id = layer.id.to_string();
+        button.connect_toggled(move |b| {
+            if this.layer_updating.get() {
+                return;
+            }
+            if b.is_active() {
+                this.select_map_layer(&id);
+            } else if this.selected_layer.borrow().as_deref() == Some(id.as_str()) {
+                this.clear_map_layer();
+            }
+        });
+        self.layer_list_box.append(&button);
+        self.layer_buttons
+            .borrow_mut()
+            .push((layer.id.to_string(), button));
+    }
+
     /// Rebuild the provider's model-layer buttons; called on location changes.
     fn rebuild_layer_buttons(&self, lat: f64, lon: f64) {
-        for (_, button) in self.layer_buttons.borrow_mut().drain(..) {
-            self.layer_list_box.remove(&button);
+        while let Some(child) = self.layer_list_box.first_child() {
+            self.layer_list_box.remove(&child);
         }
+        self.layer_buttons.borrow_mut().clear();
         *self.selected_layer.borrow_mut() = None;
         *self.current_overlay_key.borrow_mut() = None;
         self.map_layer_gen.set(self.map_layer_gen.get().wrapping_add(1));
         self.map_layer.borrow_mut().take();
+        self.map_layer_loading.set(false);
         self.map_layer_cache.borrow_mut().clear();
         self.slot_overlays.borrow_mut().clear();
         self.map_layer_area.set_visible(false);
@@ -824,30 +902,26 @@ impl MapSection {
         let layers = regenschirm_core::map_layers::layers(lat, lon);
         if layers.is_empty() {
             self.layer_list_box.set_visible(false);
+            self.update_model_legend();
             return;
         }
         self.layer_list_box.set_visible(true);
-        for layer in layers.iter().copied() {
-            let title = tr(layer.title_key);
-            let credit = format!("{title} · {}", layer.attribution);
-            let button = layer_toggle("weather-clear-symbolic", &title, false);
-            button.set_tooltip_text(Some(&credit));
-            button.update_property(&[gtk::accessible::Property::Label(&credit)]);
-            let this = self.clone();
-            let id = layer.id.to_string();
-            button.connect_toggled(move |b| {
-                if this.layer_updating.get() {
-                    return;
-                }
-                if b.is_active() {
-                    this.select_map_layer(&id);
-                } else if this.selected_layer.borrow().as_deref() == Some(id.as_str()) {
-                    this.clear_map_layer();
-                }
-            });
-            self.layer_list_box.append(&button);
-            self.layer_buttons.borrow_mut().push((layer.id.to_string(), button));
+        for layer in layers.iter().copied().filter(|l| !l.supports_time) {
+            self.add_layer_button(layer);
         }
+        let timed: Vec<_> = layers.iter().copied().filter(|l| l.supports_time).collect();
+        if !timed.is_empty() {
+            let heading = gtk::Label::new(Some(&tr("Model forecast")));
+            heading.add_css_class("caption");
+            heading.add_css_class("dim-label");
+            heading.set_xalign(0.0);
+            heading.set_margin_top(4);
+            self.layer_list_box.append(&heading);
+            for layer in timed {
+                self.add_layer_button(layer);
+            }
+        }
+        self.update_model_legend();
     }
 
     fn select_map_layer(&self, id: &str) {
@@ -871,10 +945,23 @@ impl MapSection {
         self.map_layer_credit.set_visible(true);
         self.map_layer_gen.set(self.map_layer_gen.get().wrapping_add(1));
         self.map_layer.borrow_mut().take();
+        self.map_layer_loading.set(false);
         self.map_layer_cache.borrow_mut().clear();
         *self.current_overlay_key.borrow_mut() = None;
         self.rebuild_timeline();
-        self.apply_timeline(previous_ts.as_deref(), previous_ts.is_none());
+        if layer.supports_time && layer.max_hours > 0 {
+            self.set_playing(false);
+            self.user_frame.set(true);
+            let model_ts = {
+                let timeline = self.timeline.borrow();
+                regenschirm_core::map_layers::first_model_index(&timeline)
+                    .map(|idx| timeline[idx].timestamp.clone())
+            };
+            self.apply_timeline(model_ts.as_deref(), model_ts.is_none());
+        } else {
+            self.apply_timeline(previous_ts.as_deref(), previous_ts.is_none());
+        }
+        self.update_model_legend();
     }
 
     fn clear_map_layer(&self) {
@@ -889,16 +976,25 @@ impl MapSection {
         *self.current_overlay_key.borrow_mut() = None;
         self.map_layer_gen.set(self.map_layer_gen.get().wrapping_add(1));
         self.map_layer.borrow_mut().take();
+        self.map_layer_loading.set(false);
         self.map_layer_cache.borrow_mut().clear();
         self.map_layer_area.set_visible(false);
         self.map_layer_credit.set_visible(false);
-        let previous_ts = self
+        let previous_slot = self
             .timeline
             .borrow()
             .get(self.slider.value() as usize)
-            .map(|slot| slot.timestamp.clone());
+            .cloned();
         self.rebuild_timeline();
-        self.apply_timeline(previous_ts.as_deref(), previous_ts.is_none());
+        let follow_now = previous_slot
+            .as_ref()
+            .map(|slot| slot.is_model)
+            .unwrap_or(true);
+        self.apply_timeline(
+            previous_slot.as_ref().map(|slot| slot.timestamp.as_str()),
+            follow_now,
+        );
+        self.update_model_legend();
     }
 
     fn rebuild_timeline(&self) {
@@ -976,23 +1072,26 @@ impl MapSection {
             return;
         }
         if let Some(img) = self.slot_overlays.borrow().get(&key).cloned() {
+            self.map_layer_gen.set(self.map_layer_gen.get().wrapping_add(1));
             *self.map_layer.borrow_mut() = Some(img);
             *self.current_overlay_key.borrow_mut() = Some(key);
-            self.map_layer_cache.borrow_mut().clear();
-            self.map_layer_gen.set(self.map_layer_gen.get().wrapping_add(1));
+            self.map_layer_loading.set(false);
             self.map_layer_area.queue_draw();
             return;
         }
-        let radius = regenschirm_core::settings::radar_radius_m(
-            &self.settings.string("radar-coverage"),
-        ) as f64;
+        let radius = regenschirm_core::map_layers::fetch_radius_m(
+            regenschirm_core::settings::radar_radius_m(
+                &self.settings.string("radar-coverage"),
+            ) as f64,
+        );
         let generation = self.map_layer_gen.get().wrapping_add(1);
         self.map_layer_gen.set(generation);
-        self.map_layer.borrow_mut().take();
-        self.map_layer_cache.borrow_mut().clear();
-        self.map_layer_area.queue_draw();
+        // Keep the previous image visible while the next slot loads; only a
+        // layer/place change clears it, avoiding flicker during playback.
+        self.map_layer_loading.set(true);
         let image = self.map_layer.clone();
         let layer_gen = self.map_layer_gen.clone();
+        let loading = self.map_layer_loading.clone();
         let cache = self.map_layer_cache.clone();
         let overlays = self.slot_overlays.clone();
         let current_key = self.current_overlay_key.clone();
@@ -1025,17 +1124,44 @@ impl MapSection {
                         false,
                     ) {
                         Some(overlay) => {
-                            overlays.borrow_mut().insert(key.clone(), overlay.clone());
+                            {
+                                let mut map = overlays.borrow_mut();
+                                if map.len() >= 24 && !map.contains_key(&key) {
+                                    if let Some(old) = map.keys().next().cloned() {
+                                        map.remove(&old);
+                                    }
+                                }
+                                map.insert(key.clone(), overlay.clone());
+                            }
                             *image.borrow_mut() = Some(overlay);
                             *current_key.borrow_mut() = Some(key);
                             cache.borrow_mut().clear();
+                            loading.set(false);
                             area.queue_draw();
                         }
-                        None => eprintln!("regenschirm: map layer: PNG decode failed"),
+                        None => {
+                            loading.set(false);
+                            image.borrow_mut().take();
+                            current_key.borrow_mut().take();
+                            area.queue_draw();
+                            eprintln!("regenschirm: map layer: PNG decode failed");
+                        }
                     }
                 }
-                Ok(Err(error)) => eprintln!("regenschirm: map layer: {error}"),
-                Err(_) => eprintln!("regenschirm: map layer task failed"),
+                Ok(Err(error)) => {
+                    loading.set(false);
+                    image.borrow_mut().take();
+                    current_key.borrow_mut().take();
+                    area.queue_draw();
+                    eprintln!("regenschirm: map layer: {error}");
+                }
+                Err(_) => {
+                    loading.set(false);
+                    image.borrow_mut().take();
+                    current_key.borrow_mut().take();
+                    area.queue_draw();
+                    eprintln!("regenschirm: map layer task failed");
+                }
             }
         });
     }
@@ -1134,6 +1260,17 @@ impl MapSection {
                         *this.timer.borrow_mut() = None;
                         if this.playing.get() { this.set_playing(false); }
                         return glib::ControlFlow::Break;
+                    }
+                    let current_model = this
+                        .timeline
+                        .borrow()
+                        .get(this.slider.value() as usize)
+                        .map(|slot| slot.is_model)
+                        .unwrap_or(false);
+                    if current_model && this.map_layer_loading.get() {
+                        // Wait for the visible forecast image instead of
+                        // skipping over unloaded model slots.
+                        return glib::ControlFlow::Continue;
                     }
                     let next = (this.slider.value() as usize + 1) % n;
                     this.slider.set_value(next as f64);
@@ -1235,6 +1372,7 @@ impl MapSection {
             self.storm_toggle.set_active(true);
         }
         self.section.set_title(&tr(if radar { "Precipitation radar" } else { "Weather map" }));
+        self.update_model_legend();
     }
 
     /// Subtle shared-quota counter under the coverage note (KNMI radar).
@@ -1372,6 +1510,7 @@ impl MapSection {
         } else {
             self.map_layer_area.set_visible(false);
             self.map_layer_credit.set_visible(false);
+            self.map_layer_loading.set(false);
             if self.map_layer.borrow().is_some() {
                 self.map_layer_gen.set(self.map_layer_gen.get().wrapping_add(1));
                 self.map_layer.borrow_mut().take();
@@ -1414,6 +1553,7 @@ impl MapSection {
         if !self.storms.borrow().is_empty() {
             self.storm_area.queue_draw();
         }
+        self.update_model_legend();
     }
 
     /// Stop playback and thumb the slider to the slot closest to now.
