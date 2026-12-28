@@ -73,6 +73,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -311,54 +312,96 @@ fun RadarCard(
     val autoplayState = rememberUpdatedState(autoplay)
     val mapVisibility = remember { RadarMapVisibility() }
     val mapVisible = mapVisibility.visible
-    var frameIndex by remember(radarFrames) {
-        mutableIntStateOf(nowFrameIndex(radarFrames))
-    }
+    var frameIndex by remember(lat, lon) { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(autoplay) }
     var showRain by remember(hasRadar) { mutableStateOf(hasRadar) }
     var showStorms by remember(hasStorms) { mutableStateOf(hasStorms) }
     var showWarnings by remember(mapShowWarnings, hasWarnings) {
         mutableStateOf(mapShowWarnings && hasWarnings)
     }
-    var showSatellite by remember(hasSatellite) { mutableStateOf(false) }
-    var mapLayer by remember(lat, lon, hasSatellite) {
+    var mapLayers by remember(lat, lon, hasSatellite) {
+        mutableStateOf<List<uniffi.regenschirm_ffi.FfiMapLayerInfo>>(emptyList())
+    }
+    var selectedLayer by remember(lat, lon) {
         mutableStateOf<uniffi.regenschirm_ffi.FfiMapLayerInfo?>(null)
     }
-    var satelliteImage by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
     LaunchedEffect(lat, lon, hasSatellite) {
-        val first = if (hasSatellite) {
-            withContext(Dispatchers.IO) { viewModel.mapLayers().firstOrNull() }
-        } else {
-            null
+        val layers = if (hasSatellite) {
+            withContext(Dispatchers.IO) { viewModel.mapLayers() }
+        } else emptyList()
+        mapLayers = layers
+        if (selectedLayer != null && layers.none { it.id == selectedLayer?.id }) {
+            selectedLayer = null
         }
-        mapLayer = first
-        if (first == null) showSatellite = false
     }
+    var timelineSlots by remember(lat, lon) {
+        mutableStateOf<List<uniffi.regenschirm_ffi.FfiTimelineSlot>>(emptyList())
+    }
+    LaunchedEffect(radarFrames, selectedLayer?.id) {
+        val layer = selectedLayer
+        if (layer != null && layer.supportsTime) timelineSlots = emptyList()
+        timelineSlots = withContext(Dispatchers.IO) {
+            if (layer != null && layer.supportsTime) {
+                viewModel.mapLayerTimeline(layer.id, radarFrames)
+            } else {
+                radarFrames.map { uniffi.regenschirm_ffi.FfiTimelineSlot(timestamp = it, isModel = false) }
+            }
+        }
+    }
+    val slots = if (selectedLayer?.supportsTime == true) {
+        timelineSlots
+    } else {
+        radarFrames.map { uniffi.regenschirm_ffi.FfiTimelineSlot(timestamp = it, isModel = false) }
+    }
+    val frameCount = slots.size
+    if (frameCount > 0 && frameIndex !in 0 until frameCount) frameIndex = 0
+    LaunchedEffect(frameCount, slots.firstOrNull()?.timestamp, selectedLayer?.id) {
+        if (slots.isNotEmpty()) {
+            frameIndex = nowFrameIndex(slots.map { it.timestamp }).coerceIn(0, slots.lastIndex)
+        }
+    }
+    val currentSlot = slots.getOrNull(frameIndex)
+    val currentIsModel = currentSlot?.isModel == true
+    val radarFrameIndex = if (currentSlot != null && !currentIsModel) {
+        radarFrames.indexOf(currentSlot.timestamp).takeIf { it >= 0 } ?: frameIndex.coerceAtLeast(0)
+    } else -1
+    val overlayCache = remember { mutableStateMapOf<String, RadarFrameImage>() }
+    var mapOverlay by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
+    val needMapLayer = selectedLayer != null &&
+        (selectedLayer?.supportsTime != true || currentIsModel)
+    val overlayTime = if (selectedLayer?.supportsTime == true) currentSlot?.timestamp else null
+    val overlayKey = selectedLayer?.let { "${it.id}|${overlayTime.orEmpty()}" }
     // Not keyed on visibility: wait here instead, so scrolling away does not
     // cancel a blocking FFI download and start a duplicate on return.
-    LaunchedEffect(showSatellite, lat, lon, mapLayer?.id) {
-        if (!showSatellite) { satelliteImage = null; return@LaunchedEffect }
-        val layerId = mapLayer?.id ?: return@LaunchedEffect
-        if (satelliteImage != null) return@LaunchedEffect
+    LaunchedEffect(overlayKey, needMapLayer, lat, lon) {
+        val layer = selectedLayer
+        if (layer == null || !needMapLayer || overlayKey == null) {
+            mapOverlay = null
+            return@LaunchedEffect
+        }
+        val cached = overlayCache[overlayKey]
+        if (cached != null) {
+            mapOverlay = cached
+            return@LaunchedEffect
+        }
+        mapOverlay = null
         snapshotFlow { mapVisibility.visible }.first { it }
         val image = withContext(Dispatchers.IO) {
-            val loaded = viewModel.loadMapLayer(layerId) ?: return@withContext null
+            val loaded = viewModel.loadMapLayerAt(layer.id, overlayTime) ?: return@withContext null
             val bitmap = decodeSatelliteBitmap(loaded.png) ?: return@withContext null
             RadarFrameImage(bitmap, loaded.north, loaded.east, loaded.south, loaded.west)
         }
-        satelliteImage = image
-        if (image == null) showSatellite = false
+        if (image != null) {
+            if (overlayCache.size >= 24) overlayCache.clear()
+            overlayCache[overlayKey] = image
+            mapOverlay = image
+        }
     }
     var popup by remember { mutableStateOf<FfiWarningPopup?>(null) }
     var warningsGeoJson by remember { mutableStateOf("") }
     var stormsPolygons by remember { mutableStateOf("") }
     var stormsPoints by remember { mutableStateOf("") }
     var hasStormAreas by remember { mutableStateOf(false) }
-
-    val frameCount = radarFrames.size
-    if (frameCount > 0 && frameIndex !in 0 until frameCount) {
-        frameIndex = 0
-    }
 
     LaunchedEffect(focusToken) {
         if (focusToken > 0) playing = true
@@ -382,17 +425,17 @@ fun RadarCard(
         if (autoplayState.value) playing = true
     }
 
-    LaunchedEffect(autoplay, hasStorms, hasRadar) {
+    LaunchedEffect(autoplay, hasStorms, hasRadar, hasSatellite) {
         if (autoplay) playing = true
         if (!hasStorms) showStorms = false
         if (!hasRadar) showRain = false
-        if (!hasSatellite) showSatellite = false
+        if (!hasSatellite) selectedLayer = null
     }
 
     // Keyed by the frames: new frames also create a new `frameIndex` state,
     // which a loop started for the old ones would never advance. Offscreen
     // cards pause playback until they scroll back into view.
-    LaunchedEffect(playing, radarFrames, mapVisible) {
+    LaunchedEffect(playing, frameCount, slots.firstOrNull()?.timestamp, selectedLayer?.id, mapVisible) {
         while (playing && mapVisible && frameCount > 1) {
             delay(400)
             frameIndex = (frameIndex + 1) % frameCount
@@ -406,7 +449,9 @@ fun RadarCard(
     // The time pill doubles as "jump to now and stop playback".
     val jumpToNow = {
         playing = false
-        frameIndex = nowFrameIndex(radarFrames)
+        if (slots.isNotEmpty()) {
+            frameIndex = nowFrameIndex(slots.map { it.timestamp }).coerceIn(0, slots.lastIndex)
+        }
     }
 
     LaunchedEffect(mapShowWarnings, lat, lon, dataVersion, hasWarnings) {
@@ -423,7 +468,7 @@ fun RadarCard(
             delay(wait.coerceAtLeast(0L) + 250L)
         }
     }
-    LaunchedEffect(frameIndex, frameCount, dataVersion, hasStorms) {
+    LaunchedEffect(radarFrameIndex, frameCount, dataVersion, hasStorms, radarFrames) {
         // Also runs without radar frames: storms must clear when the location
         // changes to one without radar coverage.
         if (!hasStorms) {
@@ -432,7 +477,9 @@ fun RadarCard(
             hasStormAreas = false
             return@LaunchedEffect
         }
-        val geo = withContext(Dispatchers.IO) { viewModel.stormsGeojson(frameIndex) }
+        val stormIndex = if (radarFrameIndex >= 0) radarFrameIndex
+            else if (radarFrames.isNotEmpty()) nowFrameIndex(radarFrames) else 0
+        val geo = withContext(Dispatchers.IO) { viewModel.stormsGeojson(stormIndex) }
         stormsPolygons = geo.polygons
         stormsPoints = geo.points
         hasStormAreas = geo.hasAreas
@@ -457,24 +504,27 @@ fun RadarCard(
                 RadarMap(
                         centerLat = lat, centerLon = lon,
                         dark = dark,
-                        frameIndex = frameIndex,
+                        frameIndex = radarFrameIndex,
                         showRain = showRain,
                         showStorms = showStorms,
                         showWarnings = showWarnings,
                         hasRadar = hasRadar,
                         hasStorms = hasStorms,
                         hasWarnings = hasWarnings,
-                        hasSatellite = hasSatellite && mapLayer != null,
-                        satelliteLabel = mapLayer?.title ?: tr("Satellite"),
-                        showSatellite = showSatellite,
-                        satellite = satelliteImage,
+                        mapLayerOptions = mapLayers,
+                        selectedLayerId = selectedLayer?.id,
+                        showSatellite = needMapLayer && mapOverlay != null,
+                        satellite = mapOverlay,
                         onToggleRain = { showRain = !showRain },
                         onToggleStorms = { showStorms = !showStorms },
                         onToggleWarnings = {
                             showWarnings = !showWarnings
                             viewModel.setMapShowWarnings(showWarnings)
                         },
-                        onToggleSatellite = { showSatellite = !showSatellite },
+                        onSelectMapLayer = { layer ->
+                            selectedLayer = if (selectedLayer?.id == layer.id) null else layer
+                            playing = false
+                        },
                         warningsGeoJson = warningsGeoJson,
                         stormsPolygons = stormsPolygons,
                         stormsPoints = stormsPoints,
@@ -505,7 +555,7 @@ fun RadarCard(
                     )
             }
 
-            if (hasRadar) {
+            if (hasRadar || selectedLayer != null) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
@@ -545,11 +595,12 @@ fun RadarCard(
                                 // Fixed width for every frame: a shrinking "now" label would
                                 // resize the weight(1f) slider mid-drag and make the thumb
                                 // jump back and forth around the middle.
+                                val slotFlags = slots.map { it.timestamp to it.isModel }
                                 val labelWidth = remember(
-                                    radarFrames, dataVersion, labelStyle, density, textMeasurer,
+                                    slotFlags, dataVersion, labelStyle, density, textMeasurer,
                                 ) {
-                                    val maxPx = frameLabelWidthCandidates(
-                                        radarFrames, viewModel::formatClock, tr,
+                                    val maxPx = slotLabelWidthCandidates(
+                                        slotFlags, viewModel::formatClock, tr,
                                     ).maxOfOrNull { candidate ->
                                         textMeasurer.measure(
                                             text = candidate,
@@ -561,8 +612,9 @@ fun RadarCard(
                                     if (maxPx > 0) with(density) { maxPx.toDp() } + 1.dp else 0.dp
                                 }
                                 Text(
-                                    text = frameLabel(
-                                        radarFrames.getOrNull(frameIndex),
+                                    text = slotLabel(
+                                        currentSlot?.timestamp,
+                                        currentIsModel,
                                         viewModel::formatClock,
                                         tr,
                                     ),
@@ -600,8 +652,8 @@ fun RadarCard(
                 }
             }
 
-            val activeLayer = mapLayer
-            if (showSatellite && activeLayer != null) {
+            val activeLayer = selectedLayer
+            if (needMapLayer && activeLayer != null) {
                 Text(
                     text = "${activeLayer.title} · ${activeLayer.attribution}",
                     style = MaterialTheme.typography.labelSmall,
@@ -820,6 +872,40 @@ internal fun frameLabel(
     }
 }
 
+internal fun slotLabel(
+    timestamp: String?,
+    isModel: Boolean,
+    clock: (String) -> String,
+    tr: (String) -> String,
+    now: Instant = Instant.now(),
+): String {
+    if (!isModel) return frameLabel(timestamp, clock, tr, now)
+    if (timestamp == null) return ""
+    val parsed = runCatching { OffsetDateTime.parse(timestamp) }.getOrNull() ?: return timestamp
+    val time = clock(timestamp)
+    val diffMin = (parsed.toInstant().epochSecond - now.epochSecond) / 60
+    val hours = ((diffMin + 59) / 60).coerceAtLeast(0)
+    return "$time · +$hours h"
+}
+
+internal fun slotLabelWidthCandidates(
+    slots: List<Pair<String, Boolean>>,
+    clock: (String) -> String,
+    tr: (String) -> String,
+    now: Instant = Instant.now(),
+): List<String> {
+    if (slots.isEmpty()) return emptyList()
+    val labels = slots.map { (ts, model) -> slotLabel(ts, model, clock, tr, now) }
+    val widestTime = slots.maxByOrNull { clock(it.first).length }?.let { clock(it.first) }
+        ?: return labels
+    if (widestTime.isEmpty()) return labels
+    return (labels + listOf(
+        "$widestTime · ${tr("now")}",
+        "$widestTime · +168 h",
+        "$widestTime · +120 ${tr("min")}",
+    )).distinct()
+}
+
 /**
  * Every label the time chip can show for this frame set plus the widest
  * "now"/"±120 min" bounds, used to reserve one fixed chip width so the
@@ -855,14 +941,14 @@ private fun RadarMap(
     hasRadar: Boolean,
     hasStorms: Boolean,
     hasWarnings: Boolean,
-    hasSatellite: Boolean,
-    satelliteLabel: String,
+    mapLayerOptions: List<uniffi.regenschirm_ffi.FfiMapLayerInfo>,
+    selectedLayerId: String?,
     showSatellite: Boolean,
     satellite: RadarFrameImage?,
     onToggleRain: () -> Unit,
     onToggleStorms: () -> Unit,
     onToggleWarnings: () -> Unit,
-    onToggleSatellite: () -> Unit,
+    onSelectMapLayer: (uniffi.regenschirm_ffi.FfiMapLayerInfo) -> Unit,
     warningsGeoJson: String,
     stormsPolygons: String,
     stormsPoints: String,
@@ -880,7 +966,7 @@ private fun RadarMap(
     var styleReady by remember(dark) { mutableStateOf<Style?>(null) }
     var bearing by remember(dark) { mutableFloatStateOf(0f) }
     var layersExpanded by remember { mutableStateOf(false) }
-    val anyLayer = hasRadar || hasStorms || hasWarnings || hasSatellite
+    val anyLayer = hasRadar || hasStorms || hasWarnings || mapLayerOptions.isNotEmpty()
     LaunchedEffect(anyLayer) { if (!anyLayer) layersExpanded = false }
     BackHandler(enabled = layersExpanded) { layersExpanded = false }
     // Theme flips replace the map; track destroyed views so pause/stop/destroy
@@ -1058,12 +1144,12 @@ private fun RadarMap(
                                 onClick = onToggleWarnings,
                             )
                         }
-                        if (hasSatellite) {
+                        mapLayerOptions.forEach { layer ->
                             MapLayerOption(
-                                selected = showSatellite,
+                                selected = selectedLayerId == layer.id,
                                 icon = Icons.Filled.Cloud,
-                                label = satelliteLabel,
-                                onClick = onToggleSatellite,
+                                label = layer.title,
+                                onClick = { onSelectMapLayer(layer) },
                             )
                         }
                     }
@@ -1218,7 +1304,7 @@ private fun RadarMap(
         val current = style ?: return@LaunchedEffect
         // Hiding or a missing frame (outside radar coverage) must also hide the
         // previous city's overlay, not leave it on screen.
-        val loaded = if (showRain) bitmapForFrame(frameIndex) else null
+        val loaded = if (showRain && frameIndex >= 0) bitmapForFrame(frameIndex) else null
         if (loaded != null) {
             val bounds = listOf(loaded.north, loaded.east, loaded.south, loaded.west)
             @Suppress("UNCHECKED_CAST")

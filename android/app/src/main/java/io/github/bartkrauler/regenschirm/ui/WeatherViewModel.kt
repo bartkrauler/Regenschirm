@@ -764,6 +764,15 @@ class WeatherViewModel internal constructor(
     fun loadMapLayer(id: String): uniffi.regenschirm_ffi.FfiMapLayerImage? =
         runCatching { client.fetchMapLayer(id) }.getOrNull()
 
+    fun loadMapLayerAt(id: String, timeIso: String?): uniffi.regenschirm_ffi.FfiMapLayerImage? =
+        runCatching { client.fetchMapLayerAt(id, timeIso) }.getOrNull()
+
+    fun mapLayerTimeline(
+        id: String,
+        radarTimestamps: List<String>,
+    ): List<uniffi.regenschirm_ffi.FfiTimelineSlot> =
+        runCatching { client.mapLayerTimeline(id, radarTimestamps) }.getOrDefault(emptyList())
+
     // --- Location sheet -------------------------------------------------------
 
     fun searchCity(query: String) {

@@ -1744,3 +1744,24 @@ msgstr "Advarslerne kunne ikke opdateres"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Advarslerne kunne ikke opdateres — viser status fra {time}"
+
+msgid "Temperature (ICON)"
+msgstr "Temperatur (ICON)"
+
+msgid "Wind (ICON)"
+msgstr "Vind (ICON)"
+
+msgid "Precipitation (ICON)"
+msgstr "Nedbør (ICON)"
+
+msgid "Temperature (HRDPS)"
+msgstr "Temperatur (HRDPS)"
+
+msgid "Wind (HRDPS)"
+msgstr "Vind (HRDPS)"
+
+msgid "Precipitation (HRDPS)"
+msgstr "Nedbør (HRDPS)"
+
+msgid "+{h} h"
+msgstr "+{h} t"

@@ -1744,3 +1744,24 @@ msgstr "Nie udało się zaktualizować ostrzeżeń"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Nie udało się zaktualizować ostrzeżeń — wyświetlanie stanu z {time}"
+
+msgid "Temperature (ICON)"
+msgstr "Temperatura (ICON)"
+
+msgid "Wind (ICON)"
+msgstr "Wiatr (ICON)"
+
+msgid "Precipitation (ICON)"
+msgstr "Opad (ICON)"
+
+msgid "Temperature (HRDPS)"
+msgstr "Temperatura (HRDPS)"
+
+msgid "Wind (HRDPS)"
+msgstr "Wiatr (HRDPS)"
+
+msgid "Precipitation (HRDPS)"
+msgstr "Opad (HRDPS)"
+
+msgid "+{h} h"
+msgstr "+{h} godz."

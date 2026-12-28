@@ -1744,3 +1744,24 @@ msgstr "Varningarna kunde inte uppdateras"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Varningarna kunde inte uppdateras — visar status från {time}"
+
+msgid "Temperature (ICON)"
+msgstr "Temperatur (ICON)"
+
+msgid "Wind (ICON)"
+msgstr "Vind (ICON)"
+
+msgid "Precipitation (ICON)"
+msgstr "Nederbörd (ICON)"
+
+msgid "Temperature (HRDPS)"
+msgstr "Temperatur (HRDPS)"
+
+msgid "Wind (HRDPS)"
+msgstr "Vind (HRDPS)"
+
+msgid "Precipitation (HRDPS)"
+msgstr "Nederbörd (HRDPS)"
+
+msgid "+{h} h"
+msgstr "+{h} h"

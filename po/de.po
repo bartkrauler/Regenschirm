@@ -1741,3 +1741,24 @@ msgstr "Warnungen konnten nicht aktualisiert werden"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Warnungen konnten nicht aktualisiert werden – Stand {time}"
+
+msgid "Temperature (ICON)"
+msgstr "Temperatur (ICON)"
+
+msgid "Wind (ICON)"
+msgstr "Wind (ICON)"
+
+msgid "Precipitation (ICON)"
+msgstr "Niederschlag (ICON)"
+
+msgid "Temperature (HRDPS)"
+msgstr "Temperatur (HRDPS)"
+
+msgid "Wind (HRDPS)"
+msgstr "Wind (HRDPS)"
+
+msgid "Precipitation (HRDPS)"
+msgstr "Niederschlag (HRDPS)"
+
+msgid "+{h} h"
+msgstr "+{h} Std."

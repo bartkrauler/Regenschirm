@@ -9,6 +9,8 @@ import io.github.bartkrauler.regenschirm.ui.frameLabel
 import io.github.bartkrauler.regenschirm.ui.frameLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.nowFrameIndex
 import io.github.bartkrauler.regenschirm.ui.radarCardVisible
+import io.github.bartkrauler.regenschirm.ui.slotLabel
+import io.github.bartkrauler.regenschirm.ui.slotLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.satelliteDimensionsAllowed
 import okhttp3.MediaType
 import okhttp3.Protocol
@@ -85,6 +87,27 @@ class RadarCardTest {
         assertTrue(frameLabel("2026-01-01T14:09:00Z", { it }, { it }, now).contains("+5"))
         assertTrue(frameLabel("2026-01-01T13:59:00Z", { it }, { it }, now).contains("-5"))
         assertEquals("", frameLabel(null, { it }, { it }, now))
+    }
+
+    @Test
+    fun slotLabelUsesHoursForForecastSlots() {
+        val now = Instant.parse("2026-01-01T12:00:00Z")
+        assertEquals(
+            "3:00 PM · +3 h",
+            slotLabel("2026-01-01T15:00:00Z", isModel = true, clock = { "3:00 PM" }, tr = { it }, now = now),
+        )
+        assertTrue(
+            slotLabel("2026-01-01T12:00:00Z", isModel = false, clock = { "12:00 PM" }, tr = { it }, now = now)
+                .contains("now"),
+        )
+        val candidates = slotLabelWidthCandidates(
+            listOf("2026-01-01T15:00:00Z" to true, "2026-01-01T12:00:00Z" to false),
+            clock = { if (it.startsWith("2026-01-01T15")) "3:00 PM" else "12:00 PM" },
+            tr = { it },
+            now = now,
+        )
+        assertTrue(candidates.contains("3:00 PM · +3 h"))
+        assertTrue(candidates.contains("12:00 PM · +168 h"))
     }
 
     @Test
