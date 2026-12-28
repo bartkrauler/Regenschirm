@@ -178,6 +178,18 @@ const LIECHTENSTEIN: &[(f64, f64)] = &[
     (47.1151, 9.6249),
 ];
 
+const CLIVIO_EXCLUSION: &[(f64, f64)] = &[
+    (45.858, 8.925),
+    (45.858, 8.965),
+    (45.878, 8.965),
+    (45.878, 8.925),
+];
+
+const TICINO_BORDER_PATCHES: &[&[(f64, f64)]] = &[
+    &[(45.82, 8.92), (45.82, 9.05), (45.855, 9.05), (45.855, 8.92)],
+    &[(46.095, 8.745), (46.095, 8.775), (46.115, 8.775), (46.115, 8.745)],
+];
+
 // Alpine part of Austria; the province comes from the packed EMMA district
 // outlines (AT01-AT09), while this mask keeps lowland cities out.
 const AUSTRIAN_ALPS: &[(f64, f64)] = &[
@@ -245,6 +257,12 @@ fn liechtenstein(lat: f64, lon: f64) -> bool {
     point_in_ring(lat, lon, LIECHTENSTEIN)
 }
 
+fn ticino_border_patch(lat: f64, lon: f64) -> bool {
+    TICINO_BORDER_PATCHES
+        .iter()
+        .any(|ring| point_in_ring(lat, lon, ring))
+}
+
 fn austrian_alps(lat: f64, lon: f64) -> bool {
     point_in_ring(lat, lon, AUSTRIAN_ALPS)
 }
@@ -260,23 +278,37 @@ fn advisory_country(lat: f64, lon: f64) -> Option<&'static str> {
     if crate::provider::emma::exact_codes_for_point("IT", lat, lon).contains(&"IT002") {
         return Some("IT");
     }
-    if liechtenstein(lat, lon) {
+    if liechtenstein(lat, lon) || ticino_border_patch(lat, lon) {
         return Some("CH");
     }
+    let country = crate::provider::geo::country_code(lat, lon);
     match crate::provider::resolve(lat, lon) {
         crate::provider::ProviderId::Dwd => Some("DE"),
-        crate::provider::ProviderId::MeteoSwiss => Some("CH"),
-        crate::provider::ProviderId::Dpc => Some("IT"),
+        crate::provider::ProviderId::MeteoSwiss
+            if country == Some("CH") && !point_in_ring(lat, lon, CLIVIO_EXCLUSION) =>
+        {
+            Some("CH")
+        }
         // The coarse Natural Earth AT ring catches some German and Swiss
         // border towns; exact EMMA AT above already handled Austria.
         crate::provider::ProviderId::GeoSphere if bavarian_alps(lat, lon) => Some("DE"),
         crate::provider::ProviderId::GeoSphere if swiss_alps(lat, lon) => Some("CH"),
-        // Small German islands fall outside the weather-routing ring.
+        // Small German islands fall outside the weather-routing ring or are
+        // claimed by a neighbouring country's coarse coast.
         crate::provider::ProviderId::OpenMeteo
-            if crate::provider::geo::country_code(lat, lon) == Some("DE")
+            if country == Some("DE")
                 && (german_north_sea(lat, lon)
                     || german_baltic_sea(lat, lon)
                     || bavarian_alps(lat, lon)) =>
+        {
+            Some("DE")
+        }
+        crate::provider::ProviderId::OpenMeteo
+        | crate::provider::ProviderId::Knmi
+        | crate::provider::ProviderId::Dmi
+            if (german_north_sea(lat, lon) || german_baltic_sea(lat, lon))
+                && crate::provider::emma::exact_codes_for_point("NL", lat, lon).is_empty()
+                && crate::provider::emma::exact_codes_for_point("DK", lat, lon).is_empty() =>
         {
             Some("DE")
         }
@@ -333,7 +365,7 @@ pub fn advisories_for(lat: f64, lon: f64, now: DateTime<Utc>) -> Vec<ExternalAdv
                 ));
             }
         }
-        Some("CH") if (swiss_alps(lat, lon) || liechtenstein(lat, lon)) && avalanche_season(now) => {
+        Some("CH") if swiss_alps(lat, lon) && avalanche_season(now) => {
             out.push(advisory(
                 AdvisoryKind::Avalanche,
                 "Official avalanche bulletin",
@@ -386,6 +418,12 @@ mod tests {
         for (name, lat, lon, expected) in [
             ("Hamburg", 53.5511, 9.9937, BSH_NORTH_SEA_URL),
             ("Norderney", 53.7066, 7.1499, BSH_NORTH_SEA_URL),
+            ("Borkum", 53.5809, 6.6915, BSH_NORTH_SEA_URL),
+            ("Juist", 53.6779, 6.9958, BSH_NORTH_SEA_URL),
+            ("Helgoland", 54.1814, 7.8863, BSH_NORTH_SEA_URL),
+            ("Pellworm", 54.5161, 8.6451, BSH_NORTH_SEA_URL),
+            ("Wangerooge", 53.7905, 7.9007, BSH_NORTH_SEA_URL),
+            ("Hooge", 54.5700, 8.5481, BSH_NORTH_SEA_URL),
             ("Cuxhaven", 53.8593, 8.6879, BSH_NORTH_SEA_URL),
             ("Bremen", 53.0793, 8.8017, BSH_NORTH_SEA_URL),
             ("Vegesack", 53.1706, 8.6214, BSH_NORTH_SEA_URL),
@@ -498,6 +536,8 @@ mod tests {
             ("Ruggell", 47.2380, 9.5254),
             ("Gamprin", 47.2204, 9.5094),
             ("Schellenberg", 47.2312, 9.5468),
+            ("Pauzella", 45.83328, 8.9710),
+            ("Dirinella", 46.10421, 8.75752),
         ] {
             let list = single(lat, lon, winter());
             assert_eq!(list.len(), 1, "{name}");
@@ -602,6 +642,10 @@ mod tests {
             ("Chamonix (FR, inside Swiss Alps)", 45.9237, 6.8694),
             ("Jougne (FR, inside Swiss Jura)", 46.7630, 6.3884),
             ("Bois-d'Amont (FR, inside Swiss Jura)", 46.5372, 6.1364),
+            ("Goumois (FR, inside Swiss Jura)", 47.26156, 6.94929),
+            ("Lucelle (FR, inside Swiss Jura)", 47.4228, 7.2476),
+            ("Les Ébourbettes (FR, inside Swiss Jura)", 47.44039, 7.22945),
+            ("Clivio (IT, inside Swiss Alps)", 45.86809, 8.94395),
             ("Delfzijl (NL, inside North Sea coast)", 53.3311, 6.9246),
         ] {
             assert!(
