@@ -1741,3 +1741,24 @@ msgstr "Warnungen konnten nicht aktualisiert werden"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Warnungen konnten nicht aktualisiert werden – Stand {time}"
+
+msgid "Flood / Coastal"
+msgstr "Hochwasser / Küste"
+
+msgid "Frost"
+msgstr "Frost"
+
+msgid "Other"
+msgstr "Sonstiges"
+
+msgid "Saved place warning filters"
+msgstr "Warneinstellungen gespeicherter Orte"
+
+msgid "Snow / Ice"
+msgstr "Schnee / Eis"
+
+msgid "Override the minimum warning level or mute individual categories per saved place."
+msgstr "Mindestwarnstufe überschreiben oder einzelne Kategorien pro gespeichertem Ort stummschalten."
+
+msgid "Default"
+msgstr "Standard"

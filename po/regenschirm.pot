@@ -1741,3 +1741,24 @@ msgstr ""
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr ""
+
+msgid "Flood / Coastal"
+msgstr ""
+
+msgid "Frost"
+msgstr ""
+
+msgid "Other"
+msgstr ""
+
+msgid "Saved place warning filters"
+msgstr ""
+
+msgid "Snow / Ice"
+msgstr ""
+
+msgid "Override the minimum warning level or mute individual categories per saved place."
+msgstr ""
+
+msgid "Default"
+msgstr ""

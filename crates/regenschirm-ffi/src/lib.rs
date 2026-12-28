@@ -1251,6 +1251,20 @@ mod tests {
     }
 
     #[test]
+    fn saved_place_preview_exposes_alert_filter() {
+        let _guard = lock();
+        let client = test_client();
+        let mut settings = AppSettings::default();
+        let json = add_saved_place("[]".into(), "Berlin".into(), 52.52, 13.405);
+        let json = set_saved_alert_filter(json, 52.52, 13.405, "wind".into(), Some("severe".into()));
+        settings.saved_locations = json;
+        client.update_settings(FfiAppSettings::from(&settings), "en".to_string(), false);
+        let preview = client.saved_places_preview(false);
+        assert_eq!(preview.len(), 1);
+        assert_eq!(preview[0].alert_filter.get("wind").map(String::as_str), Some("severe"));
+    }
+
+    #[test]
     fn sun_and_cloud_tiles_carry_tone_and_alpha() {
         let _guard = lock();
         let client = test_client();

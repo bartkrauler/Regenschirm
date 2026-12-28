@@ -1744,3 +1744,24 @@ msgstr "Advarslene kunne ikke oppdateres"
 
 msgid "Warnings could not be updated — showing the status from {time}"
 msgstr "Advarslene kunne ikke oppdateres — viser status fra {time}"
+
+msgid "Flood / Coastal"
+msgstr "Flom / Kyst"
+
+msgid "Frost"
+msgstr "Frost"
+
+msgid "Other"
+msgstr "Annet"
+
+msgid "Saved place warning filters"
+msgstr "Varselfiltre for lagrede steder"
+
+msgid "Snow / Ice"
+msgstr "Snø / Is"
+
+msgid "Override the minimum warning level or mute individual categories per saved place."
+msgstr "Overstyr minste varselnivå eller demp enkelte kategorier per lagret sted."
+
+msgid "Default"
+msgstr "Standard"

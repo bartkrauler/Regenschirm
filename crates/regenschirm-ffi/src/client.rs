@@ -1995,13 +1995,18 @@ impl RegenschirmClient {
                         has_warning: al.as_ref().is_some_and(|a| {
                             visible_alerts(a, Utc::now()).iter().any(|alert| !alert.is_cancel)
                         }),
+                        alert_filter: place
+                            .alert_filter
+                            .unwrap_or_default()
+                            .into_iter()
+                            .collect(),
                     }
                 })
             }).collect();
             handles.into_iter().map(|handle| {
                 handle.join().unwrap_or_else(|_| FfiSavedPlacePreview {
                     name: String::new(), lat: 0.0, lon: 0.0, icon: None, temp_c: None,
-                    temp_text: None, has_warning: false,
+                    temp_text: None, has_warning: false, alert_filter: HashMap::new(),
                 })
             }).collect()
         })
