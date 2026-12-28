@@ -825,6 +825,57 @@ pub fn to_geojson(data: &StormData, bucket: Option<i64>) -> (String, String) {
     )
 }
 
+/// GeoJSON LineString features for 30-minute storm-cell motion arrows.
+///
+/// Each arrow consists of a shaft plus two wing segments (three LineStrings)
+/// so MapLibre line layers get an arrowhead without a separate icon. Cells
+/// without a valid speed/bearing pair produce no features.
+pub fn motion_arrows_geojson(data: &StormData, bucket: Option<i64>) -> String {
+    let all_cells;
+    let cells: &[StormCell] = match bucket {
+        Some(b) => data.at_bucket(b).0,
+        None => {
+            all_cells = data.all_cells();
+            &all_cells
+        }
+    };
+    let mut features: Vec<serde_json::Value> = Vec::new();
+    for cell in cells {
+        let Some((elat, elon)) = cell.motion_endpoint(30.0) else { continue };
+        let cos_lat = cell.lat.to_radians().cos().abs().max(0.1);
+        let east = (elon - cell.lon) * cos_lat;
+        let north = elat - cell.lat;
+        let len = (east * east + north * north).sqrt();
+        if !len.is_finite() || len < 1e-9 {
+            continue;
+        }
+        let (ux, uy) = (east / len, north / len);
+        let wing = len * 0.32;
+        let (back_e, back_n) = (-ux, -uy);
+        let (sin_a, cos_a) = 0.42_f64.sin_cos();
+        let left_e = back_e * cos_a - back_n * sin_a;
+        let left_n = back_e * sin_a + back_n * cos_a;
+        let right_e = back_e * cos_a + back_n * sin_a;
+        let right_n = -back_e * sin_a + back_n * cos_a;
+        let left = [elon + left_e * wing / cos_lat, elat + left_n * wing];
+        let right = [elon + right_e * wing / cos_lat, elat + right_n * wing];
+        let start = [cell.lon, cell.lat];
+        let end = [elon, elat];
+        for (kind, coords) in [
+            ("shaft", vec![start, end]),
+            ("wing", vec![end, left]),
+            ("wing", vec![end, right]),
+        ] {
+            features.push(serde_json::json!({
+                "type": "Feature",
+                "geometry": { "type": "LineString", "coordinates": coords },
+                "properties": { "bucket": bucket, "kind": kind },
+            }));
+        }
+    }
+    serde_json::json!({ "type": "FeatureCollection", "features": features }).to_string()
+}
+
 #[cfg(test)]
 mod geojson_tests {
     use super::*;
@@ -856,6 +907,27 @@ mod geojson_tests {
         // DWD/DMI distinction for the legend.
         assert!(data.has_areas());
         assert!(!StormData::from_parts(BTreeMap::new(), BTreeMap::new()).has_areas());
+    }
+
+    #[test]
+    fn motion_arrows_encode_30_minute_endpoint_and_skip_cells_without_velocity() {
+        let mut cells = BTreeMap::new();
+        cells.insert(10, vec![
+            StormCell { lat: 52.0, lon: 13.0, speed_kmh: Some(40.0), bearing_deg: Some(90.0) },
+            StormCell { lat: 52.0, lon: 13.0, speed_kmh: None, bearing_deg: None },
+        ]);
+        let data = StormData::from_parts(cells, BTreeMap::new());
+        let arrows: serde_json::Value =
+            serde_json::from_str(&motion_arrows_geojson(&data, Some(10))).unwrap();
+        let features = arrows["features"].as_array().unwrap();
+        assert_eq!(features.len(), 3);
+        let shaft = &features[0]["geometry"]["coordinates"];
+        assert_eq!(shaft[0], serde_json::json!([13.0, 52.0]));
+        let (elat, elon) = (52.0, 13.0 + 20.0 / (111.32 * 52.0_f64.to_radians().cos()));
+        assert!((shaft[1][0].as_f64().unwrap() - elon).abs() < 1e-6);
+        assert!((shaft[1][1].as_f64().unwrap() - elat).abs() < 1e-6);
+        assert_eq!(features[1]["geometry"]["type"], "LineString");
+        assert_eq!(features[2]["geometry"]["type"], "LineString");
     }
 
     #[test]

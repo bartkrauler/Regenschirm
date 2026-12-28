@@ -144,6 +144,8 @@ private const val SATELLITE_LAYER = "regenschirm-satellite-layer"
 private const val WARNINGS_LINE = "regenschirm-warnings-line"
 private const val STORMS_SOURCE = "regenschirm-storms"
 private const val STORMS_POINTS_SOURCE = "regenschirm-storms-points"
+private const val STORMS_ARROWS_SOURCE = "regenschirm-storms-arrows"
+private const val STORMS_ARROWS_LAYER = "regenschirm-storms-arrows-line"
 private const val STORMS_FILL = "regenschirm-storms-fill"
 private const val STORMS_LINE = "regenschirm-storms-line"
 private const val STORMS_SYMBOL = "regenschirm-storms-symbol"
@@ -340,6 +342,7 @@ fun RadarCard(
     var warningsGeoJson by remember { mutableStateOf("") }
     var stormsPolygons by remember { mutableStateOf("") }
     var stormsPoints by remember { mutableStateOf("") }
+    var stormsArrows by remember { mutableStateOf("") }
     var hasStormAreas by remember { mutableStateOf(false) }
 
     val frameCount = radarFrames.size
@@ -416,12 +419,14 @@ fun RadarCard(
         if (!hasStorms) {
             stormsPolygons = ""
             stormsPoints = ""
+            stormsArrows = ""
             hasStormAreas = false
             return@LaunchedEffect
         }
         val geo = withContext(Dispatchers.IO) { viewModel.stormsGeojson(frameIndex) }
         stormsPolygons = geo.polygons
         stormsPoints = geo.points
+        stormsArrows = geo.arrows
         hasStormAreas = geo.hasAreas
     }
 
@@ -464,6 +469,7 @@ fun RadarCard(
                         warningsGeoJson = warningsGeoJson,
                         stormsPolygons = stormsPolygons,
                         stormsPoints = stormsPoints,
+                        stormsArrows = stormsArrows,
                         dataVersion = dataVersion,
                         tr = tr,
                         bitmapForFrame = { index ->
@@ -850,6 +856,7 @@ private fun RadarMap(
     warningsGeoJson: String,
     stormsPolygons: String,
     stormsPoints: String,
+    stormsArrows: String,
     dataVersion: Int,
     tr: (String) -> String,
     bitmapForFrame: suspend (Int) -> RadarFrameImage?,
@@ -1313,7 +1320,7 @@ private fun RadarMap(
         current.getLayer(WARNINGS_LINE)?.setProperties(PropertyFactory.visibility(visibility))
     }
 
-    LaunchedEffect(style, stormsPolygons, stormsPoints, showStorms) {
+    LaunchedEffect(style, stormsPolygons, stormsPoints, stormsArrows, showStorms) {
         val current = style ?: return@LaunchedEffect
         @Suppress("UNCHECKED_CAST")
         val polys = current.getSourceAs<GeoJsonSource>(STORMS_SOURCE)
@@ -1321,6 +1328,9 @@ private fun RadarMap(
         @Suppress("UNCHECKED_CAST")
         val points = current.getSourceAs<GeoJsonSource>(STORMS_POINTS_SOURCE)
         if (points != null && stormsPoints.isNotBlank()) points.setGeoJson(stormsPoints)
+        @Suppress("UNCHECKED_CAST")
+        val arrows = current.getSourceAs<GeoJsonSource>(STORMS_ARROWS_SOURCE)
+        if (arrows != null && stormsArrows.isNotBlank()) arrows.setGeoJson(stormsArrows)
         val visibility = if (showStorms) {
             org.maplibre.android.style.layers.Property.VISIBLE
         } else {
@@ -1329,6 +1339,7 @@ private fun RadarMap(
         current.getLayer(STORMS_FILL)?.setProperties(PropertyFactory.visibility(visibility))
         current.getLayer(STORMS_LINE)?.setProperties(PropertyFactory.visibility(visibility))
         current.getLayer(STORMS_SYMBOL)?.setProperties(PropertyFactory.visibility(visibility))
+        current.getLayer(STORMS_ARROWS_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
     }
 }
 
@@ -1370,6 +1381,19 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
                 PropertyFactory.lineColor(android.graphics.Color.parseColor("#8B5CF6")),
                 PropertyFactory.lineOpacity(0.9f),
                 PropertyFactory.lineWidth(1.5f),
+            )
+        },
+    )
+
+    style.addSource(GeoJsonSource(STORMS_ARROWS_SOURCE))
+    style.addLayer(
+        LineLayer(STORMS_ARROWS_LAYER, STORMS_ARROWS_SOURCE).apply {
+            setProperties(
+                PropertyFactory.lineColor(android.graphics.Color.parseColor("#FFD63F")),
+                PropertyFactory.lineOpacity(0.95f),
+                PropertyFactory.lineWidth(2.4f),
+                PropertyFactory.lineCap("round"),
+                PropertyFactory.lineJoin("round"),
             )
         },
     )
