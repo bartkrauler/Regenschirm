@@ -503,7 +503,6 @@ mod tests {
         let geo = client.storms_geojson(0);
         assert!(geo.tracks.contains("\"type\":\"LineString\""), "{}", geo.tracks);
         assert!(geo.tracks.contains("\"color_hex\":\"#8E24AA\""), "{}", geo.tracks);
-        assert!(geo.tracks.contains("\"id\":\"c1\""), "{}", geo.tracks);
         regenschirm_core::i18n::set_lang(prev_lang);
     }
 

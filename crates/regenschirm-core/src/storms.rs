@@ -89,6 +89,8 @@ pub struct StormCell {
     pub vil_kg_m2: Option<f64>,
     pub wind_gust_kmh: Option<f64>,
     pub cloud_top_km: Option<f64>,
+    /// True for bare DMI/FMI lightning strikes (`StormCell::point`), not storm cells.
+    pub is_strike: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,6 +136,7 @@ impl StormCell {
             vil_kg_m2: None,
             wind_gust_kmh: None,
             cloud_top_km: None,
+            is_strike: true,
         }
     }
 
@@ -151,7 +154,7 @@ impl StormCell {
     /// DMI/FMI store bare lightning strikes as `StormCell::point`; those have
     /// no storm attributes and are not monitor rows.
     fn is_monitor_cell(&self) -> bool {
-        *self != StormCell::point(self.lat, self.lon)
+        !self.is_strike
     }
 }
 
@@ -780,6 +783,7 @@ fn cells_from_fc(fc: FeatureCollection<CellProps>) -> BTreeMap<i64, Vec<StormCel
             wind_gust_kmh: positive_f64(p.windspeed_zvf),
             // DWD `CTH` is in decameters (331 -> 3.31 km).
             cloud_top_km: positive_f64(p.cth).map(|v| v / 100.0),
+            is_strike: false,
         });
     }
     map
@@ -1010,7 +1014,7 @@ mod tests {
         let b = bucket_ts("2026-11-29T13:05:00Z").unwrap();
         assert_eq!(
             cells[&b],
-            vec![StormCell { lightning_rate: Some(0.4), ..StormCell::point(52.02, 8.53) }]
+            vec![StormCell { lightning_rate: Some(0.4), is_strike: false, ..StormCell::point(52.02, 8.53) }]
         );
     }
 
@@ -1105,7 +1109,7 @@ mod tests {
         let bucket = bucket_ts("2026-11-29T13:05:00Z").unwrap();
         assert_eq!(
             data.at_bucket(bucket).0,
-            [StormCell { lightning_rate: Some(0.4), ..StormCell::point(52.02, 8.53) }]
+            [StormCell { lightning_rate: Some(0.4), is_strike: false, ..StormCell::point(52.02, 8.53) }]
         );
 
         // Cluster failure alone never hides cells/areas.
@@ -1353,8 +1357,9 @@ mod tests {
             cell_number: Some(7), severity: StormSeverity::Severe,
             lightning_rate: Some(18.0), hail_level: Some(2),
             vil_kg_m2: Some(35.0), wind_gust_kmh: Some(80.0), cloud_top_km: Some(11.2),
+            is_strike: false,
         };
-        let light = StormCell { lightning_rate: Some(0.4), ..StormCell::point(52.53, 13.41) };
+        let light = StormCell { lightning_rate: Some(0.4), is_strike: false, ..StormCell::point(52.53, 13.41) };
         let strike = StormCell::point(52.515, 13.405);
         data.cells.insert(bucket, vec![light, strike, severe]);
         data.clusters.push(StormCluster {
@@ -1385,7 +1390,7 @@ mod tests {
         assert!(entries[2].detail_line.is_empty(), "{}", entries[2].detail_line);
 
         // Fallback to the newest bucket within 20 minutes, not older ones.
-        let sample = StormCell { lightning_rate: Some(0.4), ..StormCell::point(52.5, 13.5) };
+        let sample = StormCell { lightning_rate: Some(0.4), is_strike: false, ..StormCell::point(52.5, 13.5) };
         let mut stale = StormData::default();
         stale.cells.insert(bucket - 3, vec![sample]);
         assert_eq!(stale.monitor_entries(52.52, 13.405, now, &units).len(), 1);
@@ -1401,12 +1406,41 @@ mod tests {
         let bucket = bucket_epoch(now.timestamp());
         let mut data = StormData::default();
         data.cells.insert(bucket, vec![
-            StormCell { vil_kg_m2: Some(0.42), ..StormCell::point(52.5, 13.5) },
+            StormCell { vil_kg_m2: Some(0.42), is_strike: false, ..StormCell::point(52.5, 13.5) },
             StormCell::point(52.52, 13.405),
         ]);
         let entries = data.monitor_entries(52.52, 13.405, now, &units);
         assert_eq!(entries.len(), 1);
         assert!(entries[0].detail_line.contains("VIL 0.4"), "{}", entries[0].detail_line);
+    }
+
+    #[test]
+    fn monitor_entries_keep_attribute_less_dwd_cells_but_skip_strikes() {
+        let units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let json = r#"{
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "geometry": { "type": "Point", "coordinates": [13.5, 52.5] },
+                    "properties": {
+                        "AUTOWARN_RUNTIME": "2026-12-28T12:00:00Z",
+                        "LIGHTNING_RATE": 0, "CELL_CATEGORY_KON": 1, "II": 31,
+                        "CELLNUMBER": 0, "HAIL_KON": -9, "VIL": -9,
+                        "WINDSPEED_ZVF": -9, "CTH": -9,
+                        "VELOCITY_ZVF": -9, "DIRECTION_ZVF": -9
+                    }
+                }
+            ]
+        }"#;
+        let cells = parse_cells(json).unwrap();
+        assert!(!cells.values().next().unwrap()[0].is_strike);
+        let data = StormData::from_parts(cells, BTreeMap::new());
+        let now = parse_ts("2026-12-28T12:02:00Z").unwrap().with_timezone(&Utc);
+        let entries = data.monitor_entries(52.52, 13.405, now, &units);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].category_label, "Light storm");
+        assert!(entries[0].detail_line.is_empty());
     }
 }
 
@@ -1479,9 +1513,7 @@ pub fn cluster_tracks_geojson(data: &StormData) -> String {
                         "type": "Feature",
                         "geometry": { "type": "LineString", "coordinates": coordinates },
                         "properties": {
-                            "id": cluster.id,
                             "color_hex": cluster.severity.color_hex(),
-                            "severity": cluster.severity.label_key(),
                         },
                     })
                 })
@@ -1578,7 +1610,7 @@ mod geojson_tests {
     fn motion_arrows_encode_30_minute_endpoint_and_skip_cells_without_velocity() {
         let mut cells = BTreeMap::new();
         cells.insert(10, vec![
-            StormCell { lat: 52.0, lon: 13.0, speed_kmh: Some(40.0), bearing_deg: Some(90.0), ..StormCell::point(52.0, 13.0) },
+            StormCell { lat: 52.0, lon: 13.0, speed_kmh: Some(40.0), bearing_deg: Some(90.0), is_strike: false, ..StormCell::point(52.0, 13.0) },
             StormCell::point(52.0, 13.0),
         ]);
         let data = StormData::from_parts(cells, BTreeMap::new());

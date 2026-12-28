@@ -775,10 +775,12 @@ impl MapSection {
             let entries = storm_monitor_entries.clone();
             let root = section.root.downgrade();
             let map_weak = map.downgrade();
+            let monitor_settings = settings.clone();
             move |_| {
                 let (Some(root), Some(map)) = (root.upgrade(), map_weak.upgrade()) else { return };
                 let list = entries.borrow().clone();
                 if !list.is_empty() {
+                    let units = crate::units::from_settings(&monitor_settings);
                     show_storm_monitor(&root, &list, &map, units);
                 }
             }
@@ -1716,18 +1718,28 @@ impl MapSection {
 
     pub fn update_storms(&self, data: StormData) {
         let has_areas = data.has_areas();
-        let entries = self
-            .location
-            .get()
-            .map(|(lat, lon)| data.monitor_entries(lat, lon, chrono::Utc::now(), &self.units))
-            .unwrap_or_default();
-        *self.storm_monitor_entries.borrow_mut() = entries;
         *self.storms.borrow_mut() = data;
+        self.rebuild_storm_entries();
         self.legend_area.set_visible(
             has_areas && self.storm_toggle.is_visible() && self.storm_toggle.is_active(),
         );
-        self.refresh_storm_monitor();
         self.storm_area.queue_draw();
+    }
+
+    fn rebuild_storm_entries(&self) {
+        let units = crate::units::from_settings(&self.settings);
+        let entries = self
+            .location
+            .get()
+            .map(|(lat, lon)| self.storms.borrow().monitor_entries(lat, lon, chrono::Utc::now(), &units))
+            .unwrap_or_default();
+        *self.storm_monitor_entries.borrow_mut() = entries;
+        self.refresh_storm_monitor();
+    }
+
+    /// Recompute storm monitor rows after a unit change.
+    pub fn refresh_units(&self) {
+        self.rebuild_storm_entries();
     }
 
     pub fn update_warnings(&self, data: WarningMap) {

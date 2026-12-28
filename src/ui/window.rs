@@ -566,6 +566,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             if key.starts_with("unit-") {
                 let units = crate::units::from_settings(&c.settings);
                 c.state.borrow_mut().units = units;
+                c.map.refresh_units();
                 c.render_all();
                 c.sync_widget_config(None);
             } else if key == "color-scheme" {
