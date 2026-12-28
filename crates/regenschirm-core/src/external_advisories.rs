@@ -51,7 +51,8 @@ const NORTH_SEA_COAST: &[(f64, f64)] = &[
     (53.95, 9.60),
     (53.85, 9.80),
     (53.65, 10.15),
-    (53.48, 10.10),
+    (53.52, 10.30),
+    (53.38, 10.25),
     (53.42, 9.80),
     (53.45, 9.30),
     (53.45, 9.00),
@@ -60,7 +61,10 @@ const NORTH_SEA_COAST: &[(f64, f64)] = &[
     (53.06, 8.58),
     (53.40, 8.30),
     (53.35, 7.90),
-    (53.30, 7.50),
+    (53.35, 7.60),
+    (53.05, 7.55),
+    (53.05, 7.30),
+    (53.30, 7.20),
     (53.30, 7.00),
 ];
 
@@ -69,8 +73,10 @@ const BALTIC_COAST: &[(f64, f64)] = &[
     (55.15, 9.30),
     (55.15, 14.50),
     (53.95, 14.50),
-    (53.90, 14.25),
-    (53.95, 13.85),
+    (53.90, 14.35),
+    (53.72, 14.20),
+    (53.72, 13.80),
+    (53.95, 13.55),
     (54.00, 13.50),
     (54.05, 13.15),
     (54.08, 12.70),
@@ -79,9 +85,9 @@ const BALTIC_COAST: &[(f64, f64)] = &[
     (53.85, 11.72),
     (53.85, 10.65),
     (54.25, 10.02),
-    (54.40, 9.85),
-    (54.55, 9.55),
-    (54.60, 9.30),
+    (54.35, 9.90),
+    (54.50, 9.55),
+    (54.58, 9.28),
 ];
 
 // Swiss Alps plus the Jura arc, excluding the Mittelland lowlands.
@@ -94,7 +100,9 @@ const SWISS_ALPS: &[(f64, f64)] = &[
     (47.00, 10.55),
     (47.37, 9.42),
     (47.15, 9.05),
-    (46.95, 8.65),
+    (47.16, 8.82),
+    (47.10, 8.60),
+    (47.00, 8.37),
     (46.90, 8.15),
     (46.76, 7.80),
     (46.72, 7.55),
@@ -128,13 +136,26 @@ const AUSTRIAN_ALPS: &[(f64, f64)] = &[
     (47.75, 12.20),
     (47.72, 12.60),
     (47.74, 13.10),
-    (47.88, 13.75),
-    (47.85, 14.50),
-    (47.85, 15.90),
-    (47.45, 15.90),
-    (47.35, 15.00),
-    (46.95, 15.10),
-    (46.40, 15.10),
+    (47.95, 13.70),
+    (47.98, 14.20),
+    (48.00, 14.80),
+    (48.00, 15.40),
+    (47.98, 15.95),
+    (47.40, 16.10),
+    (47.25, 16.10),
+    (47.12, 15.32),
+    (46.40, 15.32),
+];
+
+const BAVARIAN_ALPS: &[(f64, f64)] = &[
+    (47.20, 9.80),
+    (47.66, 9.80),
+    (47.66, 10.00),
+    (47.70, 10.10),
+    (47.78, 10.16),
+    (47.86, 10.30),
+    (47.86, 13.15),
+    (47.20, 13.15),
 ];
 
 fn austrian_service(lat: f64, lon: f64) -> Option<(&'static str, &'static str)> {
@@ -162,7 +183,7 @@ fn german_baltic_sea(lat: f64, lon: f64) -> bool {
 }
 
 fn bavarian_alps(lat: f64, lon: f64) -> bool {
-    (47.2..=47.85).contains(&lat) && (9.8..=13.15).contains(&lon)
+    point_in_ring(lat, lon, BAVARIAN_ALPS)
 }
 
 fn swiss_alps(lat: f64, lon: f64) -> bool {
@@ -177,16 +198,18 @@ fn south_tyrol_trentino(lat: f64, lon: f64) -> bool {
     crate::provider::emma::codes_for_point("IT", lat, lon).contains(&"IT002")
 }
 
+// Provider names are official proper names; only BSH's sea qualifier is
+// passed through tr().
 fn advisory(
     kind: AdvisoryKind,
     title_key: &str,
-    provider_key: &str,
+    provider: &str,
     url: &'static str,
 ) -> ExternalAdvisory {
     ExternalAdvisory {
         kind,
         title: crate::i18n::tr(title_key),
-        provider: crate::i18n::tr(provider_key),
+        provider: provider.to_string(),
         url,
     }
 }
@@ -204,14 +227,14 @@ pub fn advisories_for(lat: f64, lon: f64, now: DateTime<Utc>) -> Vec<ExternalAdv
                 out.push(advisory(
                     AdvisoryKind::StormSurge,
                     "Official storm surge forecast",
-                    "BSH North Sea",
+                    &crate::i18n::tr("BSH North Sea"),
                     BSH_NORTH_SEA_URL,
                 ));
             } else if german_baltic_sea(lat, lon) {
                 out.push(advisory(
                     AdvisoryKind::StormSurge,
                     "Official storm surge forecast",
-                    "BSH Baltic Sea",
+                    &crate::i18n::tr("BSH Baltic Sea"),
                     BSH_BALTIC_SEA_URL,
                 ));
             }
@@ -281,12 +304,21 @@ mod tests {
             ("Bremen", 53.0793, 8.8017, BSH_NORTH_SEA_URL),
             ("Vegesack", 53.1706, 8.6214, BSH_NORTH_SEA_URL),
             ("Elsfleth", 53.2300, 8.4600, BSH_NORTH_SEA_URL),
+            ("Papenburg", 53.1080, 7.3660, BSH_NORTH_SEA_URL),
+            ("Leerort", 53.2150, 7.4260, BSH_NORTH_SEA_URL),
+            ("Leda-Sperrwerk", 53.2140, 7.4740, BSH_NORTH_SEA_URL),
+            ("Zollenspieker", 53.3990, 10.1850, BSH_NORTH_SEA_URL),
             ("Rostock", 54.0924, 12.0991, BSH_BALTIC_SEA_URL),
             ("Rügen", 54.4200, 13.4000, BSH_BALTIC_SEA_URL),
             ("Kiel", 54.3233, 10.1228, BSH_BALTIC_SEA_URL),
+            ("Schleswig", 54.5110, 9.5690, BSH_BALTIC_SEA_URL),
             ("Lübeck", 53.8655, 10.6866, BSH_BALTIC_SEA_URL),
             ("Wismar", 53.8917, 11.4649, BSH_BALTIC_SEA_URL),
             ("Boltenhagen", 53.9883, 11.2089, BSH_BALTIC_SEA_URL),
+            ("Usedom", 53.8750, 13.9240, BSH_BALTIC_SEA_URL),
+            ("Karnin", 53.8440, 13.8590, BSH_BALTIC_SEA_URL),
+            ("Ueckermünde", 53.7500, 14.0670, BSH_BALTIC_SEA_URL),
+            ("Grambin", 53.7530, 14.0240, BSH_BALTIC_SEA_URL),
         ] {
             let list = single(lat, lon, winter());
             let surge: Vec<_> = list
@@ -307,6 +339,15 @@ mod tests {
         assert_eq!(winter_list[0].url, LFU_BAVARIA_URL);
         assert!(single(garmisch.0, garmisch.1, summer()).is_empty());
 
+        for (name, lat, lon) in [
+            ("Scheidegg", 47.5830, 9.8420),
+            ("Lindenberg", 47.6020, 9.8870),
+        ] {
+            let list = single(lat, lon, winter());
+            assert_eq!(list.len(), 1, "{name}");
+            assert_eq!(list[0].url, LFU_BAVARIA_URL, "{name}");
+        }
+
         let zermatt = single(46.0207, 7.7491, winter());
         assert_eq!(zermatt.len(), 1);
         assert_eq!(zermatt[0].url, SLF_URL);
@@ -319,6 +360,10 @@ mod tests {
             ("Samnaun", 46.9538, 10.3620),
             ("Müstair", 46.6260, 10.4460),
             ("Appenzell", 47.3308, 9.4086),
+            ("Stans", 46.9580, 8.3660),
+            ("Schwyz", 47.0200, 8.6500),
+            ("Einsiedeln", 47.1280, 8.7500),
+            ("Muotathal", 46.9740, 8.7660),
         ] {
             let list = single(lat, lon, winter());
             assert_eq!(list.len(), 1, "{name}");
@@ -339,13 +384,25 @@ mod tests {
             ("Lavamünd", 46.64, 14.95, LAWINE_CARINTHIA_URL),
             ("Predlitz", 47.067, 13.916, LAWINE_STEIERMARK_URL),
             ("Turracher Höhe", 46.92, 13.87, LAWINE_STEIERMARK_URL),
+            ("Vorau", 47.406, 15.890, LAWINE_STEIERMARK_URL),
+            ("Pöllau", 47.302, 15.834, LAWINE_STEIERMARK_URL),
+            ("Birkfeld", 47.355, 15.694, LAWINE_STEIERMARK_URL),
+            ("Bad Schwanberg", 46.757, 15.196, LAWINE_STEIERMARK_URL),
+            ("Ligist", 46.996, 15.207, LAWINE_STEIERMARK_URL),
+            ("Köflach", 47.064, 15.089, LAWINE_STEIERMARK_URL),
             ("Zell am See", 47.3233, 12.7967, LAWINE_SALZBURG_URL),
             ("Hallstatt", 47.5622, 13.6493, LAWINE_UPPER_AUSTRIA_URL),
             ("Bad Ischl", 47.7115, 13.6217, LAWINE_UPPER_AUSTRIA_URL),
+            ("Gmunden", 47.918, 13.799, LAWINE_UPPER_AUSTRIA_URL),
+            ("Altmünster", 47.901, 13.764, LAWINE_UPPER_AUSTRIA_URL),
             ("Ebensee", 47.81, 13.77, LAWINE_UPPER_AUSTRIA_URL),
             ("Windischgarsten", 47.721, 14.325, LAWINE_UPPER_AUSTRIA_URL),
             ("Mürzzuschlag", 47.605, 15.673, LAWINE_STEIERMARK_URL),
             ("Semmering", 47.633, 15.83, LAWINE_LOWER_AUSTRIA_URL),
+            ("Lunz am See", 47.86, 15.04, LAWINE_LOWER_AUSTRIA_URL),
+            ("Türnitz", 47.931, 15.491, LAWINE_LOWER_AUSTRIA_URL),
+            ("Annaberg", 47.872, 15.377, LAWINE_LOWER_AUSTRIA_URL),
+            ("Puchberg", 47.787, 15.911, LAWINE_LOWER_AUSTRIA_URL),
             ("Bludenz", 47.1547, 9.8223, LAWINE_VORARLBERG_URL),
         ] {
             let list = single(lat, lon, winter());
@@ -380,9 +437,14 @@ mod tests {
             (53.0330, 8.7500),  // Stuhr (inland south of Bremen)
             (53.9378, 10.3616), // Bad Segeberg (inland behind the Baltic coast)
             (47.3769, 8.5417),  // Zurich (Swiss Mittelland)
+            (47.1660, 8.5150),  // Zug (Swiss Mittelland)
             (47.4245, 9.3767),  // St. Gallen (Swiss Mittelland)
+            (47.6850, 9.8320),  // Wangen im Allgäu (Baden-Württemberg)
+            (47.6900, 10.0390), // Isny im Allgäu (Baden-Württemberg)
+            (47.8250, 10.0200), // Leutkirch im Allgäu (Baden-Württemberg)
             (47.8095, 13.0550), // Salzburg (outside the Austrian Alps)
             (48.3060, 14.2860), // Linz (outside the Austrian Alps)
+            (48.2000, 15.6300), // St. Pölten (outside the Austrian Alps)
             (47.0700, 15.4400), // Graz (lowland east)
             (46.2585, 10.5085), // Ponte di Legno (Lombardy)
             (46.5369, 12.1357), // Cortina d'Ampezzo (Veneto)
