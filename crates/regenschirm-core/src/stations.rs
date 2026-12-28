@@ -68,6 +68,17 @@ pub fn available_in_bbox(north: f64, south: f64, west: f64, east: f64) -> bool {
     !providers_in_bbox(north, south, west, east).is_empty()
 }
 
+fn point_in_bbox(lat: f64, lon: f64, north: f64, south: f64, west: f64, east: f64) -> bool {
+    let (lat_min, lat_max) = if south <= north { (south, north) } else { (north, south) };
+    let in_lat = lat >= lat_min && lat <= lat_max;
+    let in_lon = if west > east {
+        lon >= west || lon <= east
+    } else {
+        lon >= west && lon <= east
+    };
+    in_lat && in_lon
+}
+
 /// Filter stations to a WGS84 bounding box (handling invalid bounds safely).
 pub fn filter_bbox(
     stations: &[StationMarker],
@@ -79,19 +90,9 @@ pub fn filter_bbox(
     if !north.is_finite() || !south.is_finite() || !west.is_finite() || !east.is_finite() {
         return Vec::new();
     }
-    let (lat_min, lat_max) = if south <= north { (south, north) } else { (north, south) };
-    let wraps_dateline = west > east;
     stations
         .iter()
-        .filter(|s| {
-            let in_lat = s.lat >= lat_min && s.lat <= lat_max;
-            let in_lon = if wraps_dateline {
-                s.lon >= west || s.lon <= east
-            } else {
-                s.lon >= west && s.lon <= east
-            };
-            in_lat && in_lon
-        })
+        .filter(|s| point_in_bbox(s.lat, s.lon, north, south, west, east))
         .cloned()
         .collect()
 }
@@ -329,13 +330,16 @@ fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, 
     }
     let lat_lo = south.min(north).clamp(-90.0, 90.0).max(DE_LAT.0);
     let lat_hi = south.max(north).clamp(-90.0, 90.0).min(DE_LAT.1);
-    let lon_raw_lo = west;
-    let lon_raw_hi = if west <= east { east } else { east + 360.0 };
-    let lon_lo = lon_raw_lo.max(DE_LON.0);
-    let lon_hi = lon_raw_hi.min(DE_LON.1);
-    if lat_hi < lat_lo || lon_hi < lon_lo {
+    if lat_hi < lat_lo {
         return Vec::new();
     }
+    // A dateline-wrapped viewport has two longitude ranges; both can touch
+    // Germany (e.g. west=170..-180 plus -180..east=7 includes 5.8..7).
+    let lon_segments: Vec<(f64, f64)> = if west <= east {
+        vec![(west, east)]
+    } else {
+        vec![(west, 180.0), (-180.0, east)]
+    };
     let tile = TILE_DEG;
     let span = |lo: f64, hi: f64| -> (i64, i64) {
         let first = (lo / tile).floor() as i64;
@@ -343,7 +347,24 @@ fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, 
         (first, last)
     };
     let (la0, la1) = span(lat_lo, lat_hi);
-    let (lo0, lo1) = span(lon_lo, lon_hi);
+    let mut lon_cells: Vec<i64> = Vec::new();
+    for (seg_lo, seg_hi) in lon_segments {
+        let lon_lo = seg_lo.max(DE_LON.0);
+        let lon_hi = seg_hi.min(DE_LON.1);
+        if lon_hi < lon_lo {
+            continue;
+        }
+        let (lo0, lo1) = span(lon_lo, lon_hi);
+        for lo in lo0..=lo1 {
+            if !lon_cells.contains(&lo) {
+                lon_cells.push(lo);
+            }
+        }
+    }
+    if lon_cells.is_empty() {
+        return Vec::new();
+    }
+    lon_cells.sort_unstable();
     let mut out = Vec::new();
     for la in la0..=la1 {
         // Centre/radius from the *unclipped* grid cell, so the cache key in
@@ -352,7 +373,7 @@ fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, 
         // covers the clipped part of the cell.
         let cell_lat_lo = la as f64 * tile;
         let cell_lat_hi = (la + 1) as f64 * tile;
-        for lo in lo0..=lo1 {
+        for &lo in &lon_cells {
             let cell_lon_lo = lo as f64 * tile;
             let cell_lon_hi = (lo + 1) as f64 * tile;
             let c_lat = (cell_lat_lo + cell_lat_hi) * 0.5;
@@ -381,6 +402,24 @@ fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, 
 /// it: one slow tile must not knock DWD weather/alerts onto Open-Meteo.
 static SOURCES_CACHE: LazyLock<Mutex<HashMap<(i64, i64, u32), (Instant, Vec<StationMarker>)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Separate cooldown for the station-tile path: a stalled `/sources` must
+/// fail fast on later tiles/pans without disturbing weather/alerts.
+const SOURCES_BACKOFF_SECS: u64 = 60;
+static SOURCES_DOWN_UNTIL: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
+
+fn sources_backoff_active() -> bool {
+    SOURCES_DOWN_UNTIL
+        .lock()
+        .ok()
+        .and_then(|guard| *guard)
+        .is_some_and(|until| Instant::now() < until)
+}
+
+fn trip_sources_backoff() {
+    if let Ok(mut guard) = SOURCES_DOWN_UNTIL.lock() {
+        *guard = Some(Instant::now() + Duration::from_secs(SOURCES_BACKOFF_SECS));
+    }
+}
 
 fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMarker>> {
     let key = (
@@ -395,7 +434,10 @@ fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMar
             }
         }
     }
-    let body = crate::api::brightsky_get(
+    if sources_backoff_active() {
+        return Err("request failed: station sources backoff active".into());
+    }
+    let body = match crate::api::brightsky_get(
         "/sources",
         &[
             ("lat", format!("{lat:.3}")),
@@ -403,7 +445,13 @@ fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMar
             ("max_dist", radius_m.to_string()),
         ],
         MAX_SOURCE_BYTES,
-    )?;
+    ) {
+        Ok(body) => body,
+        Err(e) => {
+            trip_sources_backoff();
+            return Err(e);
+        }
+    };
     let markers = parse_brightsky_sources(&body)?;
     if let Ok(mut cache) = SOURCES_CACHE.lock() {
         cache.retain(|_, (at, _)| at.elapsed() < SOURCES_TTL);
@@ -553,18 +601,14 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
     out
 }
 
-/// Fetch station markers inside a viewport bounding box. Providers are
-/// resolved from the viewport itself (sampled across the box), so panning
-/// outside the home-place region still queries every wired provider that
-/// owns part of the view.
-pub fn fetch_in_bbox(
+fn fetch_in_bbox_with_providers(
     north: f64,
     south: f64,
     west: f64,
     east: f64,
-) -> ApiResult<Vec<StationMarker>> {
+) -> ApiResult<(Vec<StationMarker>, Vec<ProviderId>)> {
     if ![north, south, west, east].iter().all(|v| v.is_finite()) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     // Providers fetch concurrently: on a cold cache an SMHI/FMI outage must
     // not delay markers another provider already returned (merge_results
@@ -578,8 +622,32 @@ pub fn fetch_in_bbox(
             _ => Ok(Vec::new()),
         }
     });
+    let mut used = Vec::new();
+    for (provider, result) in providers.iter().zip(results.iter()) {
+        if let Ok(markers) = result {
+            if markers
+                .iter()
+                .any(|m| point_in_bbox(m.lat, m.lon, north, south, west, east))
+            {
+                used.push(*provider);
+            }
+        }
+    }
     let raw = merge_results(results, false)?;
-    Ok(filter_bbox(&raw, north, south, west, east))
+    Ok((filter_bbox(&raw, north, south, west, east), used))
+}
+
+/// Fetch station markers inside a viewport bounding box. Providers are
+/// resolved from the viewport itself (sampled across the box), so panning
+/// outside the home-place region still queries every wired provider that
+/// owns part of the view.
+pub fn fetch_in_bbox(
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+) -> ApiResult<Vec<StationMarker>> {
+    fetch_in_bbox_with_providers(north, south, west, east).map(|(markers, _)| markers)
 }
 
 /// Convenience helper combining viewport fetch and zoom-aware clustering.
@@ -590,8 +658,30 @@ pub fn fetch_clusters(
     east: f64,
     zoom: f64,
 ) -> ApiResult<Vec<StationCluster>> {
-    let markers = fetch_in_bbox(north, south, west, east)?;
-    Ok(cluster(&markers, cell_size_deg(zoom), MAX_CLUSTERS))
+    fetch_clusters_with_providers(north, south, west, east, zoom).map(|(clusters, _)| clusters)
+}
+
+/// Like `fetch_clusters`, also returning the wired providers that actually
+/// contributed markers inside the viewport (for attribution).
+pub fn fetch_clusters_with_providers(
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+    zoom: f64,
+) -> ApiResult<(Vec<StationCluster>, Vec<ProviderId>)> {
+    let (markers, providers) = fetch_in_bbox_with_providers(north, south, west, east)?;
+    Ok((cluster(&markers, cell_size_deg(zoom), MAX_CLUSTERS), providers))
+}
+
+/// Primary attribution credit for each contributing provider (the extra
+/// sources in `provider::attribution`, e.g. NINA warning data, do not apply
+/// to station markers).
+pub fn provider_credits(providers: &[ProviderId]) -> Vec<(&'static str, &'static str)> {
+    providers
+        .iter()
+        .filter_map(|p| crate::provider::attribution(*p).into_iter().next())
+        .collect()
 }
 
 #[cfg(test)]
@@ -926,5 +1016,39 @@ mod tests {
         assert!(available_in_bbox(54.0, 52.0, 4.0, 8.0));
         // Non-finite bounds: same as fetch_in_bbox returning empty.
         assert!(!available_in_bbox(f64::NAN, 52.0, 4.0, 8.0));
+    }
+
+    #[test]
+    fn wrapped_viewport_tiles_cover_visible_german_strip() {
+        // west=170 -> -180 -> east=7 includes the German strip 5.8..7.
+        let tiles = tile_queries(55.1, 47.2, 170.0, 7.0);
+        assert!(!tiles.is_empty());
+        let (lat, lon) = (50.0, 6.5);
+        assert!(tiles.iter().any(|&(c_lat, c_lon, r)| {
+            distance_km(lat, lon, c_lat, c_lon) * 1000.0 <= r as f64 + 1.0
+        }));
+        assert!(available_in_bbox(55.1, 47.2, 170.0, 7.0));
+    }
+
+    #[test]
+    fn sources_backoff_fails_tiles_fast() {
+        trip_sources_backoff();
+        assert!(sources_backoff_active());
+        let started = Instant::now();
+        let err = brightsky_tile(53.0, 9.0, 100_000).unwrap_err();
+        assert!(err.contains("backoff"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        *SOURCES_DOWN_UNTIL.lock().unwrap() = None;
+        assert!(!sources_backoff_active());
+    }
+
+    #[test]
+    fn provider_credits_use_only_the_primary_source() {
+        let credits = provider_credits(&[ProviderId::Dwd, ProviderId::Smhi, ProviderId::Fmi]);
+        assert_eq!(credits.len(), 3);
+        assert!(credits[0].0.contains("Bright Sky"));
+        assert!(credits.iter().all(|(name, _)| !name.contains("NINA")));
+        assert!(credits[1].0.contains("SMHI"));
+        assert!(credits[2].0.contains("FMI"));
     }
 }

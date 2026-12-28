@@ -1408,13 +1408,13 @@ impl RegenschirmClient {
         west: f64,
         east: f64,
         zoom: f64,
-    ) -> Result<Vec<FfiStationCluster>, FfiError> {
+    ) -> Result<FfiStationClusters, FfiError> {
         // Providers are sampled across the viewport in core, so panning
         // away from the active place still shows that region's stations.
-        let clusters = regenschirm_core::stations::fetch_clusters(
+        let (clusters, providers) = regenschirm_core::stations::fetch_clusters_with_providers(
             north, south, west, east, zoom,
         ).map_err(err)?;
-        Ok(clusters
+        let clusters = clusters
             .into_iter()
             .map(|c| {
                 let (id, name, elevation_m) = match c.station {
@@ -1430,7 +1430,15 @@ impl RegenschirmClient {
                     elevation_m,
                 }
             })
-            .collect())
+            .collect();
+        let attribution = regenschirm_core::stations::provider_credits(&providers)
+            .into_iter()
+            .map(|(name, url)| FfiSource {
+                name: name.to_string(),
+                url: url.to_string(),
+            })
+            .collect();
+        Ok(FfiStationClusters { clusters, attribution })
     }
 
     /// Fetch one raster layer as a PNG plus its geographic bounds. The

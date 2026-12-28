@@ -483,6 +483,13 @@ pub struct FfiStationCluster {
 }
 
 #[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiStationClusters {
+    pub clusters: Vec<FfiStationCluster>,
+    /// Credits for the providers that contributed markers in this viewport.
+    pub attribution: Vec<FfiSource>,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiStormGeoJson {
     pub polygons: String,
     pub points: String,
