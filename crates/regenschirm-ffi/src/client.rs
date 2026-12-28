@@ -1502,7 +1502,6 @@ impl RegenschirmClient {
         let detail = regenschirm_core::road_weather::station_detail(&id, Utc::now())
             .map_err(err)?;
         Ok(detail.map(|detail| FfiRoadStationDetail {
-            id: detail.station.id.clone(),
             name: detail.station.name.clone(),
             road_type_label: detail.station.road_type.map(|t| t.label()),
             surface_label: detail.station.surface.map(|s| s.label()),

@@ -1253,9 +1253,9 @@ fun RadarCard(
                                         )
                                     }
                                     val measures = listOfNotNull(
-                                        hour.roadTempText?.let { "TS $it" },
-                                        hour.airTempText?.let { "TL $it" },
-                                        hour.dewPointText?.let { "TD $it" },
+                                        hour.roadTempText?.let { "${tr("Road temperature")} $it" },
+                                        hour.airTempText?.let { "${tr("Temperature")} $it" },
+                                        hour.dewPointText?.let { "${tr("Dew point")} $it" },
                                         hour.precipText.takeIf { it.isNotBlank() },
                                     )
                                     if (measures.isNotEmpty()) {

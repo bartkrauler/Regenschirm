@@ -626,7 +626,6 @@ pub struct FfiRoadHour {
 
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiRoadStationDetail {
-    pub id: String,
     pub name: String,
     pub road_type_label: Option<String>,
     pub surface_label: Option<String>,

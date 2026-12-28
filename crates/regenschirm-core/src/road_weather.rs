@@ -572,18 +572,14 @@ fn local_timestamp(timestamp: &str, lat: f64, lon: f64) -> String {
     ts.with_timezone(&offset).to_rfc3339()
 }
 
-/// Full 48-hour detail for one catalog station from the cached SWSMOS snapshot.
-pub fn station_detail(id: &str, now: DateTime<Utc>) -> ApiResult<Option<RoadStationDetail>> {
-    let stations = load_catalog()?;
-    let Some(station) = stations.iter().find(|station| station.id == id).cloned() else {
-        return Ok(None);
-    };
-    let snapshot = load_forecast(now)?;
-    let mut hours = snapshot
-        .hours
-        .get(id)
-        .map(|rows| hours_from_current_hour(rows, now))
-        .unwrap_or_default();
+struct RoadDetailHours {
+    hours: Vec<RoadHour>,
+    current_condition: RoadCondition,
+    current_risk: IceRisk,
+}
+
+fn detail_hours(rows: &[RoadHour], lat: f64, lon: f64, now: DateTime<Utc>) -> RoadDetailHours {
+    let mut hours = hours_from_current_hour(rows, now);
     let current = hour_for_now(&hours, now);
     let current_condition = current
         .map(|hour| hour.condition)
@@ -592,13 +588,29 @@ pub fn station_detail(id: &str, now: DateTime<Utc>) -> ApiResult<Option<RoadStat
         .map(|hour| IceRisk::from_condition(hour.condition, hour.road_temp_c))
         .unwrap_or(IceRisk::None);
     for hour in &mut hours {
-        hour.timestamp = local_timestamp(&hour.timestamp, station.lat, station.lon);
+        hour.timestamp = local_timestamp(&hour.timestamp, lat, lon);
     }
+    RoadDetailHours {
+        hours,
+        current_condition,
+        current_risk,
+    }
+}
+
+/// Full 48-hour detail for one catalog station from the cached SWSMOS snapshot.
+pub fn station_detail(id: &str, now: DateTime<Utc>) -> ApiResult<Option<RoadStationDetail>> {
+    let stations = load_catalog()?;
+    let Some(station) = stations.iter().find(|station| station.id == id).cloned() else {
+        return Ok(None);
+    };
+    let snapshot = load_forecast(now)?;
+    let rows = snapshot.hours.get(id).map(Vec::as_slice).unwrap_or(&[]);
+    let detail = detail_hours(rows, station.lat, station.lon, now);
     Ok(Some(RoadStationDetail {
         station,
-        current_risk,
-        current_condition,
-        hours,
+        current_risk: detail.current_risk,
+        current_condition: detail.current_condition,
+        hours: detail.hours,
     }))
 }
 
@@ -743,25 +755,29 @@ A006;54.889156;8.908735;202612281000;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;1;7.4
     }
 
     #[test]
-    fn detail_hours_skip_the_stale_first_hour_inside_the_cache_window() {
-        let parsed_at = DateTime::parse_from_rfc3339("2026-12-28T17:50:00Z")
+    fn detail_hours_drop_stale_rows_and_use_local_time() {
+        let parsed_at = DateTime::parse_from_rfc3339("2026-12-28T12:30:00Z")
             .unwrap()
             .with_timezone(&Utc);
         let csv = "\
 ID;Lat;Lon;YYYYMMDDHHmm;TL;TLSTA;RRL1c;RRS1c;RR6;WWL6;WWS3;RRS3c;R650;RC;TS;TD
-202612281700
-A006;54.889156;8.908735;202612281700;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;1;7.4;5.7
-A006;54.889156;8.908735;202612281800;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;2;1.8;0.7
-A006;54.889156;8.908735;202612281900;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;3;-0.5;-1.2
+202612281200
+A006;54.889156;8.908735;202612281200;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;1;7.4;5.7
+A006;54.889156;8.908735;202612281300;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;2;1.8;0.7
+A006;54.889156;8.908735;202612281400;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;3;-0.5;-1.2
 ";
         let snapshot = parse_forecast_stream(Cursor::new(csv.as_bytes()), parsed_at).unwrap();
         assert_eq!(snapshot.hours["A006"].len(), 3);
-        let opened_at = DateTime::parse_from_rfc3339("2026-12-28T18:45:00Z")
+        let opened_at = DateTime::parse_from_rfc3339("2026-12-28T13:45:00Z")
             .unwrap()
             .with_timezone(&Utc);
-        let hours = hours_from_current_hour(&snapshot.hours["A006"], opened_at);
-        assert_eq!(hours.len(), 2);
-        assert_eq!(hours[0].timestamp, "2026-12-28T18:00:00Z");
+        let detail = detail_hours(&snapshot.hours["A006"], 52.52, 13.405, opened_at);
+        assert_eq!(detail.hours.len(), 2);
+        assert_eq!(detail.hours[0].timestamp, "2026-12-28T14:00:00+01:00");
+        assert_eq!(detail.current_condition, RoadCondition::Wet);
+        assert_eq!(detail.current_risk, IceRisk::Caution);
+        let units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        assert_eq!(format_hour(&detail.hours[0], &units).time_text, "14:00");
     }
 
     #[test]
@@ -819,24 +835,6 @@ A006;54.889156;8.908735;202612281900;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;3;-0.
         assert!(!available_in_bbox(48.0, 47.5, 2.0, 2.5));
         assert!(!available_in_bbox(f64::NAN, 47.0, 6.0, 15.0));
         assert!(available_in_bbox(55.5, 54.5, 4.0, 8.0));
-    }
-
-    #[test]
-    fn format_hour_shows_station_local_time() {
-        let units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
-        let hour = RoadHour {
-            timestamp: local_timestamp("2026-12-28T13:00:00Z", 52.52, 13.405),
-            air_temp_c: None,
-            road_temp_c: None,
-            dew_point_c: None,
-            rain_1h_mm: None,
-            snow_1h_mm: None,
-            precip_prob_liquid_6h: None,
-            precip_prob_solid_3h: None,
-            condition: RoadCondition::Dry,
-        };
-        let text = format_hour(&hour, &units);
-        assert_eq!(text.time_text, "14:00");
     }
 
     #[test]
