@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CLUSTERS: usize = 200;
 const TILE_DEG: f64 = 2.0;
-/// Cap for the tile cache and for provider-sampling grid points. Bright Sky
-/// tiles themselves only ever cover the DE box below (~30 tiles at 2°).
+/// Cap for provider-sampling grid points. Bright Sky tiles only ever cover
+/// the DE box below (~30 cells at 2°), so the tile cache is bounded by that.
 const MAX_TILES: usize = 144;
 const SOURCES_TTL: Duration = Duration::from_secs(3600);
 /// DWD station area (same bounds as `pollen::nearest_region`); Bright Sky
@@ -28,11 +28,11 @@ const SOURCES_TTL: Duration = Duration::from_secs(3600);
 /// not fetched — no adapter owns them yet; revisit when one plugs in.
 const DE_LAT: (f64, f64) = (47.2, 55.1);
 const DE_LON: (f64, f64) = (5.8, 15.1);
-/// SMHI/FMI coverage boxes including offshore islands outside the 1:50m
-/// country rings (Åland for FMI, Landsort/archipelago for SMHI), as
+/// Small island areas outside the 1:50m country rings that still have SMHI/
+/// FMI stations: Stockholm archipelago (Landsort) and Åland, as
 /// `(min_lat, min_lon, max_lat, max_lon)`.
-const SMHI_COVERAGE: (f64, f64, f64, f64) = (55.0, 10.8, 69.3, 24.5);
-const FMI_COVERAGE: (f64, f64, f64, f64) = (59.5, 19.0, 70.4, 31.9);
+const SMHI_ISLAND_BOXES: &[(f64, f64, f64, f64)] = &[(58.5, 17.4, 59.2, 18.4)];
+const FMI_ISLAND_BOXES: &[(f64, f64, f64, f64)] = &[(59.8, 19.2, 60.7, 20.9)];
 /// Live `/sources` rows for one physical station often differ by metres in
 /// the 4th decimal; anything within this distance is the same station.
 const NEAR_DUP_KM: f64 = 0.1;
@@ -66,6 +66,25 @@ pub fn available_in_bbox(north: f64, south: f64, west: f64, east: f64) -> bool {
         return false;
     }
     !providers_in_bbox(north, south, west, east).is_empty()
+}
+
+fn overlaps_box(
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+    bbox: (f64, f64, f64, f64),
+) -> bool {
+    let lat_lo = south.min(north).clamp(-90.0, 90.0);
+    let lat_hi = south.max(north).clamp(-90.0, 90.0);
+    let (b_lat_lo, b_lon_lo, b_lat_hi, b_lon_hi) = bbox;
+    let lat_overlaps = lat_lo <= b_lat_hi && lat_hi >= b_lat_lo;
+    let lon_overlaps = if west <= east {
+        west <= b_lon_hi && east >= b_lon_lo
+    } else {
+        west <= b_lon_hi || east >= b_lon_lo
+    };
+    lat_overlaps && lon_overlaps
 }
 
 fn point_in_bbox(lat: f64, lon: f64, north: f64, south: f64, west: f64, east: f64) -> bool {
@@ -454,6 +473,13 @@ fn sources_backoff_active() -> bool {
         .is_some_and(|until| Instant::now() < until)
 }
 
+/// Clear the station-sources cooldown (manual provider refresh).
+pub(crate) fn reset_station_sources_backoff() {
+    if let Ok(mut guard) = SOURCES_DOWN_UNTIL.lock() {
+        *guard = None;
+    }
+}
+
 fn trip_sources_backoff() {
     if let Ok(mut guard) = SOURCES_DOWN_UNTIL.lock() {
         *guard = Some(Instant::now() + Duration::from_secs(SOURCES_BACKOFF_SECS));
@@ -515,17 +541,6 @@ fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMar
     let markers = parse_brightsky_tile(&body)?;
     if let Ok(mut cache) = SOURCES_CACHE.lock() {
         cache.retain(|_, (at, _)| at.elapsed() < SOURCES_TTL);
-        if cache.len() >= MAX_TILES {
-            // Evict the oldest entry only; flushing all would discard hot
-            // interior tiles a touring session keeps reusing.
-            if let Some(oldest) = cache
-                .iter()
-                .min_by_key(|(_, (at, _))| *at)
-                .map(|(k, _)| *k)
-            {
-                cache.remove(&oldest);
-            }
-        }
         cache.insert(key, (Instant::now(), markers.clone()));
     }
     Ok(markers)
@@ -621,11 +636,7 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
             "FI" => ProviderId::Fmi,
             _ => continue,
         };
-        let (r_lat_lo, r_lon_lo, r_lat_hi, r_lon_hi) = match provider {
-            ProviderId::Smhi => SMHI_COVERAGE,
-            ProviderId::Fmi => FMI_COVERAGE,
-            _ => region.bbox,
-        };
+        let (r_lat_lo, r_lon_lo, r_lat_hi, r_lon_hi) = region.bbox;
         let lat_overlaps = lat_lo <= r_lat_hi && lat_hi >= r_lat_lo;
         let lon_overlaps = if west <= east {
             west <= r_lon_hi && east >= r_lon_lo
@@ -633,19 +644,25 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
             // Wrapped viewport: [west, 180] U [-180, east].
             west <= r_lon_hi || east >= r_lon_lo
         };
-        let in_coverage = if provider == ProviderId::Dwd {
-            // The rectangular DE bbox includes Prague/Zurich; require a ring
-            // vertex inside the viewport for Germany.
-            region
-                .rings
-                .iter()
-                .flatten()
-                .any(|&(lat, lon)| point_in_bbox(lat, lon, north, south, west, east))
-        } else {
-            // SMHI/FMI coverage boxes already include their islands.
-            true
+        let island_boxes = match provider {
+            ProviderId::Smhi => SMHI_ISLAND_BOXES,
+            ProviderId::Fmi => FMI_ISLAND_BOXES,
+            _ => &[],
         };
-        if lat_overlaps && lon_overlaps && in_coverage && !out.contains(&provider) {
+        // The rectangular country bbox includes neighbours (Prague/Zurich,
+        // Oslo/Copenhagen/Russia); require a ring vertex in view. Small
+        // island boxes cover wired stations outside the 1:50m rings.
+        let vertex_inside = region
+            .rings
+            .iter()
+            .flatten()
+            .any(|&(lat, lon)| point_in_bbox(lat, lon, north, south, west, east));
+        let island_overlap = island_boxes
+            .iter()
+            .any(|&b| overlaps_box(north, south, west, east, b));
+        if ((lat_overlaps && lon_overlaps && vertex_inside) || island_overlap)
+            && !out.contains(&provider)
+        {
             out.push(provider);
         }
     }
@@ -1061,6 +1078,10 @@ mod tests {
         // Landsort (SMHI) is offshore outside the Sweden ring.
         assert!(providers_in_bbox(58.9, 58.6, 17.6, 18.1).contains(&ProviderId::Smhi));
         assert!(available_in_bbox(58.9, 58.6, 17.6, 18.1));
+        // Neighbouring countries in the ring bboxes stay unwired.
+        assert!(!available_in_bbox(60.1, 59.8, 10.9, 11.2)); // Oslo
+        assert!(!providers_in_bbox(60.1, 59.8, 10.9, 11.2).contains(&ProviderId::Smhi));
+        assert!(!available_in_bbox(55.8, 55.6, 12.4, 12.6)); // Copenhagen
     }
 
     #[test]
@@ -1138,14 +1159,16 @@ mod tests {
         assert!(!sources_backoff_active());
 
         // A real request failure trips the sources cooldown but must leave
-        // the weather breaker closed.
+        // the weather breaker closed; manual reset clears both.
         let err = fetch_brightsky_tile_body("http://127.0.0.1:1", 53.0, 9.0, 100_000);
         let sources_down = sources_backoff_active();
         let weather_down = crate::api::brightsky_is_down();
-        *SOURCES_DOWN_UNTIL.lock().unwrap() = None;
+        crate::api::reset_brightsky_backoff();
+        let cleared = !sources_backoff_active();
         assert!(err.is_err());
         assert!(sources_down);
         assert!(!weather_down);
+        assert!(cleared);
     }
 
     #[test]

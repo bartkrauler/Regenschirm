@@ -41,11 +41,13 @@ static BRIGHTSKY_DOWN_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 #[cfg(test)]
 pub(crate) static BREAKER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-/// Allow Bright Sky to be tried again immediately (e.g. manual refresh).
+/// Allow Bright Sky (including the station-sources path) to be tried again
+/// immediately (e.g. manual refresh).
 pub fn reset_brightsky_backoff() {
     if let Ok(mut guard) = BRIGHTSKY_DOWN_UNTIL.lock() {
         *guard = None;
     }
+    crate::stations::reset_station_sources_backoff();
 }
 
 pub(crate) fn brightsky_is_down() -> bool {
