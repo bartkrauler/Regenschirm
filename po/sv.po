@@ -1871,9 +1871,6 @@ msgstr "Hagelrisk"
 msgid "VIL {value} kg/m²"
 msgstr "VIL {value} kg/m²"
 
-msgid "Gusts {speed}"
-msgstr "Byar {speed}"
-
 msgid "Cloud top {height} km"
 msgstr "Molnstopp {height} km"
 

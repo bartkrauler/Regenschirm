@@ -87,7 +87,6 @@ pub struct StormCell {
     pub lightning_rate: Option<f64>,
     pub hail_level: Option<i64>,
     pub vil_kg_m2: Option<f64>,
-    pub wind_gust_kmh: Option<f64>,
     pub cloud_top_km: Option<f64>,
     /// True for bare DMI/FMI lightning strikes (`StormCell::point`), not storm cells.
     pub is_strike: bool,
@@ -134,7 +133,6 @@ impl StormCell {
             lightning_rate: None,
             hail_level: None,
             vil_kg_m2: None,
-            wind_gust_kmh: None,
             cloud_top_km: None,
             is_strike: true,
         }
@@ -368,9 +366,6 @@ impl StormData {
             if let Some(vil) = cell.vil_kg_m2 {
                 parts.push(tr_fmt("VIL {value} kg/m²", &[("value", &units.number(vil, 1))]));
             }
-            if let Some(gust) = cell.wind_gust_kmh {
-                parts.push(tr_fmt("Gusts {speed}", &[("speed", &units.wind(gust))]));
-            }
             if let Some(cth) = cell.cloud_top_km {
                 parts.push(tr_fmt(
                     "Cloud top {height} km",
@@ -516,7 +511,7 @@ fn fetch_window(
                 "dwd:Gewitterzellen",
                 "LATLON,AUTOWARN_RUNTIME,LIGHTNING_RATE,CELL_CATEGORY_KON,\
                  VELOCITY_ZVF,DIRECTION_ZVF,VELOCITY_KON,DIRECTION_KON,VELOCITY_ARSW,DIRECTION_ARSW,\
-                 CELLNUMBER,HAIL_KON,VIL,WINDSPEED_ZVF,CTH,II",
+                 CELLNUMBER,HAIL_KON,VIL,CTH,II",
                 &cells_cql,
             )
         });
@@ -696,8 +691,6 @@ struct CellProps {
     hail_kon: Option<i64>,
     #[serde(rename = "VIL", default)]
     vil: Option<f64>,
-    #[serde(rename = "WINDSPEED_ZVF", default)]
-    windspeed_zvf: Option<f64>,
     #[serde(rename = "CTH", default)]
     cth: Option<f64>,
     #[serde(rename = "II", default)]
@@ -780,7 +773,6 @@ fn cells_from_fc(fc: FeatureCollection<CellProps>) -> BTreeMap<i64, Vec<StormCel
             lightning_rate: positive_f64(p.lightning_rate),
             hail_level: positive_i64(p.hail_kon),
             vil_kg_m2: positive_f64(p.vil),
-            wind_gust_kmh: positive_f64(p.windspeed_zvf),
             // DWD `CTH` is in decameters (331 -> 3.31 km).
             cloud_top_km: positive_f64(p.cth).map(|v| v / 100.0),
             is_strike: false,
@@ -1235,7 +1227,7 @@ mod tests {
                         "AUTOWARN_RUNTIME": "2026-12-28T12:00:00Z",
                         "LIGHTNING_RATE": 18.0, "CELL_CATEGORY_KON": 3, "II": 42,
                         "CELLNUMBER": 7, "HAIL_KON": 2, "VIL": 35.0,
-                        "WINDSPEED_ZVF": 80.0, "CTH": 331,
+                        "CTH": 331,
                         "VELOCITY_ZVF": 42.0, "DIRECTION_ZVF": 225.0,
                         "VELOCITY_KON": -9, "DIRECTION_KON": -9,
                         "VELOCITY_ARSW": -9, "DIRECTION_ARSW": -9
@@ -1248,7 +1240,7 @@ mod tests {
                         "AUTOWARN_RUNTIME": "2026-12-28T12:00:00Z",
                         "LIGHTNING_RATE": 0.4, "CELL_CATEGORY_KON": 1, "II": 0,
                         "CELLNUMBER": 0, "HAIL_KON": -9, "VIL": -9,
-                        "WINDSPEED_ZVF": -9, "CTH": -9,
+                        "CTH": -9,
                         "VELOCITY_ZVF": -9, "DIRECTION_ZVF": -9
                     }
                 }
@@ -1263,7 +1255,6 @@ mod tests {
         assert_eq!(severe.cell_number, Some(7));
         assert_eq!(severe.hail_level, Some(2));
         assert_eq!(severe.vil_kg_m2, Some(35.0));
-        assert_eq!(severe.wind_gust_kmh, Some(80.0));
         assert_eq!(severe.cloud_top_km, Some(3.31));
         assert_eq!(severe.lightning_rate, Some(18.0));
         assert_eq!(severe.speed_kmh, Some(42.0));
@@ -1274,7 +1265,6 @@ mod tests {
         assert_eq!(light.cell_number, None);
         assert_eq!(light.hail_level, None);
         assert_eq!(light.vil_kg_m2, None);
-        assert_eq!(light.wind_gust_kmh, None);
         assert_eq!(light.cloud_top_km, None);
         assert_eq!(light.speed_kmh, None);
     }
@@ -1356,7 +1346,7 @@ mod tests {
             speed_kmh: Some(42.0), bearing_deg: Some(45.0),
             cell_number: Some(7), severity: StormSeverity::Severe,
             lightning_rate: Some(18.0), hail_level: Some(2),
-            vil_kg_m2: Some(35.0), wind_gust_kmh: Some(80.0), cloud_top_km: Some(11.2),
+            vil_kg_m2: Some(35.0), cloud_top_km: Some(11.2),
             is_strike: false,
         };
         let light = StormCell { lightning_rate: Some(0.4), is_strike: false, ..StormCell::point(52.53, 13.41) };
@@ -1383,7 +1373,6 @@ mod tests {
         assert_eq!(severe.hail_text.as_deref(), Some("Hail risk 2"));
         assert!(severe.movement_text.as_deref().unwrap().starts_with("NE"), "{:?}", severe.movement_text);
         assert!(severe.detail_line.contains("VIL 35"), "{}", severe.detail_line);
-        assert!(severe.detail_line.contains("Gusts"), "{}", severe.detail_line);
         assert!(severe.distance_km > 0.0);
         assert!(entries[2].distance_km < severe.distance_km);
         assert_eq!(entries[2].category_label, "Light storm");
@@ -1427,7 +1416,7 @@ mod tests {
                         "AUTOWARN_RUNTIME": "2026-12-28T12:00:00Z",
                         "LIGHTNING_RATE": 0, "CELL_CATEGORY_KON": 1, "II": 31,
                         "CELLNUMBER": 0, "HAIL_KON": -9, "VIL": -9,
-                        "WINDSPEED_ZVF": -9, "CTH": -9,
+                        "CTH": -9,
                         "VELOCITY_ZVF": -9, "DIRECTION_ZVF": -9
                     }
                 }

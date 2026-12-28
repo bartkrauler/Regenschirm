@@ -1868,9 +1868,6 @@ msgstr ""
 msgid "VIL {value} kg/m²"
 msgstr ""
 
-msgid "Gusts {speed}"
-msgstr ""
-
 msgid "Cloud top {height} km"
 msgstr ""
 

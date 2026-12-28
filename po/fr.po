@@ -1871,9 +1871,6 @@ msgstr "Risque de grêle"
 msgid "VIL {value} kg/m²"
 msgstr "VIL {value} kg/m²"
 
-msgid "Gusts {speed}"
-msgstr "Rafales {speed}"
-
 msgid "Cloud top {height} km"
 msgstr "Sommet nuageux {height} km"
 

@@ -1871,9 +1871,6 @@ msgstr "Ryzyko gradu"
 msgid "VIL {value} kg/m²"
 msgstr "VIL {value} kg/m²"
 
-msgid "Gusts {speed}"
-msgstr "Porywy {speed}"
-
 msgid "Cloud top {height} km"
 msgstr "Wierzchołek chmur {height} km"
 

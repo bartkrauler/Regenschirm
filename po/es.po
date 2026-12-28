@@ -1872,9 +1872,6 @@ msgstr "Riesgo de granizo"
 msgid "VIL {value} kg/m²"
 msgstr "VIL {value} kg/m²"
 
-msgid "Gusts {speed}"
-msgstr "Rachas {speed}"
-
 msgid "Cloud top {height} km"
 msgstr "Tope de nube {height} km"
 
