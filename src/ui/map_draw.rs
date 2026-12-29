@@ -992,6 +992,46 @@ mod tests {
     }
 
     #[test]
+    fn wind_particles_advect_and_respawn() {
+        let grid = WindGrid {
+            width: 3,
+            height: 2,
+            north: 50.0,
+            south: 49.5,
+            west: 10.0,
+            east: 10.75,
+            u: vec![10.0; 6],
+            v: vec![5.0; 6],
+            timestamp: String::new(),
+        };
+        let view = (49.9, 49.6, 10.1, 10.6);
+        let particle = WindParticle {
+            lat: 49.75,
+            lon: 10.375,
+            age: 0.0,
+            max_age: 10.0,
+            trail: [(49.75, 10.375); WIND_TRAIL_LEN],
+            trail_len: 1,
+        };
+        let mut particles = vec![particle];
+        let mut rng = WindRng::new(7);
+        step_wind_particles(&mut particles, &grid, view, 7.0, 0.033, &mut rng);
+        let moved = &particles[0];
+        assert!(moved.lon > 10.375);
+        assert!(moved.lat > 49.75);
+        assert_eq!(moved.trail_len, 2);
+        assert_eq!(moved.trail[0], (49.75, 10.375));
+        // An expired particle is respawned inside the grid/view overlap.
+        particles[0].age = 11.0;
+        step_wind_particles(&mut particles, &grid, view, 7.0, 0.033, &mut rng);
+        let respawned = &particles[0];
+        assert!((49.6..=49.9).contains(&respawned.lat));
+        assert!((10.1..=10.6).contains(&respawned.lon));
+        assert_eq!(respawned.age, 0.0);
+        assert_eq!(respawned.trail_len, 1);
+    }
+
+    #[test]
     fn now_frame_index_picks_closest_frame() {
         assert_eq!(now_frame_index(&[], chrono::Utc::now()), None);
         let frames = vec![

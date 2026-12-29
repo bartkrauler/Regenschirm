@@ -1037,12 +1037,14 @@ fun RadarCard(
             if (showWindFlow && hasWindFlow) {
                 windLegend?.let { legend ->
                     ModelLayerLegend(legend, tr = tr)
-                    Text(
-                        text = "DWD GeoServer · ICON",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
+                    windGrid?.attribution?.takeIf { it.isNotBlank() }?.let { attribution ->
+                        Text(
+                            text = attribution,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
             }
             RadarLegend(
@@ -2619,12 +2621,14 @@ private fun WindFlowOverlay(
     }
     ComposeCanvas(modifier = modifier) {
         if (field.version < 0) return@ComposeCanvas
+        val path = ComposePath()
+        val stroke = Stroke(width = 1.6.dp.toPx())
         for (particle in field.particles) {
             if (particle.trailCount < 2) continue
             val wind = sampleWindGrid(currentGrid, particle.lat, particle.lon) ?: continue
             val speed = hypot(wind.first.toDouble(), wind.second.toDouble()).toFloat()
             val color = windColorForSpeed(speed)
-            val path = ComposePath()
+            path.reset()
             var started = false
             for (i in 0 until particle.trailCount) {
                 val point = projectWindPoint(
@@ -2645,7 +2649,7 @@ private fun WindFlowOverlay(
                     path.lineTo(point.x, point.y)
                 }
             }
-            drawPath(path, color.copy(alpha = 0.85f), style = Stroke(width = 1.6.dp.toPx()))
+            drawPath(path, color.copy(alpha = 0.85f), style = stroke)
             val head = projectWindPoint(
                 particle.lat,
                 particle.lon,
