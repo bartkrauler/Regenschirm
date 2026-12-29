@@ -294,7 +294,6 @@ class RadarCardTest {
         east = 10.75,
         u = listOf(10f, 20f, 30f, 40f, 50f, 60f),
         v = listOf(1f, 2f, 3f, 4f, 5f, 6f),
-        timestamp = "2026-12-28T15:00:00Z",
         attribution = "DWD GeoServer · ICON",
     )
 
@@ -346,7 +345,6 @@ class RadarCardTest {
             east = 10.75,
             u = List(6) { 10f },
             v = List(6) { 5f },
-            timestamp = "t",
             attribution = "a",
         )
         val camera = WindCamera(49.75, 10.375, 7.0, 0.0, 1.0, 50.0, 49.5, 10.0, 10.75)

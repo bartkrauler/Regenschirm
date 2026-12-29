@@ -551,7 +551,6 @@ pub struct FfiWindGrid {
     /// Row-major (north -> south, west -> east), metres per second.
     pub u: Vec<f32>,
     pub v: Vec<f32>,
-    pub timestamp: String,
     pub attribution: String,
 }
 

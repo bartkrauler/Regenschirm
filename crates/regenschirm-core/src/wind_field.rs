@@ -40,7 +40,6 @@ pub struct WindGrid {
     /// Row-major (north -> south, west -> east), metres per second.
     pub u: Vec<f32>,
     pub v: Vec<f32>,
-    pub timestamp: String,
 }
 
 impl WindGrid {
@@ -284,7 +283,7 @@ fn sanitize(value: f64) -> f32 {
 }
 
 /// Parse a DWD WCS GeoTIFF with two interleaved float wind components.
-pub fn parse_geotiff(bytes: &[u8], timestamp: String) -> ApiResult<WindGrid> {
+pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
     let (le, magic_offset) = match bytes.get(..2) {
         Some(b"II") => (true, 2),
         Some(b"MM") => (false, 2),
@@ -488,7 +487,6 @@ pub fn parse_geotiff(bytes: &[u8], timestamp: String) -> ApiResult<WindGrid> {
         east,
         u,
         v,
-        timestamp,
     })
 }
 
@@ -499,6 +497,23 @@ struct CacheEntry {
 }
 
 static CACHE: LazyLock<Mutex<VecDeque<CacheEntry>>> = LazyLock::new(|| Mutex::new(VecDeque::new()));
+
+const FAILURE_BACKOFF_SECS: u64 = 60;
+static FAILURE_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn fetch_backoff_active() -> bool {
+    FAILURE_UNTIL
+        .lock()
+        .ok()
+        .and_then(|guard| *guard)
+        .is_some_and(|until| Instant::now() < until)
+}
+
+fn trip_fetch_backoff() {
+    if let Ok(mut guard) = FAILURE_UNTIL.lock() {
+        *guard = Some(Instant::now() + Duration::from_secs(FAILURE_BACKOFF_SECS));
+    }
+}
 
 fn cache_get(key: &str) -> Option<WindGrid> {
     let mut cache = CACHE.lock().ok()?;
@@ -555,6 +570,9 @@ pub fn fetch(
     if let Some(grid) = cache_get(&key) {
         return Ok(grid);
     }
+    if fetch_backoff_active() {
+        return Err("wind grid fetch backoff active".into());
+    }
     let params = [
         ("service", "WCS".to_string()),
         ("version", "2.0.1".to_string()),
@@ -565,8 +583,15 @@ pub fn fetch(
         ("subset", format!("time(\"{timestamp}\")")),
         ("format", "image/tiff".to_string()),
     ];
-    let bytes = get_bytes_url(WCS_URL, &params, BODY_LIMIT)?;
-    let grid = parse_geotiff(&bytes, timestamp)?;
+    let grid = match get_bytes_url(WCS_URL, &params, BODY_LIMIT)
+        .and_then(|bytes| parse_geotiff(&bytes))
+    {
+        Ok(grid) => grid,
+        Err(error) => {
+            trip_fetch_backoff();
+            return Err(error);
+        }
+    };
     cache_put(key, &grid);
     Ok(grid)
 }
@@ -937,7 +962,7 @@ mod tests {
     #[test]
     fn big_endian_tiled_f64_parses_and_trims_padding() {
         let bytes = build_tiff(&fixture(ByteOrder::Big, true));
-        let grid = parse_geotiff(&bytes, "2026-12-28T15:00:00Z".into()).unwrap();
+        let grid = parse_geotiff(&bytes).unwrap();
         assert_eq!((grid.width, grid.height), (3, 2));
         assert!((grid.west - 10.0).abs() < 1e-12);
         assert!((grid.east - 10.75).abs() < 1e-12);
@@ -945,7 +970,6 @@ mod tests {
         assert!((grid.south - 49.5).abs() < 1e-12);
         assert_eq!(grid.u, vec![10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
         assert_eq!(grid.v, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-        assert_eq!(grid.timestamp, "2026-12-28T15:00:00Z");
     }
 
     #[test]
@@ -955,7 +979,7 @@ mod tests {
         f.transform = None;
         f.scale = Some([0.25, 0.25, 0.0]);
         f.tiepoint = Some([0.0, 0.0, 0.0, 10.0, 50.0, 0.0]);
-        let grid = parse_geotiff(&build_tiff(&f), "t".into()).unwrap();
+        let grid = parse_geotiff(&build_tiff(&f)).unwrap();
         assert_eq!((grid.width, grid.height), (3, 2));
         assert!((grid.west - 10.0).abs() < 1e-12);
         assert!((grid.north - 50.0).abs() < 1e-12);
@@ -969,13 +993,13 @@ mod tests {
     fn deflated_tiles_are_supported() {
         let mut f = fixture(ByteOrder::Big, true);
         f.compression = 8;
-        let grid = parse_geotiff(&build_tiff(&f), "t".into()).unwrap();
+        let grid = parse_geotiff(&build_tiff(&f)).unwrap();
         assert_eq!(grid.sample(49.875, 10.125), Some((10.0, 1.0)));
     }
 
     #[test]
     fn bilinear_sampling_clamps_and_rejects_outside_points() {
-        let grid = parse_geotiff(&build_tiff(&fixture(ByteOrder::Big, true)), "t".into()).unwrap();
+        let grid = parse_geotiff(&build_tiff(&fixture(ByteOrder::Big, true))).unwrap();
         assert_eq!(grid.sample(50.0, 10.0), Some((10.0, 1.0)));
         assert_eq!(grid.sample(49.5, 10.75), Some((60.0, 6.0)));
         assert_eq!(grid.sample(49.875, 10.125), Some((10.0, 1.0)));
@@ -993,7 +1017,7 @@ mod tests {
         f.samples[0] = (f32::NAN, 2.0);
         f.samples[1] = (f32::INFINITY, 999.0);
         f.samples[2] = (10.0, -500.0);
-        let grid = parse_geotiff(&build_tiff(&f), "t".into()).unwrap();
+        let grid = parse_geotiff(&build_tiff(&f)).unwrap();
         assert_eq!((grid.u[0], grid.v[0]), (0.0, 2.0));
         assert_eq!((grid.u[1], grid.v[1]), (0.0, 0.0));
         assert_eq!((grid.u[2], grid.v[2]), (10.0, 0.0));
@@ -1002,24 +1026,24 @@ mod tests {
     #[test]
     fn corrupt_or_oversized_geotiffs_are_rejected() {
         let bytes = build_tiff(&fixture(ByteOrder::Big, true));
-        assert!(parse_geotiff(&bytes[..bytes.len() / 2], "t".into()).is_err());
-        assert!(parse_geotiff(b"not a tiff at all", "t".into()).is_err());
+        assert!(parse_geotiff(&bytes[..bytes.len() / 2]).is_err());
+        assert!(parse_geotiff(b"not a tiff at all").is_err());
         let mut oversized = fixture(ByteOrder::Big, true);
         oversized.width = (MAX_GRID_SIDE + 1) as u16;
         oversized.samples = vec![(0.0, 0.0); oversized.width as usize * oversized.height as usize];
-        assert!(parse_geotiff(&build_tiff(&oversized), "t".into()).is_err());
+        assert!(parse_geotiff(&build_tiff(&oversized)).is_err());
         let mut rotated = fixture(ByteOrder::Big, true);
         if let Some(matrix) = rotated.transform.as_mut() {
             matrix[1] = 0.1;
         }
-        assert!(parse_geotiff(&build_tiff(&rotated), "t".into()).is_err());
+        assert!(parse_geotiff(&build_tiff(&rotated)).is_err());
         let mut bad_samples = fixture(ByteOrder::Big, true);
         bad_samples.samples[0] = (1.0, 2.0);
         let mut raw = build_tiff(&bad_samples);
         // Corrupt the TIFF magic.
         raw[2] = 0;
         raw[3] = 0;
-        assert!(parse_geotiff(&raw, "t".into()).is_err());
+        assert!(parse_geotiff(&raw).is_err());
     }
 
     #[test]
@@ -1057,5 +1081,26 @@ mod tests {
     fn wind_fetch_is_gated_to_dwd() {
         // Paris resolves to a non-DWD provider and must fail before HTTP.
         assert!(fetch(48.8566, 2.3522, 100_000.0, None).is_err());
+    }
+
+    #[test]
+    fn failed_wind_fetch_trips_a_short_backoff() {
+        if let Ok(mut guard) = FAILURE_UNTIL.lock() {
+            *guard = None;
+        }
+        trip_fetch_backoff();
+        assert!(fetch_backoff_active());
+        // While the cooldown is open, a DWD fetch fails locally without HTTP.
+        let error = fetch(
+            52.52,
+            13.405,
+            100_000.0,
+            Some("2026-01-01T00:00:00Z"),
+        )
+        .unwrap_err();
+        assert!(error.contains("backoff"), "{error}");
+        if let Ok(mut guard) = FAILURE_UNTIL.lock() {
+            *guard = None;
+        }
     }
 }

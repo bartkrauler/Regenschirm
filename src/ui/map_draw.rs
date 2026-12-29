@@ -1002,7 +1002,6 @@ mod tests {
             east: 10.75,
             u: vec![10.0; 6],
             v: vec![5.0; 6],
-            timestamp: String::new(),
         };
         let view = (49.9, 49.6, 10.1, 10.6);
         let particle = WindParticle {

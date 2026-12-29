@@ -1682,7 +1682,6 @@ impl RegenschirmClient {
             east: grid.east,
             u: grid.u,
             v: grid.v,
-            timestamp: grid.timestamp,
             attribution: regenschirm_core::wind_field::ATTRIBUTION.to_string(),
         })
     }
