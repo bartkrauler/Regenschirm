@@ -398,6 +398,9 @@ pub fn viewport_bounds_from_points(
     let mut south = f64::INFINITY;
     let mut raw_west = f64::INFINITY;
     let mut raw_east = f64::NEG_INFINITY;
+    let mut min_delta = f64::INFINITY;
+    let mut max_delta = f64::NEG_INFINITY;
+    let mut max_abs_delta = 0.0_f64;
     for &(lat, lon) in points {
         if !lat.is_finite() || !lon.is_finite() {
             continue;
@@ -406,6 +409,10 @@ pub fn viewport_bounds_from_points(
         south = south.min(lat);
         raw_west = raw_west.min(lon);
         raw_east = raw_east.max(lon);
+        let delta = normalize_lon(lon - centre_lon);
+        min_delta = min_delta.min(delta);
+        max_delta = max_delta.max(delta);
+        max_abs_delta = max_abs_delta.max(delta.abs());
     }
     if !north.is_finite()
         || !south.is_finite()
@@ -414,18 +421,9 @@ pub fn viewport_bounds_from_points(
     {
         return None;
     }
-    let (west, east) = if raw_east - raw_west >= 359.999 {
+    let (west, east) = if raw_east - raw_west >= 359.999 && max_abs_delta >= 90.0 {
         (-180.0, 180.0)
     } else {
-        let (mut min_delta, mut max_delta) = (f64::INFINITY, f64::NEG_INFINITY);
-        for &(lat, lon) in points {
-            if !lat.is_finite() || !lon.is_finite() {
-                continue;
-            }
-            let delta = normalize_lon(lon - centre_lon);
-            min_delta = min_delta.min(delta);
-            max_delta = max_delta.max(delta);
-        }
         let min_lon = centre_lon + min_delta;
         let max_lon = centre_lon + max_delta;
         if max_lon - min_lon + 2.0 * pad >= 360.0 {
@@ -1000,6 +998,20 @@ mod tests {
         assert!(bounds.west > bounds.east, "narrow dateline view must wrap: {bounds:?}");
         assert!((bounds.west - 179.75).abs() < 1e-9, "{}", bounds.west);
         assert!((bounds.east + 179.75).abs() < 1e-9, "{}", bounds.east);
+    }
+
+    #[test]
+    fn viewport_bounds_wrap_narrow_view_at_full_raw_span() {
+        let points = [
+            (51.4996, 179.9996),
+            (51.5004, -179.9996),
+            (51.4996, -179.9996),
+            (51.5004, 179.9996),
+        ];
+        let bounds = viewport_bounds_from_points(&points, 180.0, 0.05).unwrap();
+        assert!(bounds.west > bounds.east, "dateline view must wrap: {bounds:?}");
+        assert!((bounds.west - 179.9496).abs() < 1e-9, "{}", bounds.west);
+        assert!((bounds.east + 179.9496).abs() < 1e-9, "{}", bounds.east);
     }
 
     #[test]

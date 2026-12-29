@@ -413,22 +413,32 @@ pub fn same_instant(a: &str, b: &str) -> bool {
     }
 }
 
+fn now_frame_index_iter<'a>(
+    timestamps: impl Iterator<Item = &'a str>,
+    now: DateTime<Utc>,
+) -> Option<usize> {
+    let mut any = false;
+    let mut best: Option<(usize, u64)> = None;
+    for (index, timestamp) in timestamps.enumerate() {
+        any = true;
+        if let Some(ts) = parse_ts(timestamp) {
+            let distance = ts.timestamp().abs_diff(now.timestamp());
+            if best.is_none_or(|(_, best_distance)| distance < best_distance) {
+                best = Some((index, distance));
+            }
+        }
+    }
+    if !any {
+        None
+    } else {
+        Some(best.map_or(0, |(index, _)| index))
+    }
+}
+
 /// Index of the timestamp closest to `now`, falling back to index 0 when no
 /// timestamp parses; returns `None` for an empty slice.
 pub fn now_frame_index(timestamps: &[String], now: DateTime<Utc>) -> Option<usize> {
-    if timestamps.is_empty() {
-        return None;
-    }
-    timestamps
-        .iter()
-        .enumerate()
-        .filter_map(|(index, timestamp)| {
-            parse_ts(timestamp)
-                .map(|ts| (index, ts.timestamp().abs_diff(now.timestamp())))
-        })
-        .min_by_key(|(_, distance)| *distance)
-        .map(|(index, _)| index)
-        .or(Some(0))
+    now_frame_index_iter(timestamps.iter().map(String::as_str), now)
 }
 
 /// Find a timeline slot matching `timestamp` by parsed UTC instant first, then
@@ -551,11 +561,7 @@ pub fn resolve_timeline_index(
             return Some(index);
         }
     }
-    let timestamps: Vec<String> = slots
-        .iter()
-        .map(|slot| slot.timestamp.clone())
-        .collect();
-    now_frame_index(&timestamps, now)
+    now_frame_index_iter(slots.iter().map(|s| s.timestamp.as_str()), now)
 }
 
 fn format_timestamp(ts: DateTime<Utc>, offset: FixedOffset) -> String {
