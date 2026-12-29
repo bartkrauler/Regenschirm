@@ -1855,3 +1855,60 @@ msgstr "Täysi höyhen"
 
 msgid "Pennant"
 msgstr "Viiri"
+
+msgid "Free stretch"
+msgstr "Vapaa tieosuus"
+
+msgid "Bridge"
+msgstr "Silta"
+
+msgid "Asphalt"
+msgstr "Asfaltti"
+
+msgid "Concrete"
+msgstr "Betoni"
+
+msgid "Wet"
+msgstr "Märkä"
+
+msgid "Snow / Slush"
+msgstr "Lumi / Lumisohjo"
+
+msgid "Hoarfrost risk"
+msgstr "Kuuravaara"
+
+msgid "Ice risk"
+msgstr "Liukastumisvaara"
+
+msgid "Freezing rain risk"
+msgstr "Jäätävän sateen riski"
+
+msgid "Normal"
+msgstr "Normaali"
+
+msgid "Caution"
+msgstr "Varoitus"
+
+msgid "Rain {amount}"
+msgstr "Sade {amount}"
+
+msgid "Snow {amount}"
+msgstr "Lumi {amount}"
+
+msgid "Road weather"
+msgstr "Tiesää"
+
+msgid "Road temperature"
+msgstr "Tien lämpötila"
+
+msgid "Current condition"
+msgstr "Nykyinen tila"
+
+msgid "Next 24 hours"
+msgstr "Seuraavat 24 tuntia"
+
+msgid "Time"
+msgstr "Aika"
+
+msgid "Condition"
+msgstr "Tila"

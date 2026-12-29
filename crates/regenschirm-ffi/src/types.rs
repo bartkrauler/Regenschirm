@@ -10,6 +10,7 @@ use regenschirm_core::api::AlertSource;
 use regenschirm_core::daily::PrecipKind;
 use regenschirm_core::map_layers::{MapLayerKind, MapLayerLegendStyle};
 use regenschirm_core::notifications::{NotificationChannel as CoreChannel, NotificationEvent as CoreEvent};
+use regenschirm_core::road_weather::IceRisk;
 use regenschirm_core::viewmodel::{self, MetricKind};
 
 #[derive(uniffi::Error, Debug)]
@@ -331,6 +332,8 @@ pub struct FfiCapabilities {
     pub map_layers: bool,
     /// River-gauge flood context is available via the flood facade.
     pub flood: bool,
+    /// DWD SWSMOS road-weather points are available around this location.
+    pub road_weather: bool,
     /// The outlook can be extended to 10 days from Open-Meteo where the national
     /// provider stops short (e.g. GeoSphere, DMI, ARSO; enabled by default).
     pub horizon_extend: bool,
@@ -347,6 +350,7 @@ impl From<regenschirm_core::provider::Capabilities> for FfiCapabilities {
             history: c.history,
             report: c.report, pollen: c.pollen, biowetter: c.biowetter,
             fire_danger: c.fire_danger, map_layers: c.map_layers, flood: c.flood,
+            road_weather: c.road_weather,
             horizon_extend: c.horizon_extend,
         }
     }
@@ -579,6 +583,57 @@ pub struct FfiStationDetail {
     pub cloud_cover_text: Option<String>,
     pub hourly: Vec<FfiHourlyRecord>,
     pub daily: Vec<FfiDailyRow>,
+}
+
+#[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FfiIceRisk { None, Caution, High }
+
+impl From<IceRisk> for FfiIceRisk {
+    fn from(risk: IceRisk) -> Self {
+        match risk {
+            IceRisk::None => Self::None,
+            IceRisk::Caution => Self::Caution,
+            IceRisk::High => Self::High,
+        }
+    }
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiRoadCluster {
+    pub lat: f64,
+    pub lon: f64,
+    pub count: u32,
+    pub risk: FfiIceRisk,
+    pub id: Option<String>,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiRoadClusterList {
+    pub clusters: Vec<FfiRoadCluster>,
+    pub attribution: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiRoadHour {
+    pub time_text: String,
+    pub road_temp_text: Option<String>,
+    pub air_temp_text: Option<String>,
+    pub dew_point_text: Option<String>,
+    pub condition_label: String,
+    pub risk: FfiIceRisk,
+    pub precip_text: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiRoadStationDetail {
+    pub name: String,
+    pub road_type_label: Option<String>,
+    pub surface_label: Option<String>,
+    pub elevation_m: Option<f64>,
+    pub current_condition: String,
+    pub current_risk: FfiIceRisk,
+    pub hours: Vec<FfiRoadHour>,
+    pub attribution: String,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]

@@ -1855,3 +1855,60 @@ msgstr "Hel fjær"
 
 msgid "Pennant"
 msgstr "Flagg"
+
+msgid "Free stretch"
+msgstr "Fri strekning"
+
+msgid "Bridge"
+msgstr "Bro"
+
+msgid "Asphalt"
+msgstr "Asfalt"
+
+msgid "Concrete"
+msgstr "Betong"
+
+msgid "Wet"
+msgstr "Vått"
+
+msgid "Snow / Slush"
+msgstr "Snø / Slaps"
+
+msgid "Hoarfrost risk"
+msgstr "Rimrisiko"
+
+msgid "Ice risk"
+msgstr "Isrisiko"
+
+msgid "Freezing rain risk"
+msgstr "Risiko for underkjølt regn"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "Caution"
+msgstr "Forsiktighet"
+
+msgid "Rain {amount}"
+msgstr "Regn {amount}"
+
+msgid "Snow {amount}"
+msgstr "Snø {amount}"
+
+msgid "Road weather"
+msgstr "Føreforhold"
+
+msgid "Road temperature"
+msgstr "Vegtemperatur"
+
+msgid "Current condition"
+msgstr "Nåværende tilstand"
+
+msgid "Next 24 hours"
+msgstr "Neste 24 timer"
+
+msgid "Time"
+msgstr "Tid"
+
+msgid "Condition"
+msgstr "Tilstand"

@@ -1855,3 +1855,60 @@ msgstr "Barbule complète"
 
 msgid "Pennant"
 msgstr "Fanion"
+
+msgid "Free stretch"
+msgstr "Section libre"
+
+msgid "Bridge"
+msgstr "Pont"
+
+msgid "Asphalt"
+msgstr "Asphalte"
+
+msgid "Concrete"
+msgstr "Béton"
+
+msgid "Wet"
+msgstr "Mouillé"
+
+msgid "Snow / Slush"
+msgstr "Neige / Fondue"
+
+msgid "Hoarfrost risk"
+msgstr "Risque de givre"
+
+msgid "Ice risk"
+msgstr "Risque de verglas"
+
+msgid "Freezing rain risk"
+msgstr "Risque de pluie verglaçante"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "Caution"
+msgstr "Prudence"
+
+msgid "Rain {amount}"
+msgstr "Pluie {amount}"
+
+msgid "Snow {amount}"
+msgstr "Neige {amount}"
+
+msgid "Road weather"
+msgstr "Météo routière"
+
+msgid "Road temperature"
+msgstr "Température de la chaussée"
+
+msgid "Current condition"
+msgstr "État actuel"
+
+msgid "Next 24 hours"
+msgstr "Prochaines 24 heures"
+
+msgid "Time"
+msgstr "Heure"
+
+msgid "Condition"
+msgstr "État"

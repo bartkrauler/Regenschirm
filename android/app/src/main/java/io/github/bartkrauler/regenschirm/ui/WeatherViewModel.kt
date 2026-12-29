@@ -801,6 +801,31 @@ class WeatherViewModel internal constructor(
         client.fetchStationDetail(lat, lon)
     }.getOrNull()
 
+    fun roadWeatherAvailable(
+        north: Double,
+        south: Double,
+        west: Double,
+        east: Double,
+    ): Boolean = runCatching {
+        client.roadWeatherAvailable(north, south, west, east)
+    }.getOrDefault(false)
+
+    fun fetchRoadClusters(
+        north: Double,
+        south: Double,
+        west: Double,
+        east: Double,
+        zoom: Double,
+    ): uniffi.regenschirm_ffi.FfiRoadClusterList? = runCatching {
+        client.fetchRoadClusters(north, south, west, east, zoom)
+    }.getOrNull()
+
+    fun fetchRoadStationDetail(
+        id: String,
+    ): uniffi.regenschirm_ffi.FfiRoadStationDetail? = runCatching {
+        client.fetchRoadStationDetail(id)
+    }.getOrNull()
+
     // --- Location sheet -------------------------------------------------------
 
     fun searchCity(query: String) {

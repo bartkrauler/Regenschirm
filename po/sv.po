@@ -1855,3 +1855,60 @@ msgstr "Hel fjäder"
 
 msgid "Pennant"
 msgstr "Flagga"
+
+msgid "Free stretch"
+msgstr "Fri sträcka"
+
+msgid "Bridge"
+msgstr "Bro"
+
+msgid "Asphalt"
+msgstr "Asfalt"
+
+msgid "Concrete"
+msgstr "Betong"
+
+msgid "Wet"
+msgstr "Blött"
+
+msgid "Snow / Slush"
+msgstr "Snö / Slask"
+
+msgid "Hoarfrost risk"
+msgstr "Risk för rimfrost"
+
+msgid "Ice risk"
+msgstr "Halkrisk"
+
+msgid "Freezing rain risk"
+msgstr "Risk för underkylt regn"
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "Caution"
+msgstr "Försiktighet"
+
+msgid "Rain {amount}"
+msgstr "Regn {amount}"
+
+msgid "Snow {amount}"
+msgstr "Snö {amount}"
+
+msgid "Road weather"
+msgstr "Väglag"
+
+msgid "Road temperature"
+msgstr "Vägtemperatur"
+
+msgid "Current condition"
+msgstr "Aktuellt tillstånd"
+
+msgid "Next 24 hours"
+msgstr "Nästa 24 timmar"
+
+msgid "Time"
+msgstr "Tid"
+
+msgid "Condition"
+msgstr "Tillstånd"

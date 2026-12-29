@@ -31,6 +31,7 @@ pub mod pressure;
 pub mod provider;
 pub mod radar;
 pub mod report;
+pub mod road_weather;
 pub mod stations;
 pub mod storms;
 pub mod sun;
