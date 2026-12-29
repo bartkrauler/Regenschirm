@@ -68,6 +68,8 @@ pub struct MapSection {
     precip_available: Rc<Cell<bool>>,
     precip_showing: Rc<Cell<bool>>,
     precip_key: Rc<RefCell<Option<String>>>,
+    precip_loading: Rc<Cell<bool>>,
+    precip_wanted: Rc<RefCell<Option<String>>>,
     layer_list_box: gtk::Box,
     layer_buttons: Rc<RefCell<Vec<(String, gtk::ToggleButton)>>>,
     layer_updating: Rc<Cell<bool>>,
@@ -336,6 +338,8 @@ impl MapSection {
         let precip_cache: Rc<RefCell<HashMap<String, radar::RadarOverlayImage>>> =
             Rc::new(RefCell::new(HashMap::new()));
         let precip_showing = Rc::new(Cell::new(false));
+        let precip_loading = Rc::new(Cell::new(false));
+        let precip_wanted: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let precip_area = gtk::DrawingArea::new();
         precip_area.set_hexpand(true);
         precip_area.set_vexpand(true);
@@ -491,9 +495,8 @@ impl MapSection {
             let precip_showing = precip_showing.clone();
             move |b| {
                 let on = b.is_active();
-                let precip = on && precip_showing.get();
                 radar_area.set_visible(on && !precip_showing.get());
-                precip_area.set_visible(precip);
+                precip_area.set_visible(precip_showing.get());
             }
         });
 
@@ -939,6 +942,8 @@ impl MapSection {
                 precip_available: precip_available.clone(),
                 precip_showing: precip_showing.clone(),
                 precip_key: precip_key.clone(),
+                precip_loading: precip_loading.clone(),
+                precip_wanted: precip_wanted.clone(),
                 layer_list_box: layer_list_box.clone(),
                 layer_buttons: layer_buttons.clone(),
                 layer_updating: layer_updating.clone(),
@@ -1037,6 +1042,7 @@ impl MapSection {
             map_layer_area, map_layer, map_layer_gen, map_layer_loading, map_layer_cache,
             precip_area, precip_image, precip_gen, precip_cache_surface, precip_cache,
             precip_toggle, precip_available, precip_showing, precip_key,
+            precip_loading, precip_wanted,
             layer_list_box, layer_buttons, layer_updating, selected_layer,
             current_overlay_key, slot_overlays, timeline,
             layer_btn, map_layer_credit, settings: settings.clone(),
@@ -1108,6 +1114,7 @@ impl MapSection {
         self.precip_cache_surface.borrow_mut().clear();
         self.precip_cache.borrow_mut().clear();
         *self.precip_key.borrow_mut() = None;
+        *self.precip_wanted.borrow_mut() = None;
         self.precip_showing.set(false);
         self.slot_overlays.borrow_mut().clear();
         self.timeline.borrow_mut().clear();
@@ -1226,6 +1233,7 @@ impl MapSection {
         self.precip_cache_surface.borrow_mut().clear();
         self.precip_cache.borrow_mut().clear();
         *self.precip_key.borrow_mut() = None;
+        *self.precip_wanted.borrow_mut() = None;
         self.precip_showing.set(false);
         self.precip_area.set_visible(false);
         let layers = regenschirm_core::map_layers::layers(lat, lon);
@@ -1807,6 +1815,7 @@ impl MapSection {
             if self.precip_toggle.is_active() {
                 self.precip_toggle.set_active(false);
             }
+            *self.precip_wanted.borrow_mut() = None;
             self.precip_showing.set(false);
             self.precip_area.set_visible(false);
         }
@@ -1844,7 +1853,7 @@ impl MapSection {
         let rain_on = self.rain_toggle.is_active();
         let precip = self.precip_showing.get();
         self.radar_area.set_visible(rain_on && !precip);
-        self.precip_area.set_visible(rain_on && precip);
+        self.precip_area.set_visible(precip);
     }
 
     fn on_precip_toggled(&self) {
@@ -1859,6 +1868,7 @@ impl MapSection {
             && self.precip_available.get()
             && slot.is_some_and(precip_slot_eligible);
         if !mode {
+            *self.precip_wanted.borrow_mut() = None;
             self.precip_showing.set(false);
             self.precip_gen.set(self.precip_gen.get().wrapping_add(1));
             self.precip_image.borrow_mut().take();
@@ -1868,16 +1878,19 @@ impl MapSection {
             return;
         }
         let Some(slot) = slot else { return; };
-        let Some((lat, lon)) = self.location.get() else { return; };
+        let Some((lat, lon)) = self.location.get() else {
+            *self.precip_wanted.borrow_mut() = None;
+            return;
+        };
         let radius = regenschirm_core::settings::radar_radius_m(
             &self.settings.string("radar-coverage"),
         ) as f64;
         let key = format!("{lat}|{lon}|{radius}|{}", slot.timestamp);
+        *self.precip_wanted.borrow_mut() = Some(key.clone());
         if self.precip_key.borrow().as_deref() == Some(key.as_str())
             && self.precip_image.borrow().is_some()
         {
             self.precip_showing.set(true);
-            self.precip_gen.set(self.precip_gen.get().wrapping_add(1));
             return;
         }
         if let Some(image) = self.precip_cache.borrow().get(&key).cloned() {
@@ -1889,8 +1902,10 @@ impl MapSection {
             self.precip_area.queue_draw();
             return;
         }
-        let generation = self.precip_gen.get().wrapping_add(1);
-        self.precip_gen.set(generation);
+        if self.precip_loading.get() {
+            return;
+        }
+        self.precip_loading.set(true);
         let time = slot.timestamp.clone();
         let this = self.clone();
         glib::MainContext::default().spawn_local(async move {
@@ -1898,20 +1913,37 @@ impl MapSection {
                 hymecng::fetch_for_timestamp(lat, lon, radius, Some(&time), 768)
             })
             .await;
-            if this.precip_gen.get() != generation {
-                return;
-            }
-            let failed = match result {
+            let loaded = match result {
                 Ok(Ok(Some(image))) => {
                     {
                         let mut cache = this.precip_cache.borrow_mut();
-                        if cache.len() >= 12 && !cache.contains_key(&key) {
+                        if cache.len() >= 16 && !cache.contains_key(&key) {
                             if let Some(old) = cache.keys().next().cloned() {
                                 cache.remove(&old);
                             }
                         }
                         cache.insert(key.clone(), image.clone());
                     }
+                    Some(image)
+                }
+                Ok(Ok(None)) => {
+                    eprintln!("regenschirm: precipitation type: no data for this radar slot");
+                    None
+                }
+                Ok(Err(error)) => {
+                    eprintln!("regenschirm: precipitation type: {error}");
+                    None
+                }
+                Err(_) => {
+                    eprintln!("regenschirm: precipitation type task failed");
+                    None
+                }
+            };
+            this.precip_loading.set(false);
+            let wanted = this.precip_wanted.borrow().clone();
+            if wanted.as_deref() == Some(key.as_str()) {
+                if let Some(image) = loaded {
+                    this.precip_gen.set(this.precip_gen.get().wrapping_add(1));
                     *this.precip_image.borrow_mut() = Some(image);
                     *this.precip_key.borrow_mut() = Some(key);
                     this.precip_showing.set(true);
@@ -1919,28 +1951,17 @@ impl MapSection {
                     this.precip_area.queue_draw();
                     this.update_radar_areas();
                     this.update_model_legend();
-                    false
+                } else {
+                    this.precip_image.borrow_mut().take();
+                    *this.precip_key.borrow_mut() = None;
+                    this.precip_cache_surface.borrow_mut().clear();
+                    this.precip_showing.set(false);
+                    this.update_radar_areas();
+                    this.update_model_legend();
                 }
-                Ok(Ok(None)) => {
-                    eprintln!("regenschirm: precipitation type: no data for this radar slot");
-                    true
-                }
-                Ok(Err(error)) => {
-                    eprintln!("regenschirm: precipitation type: {error}");
-                    true
-                }
-                Err(_) => {
-                    eprintln!("regenschirm: precipitation type task failed");
-                    true
-                }
-            };
-            if failed {
-                this.precip_image.borrow_mut().take();
-                *this.precip_key.borrow_mut() = None;
-                this.precip_cache_surface.borrow_mut().clear();
-                this.precip_showing.set(false);
-                this.update_radar_areas();
-                this.update_model_legend();
+            } else if wanted.is_some() {
+                let current = this.timeline.borrow().get(this.slider.value() as usize).cloned();
+                this.update_precip_for_slot(current.as_ref());
             }
         });
     }

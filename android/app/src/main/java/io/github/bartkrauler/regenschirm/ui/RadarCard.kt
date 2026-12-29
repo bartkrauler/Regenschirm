@@ -493,11 +493,11 @@ fun RadarCard(
 
     // Precipitation-type overlay: HymecNG only covers past/current radar slots;
     // future nowcast/model slots keep the normal radar palette and show a note.
-    val precipCache = remember(lat, lon, radarCoverage) { BoundedLruCache<String, RadarFrameImage>(8) }
+    val precipCache = remember(lat, lon, radarCoverage) { BoundedLruCache<String, RadarFrameImage>(16) }
     var precipOverlay by remember(lat, lon, radarCoverage) { mutableStateOf<RadarFrameImage?>(null) }
     var precipOverlayKey by remember(lat, lon, radarCoverage) { mutableStateOf<String?>(null) }
-    var precipOverlayGen by remember(lat, lon, radarCoverage) { mutableIntStateOf(0) }
     val precipSlotTime = currentSlot?.timestamp
+    val latestPrecipSlotTime by rememberUpdatedState(precipSlotTime)
     val precipSlotEligible = currentSlot != null && !currentIsModel &&
         isPrecipTypeSlotCurrent(precipSlotTime)
     val precipTypeWanted = showPrecipType && hasPrecipType && precipSlotEligible
@@ -590,49 +590,46 @@ fun RadarCard(
             }
         }
     }
-    LaunchedEffect(showPrecipType, hasPrecipType, precipSlotTime, precipTypeWanted, lat, lon, radarCoverage) {
-        val slotTime = precipSlotTime
-        if (!precipTypeWanted || slotTime == null) {
-            precipOverlayGen += 1
+    LaunchedEffect(precipTypeWanted, hasPrecipType, lat, lon, radarCoverage) {
+        if (!precipTypeWanted) {
             precipOverlay = null
             precipOverlayKey = null
             return@LaunchedEffect
         }
-        if (precipOverlayKey == slotTime && precipOverlay != null) {
-            return@LaunchedEffect
-        }
-        val cached = precipCache.get(slotTime)
-        if (cached != null) {
-            precipOverlayGen += 1
-            precipOverlay = cached
-            precipOverlayKey = slotTime
-            return@LaunchedEffect
-        }
-        val gen = precipOverlayGen + 1
-        precipOverlayGen = gen
-        snapshotFlow { mapVisibility.visible }.first { it }
-        val loaded = withContext(Dispatchers.IO) {
-            val overlay = viewModel.renderPrecipTypeFrame(slotTime, 512)
-                ?: return@withContext null
-            val bitmap = rgbaToBitmap(
-                overlay.rgba,
-                overlay.width.toInt(),
-                overlay.height.toInt(),
-            ) ?: return@withContext null
-            RadarFrameImage(
-                bitmap = bitmap,
-                north = overlay.north, east = overlay.east,
-                south = overlay.south, west = overlay.west,
-            )
-        }
-        if (gen != precipOverlayGen) return@LaunchedEffect
-        if (loaded != null) {
-            precipCache.put(slotTime, loaded)
-            precipOverlay = loaded
-            precipOverlayKey = slotTime
-        } else {
-            precipOverlay = null
-            precipOverlayKey = null
+        snapshotFlow { latestPrecipSlotTime }.collect { slotTime ->
+            if (slotTime == null) return@collect
+            if (precipOverlayKey == slotTime && precipOverlay != null) return@collect
+            val cached = precipCache.get(slotTime)
+            if (cached != null) {
+                precipOverlay = cached
+                precipOverlayKey = slotTime
+                return@collect
+            }
+            snapshotFlow { mapVisibility.visible }.first { it }
+            val loaded = withContext(Dispatchers.IO) {
+                val overlay = viewModel.renderPrecipTypeFrame(slotTime, 512)
+                    ?: return@withContext null
+                val bitmap = rgbaToBitmap(
+                    overlay.rgba,
+                    overlay.width.toInt(),
+                    overlay.height.toInt(),
+                ) ?: return@withContext null
+                RadarFrameImage(
+                    bitmap = bitmap,
+                    north = overlay.north, east = overlay.east,
+                    south = overlay.south, west = overlay.west,
+                )
+            }
+            if (loaded != null) {
+                precipCache.put(slotTime, loaded)
+                if (slotTime == latestPrecipSlotTime) {
+                    precipOverlay = loaded
+                    precipOverlayKey = slotTime
+                }
+            } else if (slotTime == latestPrecipSlotTime) {
+                precipOverlay = null
+                precipOverlayKey = null
+            }
         }
     }
     LaunchedEffect(showStations, stationViewport) {

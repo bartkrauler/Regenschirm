@@ -1866,7 +1866,7 @@ msgid "Freezing rain"
 msgstr "Pluie verglaçante"
 
 msgid "Graupel"
-msgstr "Grésil"
+msgstr "Neige roulée"
 
 msgid "Precipitation type from DWD HymecNG (past and current radar only)"
 msgstr "Type de précipitations de DWD HymecNG (radar passé et actuel uniquement)"
