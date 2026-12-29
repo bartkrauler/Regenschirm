@@ -210,7 +210,7 @@ fn revalidating_get_inner(
         if let Some(lm) = &last_modified {
             req = req.header("If-Modified-Since", lm.as_str());
         }
-        let mut resp = match timeout {
+        let mut resp = match crate::api::request_timeout(timeout) {
             Some(timeout) => req.config().timeout_global(Some(timeout)).build().call(),
             None => req.call(),
         }

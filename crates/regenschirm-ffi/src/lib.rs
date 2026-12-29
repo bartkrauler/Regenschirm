@@ -429,6 +429,17 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_keeps_map_visible_for_station_providers_without_warning_polygons() {
+        let _guard = lock();
+        let client = test_client();
+        let snap = client.set_location(
+            47.37, 8.54, "Zurich".into(), false, "Europe/Zurich".into(),
+        );
+        assert!(snap.capabilities.station && snap.capabilities.warning_map);
+        assert!(snap.capabilities.has_map);
+    }
+
+    #[test]
     fn snapshot_marks_incomplete_and_failed_alerts() {
         let _guard = lock();
         let client = test_client();
@@ -568,12 +579,17 @@ mod tests {
             }],
             hit_iso: None,
             hit_emma_ids: Vec::new(),
+            scope: api::WarningScope::Commune,
+            identifier: None,
+            area_desc: Some("Flensburg bis Fehmarn".into()),
+            sender_name: None,
         };
         client.with_state(|s| {
             s.units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
             s.warning_map = Some(WarningMap { areas: vec![area] });
         });
         let popup = client.hit_test_warning(41.5, 12.5).expect("popup");
+        assert_eq!(popup.area_desc.as_deref(), Some("Flensburg bis Fehmarn"));
         let (local, utc) = client.with_state(|s| {
             (s.units.clock(&onset), s.units.clock(&onset.with_timezone(&Utc).fixed_offset()))
         });
@@ -615,6 +631,7 @@ mod tests {
             sender_name: Some("Integrierte Leitstelle Saalekreis".into()),
             url: None,
             is_cancel: false,
+            scope: api::WarningScope::Commune,
         };
         // `url` is skipped when None, matching cache files written before the field existed.
         cache.save("alerts", 52.52, 13.405, &AlertsResponse {
@@ -675,6 +692,7 @@ mod tests {
             sender_name: None,
             url: None,
             is_cancel: false,
+            scope: api::WarningScope::Commune,
         };
         let (active_lat, active_lon) = (52.52, 13.405);
         let (saved_lat, saved_lon) = (53.55, 9.99);

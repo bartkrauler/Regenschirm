@@ -709,6 +709,7 @@ fn vigilance_alert(
         sender_name: Some("MeteoLux".to_string()),
         url: None,
         is_cancel: false,
+        scope: crate::api::WarningScope::Commune,
     })
 }
 

@@ -538,6 +538,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
                 sender_name: Some("SMHI".to_string()),
                 url: None,
                 is_cancel: false,
+                scope: crate::api::WarningScope::Commune,
             });
         }
     }
@@ -592,6 +593,10 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
                 polygons: polys,
                 hit_iso: None,
                 hit_emma_ids: Vec::new(),
+                scope: crate::api::WarningScope::Commune,
+                identifier: None,
+                area_desc: None,
+                sender_name: None,
             });
         }
     }
@@ -762,6 +767,7 @@ fn parse_sr_feed(body: &str, lat: f64, lon: f64) -> ApiResult<Vec<crate::api::Al
             sender_name: Some("Sveriges Radio / Krisinformation".to_string()),
             url: None,
             is_cancel: false,
+            scope: crate::api::WarningScope::Commune,
         });
     }
     Ok(out)

@@ -1919,4 +1919,12 @@ msgid "BSH North Sea"
 msgstr ""
 
 msgid "BSH Baltic Sea"
+
+msgid "Coast"
+msgstr ""
+
+msgid "Inland lake"
+msgstr ""
+
+msgid "until further notice"
 msgstr ""

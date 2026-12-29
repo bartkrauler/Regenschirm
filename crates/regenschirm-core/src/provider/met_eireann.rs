@@ -531,6 +531,7 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
                 sender_name: Some("Met Éireann".to_string()),
                 url: None,
                 is_cancel: false,
+                scope: crate::api::WarningScope::Commune,
             }
         })
         .collect();
@@ -581,6 +582,10 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
                 polygons,
                 hit_iso: None,
                 hit_emma_ids: Vec::new(),
+                scope: crate::api::WarningScope::Commune,
+                identifier: None,
+                area_desc: None,
+                sender_name: None,
             })
         })
         .collect();

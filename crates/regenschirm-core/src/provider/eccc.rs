@@ -509,6 +509,7 @@ fn alert_from_feature_lang(f: &Value, lat: f64, lon: f64, fr: bool) -> Option<cr
         sender_name: Some("Environment Canada".to_string()),
         url: None,
         is_cancel: false,
+        scope: crate::api::WarningScope::Commune,
     })
 }
 
@@ -564,6 +565,10 @@ fn warning_map_from_features(features: &[Value], lat: f64, lon: f64, fr: bool) -
             polygons: polys,
             hit_iso: None,
             hit_emma_ids: Vec::new(),
+            scope: crate::api::WarningScope::Commune,
+            identifier: None,
+            area_desc: None,
+            sender_name: None,
         });
     }
     areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));

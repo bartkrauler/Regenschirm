@@ -130,6 +130,12 @@ fn card(a: &Alert, units: &Units, toast: &adw::ToastOverlay) -> gtk::Box {
     }
     badge.set_halign(gtk::Align::Start);
     badge_row.append(&badge);
+    if let Some(scope_text) = regenschirm_core::alerts::scope_label(a.scope) {
+        let scope = gtk::Label::new(Some(&scope_text));
+        scope.add_css_class("alert-badge");
+        scope.set_halign(gtk::Align::Start);
+        badge_row.append(&scope);
+    }
     textcol.append(&badge_row);
 
     let de = regenschirm_core::i18n::lang().is_german();

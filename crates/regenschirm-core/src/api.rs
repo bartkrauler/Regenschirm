@@ -10,6 +10,7 @@ use chrono::{DateTime, FixedOffset};
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::cell::Cell;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -160,6 +161,48 @@ pub fn http_agent() -> &'static ureq::Agent {
     &AGENT
 }
 
+thread_local! {
+    static HTTP_DEADLINE: Cell<Option<Instant>> = Cell::new(None);
+}
+
+/// Run `work` with every HTTP request it starts bounded by `timeout` from now.
+/// Used to keep a slow station provider from holding up the rest of the map.
+pub(crate) fn with_http_deadline<T>(timeout: Duration, work: impl FnOnce() -> T) -> T {
+    with_http_deadline_at(Some(Instant::now() + timeout), work)
+}
+
+pub(crate) fn with_http_deadline_at<T>(deadline: Option<Instant>, work: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Instant>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            HTTP_DEADLINE.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = HTTP_DEADLINE.with(|cell| cell.replace(deadline));
+    let _reset = Reset(previous);
+    work()
+}
+
+/// Current thread's HTTP deadline, if any; worker threads share it.
+pub(crate) fn http_deadline() -> Option<Instant> {
+    HTTP_DEADLINE.with(|cell| cell.get())
+}
+
+/// Cap an explicit request timeout by any active thread deadline.
+pub(crate) fn request_timeout(explicit: Option<Duration>) -> Option<Duration> {
+    let remaining = HTTP_DEADLINE.with(|cell| {
+        cell.get()
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+    });
+    match (explicit, remaining) {
+        (Some(explicit), Some(remaining)) => Some(explicit.min(remaining)),
+        (Some(explicit), None) => Some(explicit),
+        (None, Some(remaining)) => Some(remaining),
+        (None, None) => None,
+    }
+    .map(|timeout| timeout.max(Duration::from_millis(1)))
+}
+
 /// Parse RFC 3339 timestamps, tolerating providers that omit the seconds.
 pub fn parse_ts(s: &str) -> Option<DateTime<FixedOffset>> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
@@ -188,7 +231,7 @@ fn get_body_timeout(
     for (k, v) in params {
         req = req.query(k, v);
     }
-    let mut resp = match timeout {
+    let mut resp = match request_timeout(timeout) {
         Some(timeout) => req.config().timeout_global(Some(timeout)).build().call()?,
         None => req.call()?,
     };
@@ -205,7 +248,7 @@ fn get_bytes_url_inner(
     for (k, v) in params {
         req = req.query(k, v);
     }
-    let mut resp = match timeout {
+    let mut resp = match request_timeout(timeout) {
         Some(timeout) => req.config().timeout_global(Some(timeout)).build().call(),
         None => req.call(),
     }
@@ -243,7 +286,11 @@ pub fn get_bytes_url_optional(
     for (k, v) in params {
         req = req.query(k, v);
     }
-    let mut resp = match req.call() {
+    let response = match request_timeout(None) {
+        Some(timeout) => req.config().timeout_global(Some(timeout)).build().call(),
+        None => req.call(),
+    };
+    let mut resp = match response {
         Ok(resp) => resp,
         Err(ureq::Error::StatusCode(404)) => return Ok(None),
         Err(e) => return Err(format!("request failed: {e}")),
@@ -339,15 +386,26 @@ pub(crate) fn brightsky_alerts(lat: f64, lon: f64, tz: &str) -> ApiResult<Alerts
     brightsky_json("/alerts", &loc_params(lat, lon, tz))
 }
 
-pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str, tz: &str) -> ApiResult<RadarResponse> {
-    if crate::provider::resolve(lat, lon) != crate::provider::ProviderId::Dwd {
-        return Ok(RadarResponse { radar: Vec::new(), bbox: None });
-    }
-    let mut p = loc_params(lat, lon, tz);
+fn radar_params(
+    lat: f64,
+    lon: f64,
+    distance: u32,
+    date: &str,
+    last_date: &str,
+) -> Vec<(&'static str, String)> {
+    let mut p = loc_params(lat, lon, crate::provider::DWD_TZ);
     p.push(("distance", distance.to_string()));
     p.push(("format", "compressed".to_string()));
     p.push(("date", date.to_string()));
     p.push(("last_date", last_date.to_string()));
+    p
+}
+
+pub fn radar(lat: f64, lon: f64, distance: u32, date: &str, last_date: &str) -> ApiResult<RadarResponse> {
+    if crate::provider::resolve(lat, lon) != crate::provider::ProviderId::Dwd {
+        return Ok(RadarResponse { radar: Vec::new(), bbox: None });
+    }
+    let p = radar_params(lat, lon, distance, date, last_date);
     // Large-area requests need much longer than small ones (300 km measured
     // ~100 s, the 500 km request ~140-180 s); give only those
     // the bigger budget.
@@ -497,6 +555,27 @@ pub enum AlertSource {
     Police,
 }
 
+/// Spatial scope of an alert: municipal/land warnings, coastal waters or
+/// inland lakes. Non-German coastal providers can reuse the same scopes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WarningScope {
+    #[default]
+    Commune,
+    Coastal,
+    InlandLake,
+}
+
+impl WarningScope {
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Commune => "commune",
+            Self::Coastal => "coastal",
+            Self::InlandLake => "inland_lake",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Alert {
     pub id: i64,
@@ -525,6 +604,7 @@ pub struct Alert {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(default)] pub is_cancel: bool,
+    #[serde(default)] pub scope: WarningScope,
 }
 
 impl Alert {
@@ -627,6 +707,14 @@ mod tests {
     }
 
     #[test]
+    fn alert_scope_defaults_to_commune_for_old_cache_entries() {
+        let resp: AlertsResponse = serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
+        assert!(resp.alerts.iter().all(|a| a.scope == WarningScope::Commune));
+        let json = serde_json::to_string(&resp.alerts[0]).unwrap();
+        assert!(json.contains("\"scope\":\"commune\""), "{json}");
+    }
+
+    #[test]
     fn parse_radar_fixture() {
         let r: RadarResponse = serde_json::from_str(include_str!("../../../tests/fixtures/radar_small.json")).unwrap();
         assert_eq!(r.radar.len(), 25);
@@ -713,6 +801,44 @@ mod tests {
         assert!(parse_ts("2026-12-13T13:15+01:00").is_some());
         assert!(parse_ts("2026-12-13T13:00Z").is_some());
         assert!(parse_ts("not a date").is_none());
+    }
+
+    #[test]
+    fn radar_params_always_request_german_local_time() {
+        let params = radar_params(52.52, 13.405, 20_000, "2026-12-27T10:00:00Z", "2026-12-27T12:00:00Z");
+        let get = |key: &str| params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get("tz"), Some("Europe/Berlin"));
+        assert_eq!(get("distance"), Some("20000"));
+    }
+
+    #[test]
+    fn http_deadline_caps_slow_requests() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read(&mut byte).unwrap_or(0) == 0 { break; }
+                    head.push(byte[0]);
+                }
+                std::thread::sleep(Duration::from_millis(400));
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                );
+            }
+        });
+        let started = Instant::now();
+        let result = with_http_deadline(Duration::from_millis(80), || {
+            get_bytes_url(&format!("http://{addr}/slow"), &[], 1024)
+        });
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_millis(350), "{:?}", started.elapsed());
+        server.join().unwrap();
+        // The thread-local deadline is cleared once the closure returns.
+        assert_eq!(request_timeout(Some(Duration::from_secs(5))), Some(Duration::from_secs(5)));
     }
 
     /// A radar answer over ureq's 10 MiB default (rain over the whole grid)

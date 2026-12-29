@@ -694,6 +694,7 @@ fn alerts_from_cap_lang(feed: &str, lat: f64, lon: f64, prefer: &str) -> Vec<cra
             sender_name: Some("FMI".to_string()),
             url: None,
             is_cancel: false,
+            scope: crate::api::WarningScope::Commune,
         });
     }
     out
@@ -745,6 +746,10 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
             polygons: polys,
             hit_iso: None,
             hit_emma_ids: Vec::new(),
+            scope: crate::api::WarningScope::Commune,
+            identifier: None,
+            area_desc: None,
+            sender_name: None,
         });
     }
     areas.sort_by_key(|a| crate::alerts::severity_rank(Some(&a.severity)));

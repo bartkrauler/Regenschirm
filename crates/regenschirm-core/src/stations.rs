@@ -39,6 +39,13 @@ const NEAR_DUP_KM: f64 = 0.1;
 /// `/sources` keeps retired `current`/`synop` rows with an old `last_record`;
 /// only keep rows that reported within this many days.
 const SOURCE_FRESH_DAYS: i64 = 30;
+/// Cap a station provider's HTTP calls so one stalled endpoint cannot hold
+/// back markers the other providers already returned.
+const STATION_PROVIDER_TIMEOUT: Duration = Duration::from_secs(8);
+/// Failed providers are skipped for a minute so panning does not retry them.
+const STATION_PROVIDER_BACKOFF: Duration = Duration::from_secs(60);
+static PROVIDER_FAILURES: LazyLock<Mutex<HashMap<ProviderId, (Instant, String)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StationMarker {
@@ -478,6 +485,39 @@ pub(crate) fn reset_station_sources_backoff() {
     if let Ok(mut guard) = SOURCES_DOWN_UNTIL.lock() {
         *guard = None;
     }
+    PROVIDER_FAILURES.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+fn provider_failure(provider: ProviderId) -> Option<String> {
+    let now = Instant::now();
+    let mut failures = PROVIDER_FAILURES.lock().unwrap_or_else(|e| e.into_inner());
+    match failures.get(&provider) {
+        Some((until, error)) if now < *until => Some(error.clone()),
+        Some(_) => {
+            failures.remove(&provider);
+            None
+        }
+        None => None,
+    }
+}
+
+fn record_provider_failure(provider: ProviderId, error: &str) {
+    PROVIDER_FAILURES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            provider,
+            (Instant::now() + STATION_PROVIDER_BACKOFF, error.to_string()),
+        );
+}
+
+fn clear_provider_failure(provider: ProviderId) {
+    PROVIDER_FAILURES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&provider);
 }
 
 fn trip_sources_backoff() {
@@ -697,6 +737,43 @@ fn providers_in_bbox(north: f64, south: f64, west: f64, east: f64) -> Vec<Provid
     out
 }
 
+fn fetch_provider_stations(
+    provider: ProviderId,
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+) -> ApiResult<Vec<StationMarker>> {
+    match provider {
+        ProviderId::Dwd => fetch_brightsky(north, south, west, east),
+        ProviderId::Smhi => crate::provider::smhi::station_markers(),
+        ProviderId::Fmi => crate::provider::fmi::station_markers(),
+        ProviderId::GeoSphere => crate::provider::geosphere::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Nws => crate::provider::nws::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Eccc => crate::provider::eccc::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Dmi => crate::provider::dmi::station_markers_in_bbox(north, south, west, east),
+        ProviderId::MeteoSwiss => crate::provider::meteoswiss::station_markers_in_bbox(north, south, west, east),
+        ProviderId::MetEireann => crate::provider::met_eireann::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Imgw => crate::provider::imgw::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Lhmt => crate::provider::lhmt::station_markers_in_bbox(north, south, west, east),
+        ProviderId::MeteoLux => crate::provider::meteolux::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Hko => crate::provider::hko::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Nea => crate::provider::nea::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Chmi => crate::provider::chmi::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Dhmz => crate::provider::dhmz::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Arso => crate::provider::arso::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Imo => crate::provider::imo::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Rmi => crate::provider::rmi::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Ilmateenistus => crate::provider::ilmateenistus::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Anm => crate::provider::anm::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Dpc => crate::provider::dpc::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Jma => crate::provider::jma::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Ipma => crate::provider::ipma::station_markers_in_bbox(north, south, west, east),
+        ProviderId::Lvgmc => crate::provider::lvgmc::station_markers_in_bbox(north, south, west, east),
+        _ => Ok(Vec::new()),
+    }
+}
+
 fn fetch_in_bbox_with_providers(
     north: f64,
     south: f64,
@@ -706,39 +783,22 @@ fn fetch_in_bbox_with_providers(
     if ![north, south, west, east].iter().all(|v| v.is_finite()) {
         return Ok((Vec::new(), Vec::new()));
     }
-    // Providers fetch concurrently: on a cold cache one provider outage must
-    // not delay markers another provider already returned (merge_results
-    // keeps whatever succeeded).
+    // Providers fetch concurrently with a per-provider HTTP deadline. A slow
+    // provider times out on its own instead of holding back the others, and a
+    // failed provider is backed off briefly so panning retries fast.
     let providers = providers_in_bbox(north, south, west, east);
     let results = crate::provider::map_ordered(&providers, providers.len().min(8), |&provider| {
-        match provider {
-            ProviderId::Dwd => fetch_brightsky(north, south, west, east),
-            ProviderId::Smhi => crate::provider::smhi::station_markers(),
-            ProviderId::Fmi => crate::provider::fmi::station_markers(),
-            ProviderId::GeoSphere => crate::provider::geosphere::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Nws => crate::provider::nws::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Eccc => crate::provider::eccc::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Dmi => crate::provider::dmi::station_markers_in_bbox(north, south, west, east),
-            ProviderId::MeteoSwiss => crate::provider::meteoswiss::station_markers_in_bbox(north, south, west, east),
-            ProviderId::MetEireann => crate::provider::met_eireann::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Imgw => crate::provider::imgw::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Lhmt => crate::provider::lhmt::station_markers_in_bbox(north, south, west, east),
-            ProviderId::MeteoLux => crate::provider::meteolux::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Hko => crate::provider::hko::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Nea => crate::provider::nea::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Chmi => crate::provider::chmi::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Dhmz => crate::provider::dhmz::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Arso => crate::provider::arso::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Imo => crate::provider::imo::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Rmi => crate::provider::rmi::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Ilmateenistus => crate::provider::ilmateenistus::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Anm => crate::provider::anm::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Dpc => crate::provider::dpc::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Jma => crate::provider::jma::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Ipma => crate::provider::ipma::station_markers_in_bbox(north, south, west, east),
-            ProviderId::Lvgmc => crate::provider::lvgmc::station_markers_in_bbox(north, south, west, east),
-            _ => Ok(Vec::new()),
+        if let Some(error) = provider_failure(provider) {
+            return Err(error);
         }
+        let result = crate::api::with_http_deadline(STATION_PROVIDER_TIMEOUT, || {
+            fetch_provider_stations(provider, north, south, west, east)
+        });
+        match &result {
+            Ok(_) => clear_provider_failure(provider),
+            Err(error) => record_provider_failure(provider, error),
+        }
+        result
     });
     let mut used = Vec::new();
     for (provider, result) in providers.iter().zip(results.iter()) {
@@ -1104,6 +1164,23 @@ mod tests {
         assert!(!providers_in_bbox(60.1, 59.8, 10.9, 11.2).contains(&ProviderId::Smhi));
         assert!(available_in_bbox(55.8, 55.6, 12.4, 12.6));
         assert!(providers_in_bbox(55.8, 55.6, 12.4, 12.6).contains(&ProviderId::Dmi));
+    }
+
+    #[test]
+    fn failed_station_provider_is_backed_off_until_expiry_or_reset() {
+        let provider = ProviderId::Bmkg;
+        clear_provider_failure(provider);
+        assert!(provider_failure(provider).is_none());
+        record_provider_failure(provider, "timed out");
+        assert_eq!(provider_failure(provider).as_deref(), Some("timed out"));
+        PROVIDER_FAILURES.lock().unwrap().insert(
+            provider,
+            (Instant::now() - Duration::from_secs(1), "expired".into()),
+        );
+        assert!(provider_failure(provider).is_none());
+        record_provider_failure(provider, "again");
+        clear_provider_failure(provider);
+        assert!(provider_failure(provider).is_none());
     }
 
     #[test]

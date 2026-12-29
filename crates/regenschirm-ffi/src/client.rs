@@ -569,6 +569,8 @@ impl ClientState {
                     source: a.source.into(),
                     source_label: alerts::alert_source_label(&a),
                     is_civil: alerts::is_civil(&a),
+                    scope: a.scope.into(),
+                    scope_label: alerts::scope_label(a.scope),
                     area_desc: a.area_desc.clone(),
                     sender_name: a.sender_name.clone(),
                     url: a.url.clone(),
@@ -715,7 +717,11 @@ impl ClientState {
             .unwrap_or_else(|| regenschirm_core::provider::capabilities(regenschirm_core::provider::ProviderId::Dwd).into());
         // A warning-polygons-only map appears once polygons exist; MeteoAlarm
         // members without polygon geometry stay list-only.
-        if capabilities.warning_map && !capabilities.radar && !capabilities.lightning_map {
+        if capabilities.warning_map
+            && !capabilities.radar
+            && !capabilities.lightning_map
+            && !capabilities.station
+        {
             capabilities.has_map = self.warning_map.as_ref().is_some_and(|map| !map.is_empty());
         }
         let map_visible = capabilities.has_map;
@@ -1461,7 +1467,7 @@ impl RegenschirmClient {
         else {
             return Vec::new();
         };
-        regenschirm_core::map_layers::unified_timeline(&radar_timestamps, layer, Utc::now())
+        regenschirm_core::map_layers::unified_timeline(&radar_timestamps, layer, lat, lon, Utc::now())
             .into_iter()
             .map(|s| FfiTimelineSlot { timestamp: s.timestamp, is_model: s.is_model })
             .collect()
@@ -1537,20 +1543,6 @@ impl RegenschirmClient {
             attribution: regenschirm_core::road_weather::ATTRIBUTION.to_string(),
         }))
     }
-
-    /// True when at least one wired provider owns part of the given
-    /// viewport — the same sampling as `fetch_station_clusters` — so the
-    /// toggle is offered even when the place itself has no station data.
-    pub fn station_markers_available(
-        &self,
-        north: f64,
-        south: f64,
-        west: f64,
-        east: f64,
-    ) -> bool {
-        regenschirm_core::stations::available_in_bbox(north, south, west, east)
-    }
-
     /// Fetch and cluster weather-station markers inside a viewport bounding box.
     pub fn fetch_station_clusters(
         &self,
@@ -1595,30 +1587,23 @@ impl RegenschirmClient {
     /// Current observation and forecast at a station's coordinates without
     /// changing the active location (used by the map station detail view).
     pub fn fetch_station_detail(&self, lat: f64, lon: f64) -> Result<FfiStationDetail, FfiError> {
-        let (cache, tz, u, settings) = self.with_state(|s| {
-            (
-                s.cache.clone(),
-                if s.tz.is_empty() { "Etc/UTC".to_string() } else { s.tz.clone() },
-                s.units,
-                s.settings.clone(),
-            )
+        let (cache, u, settings) = self.with_state(|s| {
+            (s.cache.clone(), s.units, s.settings.clone())
         });
-        let now = chrono::Local::now();
-        let today = now.date_naive().to_string();
+        let (date, last, tz, now_fixed) = station_detail_time(lat, lon, Utc::now());
         let cur = regenschirm_core::provider::current_weather(lat, lon, &tz).map_err(err)?;
         let weather = regenschirm_core::provider::weather(
             &cache,
             lat,
             lon,
-            &today,
-            &(now.date_naive() + chrono::Duration::days(10)).to_string(),
+            &date,
+            &last,
             &tz,
             settings.horizon_extend,
             false,
         )
         .map_err(err)?;
         let w = &cur.weather;
-        let now_fixed = now.fixed_offset();
         let hourly = viewmodel::next_48(&weather.weather, now_fixed)
             .iter()
             .map(|r| FfiHourlyRecord {
@@ -1742,9 +1727,7 @@ impl RegenschirmClient {
     ) -> Result<FfiMapLayerImage, FfiError> {
         let (lat, lon, _) = self.loc()?;
         let radius = self.with_state(|s| {
-            regenschirm_core::map_layers::fetch_radius_m(
-                regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64,
-            )
+            regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64
         });
         let attribution = regenschirm_core::map_layers::layers(lat, lon)
             .iter()
@@ -1804,7 +1787,7 @@ impl RegenschirmClient {
         let now = chrono::Local::now();
         let date = floor5(now - chrono::Duration::hours(2)).to_rfc3339();
         let last = floor5(now + chrono::Duration::hours(2)).to_rfc3339();
-        let resp = match api::radar(req_lat, req_lon, distance, &date, &last, &tz) {
+        let resp = match api::radar(req_lat, req_lon, distance, &date, &last) {
             Ok(resp) => resp,
             Err(e) => {
                 self.mark_failed(lat, lon, generation, "radar", ttl::RADAR_TTL_SECS);
@@ -2239,6 +2222,9 @@ impl RegenschirmClient {
                 headline: area.headline.clone(), description: area.description.clone(),
                 instruction: area.instruction.clone(), expires: area.expires.clone(),
                 validity,
+                scope: area.scope.into(),
+                scope_label: alerts::scope_label(area.scope),
+                area_desc: area.area_desc.clone(),
             })
         })
     }
@@ -2627,7 +2613,7 @@ impl RegenschirmClient {
                     cache_name, req_lat, req_lon, ttl::RADAR_TTL_SECS as i64,
                 ) {
                     Some((cached, _)) if !cached.radar.is_empty() => cached,
-                    _ => match api::radar(req_lat, req_lon, distance, &date, &last, &tz) {
+                    _ => match api::radar(req_lat, req_lon, distance, &date, &last) {
                         Ok(resp) => {
                             if !resp.radar.is_empty() {
                                 cache.save(cache_name, req_lat, req_lon, &resp);
@@ -2774,6 +2760,24 @@ impl RegenschirmClient {
     }
 }
 
+/// Local date, ten-day range, timezone and local clock for a tapped station,
+/// based on the station's own offset rather than the active place.
+fn station_detail_time(
+    lat: f64,
+    lon: f64,
+    now_utc: DateTime<Utc>,
+) -> (String, String, String, DateTime<FixedOffset>) {
+    let offset = regenschirm_core::provider::place_offset(lat, lon, now_utc);
+    let today = now_utc.with_timezone(&offset).date_naive();
+    let last_day = today + chrono::Duration::days(10);
+    (
+        format!("{}T00:00:00{}", today, offset),
+        format!("{}T00:00:00{}", last_day, offset),
+        offset.to_string(),
+        now_utc.with_timezone(&offset),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2907,5 +2911,17 @@ mod tests {
         assert!(!eccc_wind.legend.stops.is_empty());
         assert_eq!(eccc.iter().find(|l| l.id == "model-precip").unwrap().legend.unit, "mm");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn station_detail_uses_the_stations_own_timezone() {
+        let now = DateTime::parse_from_rfc3339("2026-12-28T00:30:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (date, last, tz, local) = station_detail_time(40.7128, -74.006, now);
+        assert_eq!(tz, "-05:00");
+        assert_eq!(date, "2026-12-27T00:00:00-05:00");
+        assert_eq!(last, "2027-01-06T00:00:00-05:00");
+        assert_eq!(local.date_naive().to_string(), "2026-12-27");
     }
 }

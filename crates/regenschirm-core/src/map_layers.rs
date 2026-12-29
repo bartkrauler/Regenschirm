@@ -408,30 +408,32 @@ fn format_timestamp(ts: DateTime<Utc>, offset: FixedOffset) -> String {
 
 /// Build a seamless timeline combining sorted/deduplicated past/nowcast radar
 /// timestamps with future forecast slots snapped to `layer.step_hours`.
-/// Model timestamps keep the radar's location offset so clock labels and the
-/// radar -> model transition never jump between local time and UTC.
+/// Model timestamps use the place's local offset at each forecast instant so
+/// clock labels are right without radar data and across DST switches.
 pub fn unified_timeline(
     radar_timestamps: &[String],
     layer: &MapLayer,
+    lat: f64,
+    lon: f64,
     now: DateTime<Utc>,
 ) -> Vec<TimelineSlot> {
-    let mut parsed: Vec<(DateTime<FixedOffset>, String)> = radar_timestamps
+    let mut parsed: Vec<DateTime<FixedOffset>> = radar_timestamps
         .iter()
-        .filter_map(|raw| parse_ts(raw).map(|ts| (ts, raw.clone())))
+        .filter_map(|raw| parse_ts(raw))
         .collect();
-    parsed.sort_by_key(|(ts, _)| ts.timestamp());
-    parsed.dedup_by(|a, b| a.0.timestamp() == b.0.timestamp());
-    let display_offset = parsed
-        .last()
-        .map(|(ts, _)| *ts.offset())
-        .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC offset"));
+    parsed.sort_by_key(|ts| ts.timestamp());
+    parsed.dedup_by(|a, b| a.timestamp() == b.timestamp());
 
     let mut seen: HashSet<i64> = HashSet::new();
     let mut slots: Vec<TimelineSlot> = parsed
         .iter()
-        .filter_map(|(ts, raw)| {
-            seen.insert(ts.timestamp()).then(|| TimelineSlot {
-                timestamp: raw.clone(),
+        .filter_map(|ts| {
+            let utc = ts.with_timezone(&Utc);
+            seen.insert(utc.timestamp()).then(|| TimelineSlot {
+                timestamp: format_timestamp(
+                    utc,
+                    crate::provider::place_offset(lat, lon, utc),
+                ),
                 is_model: false,
             })
         })
@@ -441,7 +443,7 @@ pub fn unified_timeline(
     }
     let last_radar = parsed
         .last()
-        .map(|(ts, _)| ts.with_timezone(&Utc))
+        .map(|ts| ts.with_timezone(&Utc))
         .unwrap_or(now);
     let cutoff = last_radar.max(now);
 
@@ -472,8 +474,9 @@ pub fn unified_timeline(
             continue;
         }
         if cursor > cutoff && seen.insert(cursor.timestamp()) {
+            let offset = crate::provider::place_offset(lat, lon, cursor);
             slots.push(TimelineSlot {
-                timestamp: format_timestamp(cursor, display_offset),
+                timestamp: format_timestamp(cursor, offset),
                 is_model: true,
             });
         }
@@ -521,9 +524,14 @@ fn request(layer: &MapLayer, bbox: &str, time_iso: Option<&str>) -> Vec<(&'stati
 }
 
 /// Model WMS images are 512 px; cap their coverage so wind barbs stay legible
-/// even when the user's radar-coverage setting is 500 km.
-pub fn fetch_radius_m(radar_radius_m: f64) -> f64 {
-    radar_radius_m.clamp(1_000.0, 110_000.0)
+/// even when the user's radar-coverage setting is 500 km. Static layers keep
+/// the full radar radius so the satellite overlay aligns with the radar.
+fn effective_radius_m(layer: &MapLayer, radar_radius_m: f64) -> f64 {
+    if layer.supports_time {
+        radar_radius_m.clamp(1_000.0, 110_000.0)
+    } else {
+        radar_radius_m
+    }
 }
 
 /// Fetch one layer around the place at its default/latest time.
@@ -532,7 +540,8 @@ pub fn fetch(id: &str, lat: f64, lon: f64, radius_m: f64) -> ApiResult<MapLayerI
 }
 
 /// Fetch one layer around the place for an optional ISO-8601 UTC `TIME` slot.
-/// `radius_m` matches the radar coverage so the image and radar overlay align.
+/// `radius_m` matches the radar coverage so the image and radar overlay align;
+/// timed model layers are capped to 110 km inside `fetch_at`.
 pub fn fetch_at(
     id: &str,
     lat: f64,
@@ -544,6 +553,7 @@ pub fn fetch_at(
         .iter()
         .find(|layer| layer.id == id)
         .ok_or_else(|| "map layer not available".to_string())?;
+    let radius_m = effective_radius_m(layer, radius_m);
     let (min_x, min_y, max_x, max_y, north, south, west, east) =
         crate::provider::wms_mercator_box(lat, lon, radius_m);
     let bbox = if layer.mercator_bbox {
@@ -612,25 +622,25 @@ mod tests {
             "2026-12-27T09:00:00Z".to_string(),
             "2026-12-27T12:00:00Z".to_string(),
         ];
-        let slots = unified_timeline(&radar, &DWD_PRECIP, now);
-        assert_eq!(slots[0], TimelineSlot { timestamp: radar[0].clone(), is_model: false });
-        assert_eq!(slots[1], TimelineSlot { timestamp: radar[1].clone(), is_model: false });
+        let slots = unified_timeline(&radar, &DWD_PRECIP, 52.52, 13.405, now);
+        assert_eq!(slots[0], TimelineSlot { timestamp: "2026-12-27T10:00:00+01:00".into(), is_model: false });
+        assert_eq!(slots[1], TimelineSlot { timestamp: "2026-12-27T13:00:00+01:00".into(), is_model: false });
         assert!(slots[2].is_model);
-        assert_eq!(slots[2].timestamp, "2026-12-27T15:00:00Z");
-        assert_eq!(slots.last().unwrap().timestamp, "2027-01-01T00:00:00Z");
+        assert_eq!(slots[2].timestamp, "2026-12-27T16:00:00+01:00");
+        assert_eq!(slots.last().unwrap().timestamp, "2027-01-01T01:00:00+01:00");
 
         // Just before a new run publishes (~10 h after 06Z), DWD T2M/UV10M
         // switch from 1 h to UTC-aligned 3 h steps by +78 h and stop at +120 h.
         let pre_publish = parse_ts("2026-12-27T15:00:00Z").unwrap().with_timezone(&Utc);
-        let dwd_t2m = unified_timeline(&[], &DWD_TEMP, pre_publish);
-        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T10:00:00Z"));
-        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T11:00:00Z"));
-        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T12:00:00Z"));
-        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T13:00:00Z"));
-        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T14:00:00Z"));
-        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T15:00:00Z"));
-        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2027-01-01T09:00:00Z"));
-        assert_eq!(dwd_t2m.last().unwrap().timestamp, "2027-01-01T03:00:00Z");
+        let dwd_t2m = unified_timeline(&[], &DWD_TEMP, 52.52, 13.405, pre_publish);
+        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T11:00:00+01:00"));
+        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T12:00:00+01:00"));
+        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T13:00:00+01:00"));
+        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T14:00:00+01:00"));
+        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T15:00:00+01:00"));
+        assert!(dwd_t2m.iter().any(|s| s.timestamp == "2026-12-30T16:00:00+01:00"));
+        assert!(!dwd_t2m.iter().any(|s| s.timestamp == "2027-01-01T10:00:00+01:00"));
+        assert_eq!(dwd_t2m.last().unwrap().timestamp, "2027-01-01T04:00:00+01:00");
         for slot in &dwd_t2m {
             let ts = parse_ts(&slot.timestamp).unwrap().with_timezone(&Utc);
             if ts >= parse_ts("2026-12-30T12:00:00Z").unwrap().with_timezone(&Utc) {
@@ -640,23 +650,24 @@ mod tests {
 
         // Exact 10 h lag boundary stays inside the 06Z run's +78 h/+120 h limits.
         let ten_h_lag = parse_ts("2026-12-27T16:00:00Z").unwrap().with_timezone(&Utc);
-        let dwd_boundary = unified_timeline(&[], &DWD_TEMP, ten_h_lag);
-        assert!(dwd_boundary.iter().any(|s| s.timestamp == "2026-12-30T11:00:00Z"));
-        assert!(dwd_boundary.iter().any(|s| s.timestamp == "2026-12-30T12:00:00Z"));
-        assert!(!dwd_boundary.iter().any(|s| s.timestamp == "2026-12-30T13:00:00Z"));
-        assert_eq!(dwd_boundary.last().unwrap().timestamp, "2027-01-01T06:00:00Z");
+        let dwd_boundary = unified_timeline(&[], &DWD_TEMP, 52.52, 13.405, ten_h_lag);
+        assert!(dwd_boundary.iter().any(|s| s.timestamp == "2026-12-30T12:00:00+01:00"));
+        assert!(dwd_boundary.iter().any(|s| s.timestamp == "2026-12-30T13:00:00+01:00"));
+        assert!(!dwd_boundary.iter().any(|s| s.timestamp == "2026-12-30T14:00:00+01:00"));
+        assert_eq!(dwd_boundary.last().unwrap().timestamp, "2027-01-01T07:00:00+01:00");
 
         // ECCC HRDPS stops before +48 h of the 06Z run during publish lag.
-        let eccc = unified_timeline(&[], &ECCC_TEMP, pre_publish);
-        assert!(!eccc.iter().any(|s| s.timestamp == "2026-12-29T07:00:00Z"));
-        assert_eq!(eccc.last().unwrap().timestamp, "2026-12-29T05:00:00Z");
+        let eccc = unified_timeline(&[], &ECCC_TEMP, 43.65, -79.38, pre_publish);
+        assert!(!eccc.iter().any(|s| s.timestamp == "2026-12-29T02:00:00-05:00"));
+        assert_eq!(eccc.last().unwrap().timestamp, "2026-12-29T00:00:00-05:00");
         assert_eq!(
-            unified_timeline(&[], &ECCC_TEMP, ten_h_lag).last().unwrap().timestamp,
-            "2026-12-29T06:00:00Z",
+            unified_timeline(&[], &ECCC_TEMP, 43.65, -79.38, ten_h_lag)
+                .last().unwrap().timestamp,
+            "2026-12-29T01:00:00-05:00",
         );
 
         // Static satellite layer does not append model slots.
-        let static_slots = unified_timeline(&radar, &SATELLITE, now);
+        let static_slots = unified_timeline(&radar, &SATELLITE, 52.52, 13.405, now);
         assert_eq!(static_slots.len(), 2);
     }
 
@@ -671,7 +682,7 @@ mod tests {
             "not a timestamp".to_string(),
             "2026-12-27T11:00:00Z".to_string(),
         ];
-        let slots = unified_timeline(&radar, &DWD_TEMP, now);
+        let slots = unified_timeline(&radar, &DWD_TEMP, 52.52, 13.405, now);
         let radar_slots: Vec<_> = slots.iter().filter(|s| !s.is_model).collect();
         assert_eq!(radar_slots.len(), 3, "duplicate and invalid radar timestamps dropped");
         let epochs: Vec<_> = slots
@@ -682,13 +693,13 @@ mod tests {
         let first_model = first_model_index(&slots).expect("model slots present");
         assert!(slots[..first_model].iter().all(|s| !s.is_model));
         assert!(slots[first_model..].iter().all(|s| s.is_model));
-        assert_eq!(slots[first_model].timestamp, "2026-12-27T13:00:00Z");
+        assert_eq!(slots[first_model].timestamp, "2026-12-27T14:00:00+01:00");
 
         // Stale radar timestamps never create model slots in the past.
         let stale = vec!["2026-12-27T07:00:00Z".to_string()];
-        let future = unified_timeline(&stale, &DWD_TEMP, now);
-        assert_eq!(future.iter().filter(|s| s.is_model).next().unwrap().timestamp, "2026-12-27T11:00:00Z");
-        let only_radar = unified_timeline(&stale, &SATELLITE, now);
+        let future = unified_timeline(&stale, &DWD_TEMP, 52.52, 13.405, now);
+        assert_eq!(future.iter().filter(|s| s.is_model).next().unwrap().timestamp, "2026-12-27T12:00:00+01:00");
+        let only_radar = unified_timeline(&stale, &SATELLITE, 52.52, 13.405, now);
         assert_eq!(only_radar.len(), 1);
     }
 
@@ -696,12 +707,41 @@ mod tests {
     fn unified_timeline_keeps_radar_timezone_offset_for_model_slots() {
         let now = parse_ts("2026-12-27T10:15:00Z").unwrap().with_timezone(&Utc);
         let radar = vec!["2026-12-27T12:00:00+01:00".to_string()];
-        let slots = unified_timeline(&radar, &DWD_TEMP, now);
+        let slots = unified_timeline(&radar, &DWD_TEMP, 52.52, 13.405, now);
         assert_eq!(slots[0].timestamp, "2026-12-27T12:00:00+01:00");
         let first_model = &slots[first_model_index(&slots).unwrap()];
         assert_eq!(first_model.timestamp, "2026-12-27T13:00:00+01:00");
         let ts = parse_ts(&first_model.timestamp).unwrap();
-        assert_eq!(ts.hour(), 13, "model clock stays in the radar's local time");
+        assert_eq!(ts.hour(), 13, "model clock uses the place's local time");
+    }
+
+    #[test]
+    fn unified_timeline_uses_place_offset_without_radar_and_across_dst() {
+        let now = parse_ts("2026-12-27T10:15:00Z").unwrap().with_timezone(&Utc);
+        let berlin = unified_timeline(&[], &DWD_TEMP, 52.52, 13.405, now);
+        assert!(berlin.iter().all(|s| s.timestamp.ends_with("+01:00")), "{berlin:?}");
+        assert_eq!(berlin[0].timestamp, "2026-12-27T12:00:00+01:00");
+
+        let toronto = unified_timeline(&[], &ECCC_TEMP, 43.65, -79.38, now);
+        assert!(toronto.iter().all(|s| s.timestamp.ends_with("-05:00")), "{toronto:?}");
+        assert_eq!(toronto[0].timestamp, "2026-12-27T06:00:00-05:00");
+
+        let dst_now = parse_ts("2026-03-28T10:15:00Z").unwrap().with_timezone(&Utc);
+        let dst = unified_timeline(&[], &DWD_TEMP, 52.52, 13.405, dst_now);
+        assert!(dst.iter().any(|s| s.timestamp == "2026-03-28T13:00:00+01:00"), "{dst:?}");
+        assert!(dst.iter().any(|s| s.timestamp == "2026-03-29T14:00:00+02:00"), "{dst:?}");
+    }
+
+    #[test]
+    fn unified_timeline_normalizes_radar_frames_to_the_place_offset() {
+        let now = parse_ts("2026-12-27T10:15:00Z").unwrap().with_timezone(&Utc);
+        let radar = vec!["2026-12-27T12:00:00+00:00".to_string()];
+        let slots = unified_timeline(&radar, &DWD_TEMP, 52.52, 13.405, now);
+        assert_eq!(slots[0].timestamp, "2026-12-27T13:00:00+01:00");
+        assert!(slots[1..].iter().all(|s| s.timestamp.ends_with("+01:00")), "{slots:?}");
+        assert!(slots.iter().all(|s| parse_ts(&s.timestamp)
+            .is_some_and(|ts| ts.with_timezone(&Utc) >= parse_ts("2026-12-27T12:00:00Z")
+                .unwrap().with_timezone(&Utc))));
     }
 
     #[test]
@@ -743,10 +783,12 @@ mod tests {
     }
 
     #[test]
-    fn model_fetch_radius_stays_local_for_large_radar_coverage() {
-        assert_eq!(fetch_radius_m(500_000.0), 110_000.0);
-        assert_eq!(fetch_radius_m(150_000.0), 110_000.0);
-        assert_eq!(fetch_radius_m(100_000.0), 100_000.0);
+    fn model_fetch_radius_is_capped_but_static_layers_keep_radar_coverage() {
+        assert_eq!(effective_radius_m(&DWD_TEMP, 500_000.0), 110_000.0);
+        assert_eq!(effective_radius_m(&DWD_TEMP, 150_000.0), 110_000.0);
+        assert_eq!(effective_radius_m(&DWD_TEMP, 100_000.0), 100_000.0);
+        assert_eq!(effective_radius_m(&SATELLITE, 500_000.0), 500_000.0);
+        assert_eq!(effective_radius_m(&SATELLITE, 150_000.0), 150_000.0);
     }
 
     #[test]

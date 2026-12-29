@@ -6,7 +6,7 @@
 //! mirror core 1:1; the exhaustive `From` matches mean a new core variant fails
 //! to compile here until this binding is updated.
 
-use regenschirm_core::api::AlertSource;
+use regenschirm_core::api::{AlertSource, WarningScope};
 use regenschirm_core::daily::PrecipKind;
 use regenschirm_core::external_advisories::{AdvisoryKind, ExternalAdvisory};
 use regenschirm_core::map_layers::{MapLayerKind, MapLayerLegendStyle};
@@ -82,6 +82,19 @@ impl From<FfiMetricKind> for MetricKind {
 }
 
 #[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FfiWarningScope { Commune, Coastal, InlandLake }
+
+impl From<WarningScope> for FfiWarningScope {
+    fn from(scope: WarningScope) -> Self {
+        match scope {
+            WarningScope::Commune => Self::Commune,
+            WarningScope::Coastal => Self::Coastal,
+            WarningScope::InlandLake => Self::InlandLake,
+        }
+    }
+}
+
+#[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FfiAlertSource { Dwd, Nina, Katwarn, Biowapp, Lhp, Police }
 
 impl From<AlertSource> for FfiAlertSource {
@@ -144,6 +157,8 @@ pub struct FfiAlert {
     pub expires: Option<String>, pub color_hex: String, pub validity: String,
     pub source: FfiAlertSource, pub source_label: String,
     pub is_civil: bool,
+    pub scope: FfiWarningScope,
+    pub scope_label: Option<String>,
     pub area_desc: Option<String>, pub sender_name: Option<String>,
     pub url: Option<String>,
     pub is_cancel: bool,
@@ -574,6 +589,8 @@ pub struct FfiWarningPopup {
     pub event: String, pub severity: String, pub color_hex: String,
     pub headline: String, pub description: String,
     pub instruction: Option<String>, pub expires: Option<String>, pub validity: String,
+    pub scope: FfiWarningScope, pub scope_label: Option<String>,
+    pub area_desc: Option<String>,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]

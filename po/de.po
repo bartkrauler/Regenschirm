@@ -1921,3 +1921,12 @@ msgstr "BSH Nordsee"
 
 msgid "BSH Baltic Sea"
 msgstr "BSH Ostsee"
+
+msgid "Coast"
+msgstr "Küste"
+
+msgid "Inland lake"
+msgstr "Binnensee"
+
+msgid "until further notice"
+msgstr "bis auf Weiteres"

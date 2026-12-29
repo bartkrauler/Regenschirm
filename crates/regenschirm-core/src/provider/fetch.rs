@@ -844,7 +844,7 @@ pub fn rain_nowcast(
         ProviderId::Dwd => {
             let date = (now - Duration::minutes(15)).to_rfc3339();
             let last = (now + Duration::hours(2)).to_rfc3339();
-            dwd::rain_nowcast(lat, lon, 20_000, &date, &last, DWD_TZ, now)
+            dwd::rain_nowcast(lat, lon, 20_000, &date, &last, now)
         }
         ProviderId::GeoSphere => geosphere::rain_nowcast(lat, lon, now),
         ProviderId::MetNo => metno::rain_nowcast(lat, lon, now),

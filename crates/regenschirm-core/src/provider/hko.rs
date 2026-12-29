@@ -630,6 +630,7 @@ fn parse_warnings(info: WarningInfo) -> Vec<Alert> {
             sender_name: Some("Hong Kong Observatory".to_string()),
             url: None,
             is_cancel,
+            scope: crate::api::WarningScope::Commune,
         });
     }
     alerts

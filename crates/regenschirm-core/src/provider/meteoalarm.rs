@@ -547,6 +547,7 @@ fn alerts_from_feed(xml: &str, iso: &str, lat: f64, lon: f64) -> Vec<Alert> {
             sender_name: Some("MeteoAlarm".to_string()),
             url: merged.url,
             is_cancel: merged.is_cancel,
+            scope: crate::api::WarningScope::Commune,
         })
         .collect()
 }
@@ -671,6 +672,10 @@ fn warning_map_from_feed(
                 polygons,
                 hit_iso,
                 hit_emma_ids,
+                scope: crate::api::WarningScope::Commune,
+                identifier: None,
+                area_desc: None,
+                sender_name: None,
             })
         })
         .collect();

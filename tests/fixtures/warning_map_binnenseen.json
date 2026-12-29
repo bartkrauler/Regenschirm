@@ -1,0 +1,44 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[9.0, 47.5], [9.5, 47.5], [9.5, 47.8], [9.0, 47.8], [9.0, 47.5]]]
+      },
+      "properties": {
+        "IDENTIFIER": "2.49.0.0.276.0.DWD.PVW.lake-severe",
+        "EVENT": "STURMBÖEN",
+        "SEVERITY": "Severe",
+        "EC_AREA_COLOR": "255 120 0",
+        "HEADLINE": "Amtliche Warnung vor STURMBÖEN",
+        "DESCRIPTION": "Sturmböen auf dem Bodensee.",
+        "INSTRUCTION": "Boote sichern.",
+        "ONSET": "2026-12-28T09:00:00Z",
+        "EXPIRES": null,
+        "AREADESC": "Bodensee",
+        "SENDERNAME": "DWD / Seewetterdienst Hamburg"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[10.0, 47.5], [10.4, 47.5], [10.4, 47.8], [10.0, 47.8], [10.0, 47.5]]]
+      },
+      "properties": {
+        "IDENTIFIER": "lake-minor",
+        "EVENT": "BÖEN",
+        "SEVERITY": "Minor",
+        "EC_AREA_COLOR": "255 235 59",
+        "HEADLINE": "Böen",
+        "DESCRIPTION": "Böen auf dem See.",
+        "ONSET": "2026-12-28T09:00:00Z",
+        "EXPIRES": "2026-12-28T18:00:00Z",
+        "AREADESC": "Chiemsee",
+        "SENDERNAME": "DWD"
+      }
+    }
+  ]
+}

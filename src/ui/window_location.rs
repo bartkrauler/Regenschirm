@@ -604,7 +604,7 @@ impl Ctx {
         self.current.set_provider(Some(regenschirm_core::provider::resolve(lat, lon)));
         // Warning-polygons-only places (MeteoAlarm) get their map once the
         // feed delivered polygons; an empty basemap would not be honest.
-        let warn_only = caps.warning_map && !caps.radar && !caps.lightning_map;
+        let warn_only = caps.warning_map && !caps.radar && !caps.lightning_map && !caps.station;
         self.map.section.root.set_visible(caps.has_map() && !warn_only);
         self.map.set_layers_available(caps.radar, caps.warning_map, caps.storms, caps.map_layers, caps.road_weather);
         self.map.set_quota_note(None);

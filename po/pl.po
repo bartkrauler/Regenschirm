@@ -1924,3 +1924,12 @@ msgstr "BSH Morze Północne"
 
 msgid "BSH Baltic Sea"
 msgstr "BSH Morze Bałtyckie"
+
+msgid "Coast"
+msgstr "Wybrzeże"
+
+msgid "Inland lake"
+msgstr "Jezioro śródlądowe"
+
+msgid "until further notice"
+msgstr "do odwołania"

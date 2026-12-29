@@ -161,6 +161,7 @@ private const val WARNINGS_FILL = "regenschirm-warnings-fill"
 private const val SATELLITE_SOURCE = "regenschirm-satellite"
 private const val SATELLITE_LAYER = "regenschirm-satellite-layer"
 private const val WARNINGS_LINE = "regenschirm-warnings-line"
+private const val WARNINGS_DASH_LAYER = "regenschirm-warnings-dash"
 private const val STORMS_SOURCE = "regenschirm-storms"
 private const val STORMS_POINTS_SOURCE = "regenschirm-storms-points"
 private const val STORMS_ARROWS_SOURCE = "regenschirm-storms-arrows"
@@ -1285,6 +1286,20 @@ fun RadarCard(
     popup?.let { warning ->
         ModalBottomSheet(onDismissRequest = { popup = null }) {
             Column(modifier = Modifier.padding(20.dp)) {
+                warning.scopeLabel?.takeIf { it.isNotBlank() }?.let { scope ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) {
+                        Text(
+                            text = scope,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
                 Text(text = warning.event, style = MaterialTheme.typography.titleLarge)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -1292,10 +1307,18 @@ fun RadarCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = hexColor(warning.colorHex) ?: MaterialTheme.colorScheme.primary,
                 )
-                warning.expires?.let { expires ->
+                warning.areaDesc?.takeIf { it.isNotBlank() }?.let { areaDesc ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = areaDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (warning.validity.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = warning.validity.ifBlank { expires },
+                        text = warning.validity,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -2401,6 +2424,7 @@ private fun RadarMap(
         }
         current.getLayer(WARNINGS_FILL)?.setProperties(PropertyFactory.visibility(visibility))
         current.getLayer(WARNINGS_LINE)?.setProperties(PropertyFactory.visibility(visibility))
+        current.getLayer(WARNINGS_DASH_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
     }
 
     LaunchedEffect(style, stormsPolygons, stormsPoints, stormsArrows, showStorms) {
@@ -2480,6 +2504,7 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
     }
     style.addLayer(fill)
     val line = LineLayer(WARNINGS_LINE, WARNINGS_SOURCE).apply {
+        setFilter(Expression.eq(Expression.get("scope"), "commune"))
         setProperties(
             PropertyFactory.lineColor(Expression.get("color_hex")),
             PropertyFactory.lineOpacity(0.85f),
@@ -2487,6 +2512,16 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
         )
     }
     style.addLayer(line)
+    val dash = LineLayer(WARNINGS_DASH_LAYER, WARNINGS_SOURCE).apply {
+        setFilter(Expression.neq(Expression.get("scope"), "commune"))
+        setProperties(
+            PropertyFactory.lineColor(Expression.get("color_hex")),
+            PropertyFactory.lineOpacity(0.9f),
+            PropertyFactory.lineWidth(2f),
+            PropertyFactory.lineDasharray(arrayOf(2.5f, 2f)),
+        )
+    }
+    style.addLayer(dash)
 
     style.addSource(GeoJsonSource(STORMS_SOURCE))
     style.addLayer(
@@ -2691,25 +2726,58 @@ private fun stationViewportFor(map: MapLibreMap, view: MapView): StationViewport
         PointF(0f, height.toFloat()),
         PointF(width.toFloat(), height.toFloat()),
     )
-    var north = -90.0
-    var south = 90.0
-    var east = -180.0
-    var west = 180.0
+    val lats = ArrayList<Double>(points.size)
+    val lons = ArrayList<Double>(points.size)
     for (point in points) {
         val ll = projection.fromScreenLocation(point)
         if (!ll.latitude.isFinite() || !ll.longitude.isFinite()) return null
-        north = maxOf(north, ll.latitude)
-        south = minOf(south, ll.latitude)
-        east = maxOf(east, ll.longitude)
-        west = minOf(west, ll.longitude)
+        lats.add(ll.latitude)
+        lons.add(ll.longitude)
     }
-    val pad = 0.05
+    val centre = projection.fromScreenLocation(PointF(width / 2f, height / 2f))
+    if (!centre.latitude.isFinite() || !centre.longitude.isFinite()) return null
+    return stationViewportBounds(
+        lats = lats,
+        lons = lons,
+        centreLon = centre.longitude,
+        zoom = map.cameraPosition.zoom.toDouble(),
+    )
+}
+
+private fun normalizeLongitude(lon: Double): Double =
+    ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+
+internal fun stationViewportBounds(
+    lats: List<Double>,
+    lons: List<Double>,
+    centreLon: Double,
+    zoom: Double,
+    pad: Double = 0.05,
+): StationViewport? {
+    if (lats.isEmpty() || lats.size != lons.size) return null
+    if (lats.any { !it.isFinite() } || lons.any { !it.isFinite() } || !centreLon.isFinite()) return null
+    val north = lats.maxOrNull()!!
+    val south = lats.minOrNull()!!
+    val rawWest = lons.minOrNull()!!
+    val rawEast = lons.maxOrNull()!!
+    val (west, east) = if (rawEast - rawWest >= 359.999) {
+        -180.0 to 180.0
+    } else {
+        val deltas = lons.map { normalizeLongitude(it - centreLon) }
+        val minLon = centreLon + deltas.minOrNull()!!
+        val maxLon = centreLon + deltas.maxOrNull()!!
+        if (maxLon - minLon + 2 * pad >= 360.0) {
+            -180.0 to 180.0
+        } else {
+            normalizeLongitude(minLon - pad) to normalizeLongitude(maxLon + pad)
+        }
+    }
     return StationViewport(
         north = (north + pad).coerceAtMost(90.0),
         south = (south - pad).coerceAtLeast(-90.0),
-        west = (west - pad).coerceAtLeast(-180.0),
-        east = (east + pad).coerceAtMost(180.0),
-        zoom = map.cameraPosition.zoom.toDouble(),
+        west = west,
+        east = east,
+        zoom = zoom,
     )
 }
 

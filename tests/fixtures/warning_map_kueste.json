@@ -1,0 +1,46 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "MultiPolygon",
+        "coordinates": [[[[9.5, 54.3], [11.3, 54.3], [11.3, 54.9], [9.5, 54.9], [9.5, 54.3]]]]
+      },
+      "properties": {
+        "AREA_DESC": null,
+        "AREADESC": "Flensburg bis Fehmarn",
+        "WARNCELLID": 501000006,
+        "IDENTIFIER": "2.49.0.0.276.0.DWD.PVW.1",
+        "EVENT": "BÖEN",
+        "SEVERITY": "Minor",
+        "EC_AREA_COLOR": "255 235 59",
+        "HEADLINE": "Amtliche Warnung des Seewetterdienstes Hamburg vor BÖEN",
+        "DESCRIPTION": "Böen von 7 Beaufort aus West.",
+        "INSTRUCTION": null,
+        "ONSET": "2026-12-28T08:46:00Z",
+        "EXPIRES": null,
+        "SENDERNAME": "DWD / Seewetterdienst Hamburg"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[9.5, 54.3], [11.3, 54.3], [11.3, 54.9], [9.5, 54.9], [9.5, 54.3]]]
+      },
+      "properties": {
+        "IDENTIFIER": "expired-coastal",
+        "EVENT": "BÖEN",
+        "SEVERITY": "Minor",
+        "EC_AREA_COLOR": "255 235 59",
+        "HEADLINE": "Expired",
+        "DESCRIPTION": "Expired",
+        "INSTRUCTION": null,
+        "ONSET": "2026-12-27T08:46:00Z",
+        "EXPIRES": "2026-12-27T12:00:00Z",
+        "SENDERNAME": "DWD"
+      }
+    }
+  ]
+}

@@ -856,6 +856,7 @@ fn alerts_from_feed(
             }),
             url,
             is_cancel: false,
+            scope: crate::api::WarningScope::Commune,
         });
     }
     out.sort_by(|a, b| {
@@ -903,6 +904,10 @@ fn warning_map_from_feed(
             polygons,
             hit_iso: None,
             hit_emma_ids: Vec::new(),
+            scope: crate::api::WarningScope::Commune,
+            identifier: None,
+            area_desc: None,
+            sender_name: None,
         });
     }
     areas.sort_by_key(|area| crate::alerts::severity_rank(Some(&area.severity)));

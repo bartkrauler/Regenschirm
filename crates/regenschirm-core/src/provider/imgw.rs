@@ -337,6 +337,7 @@ fn alerts_from_json(raw: &str, lat: f64, lon: f64, now: DateTime<Utc>) -> ApiRes
                 sender_name: biuro,
                 url: None,
                 is_cancel: false,
+                scope: crate::api::WarningScope::Commune,
             })
         })
         .collect();

@@ -61,6 +61,7 @@ pub struct MapSection {
     slot_overlays: Rc<RefCell<HashMap<String, radar::RadarOverlayImage>>>,
     timeline: Rc<RefCell<Vec<regenschirm_core::map_layers::TimelineSlot>>>,
     layer_btn: gtk::MenuButton,
+    has_other_layers: Rc<Cell<bool>>,
     map_layer_credit: gtk::Label,
     settings: Settings,
     current_frame: Rc<Cell<Option<usize>>>,
@@ -948,6 +949,7 @@ impl MapSection {
         let playing = Rc::new(Cell::new(false));
         let autoplay = Rc::new(Cell::new(false));
         let user_frame = Rc::new(Cell::new(false));
+        let has_other_layers = Rc::new(Cell::new(false));
         let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let handler_ids: Rc<RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>> =
             Rc::new(RefCell::new(Vec::new()));
@@ -969,6 +971,7 @@ impl MapSection {
                 slot_overlays: slot_overlays.clone(),
                 timeline: timeline.clone(),
                 layer_btn: layer_btn.clone(),
+                has_other_layers: has_other_layers.clone(),
                 map_layer_credit: map_layer_credit.clone(),
                 settings: settings.clone(),
                 current_frame: current_frame.clone(), data_gen: data_gen.clone(),
@@ -1066,7 +1069,7 @@ impl MapSection {
             map_layer_area, map_layer, map_layer_gen, map_layer_loading, map_layer_cache,
             layer_list_box, layer_buttons, layer_updating, selected_layer,
             current_overlay_key, slot_overlays, timeline,
-            layer_btn, map_layer_credit, settings: settings.clone(),
+            layer_btn, has_other_layers, map_layer_credit, settings: settings.clone(),
             warnings_area, storm_area, rain_toggle, storm_toggle, warn_toggle,
             playbar: playbar_wrap.clone().upcast(),
             legend_intensity, legend_model, legend_storm, legend_area,
@@ -1311,6 +1314,11 @@ impl MapSection {
             self.apply_timeline(model_ts.as_deref(), model_ts.is_none());
         } else {
             self.apply_timeline(previous_ts.as_deref(), previous_ts.is_none());
+            if self.timeline.borrow().is_empty() {
+                self.map_layer_area.set_visible(true);
+                self.map_layer_credit.set_visible(true);
+                self.fetch_map_layer_at(layer.id, None);
+            }
         }
         self.update_model_legend();
     }
@@ -1351,9 +1359,13 @@ impl MapSection {
     fn rebuild_timeline(&self) {
         let radar = self.timestamps.borrow().clone();
         let selected = self.selected_layer.borrow().clone();
+        let location = self.location.get();
         let slots = match selected.as_deref().and_then(|id| self.current_layer(id)) {
             Some(layer) if layer.supports_time && layer.max_hours > 0 => {
-                regenschirm_core::map_layers::unified_timeline(&radar, &layer, chrono::Utc::now())
+                let (lat, lon) = location.unwrap_or((0.0, 0.0));
+                regenschirm_core::map_layers::unified_timeline(
+                    &radar, &layer, lat, lon, chrono::Utc::now(),
+                )
             }
             _ => radar
                 .into_iter()
@@ -1378,12 +1390,7 @@ impl MapSection {
             return;
         }
         let start = preferred
-            .and_then(|ts| {
-                self.timeline
-                    .borrow()
-                    .iter()
-                    .position(|slot| slot.timestamp == ts)
-            })
+            .and_then(|ts| timeline_slot_index(&self.timeline.borrow(), ts))
             .unwrap_or_else(|| {
                 if follow_now {
                     let stamps: Vec<String> = self
@@ -1430,11 +1437,9 @@ impl MapSection {
             self.map_layer_area.queue_draw();
             return;
         }
-        let radius = regenschirm_core::map_layers::fetch_radius_m(
-            regenschirm_core::settings::radar_radius_m(
-                &self.settings.string("radar-coverage"),
-            ) as f64,
-        );
+        let radius = regenschirm_core::settings::radar_radius_m(
+            &self.settings.string("radar-coverage"),
+        ) as f64;
         let generation = self.map_layer_gen.get().wrapping_add(1);
         self.map_layer_gen.set(generation);
         // Keep the previous image visible while the next slot loads; only a
@@ -1524,29 +1529,17 @@ impl MapSection {
             return None;
         }
         let points = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h), (w / 2.0, h / 2.0)];
-        let mut north = f64::NEG_INFINITY;
-        let mut south = f64::INFINITY;
-        let mut east = f64::NEG_INFINITY;
-        let mut west = f64::INFINITY;
+        let mut coords = Vec::with_capacity(points.len());
         for (x, y) in points {
             let (lat, lon) = self.viewport.widget_coords_to_location(&self.map, x, y);
             if lat.is_finite() && lon.is_finite() {
-                north = north.max(lat);
-                south = south.min(lat);
-                east = east.max(lon);
-                west = west.min(lon);
+                coords.push((lat, lon));
             }
         }
-        if !north.is_finite() || !south.is_finite() || !west.is_finite() || !east.is_finite() {
-            return None;
-        }
-        let pad = 0.05;
-        Some((
-            (north + pad).min(90.0),
-            (south - pad).max(-90.0),
-            west - pad,
-            east + pad,
-        ))
+        let centre = self
+            .viewport
+            .widget_coords_to_location(&self.map, w / 2.0, h / 2.0);
+        station_bbox_from_points(&coords, centre, 0.05)
     }
 
     fn on_viewport_changed(&self) {
@@ -1559,7 +1552,6 @@ impl MapSection {
             self.stations_toggle.set_visible(false);
         } else {
             self.stations_toggle.set_visible(true);
-            self.layer_btn.set_visible(true);
             if self.stations_toggle.is_active() {
                 self.schedule_stations_fetch();
             }
@@ -1573,11 +1565,12 @@ impl MapSection {
             self.road_toggle.set_visible(false);
         } else {
             self.road_toggle.set_visible(true);
-            self.layer_btn.set_visible(true);
             if self.road_toggle.is_active() {
                 self.schedule_road_fetch();
             }
         }
+        self.layer_btn
+            .set_visible(self.has_other_layers.get() || available || road_available);
     }
 
     fn set_stations_visible(&self, on: bool) {
@@ -1887,9 +1880,13 @@ impl MapSection {
         road_weather_available: bool,
     ) {
         self.road_available.set(road_weather_available);
+        self.has_other_layers
+            .set(radar || warnings || storms || map_layers);
         self.layer_btn.set_visible(
-            radar || warnings || storms || map_layers || road_weather_available
-                || self.stations_toggle.is_visible(),
+            self.has_other_layers.get()
+                || road_weather_available
+                || self.stations_toggle.is_visible()
+                || self.road_toggle.is_visible(),
         );
         self.radar_available.set(radar);
         self.layer_list_box
@@ -2007,19 +2004,16 @@ impl MapSection {
             self.set_playing(false);
         }
 
-        let auto_start = first && self.autoplay.get() && len > 1;
+        let auto_start = first && self.autoplay.get() && len > 1 && !self.user_frame.get();
         if !self.playing.get() {
             // Keep the timestamp the user picked; fall back to "now" when it
             // has dropped out of the window.
-            let picked = if first || !self.user_frame.get() {
+            let picked = if !self.user_frame.get() {
                 None
             } else {
-                previous_ts.as_deref().and_then(|ts| {
-                    self.timeline
-                        .borrow()
-                        .iter()
-                        .position(|slot| slot.timestamp == ts)
-                })
+                previous_ts
+                    .as_deref()
+                    .and_then(|ts| timeline_slot_index(&self.timeline.borrow(), ts))
             };
             if picked.is_none() {
                 // The picked frame aged out of the window: follow "now" again.
@@ -2080,7 +2074,7 @@ impl MapSection {
                 .timestamps
                 .borrow()
                 .iter()
-                .position(|timestamp| timestamp == &slot.timestamp);
+                .position(|timestamp| same_instant(timestamp, &slot.timestamp));
             self.current_frame.set(radar_idx);
             self.radar_area.queue_draw();
         }
@@ -2424,5 +2418,153 @@ fn fill_station_popover(
             }
             station_row(body, &label, &parts.join(" · "));
         }
+    }
+}
+
+fn normalize_lon(lon: f64) -> f64 {
+    (lon + 180.0).rem_euclid(360.0) - 180.0
+}
+
+fn station_bbox_from_points(
+    points: &[(f64, f64)],
+    centre: (f64, f64),
+    pad: f64,
+) -> Option<(f64, f64, f64, f64)> {
+    if points.is_empty() || !centre.0.is_finite() || !centre.1.is_finite() {
+        return None;
+    }
+    let mut north = f64::NEG_INFINITY;
+    let mut south = f64::INFINITY;
+    let mut raw_west = f64::INFINITY;
+    let mut raw_east = f64::NEG_INFINITY;
+    for &(lat, lon) in points {
+        if !lat.is_finite() || !lon.is_finite() {
+            continue;
+        }
+        north = north.max(lat);
+        south = south.min(lat);
+        raw_west = raw_west.min(lon);
+        raw_east = raw_east.max(lon);
+    }
+    if !north.is_finite() || !south.is_finite() || !raw_west.is_finite() || !raw_east.is_finite() {
+        return None;
+    }
+    let (west, east) = if raw_east - raw_west >= 359.999 {
+        (-180.0, 180.0)
+    } else {
+        let (mut min_delta, mut max_delta) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &(_, lon) in points {
+            if !lon.is_finite() {
+                continue;
+            }
+            let delta = normalize_lon(lon - centre.1);
+            min_delta = min_delta.min(delta);
+            max_delta = max_delta.max(delta);
+        }
+        let min_lon = centre.1 + min_delta;
+        let max_lon = centre.1 + max_delta;
+        if max_lon - min_lon + 2.0 * pad >= 360.0 {
+            (-180.0, 180.0)
+        } else {
+            (normalize_lon(min_lon - pad), normalize_lon(max_lon + pad))
+        }
+    };
+    Some(((north + pad).min(90.0), (south - pad).max(-90.0), west, east))
+}
+
+fn same_instant(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (crate::api::parse_ts(a), crate::api::parse_ts(b)) {
+        (Some(a), Some(b)) => a.with_timezone(&chrono::Utc) == b.with_timezone(&chrono::Utc),
+        _ => false,
+    }
+}
+
+fn timeline_slot_index(
+    slots: &[regenschirm_core::map_layers::TimelineSlot],
+    timestamp: &str,
+) -> Option<usize> {
+    if let Some(target) =
+        crate::api::parse_ts(timestamp).map(|ts| ts.with_timezone(&chrono::Utc))
+    {
+        if let Some(index) = slots.iter().position(|slot| {
+            crate::api::parse_ts(&slot.timestamp)
+                .is_some_and(|ts| ts.with_timezone(&chrono::Utc) == target)
+        }) {
+            return Some(index);
+        }
+    }
+    slots.iter().position(|slot| slot.timestamp == timestamp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use regenschirm_core::map_layers::TimelineSlot;
+
+    #[test]
+    fn station_bbox_wraps_antimeridian_and_clamps_world_view() {
+        let points = [
+            (10.0, 170.0),
+            (20.0, 175.0),
+            (10.0, -175.0),
+            (20.0, -170.0),
+            (15.0, 177.5),
+        ];
+        let (north, south, west, east) =
+            station_bbox_from_points(&points, (15.0, 177.5), 0.05).unwrap();
+        assert!((north - 20.05).abs() < 1e-9);
+        assert!((south - 9.95).abs() < 1e-9);
+        assert!(west > east, "dateline viewport must wrap: {west}..{east}");
+        assert!((west - 169.95).abs() < 1e-9, "{west}");
+        assert!((east + 169.95).abs() < 1e-9, "{east}");
+
+        let world = [
+            (-80.0, -180.0),
+            (80.0, 180.0),
+            (-80.0, 180.0),
+            (80.0, -180.0),
+            (0.0, 0.0),
+        ];
+        let (_, _, west, east) = station_bbox_from_points(&world, (0.0, 0.0), 0.05).unwrap();
+        assert_eq!((west, east), (-180.0, 180.0));
+
+        let narrow = [
+            (10.0, 179.8),
+            (20.0, -179.8),
+            (10.0, -179.8),
+            (20.0, 179.8),
+            (15.0, 180.0),
+        ];
+        let (_, _, west, east) =
+            station_bbox_from_points(&narrow, (15.0, 180.0), 0.05).unwrap();
+        assert!(west > east, "narrow dateline view must wrap: {west}..{east}");
+        assert!((west - 179.75).abs() < 1e-9, "{west}");
+        assert!((east + 179.75).abs() < 1e-9, "{east}");
+    }
+
+    #[test]
+    fn timeline_lookup_matches_same_instant_across_timestamp_offsets() {
+        let slots = vec![
+            TimelineSlot { timestamp: "2026-12-27T10:00:00Z".into(), is_model: false },
+            TimelineSlot { timestamp: "2026-12-27T12:00:00+01:00".into(), is_model: true },
+            TimelineSlot { timestamp: "2026-12-27T12:00:00Z".into(), is_model: true },
+        ];
+        assert_eq!(timeline_slot_index(&slots, "2026-12-27T11:00:00Z"), Some(1));
+        assert_eq!(timeline_slot_index(&slots, "2026-12-27T12:00:00Z"), Some(2));
+        assert_eq!(timeline_slot_index(&slots, "not-a-time"), None);
+
+        let raw = vec![TimelineSlot { timestamp: "not-a-time".into(), is_model: false }];
+        assert_eq!(timeline_slot_index(&raw, "not-a-time"), Some(0));
+    }
+
+    #[test]
+    fn same_instant_matches_radar_frames_across_offsets() {
+        assert!(same_instant("2026-12-27T12:00:00Z", "2026-12-27T13:00:00+01:00"));
+        assert!(!same_instant("2026-12-27T12:00:00Z", "2026-12-27T14:00:00+01:00"));
+        assert!(same_instant("not-a-time", "not-a-time"));
+        assert!(!same_instant("not-a-time", "other"));
     }
 }

@@ -16,7 +16,7 @@ use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Timelike, Utc
 
 /// German places use German local time regardless of the device time zone:
 /// Bright Sky timestamps and daily grouping depend on it.
-pub(super) const DWD_TZ: &str = "Europe/Berlin";
+pub(crate) const DWD_TZ: &str = "Europe/Berlin";
 
 /// `(start, end)` RFC 3339 window for Bright Sky's 10-day request, starting
 /// at local midnight in Berlin (not UTC) so DWD daily rows line up.

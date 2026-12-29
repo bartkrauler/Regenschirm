@@ -17,6 +17,7 @@ import io.github.bartkrauler.regenschirm.ui.slotLabelWidthCandidates
 import io.github.bartkrauler.regenschirm.ui.roadClustersFeatureCollection
 import io.github.bartkrauler.regenschirm.ui.satelliteDimensionsAllowed
 import io.github.bartkrauler.regenschirm.ui.stationsFeatureCollection
+import io.github.bartkrauler.regenschirm.ui.stationViewportBounds
 import okhttp3.MediaType
 import okhttp3.Protocol
 import okhttp3.Request
@@ -234,6 +235,40 @@ class RadarCardTest {
         assertTrue(json.contains("\"id\":\"A357\""))
         assertTrue(json.contains("\"count\":4"))
         assertTrue(json.contains("[13.405,52.52]"))
+    }
+
+    @Test
+    fun stationViewportWrapsDatelineAndClampsWorldView() {
+        val wrapped = stationViewportBounds(
+            lats = listOf(10.0, 20.0, 10.0, 20.0),
+            lons = listOf(170.0, 175.0, -175.0, -170.0),
+            centreLon = 177.5,
+            zoom = 5.0,
+        )!!
+        assertTrue(wrapped.west > wrapped.east)
+        assertEquals(169.95, wrapped.west, 1e-9)
+        assertEquals(-169.95, wrapped.east, 1e-9)
+        assertEquals(20.05, wrapped.north, 1e-9)
+        assertEquals(9.95, wrapped.south, 1e-9)
+
+        val world = stationViewportBounds(
+            lats = listOf(-80.0, 80.0, -80.0, 80.0),
+            lons = listOf(-180.0, 180.0, -180.0, 180.0),
+            centreLon = 0.0,
+            zoom = 0.0,
+        )!!
+        assertEquals(-180.0, world.west, 0.0)
+        assertEquals(180.0, world.east, 0.0)
+
+        val narrow = stationViewportBounds(
+            lats = listOf(10.0, 20.0, 10.0, 20.0),
+            lons = listOf(179.8, -179.8, -179.8, 179.8),
+            centreLon = 180.0,
+            zoom = 10.0,
+        )!!
+        assertTrue(narrow.west > narrow.east)
+        assertEquals(179.75, narrow.west, 1e-9)
+        assertEquals(-179.75, narrow.east, 1e-9)
     }
 
     @Test

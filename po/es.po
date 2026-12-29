@@ -1925,3 +1925,12 @@ msgstr "BSH Mar del Norte"
 
 msgid "BSH Baltic Sea"
 msgstr "BSH Mar Báltico"
+
+msgid "Coast"
+msgstr "Costa"
+
+msgid "Inland lake"
+msgstr "Lago interior"
+
+msgid "until further notice"
+msgstr "hasta nuevo aviso"
