@@ -11,7 +11,7 @@ use crate::map_layers::{LegendStop, MapLayerLegend, MapLayerLegendStyle};
 use crate::provider::ProviderId;
 use crate::radar::RadarOverlayImage;
 use chrono::{DateTime, Duration, Utc};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::io::Read;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration as StdDuration, Instant};
@@ -20,6 +20,7 @@ pub const BASE_URL: &str = "https://opendata.dwd.de/weather/radar/composite/hyme
 pub const ATTRIBUTION: &str = "DWD HymecNG";
 pub const MAX_BODY_BYTES: u64 = 1024 * 1024;
 pub const MAX_GRID_BYTES: usize = 2 * 1024 * 1024;
+const MAX_DECOMPRESSED_BYTES: usize = MAX_GRID_BYTES * 4;
 const CACHE_MAX_ENTRIES: usize = 12;
 // Twelve real 1.32 MB grids are ~15.8 MB; this keeps the cache near that cap.
 const CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -53,7 +54,6 @@ pub struct HymecGrid {
     pub width: usize,
     pub height: usize,
     pub classes: Vec<u8>,
-    pub timestamp: Option<String>,
 }
 
 /// Straight RGBA colour for one HymecNG raw class.
@@ -75,17 +75,20 @@ pub fn class_rgba(code: u8) -> [u8; 4] {
 }
 
 fn read_u16(bytes: &[u8], off: usize) -> Result<u16, String> {
-    let raw = bytes.get(off..off + 2).ok_or("HymecNG truncated")?;
+    let end = off.checked_add(2).ok_or("HymecNG offset overflow")?;
+    let raw = bytes.get(off..end).ok_or("HymecNG truncated")?;
     Ok(u16::from_le_bytes([raw[0], raw[1]]))
 }
 
 fn read_u32(bytes: &[u8], off: usize) -> Result<u32, String> {
-    let raw = bytes.get(off..off + 4).ok_or("HymecNG truncated")?;
+    let end = off.checked_add(4).ok_or("HymecNG offset overflow")?;
+    let raw = bytes.get(off..end).ok_or("HymecNG truncated")?;
     Ok(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
 }
 
 fn read_u64(bytes: &[u8], off: usize) -> Result<u64, String> {
-    let raw = bytes.get(off..off + 8).ok_or("HymecNG truncated")?;
+    let end = off.checked_add(8).ok_or("HymecNG offset overflow")?;
+    let raw = bytes.get(off..end).ok_or("HymecNG truncated")?;
     Ok(u64::from_le_bytes(raw.try_into().map_err(|_| "HymecNG truncated")?))
 }
 
@@ -110,8 +113,9 @@ struct Symbol {
 
 fn object_messages(bytes: &[u8], addr: u64) -> Result<Vec<(u16, Vec<u8>)>, String> {
     let start = usize::try_from(addr).map_err(|_| "HDF5 object address overflow")?;
+    let prefix_end = start.checked_add(16).ok_or("HDF5 object header truncated")?;
     let prefix = bytes
-        .get(start..start + 16)
+        .get(start..prefix_end)
         .ok_or("HDF5 object header truncated")?;
     if prefix[0] != 1 {
         return Err(format!("unsupported HDF5 object header version {}", prefix[0]));
@@ -122,7 +126,7 @@ fn object_messages(bytes: &[u8], addr: u64) -> Result<Vec<(u16, Vec<u8>)>, Strin
     visited.insert(addr);
     parse_message_block(
         bytes,
-        start + 16,
+        prefix_end,
         chunk0_size,
         0,
         &mut visited,
@@ -192,12 +196,15 @@ fn parse_message_block(
 
 fn read_heap(bytes: &[u8], heap_addr: u64) -> Result<(usize, usize), String> {
     let addr = usize::try_from(heap_addr).map_err(|_| "HDF5 heap address overflow")?;
-    let header = bytes.get(addr..addr + 8).ok_or("HDF5 local heap truncated")?;
+    let header_end = addr.checked_add(8).ok_or("HDF5 local heap truncated")?;
+    let header = bytes.get(addr..header_end).ok_or("HDF5 local heap truncated")?;
     if &header[..4] != b"HEAP" || header[4] != 0 {
         return Err("invalid HDF5 local heap".into());
     }
-    let size = usize::try_from(read_u64(bytes, addr + 8)?).map_err(|_| "HDF5 heap size overflow")?;
-    let data_addr = usize::try_from(read_u64(bytes, addr + 24)?).map_err(|_| "HDF5 heap data overflow")?;
+    let size_off = addr.checked_add(8).ok_or("HDF5 local heap truncated")?;
+    let size = usize::try_from(read_u64(bytes, size_off)?).map_err(|_| "HDF5 heap size overflow")?;
+    let data_off = addr.checked_add(24).ok_or("HDF5 local heap truncated")?;
+    let data_addr = usize::try_from(read_u64(bytes, data_off)?).map_err(|_| "HDF5 heap data overflow")?;
     if data_addr
         .checked_add(size)
         .is_none_or(|end| end > bytes.len())
@@ -212,7 +219,9 @@ fn heap_string(bytes: &[u8], data_addr: usize, data_size: usize, offset: u64) ->
     if offset >= data_size {
         return Err("HDF5 heap string offset out of bounds".into());
     }
-    let slice = &bytes[data_addr + offset..data_addr + data_size];
+    let start = data_addr.checked_add(offset).ok_or("HDF5 heap data overflow")?;
+    let end = data_addr.checked_add(data_size).ok_or("HDF5 heap data overflow")?;
+    let slice = bytes.get(start..end).ok_or("HDF5 heap data out of bounds")?;
     let end = slice.iter().position(|&b| b == 0).ok_or("unterminated HDF5 heap string")?;
     std::str::from_utf8(&slice[..end])
         .map(str::to_string)
@@ -227,7 +236,8 @@ fn parse_snod(
     out: &mut Vec<Symbol>,
 ) -> Result<(), String> {
     let addr = usize::try_from(snod_addr).map_err(|_| "HDF5 SNOD address overflow")?;
-    let header = bytes.get(addr..addr + 8).ok_or("HDF5 symbol table node truncated")?;
+    let header_end = addr.checked_add(8).ok_or("HDF5 symbol table node truncated")?;
+    let header = bytes.get(addr..header_end).ok_or("HDF5 symbol table node truncated")?;
     if &header[..4] != b"SNOD" || header[4] != 1 {
         return Err("invalid HDF5 symbol table node".into());
     }
@@ -235,8 +245,13 @@ fn parse_snod(
     if out.len() + count > 4096 {
         return Err("too many HDF5 group symbols".into());
     }
+    let entries_start = addr.checked_add(8).ok_or("HDF5 symbol table node truncated")?;
+    let entries_len = count.checked_mul(40).ok_or("HDF5 symbol table node truncated")?;
+    let entries_end = entries_start
+        .checked_add(entries_len)
+        .ok_or("HDF5 symbol table node truncated")?;
     let entries = bytes
-        .get(addr + 8..addr + 8 + count * 40)
+        .get(entries_start..entries_end)
         .ok_or("HDF5 symbol table node truncated")?;
     for entry in entries.chunks_exact(40) {
         let name_off = read_u64(entry, 0)?;
@@ -263,7 +278,8 @@ fn group_symbols(bytes: &[u8], group: Group) -> Result<Vec<Symbol>, String> {
             continue;
         }
         let addr = usize::try_from(node_addr).map_err(|_| "HDF5 B-tree address overflow")?;
-        let header = bytes.get(addr..addr + 24).ok_or("HDF5 group B-tree node truncated")?;
+        let header_end = addr.checked_add(24).ok_or("HDF5 group B-tree node truncated")?;
+        let header = bytes.get(addr..header_end).ok_or("HDF5 group B-tree node truncated")?;
         if &header[..4] != b"TREE" || header[4] != 0 {
             return Err("invalid HDF5 group B-tree node".into());
         }
@@ -273,8 +289,11 @@ fn group_symbols(bytes: &[u8], group: Group) -> Result<Vec<Symbol>, String> {
             return Err("too many entries in HDF5 group B-tree".into());
         }
         let needed = 24 + entries * 16 + 8;
+        let node_end = addr
+            .checked_add(needed)
+            .ok_or("HDF5 group B-tree node truncated")?;
         let node = bytes
-            .get(addr..addr + needed)
+            .get(addr..node_end)
             .ok_or("HDF5 group B-tree node truncated")?;
         if level == 0 {
             for index in 0..entries {
@@ -341,63 +360,6 @@ fn root_group(bytes: &[u8]) -> Result<Group, String> {
     } else {
         group_from_object_header(bytes, oh_addr)
     }
-}
-
-fn parse_timestamp_attribute(data: &[u8]) -> Option<(String, String)> {
-    if data.len() < 8 || data[0] != 1 {
-        return None;
-    }
-    let name_size = u16::from_le_bytes([data[2], data[3]]) as usize;
-    let dt_size = u16::from_le_bytes([data[4], data[5]]) as usize;
-    let ds_size = u16::from_le_bytes([data[6], data[7]]) as usize;
-    let mut pos = 8usize;
-    let name_bytes = data.get(pos..pos + name_size)?;
-    let name = String::from_utf8_lossy(name_bytes)
-        .trim_end_matches('\0')
-        .to_string();
-    pos += align8(name_size);
-    let datatype = data.get(pos..pos + dt_size)?;
-    pos += align8(dt_size);
-    let _dataspace = data.get(pos..pos + ds_size)?;
-    pos += align8(ds_size);
-    if datatype.len() < 8 || datatype[0] & 0x0f != 3 {
-        return None;
-    }
-    let size = u32::from_le_bytes([datatype[4], datatype[5], datatype[6], datatype[7]]) as usize;
-    let value_bytes = data.get(pos..pos + size)?;
-    let value = String::from_utf8_lossy(value_bytes)
-        .trim_end_matches('\0')
-        .to_string();
-    Some((name, value))
-}
-
-fn timestamp_from_what(bytes: &[u8], symbol: &Symbol) -> Option<String> {
-    let messages = object_messages(bytes, symbol.oh_addr).ok()?;
-    let mut attributes = HashMap::new();
-    for (msg_type, data) in messages {
-        if msg_type == 0x000c {
-            if let Some((name, value)) = parse_timestamp_attribute(&data) {
-                attributes.insert(name, value);
-            }
-        }
-    }
-    let date = attributes.get("startdate")?;
-    let time = attributes.get("starttime")?;
-    if date.len() != 8 || time.len() != 6
-        || !date.bytes().all(|b| b.is_ascii_digit())
-        || !time.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    Some(format!(
-        "{}-{}-{}T{}:{}:{}Z",
-        &date[0..4],
-        &date[4..6],
-        &date[6..8],
-        &time[0..2],
-        &time[2..4],
-        &time[4..6],
-    ))
 }
 
 fn parse_dataspace(data: &[u8]) -> Result<(usize, usize), String> {
@@ -571,7 +533,8 @@ fn chunk_tree_entries(
             continue;
         }
         let addr = usize::try_from(node_addr).map_err(|_| "HDF5 chunk tree address overflow")?;
-        let header = bytes.get(addr..addr + 24).ok_or("HDF5 chunk B-tree node truncated")?;
+        let header_end = addr.checked_add(24).ok_or("HDF5 chunk B-tree node truncated")?;
+        let header = bytes.get(addr..header_end).ok_or("HDF5 chunk B-tree node truncated")?;
         if &header[..4] != b"TREE" || header[4] != 1 {
             return Err("invalid HDF5 chunk B-tree node".into());
         }
@@ -581,8 +544,11 @@ fn chunk_tree_entries(
             return Err("too many HDF5 chunks".into());
         }
         let needed = 24 + entries * (key_size + 8) + key_size;
+        let node_end = addr
+            .checked_add(needed)
+            .ok_or("HDF5 chunk B-tree node truncated")?;
         let node = bytes
-            .get(addr..addr + needed)
+            .get(addr..node_end)
             .ok_or("HDF5 chunk B-tree node truncated")?;
         for index in 0..entries {
             let key_start = 24 + index * (key_size + 8);
@@ -601,6 +567,15 @@ fn chunk_tree_entries(
         }
     }
     Ok(out)
+}
+
+fn account_chunk_bytes(processed: &mut usize, expected: usize) -> Result<(), String> {
+    let next = processed
+        .checked_add(expected)
+        .filter(|&total| total <= MAX_DECOMPRESSED_BYTES)
+        .ok_or("decompressed HymecNG data exceeds limit")?;
+    *processed = next;
+    Ok(())
 }
 
 fn inflate_chunk(compressed: &[u8], expected: usize) -> Result<Vec<u8>, String> {
@@ -674,8 +649,11 @@ pub fn parse_hymecng(bytes: &[u8]) -> ApiResult<HymecGrid> {
             if size < expected_total as u64 {
                 return Err("HymecNG contiguous data too short".into());
             }
+            let end = start
+                .checked_add(expected_total)
+                .ok_or("HymecNG contiguous data out of bounds")?;
             let raw = bytes
-                .get(start..start + expected_total)
+                .get(start..end)
                 .ok_or("HymecNG contiguous data out of bounds")?;
             classes.copy_from_slice(raw);
         }
@@ -693,7 +671,15 @@ pub fn parse_hymecng(bytes: &[u8]) -> ApiResult<HymecGrid> {
             if expected_chunk > MAX_GRID_BYTES {
                 return Err("HymecNG chunk too large".into());
             }
+            let max_chunks = rows.div_ceil(chunk_rows)
+                .checked_mul(cols.div_ceil(chunk_cols))
+                .ok_or("HymecNG chunk grid overflow")?;
+            if chunk_entries.len() > max_chunks {
+                return Err("too many HymecNG chunks for grid".into());
+            }
+            let mut processed = 0usize;
             for chunk in chunk_entries {
+                account_chunk_bytes(&mut processed, expected_chunk)?;
                 let start = usize::try_from(chunk.address).map_err(|_| "HymecNG chunk address overflow")?;
                 let end = start
                     .checked_add(chunk.size as usize)
@@ -712,10 +698,14 @@ pub fn parse_hymecng(bytes: &[u8]) -> ApiResult<HymecGrid> {
                 let chunk_row = usize::try_from(chunk.offsets[0]).map_err(|_| "HymecNG chunk offset overflow")?;
                 let chunk_col = usize::try_from(chunk.offsets[1]).map_err(|_| "HymecNG chunk offset overflow")?;
                 for local_row in 0..chunk_rows {
-                    let row = chunk_row + local_row;
+                    let row = chunk_row
+                        .checked_add(local_row)
+                        .ok_or("HymecNG chunk offset overflow")?;
                     if row >= rows { continue; }
                     for local_col in 0..chunk_cols {
-                        let col = chunk_col + local_col;
+                        let col = chunk_col
+                            .checked_add(local_col)
+                            .ok_or("HymecNG chunk offset overflow")?;
                         if col >= cols { continue; }
                         classes[row * cols + col] = raw[local_row * chunk_cols + local_col];
                     }
@@ -724,10 +714,7 @@ pub fn parse_hymecng(bytes: &[u8]) -> ApiResult<HymecGrid> {
         }
     }
 
-    let timestamp = find_child(bytes, dataset1_group, "what")
-        .ok()
-        .and_then(|symbol| timestamp_from_what(bytes, &symbol));
-    Ok(HymecGrid { width: cols, height: rows, classes, timestamp })
+    Ok(HymecGrid { width: cols, height: rows, classes })
 }
 
 struct CacheEntry {
@@ -895,6 +882,7 @@ pub fn fetch_for_timestamp(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     const TEST_CLASSES: [u8; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 254, 255, 3, 7];
 
@@ -1218,7 +1206,6 @@ mod tests {
         let grid = parse_hymecng(&bytes).expect("synthetic HDF5 parses");
         assert_eq!((grid.width, grid.height), (5, 3));
         assert_eq!(grid.classes, TEST_CLASSES);
-        assert_eq!(grid.timestamp, None);
     }
 
     #[test]
@@ -1250,6 +1237,28 @@ mod tests {
         let bomb = build_hdf5(4, 4, &[0u8; 16], true, 4, 4, true, true);
         let error = parse_hymecng(&bomb).expect_err("zip bomb must be rejected");
         assert!(error.contains("exceeds limit") || error.contains("size mismatch"), "{error}");
+
+        // A corrupt u64 offset must return an error instead of panicking.
+        let mut huge_addr = build_hdf5(5, 3, &TEST_CLASSES, false, 5, 3, false, false);
+        huge_addr[64..72].copy_from_slice(&u64::MAX.to_le_bytes());
+        huge_addr[72..76].copy_from_slice(&0u32.to_le_bytes());
+        assert!(parse_hymecng(&huge_addr).is_err());
+        let mut huge_btree = build_hdf5(5, 3, &TEST_CLASSES, false, 5, 3, false, false);
+        huge_btree[80..88].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(parse_hymecng(&huge_btree).is_err());
+    }
+
+    #[test]
+    fn rejects_total_chunk_work_above_cap() {
+        let mut processed = 0usize;
+        let mut chunks = 0;
+        while account_chunk_bytes(&mut processed, 4096).is_ok() {
+            chunks += 1;
+            assert!(chunks <= MAX_DECOMPRESSED_BYTES / 4096);
+        }
+        assert_eq!(processed, MAX_DECOMPRESSED_BYTES);
+        let error = account_chunk_bytes(&mut processed, 1).unwrap_err();
+        assert!(error.contains("exceeds limit"), "{error}");
     }
 
     #[test]
@@ -1286,7 +1295,6 @@ mod tests {
             width: 1100,
             height: 1200,
             classes: vec![3; 1100 * 1200],
-            timestamp: None,
         };
         let image = render_overlay(&grid, 52.52, 13.405, 100_000.0, 32);
         assert_eq!((image.width, image.height), (32, 32));
@@ -1310,7 +1318,7 @@ mod tests {
         for row in 0..split {
             classes[row * 1100..(row + 1) * 1100].fill(3);
         }
-        let grid = HymecGrid { width: 1100, height: 1200, classes, timestamp: None };
+        let grid = HymecGrid { width: 1100, height: 1200, classes };
         let image = render_overlay(&grid, 52.0, 10.0, 100_000.0, 16);
         let pixel = |x: usize, y: usize| &image.rgba[(y * 16 + x) * 4..][..4];
         assert_eq!(pixel(8, 3), class_rgba(3), "north half belongs at the top");
@@ -1334,7 +1342,6 @@ mod tests {
             width: 1,
             height: 1,
             classes: vec![value],
-            timestamp: None,
         });
         for index in 0..CACHE_MAX_ENTRIES {
             cache_put(format!("test-lru-{index}"), make(index as u8));

@@ -36,6 +36,13 @@ use std::time::Duration;
 
 const DEFAULT_ZOOM: f64 = 7.0;
 
+fn precip_slot_eligible(slot: &regenschirm_core::map_layers::TimelineSlot) -> bool {
+    !slot.is_model
+        && crate::api::parse_ts(&slot.timestamp).is_some_and(|ts| {
+            ts.with_timezone(&chrono::Utc) <= chrono::Utc::now() + chrono::Duration::minutes(5)
+        })
+}
+
 // ---------------- Section ----------------
 
 #[derive(Clone)]
@@ -494,7 +501,7 @@ impl MapSection {
         let precip_toggle = layer_toggle("weather-showers-symbolic", &tr("Precipitation type"), false);
         precip_toggle.set_visible(false);
         precip_toggle.set_tooltip_text(Some(&format!(
-            "{} · {} · {}", tr("Precipitation type"), "DWD HymecNG", hymecng::ATTRIBUTION,
+            "{} · {}", tr("Precipitation type"), hymecng::ATTRIBUTION,
         )));
 
         let storm_toggle = layer_toggle("storm-symbolic", &tr("Thunderstorms"), true);
@@ -853,9 +860,7 @@ impl MapSection {
         {
             let precip_legend = hymecng::legend();
             legend_precip.append(&model_legend_for(&precip_legend, units.comma));
-            let credit = gtk::Label::new(Some(&format!(
-                "{} · {}", tr("Precipitation type"), hymecng::ATTRIBUTION,
-            )));
+            let credit = gtk::Label::new(Some(hymecng::ATTRIBUTION));
             credit.add_css_class("caption");
             credit.add_css_class("dim-label");
             credit.set_xalign(0.0);
@@ -1157,8 +1162,10 @@ impl MapSection {
         let precip_active = precip_toggle_on && self.precip_showing.get();
         self.legend_model.set_visible(show_model);
         self.legend_precip.set_visible(precip_active);
-        self.precip_note
-            .set_visible(precip_toggle_on && !precip_active && slot.is_some());
+        self.precip_note.set_visible(
+            precip_toggle_on
+                && slot.as_ref().is_some_and(|slot| !precip_slot_eligible(slot)),
+        );
         self.legend_intensity.set_visible(
             self.radar_available.get() && !model_slot_active && !precip_active,
         );
@@ -1849,19 +1856,11 @@ impl MapSection {
     }
 
     fn update_precip_for_slot(&self, slot: Option<&regenschirm_core::map_layers::TimelineSlot>) {
-        let now = chrono::Utc::now();
         let mode = self.precip_toggle.is_active()
             && self.precip_available.get()
-            && slot.is_some_and(|slot| {
-                !slot.is_model
-                    && crate::api::parse_ts(&slot.timestamp)
-                        .is_some_and(|ts| {
-                            ts.with_timezone(&chrono::Utc)
-                                <= now + chrono::Duration::minutes(5)
-                        })
-            });
-        self.precip_showing.set(mode);
+            && slot.is_some_and(precip_slot_eligible);
         if !mode {
+            self.precip_showing.set(false);
             self.precip_gen.set(self.precip_gen.get().wrapping_add(1));
             self.precip_image.borrow_mut().take();
             self.precip_cache_surface.borrow_mut().clear();
@@ -1870,24 +1869,26 @@ impl MapSection {
             return;
         }
         let Some(slot) = slot else { return; };
-        let key = slot.timestamp.clone();
+        let Some((lat, lon)) = self.location.get() else { return; };
+        let radius = regenschirm_core::settings::radar_radius_m(
+            &self.settings.string("radar-coverage"),
+        ) as f64;
+        let key = format!("{lat}|{lon}|{radius}|{}", slot.timestamp);
         if self.precip_key.borrow().as_deref() == Some(key.as_str())
             && self.precip_image.borrow().is_some()
         {
+            self.precip_showing.set(true);
             return;
         }
         if let Some(image) = self.precip_cache.borrow().get(&key).cloned() {
             self.precip_gen.set(self.precip_gen.get().wrapping_add(1));
             *self.precip_image.borrow_mut() = Some(image);
             *self.precip_key.borrow_mut() = Some(key);
+            self.precip_showing.set(true);
             self.precip_cache_surface.borrow_mut().clear();
             self.precip_area.queue_draw();
             return;
         }
-        let Some((lat, lon)) = self.location.get() else { return; };
-        let radius = regenschirm_core::settings::radar_radius_m(
-            &self.settings.string("radar-coverage"),
-        ) as f64;
         let generation = self.precip_gen.get().wrapping_add(1);
         self.precip_gen.set(generation);
         let time = key.clone();
@@ -1913,8 +1914,11 @@ impl MapSection {
                     }
                     *this.precip_image.borrow_mut() = Some(image);
                     *this.precip_key.borrow_mut() = Some(key);
+                    this.precip_showing.set(true);
                     this.precip_cache_surface.borrow_mut().clear();
                     this.precip_area.queue_draw();
+                    this.update_radar_areas();
+                    this.update_model_legend();
                     false
                 }
                 Ok(Ok(None)) => {

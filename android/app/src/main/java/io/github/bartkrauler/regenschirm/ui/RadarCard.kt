@@ -334,6 +334,7 @@ fun RadarCard(
     hasSatellite: Boolean,
     hasStations: Boolean,
     hasPrecipType: Boolean = false,
+    radarCoverage: String = "",
     quotaNote: String? = null,
     focusToken: Int,
     dataVersion: Int,
@@ -492,10 +493,10 @@ fun RadarCard(
 
     // Precipitation-type overlay: HymecNG only covers past/current radar slots;
     // future nowcast/model slots keep the normal radar palette and show a note.
-    val precipCache = remember(lat, lon) { BoundedLruCache<String, RadarFrameImage>(8) }
-    var precipOverlay by remember(lat, lon) { mutableStateOf<RadarFrameImage?>(null) }
-    var precipOverlayKey by remember(lat, lon) { mutableStateOf<String?>(null) }
-    var precipOverlayGen by remember(lat, lon) { mutableIntStateOf(0) }
+    val precipCache = remember(lat, lon, radarCoverage) { BoundedLruCache<String, RadarFrameImage>(8) }
+    var precipOverlay by remember(lat, lon, radarCoverage) { mutableStateOf<RadarFrameImage?>(null) }
+    var precipOverlayKey by remember(lat, lon, radarCoverage) { mutableStateOf<String?>(null) }
+    var precipOverlayGen by remember(lat, lon, radarCoverage) { mutableIntStateOf(0) }
     val precipSlotTime = currentSlot?.timestamp
     val precipSlotEligible = currentSlot != null && !currentIsModel &&
         isPrecipTypeSlotCurrent(precipSlotTime)
@@ -589,7 +590,7 @@ fun RadarCard(
             }
         }
     }
-    LaunchedEffect(showPrecipType, hasPrecipType, precipSlotTime, precipTypeWanted, lat, lon) {
+    LaunchedEffect(showPrecipType, hasPrecipType, precipSlotTime, precipTypeWanted, lat, lon, radarCoverage) {
         val slotTime = precipSlotTime
         if (!precipTypeWanted || slotTime == null) {
             precipOverlayGen += 1
