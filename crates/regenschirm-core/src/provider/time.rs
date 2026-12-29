@@ -130,7 +130,10 @@ fn observed_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> Option<FixedOffset
     }
     let map = observed_offsets().lock().unwrap_or_else(|e| e.into_inner());
     let entry = map.get(&offset_key(lat, lon))?;
-    if (utc - entry.observed_at).num_days().abs() <= 15 {
+    if (utc - entry.observed_at).num_days().abs() <= 15
+        && offline_global_offset(lat, lon, utc)
+            == offline_global_offset(lat, lon, entry.observed_at)
+    {
         FixedOffset::east_opt(entry.offset_secs)
     } else {
         None

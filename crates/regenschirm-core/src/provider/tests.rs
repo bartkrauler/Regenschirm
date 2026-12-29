@@ -1274,6 +1274,20 @@ fn observed_open_meteo_offset_is_reused_only_nearby() {
 }
 
 #[test]
+fn observed_offset_does_not_override_australian_dst_switch() {
+    let winter_obs = crate::api::parse_ts("2026-10-03T12:00:00Z").unwrap().with_timezone(&Utc);
+    let after_dst = crate::api::parse_ts("2026-10-04T12:00:00Z").unwrap().with_timezone(&Utc);
+    let (lat, lon) = (-33.8688, 151.2093); // Sydney
+    super::time::record_observed_offset_at(lat, lon, 10 * 3600, winter_obs);
+    assert_eq!(place_offset(lat, lon, winter_obs).local_minus_utc(), 10 * 3600);
+    assert_eq!(
+        place_offset(lat, lon, after_dst).local_minus_utc(),
+        11 * 3600,
+        "Australian DST rule must win over a stale observed standard offset"
+    );
+}
+
+#[test]
 fn observed_offset_does_not_override_european_dst_rules() {
     let winter_obs = crate::api::parse_ts("2026-03-27T12:00:00Z").unwrap().with_timezone(&Utc);
     let after_dst = crate::api::parse_ts("2026-03-29T12:00:00Z").unwrap().with_timezone(&Utc);

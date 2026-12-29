@@ -561,7 +561,7 @@ fn parse_time_values(content: &str, times: &mut Vec<DateTime<Utc>>) {
         let (Some(start), Some(end)) = (parse_ts(parts[0]), parse_ts(parts[1])) else {
             continue;
         };
-        let Some(step) = parse_iso_duration_secs(parts[2]) else {
+        let Some(step) = parse_iso_duration_secs(parts[2]).and_then(Duration::try_seconds) else {
             continue;
         };
         let start = start.with_timezone(&Utc);
@@ -572,7 +572,7 @@ fn parse_time_values(content: &str, times: &mut Vec<DateTime<Utc>>) {
         let mut current = start;
         while current <= end && times.len() < MAX_CAPABILITIES_SLOTS {
             times.push(current);
-            match current.checked_add_signed(Duration::seconds(step)) {
+            match current.checked_add_signed(step) {
                 Some(next) => current = next,
                 None => break,
             }
@@ -1733,6 +1733,8 @@ mod tests {
             "2026-12-27T12:00:00Z/2026-12-27T15:00:00Z/PT0H",
             "2026-12-27T12:00:00Z/2026-12-27T15:00:00Z/P1ä",
             "2026-12-27T12:00:00Z/2026-12-27T15:00:00Z/P€",
+            "2026-12-27T12:00:00Z/2026-12-27T15:00:00Z/PT9223372036854775807S",
+            "2026-12-27T12:00:00Z/2026-12-27T15:00:00Z/P106751991168D",
         ] {
             let bad = format!(
                 "<WMS_Capabilities><Layer><Name>Bad</Name><Dimension name=\"time\">{content}</Dimension></Layer></WMS_Capabilities>"
