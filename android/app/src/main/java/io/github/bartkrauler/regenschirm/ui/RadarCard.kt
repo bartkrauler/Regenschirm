@@ -588,14 +588,29 @@ fun RadarCard(
         }
     }
     val windHour = currentSlot?.timestamp?.let { parseTimelineInstant(it)?.epochSecond?.div(3600) }
-    LaunchedEffect(showWindFlow, hasWindFlow, windHour, lat, lon, dataVersion) {
+    val windTimeIso = currentSlot?.timestamp
+    val latestWindHour = rememberUpdatedState(windHour)
+    val latestWindTimeIso = rememberUpdatedState(windTimeIso)
+    val latestDataVersion = rememberUpdatedState(dataVersion)
+    LaunchedEffect(showWindFlow, hasWindFlow, lat, lon) {
         if (!showWindFlow || !hasWindFlow) return@LaunchedEffect
         snapshotFlow { mapVisibility.visible }.first { it }
-        val timeIso = currentSlot?.timestamp
-        val loaded = withContext(Dispatchers.IO) { viewModel.fetchWindGrid(timeIso) }
-        // Keep the previous grid visible while the next one loads; drop it on
-        // failure so the map never shows another slot's wind.
-        windGrid = loaded
+        var doneKey: Pair<Long?, Int>? = null
+        while (true) {
+            val requestKey = latestWindHour.value to latestDataVersion.value
+            if (requestKey == doneKey) {
+                snapshotFlow { latestWindHour.value to latestDataVersion.value }
+                    .first { it != doneKey }
+                continue
+            }
+            val loaded = withContext(Dispatchers.IO) {
+                viewModel.fetchWindGrid(latestWindTimeIso.value)
+            }
+            doneKey = requestKey
+            // Keep the previous grid visible while the next one loads; drop it
+            // on failure so the map never shows another slot's wind.
+            windGrid = loaded
+        }
     }
     LaunchedEffect(showStations, stationViewport) {
         val vp = stationViewport

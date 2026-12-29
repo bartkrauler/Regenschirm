@@ -21,7 +21,6 @@ pub const WCS_COVERAGE: &str = "dwd__Icon_reg025_fd_sl_UV10M";
 pub const ATTRIBUTION: &str = "DWD GeoServer · ICON";
 pub const BODY_LIMIT: u64 = 512 * 1024;
 pub const MAX_GRID_SIDE: u32 = 512;
-pub const MAX_GRID_CELLS: usize = 512 * 512;
 pub const MAX_WIND_SPEED_MPS: f32 = 150.0;
 const MAX_BLOCK_BYTES: usize = 16 * 1024 * 1024;
 const CACHE_MAX_ENTRIES: usize = 16;
@@ -329,12 +328,9 @@ pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
     if width == 0 || height == 0 || width > MAX_GRID_SIDE as u64 || height > MAX_GRID_SIDE as u64 {
         return Err(format!("wind grid too large: {width}x{height}"));
     }
-    let cells = (width as usize).checked_mul(height as usize).ok_or("wind grid overflow")?;
-    if cells > MAX_GRID_CELLS {
-        return Err(format!("wind grid too large: {width}x{height}"));
-    }
     let width = width as usize;
     let height = height as usize;
+    let cells = width * height;
 
     let bits = tiff.ints_opt(258)?.ok_or("GeoTIFF missing BitsPerSample")?;
     if bits.len() < 2 || bits[0] != bits[1] || !matches!(bits[0], 32 | 64) {
@@ -1186,6 +1182,14 @@ mod tests {
         assert_eq!(speed_color_rgba(30.0), [0xEF, 0x44, 0x44, 220]);
         assert_eq!(speed_color_rgba(40.0), [0x99, 0x1B, 0x1B, 220]);
         assert_eq!(speed_color_rgba(f32::NAN), [0x93, 0xC5, 0xFD, 220]);
+    }
+
+    #[test]
+    fn hour_key_converts_offsets_to_utc_hour() {
+        assert_eq!(
+            hour_key(Some("2026-11-22T23:35:00+01:00")),
+            "2026-11-22T22:00:00Z"
+        );
     }
 
     #[test]
