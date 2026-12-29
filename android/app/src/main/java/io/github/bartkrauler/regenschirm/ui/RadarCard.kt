@@ -496,9 +496,11 @@ fun RadarCard(
     val precipCache = remember(lat, lon, radarCoverage) { BoundedLruCache<String, RadarFrameImage>(16) }
     var precipOverlay by remember(lat, lon, radarCoverage) { mutableStateOf<RadarFrameImage?>(null) }
     var precipOverlayKey by remember(lat, lon, radarCoverage) { mutableStateOf<String?>(null) }
+    var precipOverlayFallback by remember(lat, lon, radarCoverage) { mutableStateOf(false) }
     var precipLoadingSlot by remember(lat, lon, radarCoverage) { mutableStateOf<String?>(null) }
     val precipSlotTime = currentSlot?.timestamp
     val latestPrecipSlotTime by rememberUpdatedState(precipSlotTime)
+    val latestRadarFrames by rememberUpdatedState(radarFrames)
     val precipSlotEligible = currentSlot != null && !currentIsModel &&
         isPrecipTypeSlotCurrent(precipSlotTime)
     val precipTypeWanted = showPrecipType && hasPrecipType && precipSlotEligible
@@ -597,15 +599,20 @@ fun RadarCard(
             precipLoadingSlot = null
             precipOverlay = null
             precipOverlayKey = null
+            precipOverlayFallback = false
             return@LaunchedEffect
         }
-        snapshotFlow { latestPrecipSlotTime }.collect { slotTime ->
+        snapshotFlow { latestPrecipSlotTime to latestRadarFrames }.collect { slot ->
+            val slotTime = slot.first
             if (slotTime == null) return@collect
-            if (precipOverlayKey == slotTime && precipOverlay != null) return@collect
+            if (precipOverlayKey == slotTime && precipOverlay != null && !precipOverlayFallback) {
+                return@collect
+            }
             val cached = precipCache.get(slotTime)
             if (cached != null) {
                 precipOverlay = cached
                 precipOverlayKey = slotTime
+                precipOverlayFallback = false
                 return@collect
             }
             snapshotFlow { mapVisibility.visible }.first { it }
@@ -613,8 +620,9 @@ fun RadarCard(
             precipLoadingSlot = slotTime
             val loaded = try {
                 withContext(Dispatchers.IO) {
-                    val overlay = viewModel.renderPrecipTypeFrame(slotTime, 512)
+                    val frame = viewModel.renderPrecipTypeFrame(slotTime, 512)
                         ?: return@withContext null
+                    val overlay = frame.image
                     val bitmap = rgbaToBitmap(
                         overlay.rgba,
                         overlay.width.toInt(),
@@ -624,20 +632,23 @@ fun RadarCard(
                         bitmap = bitmap,
                         north = overlay.north, east = overlay.east,
                         south = overlay.south, west = overlay.west,
-                    )
+                    ) to frame.fallback
                 }
             } finally {
                 if (precipLoadingSlot == slotTime) precipLoadingSlot = null
             }
             if (loaded != null) {
-                precipCache.put(slotTime, loaded)
+                val (image, fallback) = loaded
+                if (!fallback) precipCache.put(slotTime, image)
                 if (slotTime == latestPrecipSlotTime) {
-                    precipOverlay = loaded
+                    precipOverlay = image
                     precipOverlayKey = slotTime
+                    precipOverlayFallback = fallback
                 }
             } else if (slotTime == latestPrecipSlotTime) {
                 precipOverlay = null
                 precipOverlayKey = null
+                precipOverlayFallback = false
             }
         }
     }
@@ -2394,7 +2405,7 @@ private fun RadarMap(
 
 internal fun isPrecipTypeSlotCurrent(timestamp: String?, now: Instant = Instant.now()): Boolean {
     val instant = parseTimelineInstant(timestamp ?: return false) ?: return false
-    return !instant.isAfter(now.plusSeconds(300))
+    return !instant.isAfter(now.plusSeconds(30))
 }
 
 private fun userGeoJson(lat: Double, lon: Double): String =

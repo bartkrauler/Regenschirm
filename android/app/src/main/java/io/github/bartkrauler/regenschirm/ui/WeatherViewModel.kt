@@ -778,7 +778,7 @@ class WeatherViewModel internal constructor(
     fun renderPrecipTypeFrame(
         timeIso: String?,
         maxDim: Int,
-    ): uniffi.regenschirm_ffi.FfiRadarOverlayImage? = runCatching {
+    ): uniffi.regenschirm_ffi.FfiPrecipTypeFrame? = runCatching {
         client.renderPrecipTypeFrame(timeIso, maxDim.toUInt())
     }.getOrNull()
 

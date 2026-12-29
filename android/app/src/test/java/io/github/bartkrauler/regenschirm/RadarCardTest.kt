@@ -280,7 +280,9 @@ class RadarCardTest {
     fun precipitationTypeOnlyAppliesToPastAndCurrentRadarSlots() {
         val now = Instant.parse("2026-12-28T15:47:00Z")
         assertTrue(isPrecipTypeSlotCurrent("2026-12-28T15:45:00Z", now))
-        assertTrue(isPrecipTypeSlotCurrent("2026-12-28T15:50:00Z", now))
+        assertTrue(isPrecipTypeSlotCurrent("2026-12-28T15:47:20Z", now))
+        assertFalse(isPrecipTypeSlotCurrent("2026-12-28T15:48:00Z", now))
+        assertFalse(isPrecipTypeSlotCurrent("2026-12-28T15:50:00Z", now))
         assertFalse(isPrecipTypeSlotCurrent("2026-12-28T15:55:00Z", now))
         assertFalse(isPrecipTypeSlotCurrent("2026-12-28T17:00:00+01:00", now))
         assertFalse(isPrecipTypeSlotCurrent(null, now))

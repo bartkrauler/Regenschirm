@@ -778,6 +778,13 @@ fn latest_grid() -> ApiResult<Option<Arc<HymecGrid>>> {
     cached_grid("LATEST", "composite_HymecNG_LATEST_000-hd5")
 }
 
+/// A rendered precipitation-type overlay. `fallback` is true when the exact
+/// slot file was missing and the current LATEST grid was used instead.
+pub struct HymecFrame {
+    pub image: RadarOverlayImage,
+    pub fallback: bool,
+}
+
 /// Render a HymecNG grid into a Web-Mercator RGBA overlay around `(lat, lon)`.
 /// Categorical class IDs are sampled nearest-neighbour so borders between
 /// classes stay crisp.
@@ -840,7 +847,7 @@ pub fn fetch_for_timestamp(
     radius_m: f64,
     time_iso: Option<&str>,
     max_dim: u32,
-) -> ApiResult<Option<RadarOverlayImage>> {
+) -> ApiResult<Option<HymecFrame>> {
     if !lat.is_finite() || !lon.is_finite()
         || crate::provider::resolve(lat, lon) != ProviderId::Dwd
     {
@@ -849,29 +856,42 @@ pub fn fetch_for_timestamp(
     let now = Utc::now();
     let Some(raw) = time_iso else {
         let Some(grid) = latest_grid()? else { return Ok(None); };
-        return Ok(Some(render_overlay(&grid, lat, lon, radius_m, max_dim)));
+        return Ok(Some(HymecFrame {
+            image: render_overlay(&grid, lat, lon, radius_m, max_dim),
+            fallback: false,
+        }));
     };
     let Some(parsed) = parse_ts(raw) else { return Ok(None); };
     let ts = parsed.with_timezone(&Utc);
-    if ts > now + Duration::minutes(5) {
+    if ts > now + Duration::seconds(30) {
         return Ok(None);
     }
     let filename = rounded_filename(ts);
     let key = filename.trim_end_matches("_000-hd5").to_string();
     if let Some(grid) = cache_get(&key) {
-        return Ok(Some(render_overlay(&grid, lat, lon, radius_m, max_dim)));
+        return Ok(Some(HymecFrame {
+            image: render_overlay(&grid, lat, lon, radius_m, max_dim),
+            fallback: false,
+        }));
     }
     match fetch_grid(&filename)? {
         Some(grid) => {
             cache_put(key, grid.clone());
-            Ok(Some(render_overlay(&grid, lat, lon, radius_m, max_dim)))
+            Ok(Some(HymecFrame {
+                image: render_overlay(&grid, lat, lon, radius_m, max_dim),
+                fallback: false,
+            }))
         }
         None => {
             // Around the current time the newest 5-minute file may not be
-            // published yet; fall back to LATEST within a ten-minute window.
-            if (ts - now).num_seconds().abs() <= 600 {
+            // published yet; fall back to LATEST for past/current slots.
+            let age = (now - ts).num_seconds();
+            if (0..=600).contains(&age) {
                 let Some(grid) = latest_grid()? else { return Ok(None); };
-                Ok(Some(render_overlay(&grid, lat, lon, radius_m, max_dim)))
+                Ok(Some(HymecFrame {
+                    image: render_overlay(&grid, lat, lon, radius_m, max_dim),
+                    fallback: true,
+                }))
             } else {
                 Ok(None)
             }
@@ -1303,6 +1323,10 @@ mod tests {
         let future = (Utc::now() + Duration::hours(2)).to_rfc3339();
         assert!(fetch_for_timestamp(52.52, 13.405, 100_000.0, Some(&future), 32)
             .expect("future slot is not an error")
+            .is_none());
+        let next_slot = (Utc::now() + Duration::minutes(3)).to_rfc3339();
+        assert!(fetch_for_timestamp(52.52, 13.405, 100_000.0, Some(&next_slot), 32)
+            .expect("next nowcast slot is not an error")
             .is_none());
         // Non-DWD coordinates are ignored before any network request.
         assert!(fetch_for_timestamp(48.8566, 2.3522, 100_000.0, None, 32)

@@ -462,6 +462,12 @@ pub struct FfiRadarOverlayImage {
     pub rgba: Vec<u8>,
 }
 
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiPrecipTypeFrame {
+    pub image: FfiRadarOverlayImage,
+    pub fallback: bool,
+}
+
 #[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FfiMapLayerKind {
     Satellite,

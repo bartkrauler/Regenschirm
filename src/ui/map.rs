@@ -39,7 +39,7 @@ const DEFAULT_ZOOM: f64 = 7.0;
 fn precip_slot_eligible(slot: &regenschirm_core::map_layers::TimelineSlot) -> bool {
     !slot.is_model
         && crate::api::parse_ts(&slot.timestamp).is_some_and(|ts| {
-            ts.with_timezone(&chrono::Utc) <= chrono::Utc::now() + chrono::Duration::minutes(5)
+            ts.with_timezone(&chrono::Utc) <= chrono::Utc::now() + chrono::Duration::seconds(30)
         })
 }
 
@@ -1919,17 +1919,17 @@ impl MapSection {
             })
             .await;
             let loaded = match result {
-                Ok(Ok(Some(image))) => {
-                    {
+                Ok(Ok(Some(frame))) => {
+                    if !frame.fallback {
                         let mut cache = this.precip_cache.borrow_mut();
                         if cache.len() >= 16 && !cache.contains_key(&key) {
                             if let Some(old) = cache.keys().next().cloned() {
                                 cache.remove(&old);
                             }
                         }
-                        cache.insert(key.clone(), image.clone());
+                        cache.insert(key.clone(), frame.image.clone());
                     }
-                    Some(image)
+                    Some(frame)
                 }
                 Ok(Ok(None)) => {
                     eprintln!("regenschirm: precipitation type: no data for this radar slot");
@@ -1947,10 +1947,11 @@ impl MapSection {
             this.precip_loading.set(false);
             let wanted = this.precip_wanted.borrow().clone();
             if wanted.as_deref() == Some(key.as_str()) {
-                if let Some(image) = loaded {
+                if let Some(frame) = loaded {
                     this.precip_gen.set(this.precip_gen.get().wrapping_add(1));
-                    *this.precip_image.borrow_mut() = Some(image);
-                    *this.precip_key.borrow_mut() = Some(key);
+                    *this.precip_image.borrow_mut() = Some(frame.image);
+                    *this.precip_key.borrow_mut() =
+                        if frame.fallback { None } else { Some(key) };
                     this.precip_showing.set(true);
                     this.precip_cache_surface.borrow_mut().clear();
                     this.precip_area.queue_draw();

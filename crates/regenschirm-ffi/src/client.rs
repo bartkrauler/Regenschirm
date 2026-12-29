@@ -1665,7 +1665,7 @@ impl RegenschirmClient {
         &self,
         time_iso: Option<String>,
         max_dim: u32,
-    ) -> Result<Option<FfiRadarOverlayImage>, FfiError> {
+    ) -> Result<Option<FfiPrecipTypeFrame>, FfiError> {
         let (lat, lon, _) = self.loc()?;
         if max_dim == 0 {
             return Ok(None);
@@ -1676,7 +1676,7 @@ impl RegenschirmClient {
         let radius = self.with_state(|s| {
             regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64
         });
-        let image = regenschirm_core::hymecng::fetch_for_timestamp(
+        let frame = regenschirm_core::hymecng::fetch_for_timestamp(
             lat,
             lon,
             radius,
@@ -1684,14 +1684,20 @@ impl RegenschirmClient {
             max_dim.min(1024),
         )
         .map_err(err)?;
-        Ok(image.map(|img| FfiRadarOverlayImage {
-            width: img.width,
-            height: img.height,
-            north: img.north,
-            south: img.south,
-            west: img.west,
-            east: img.east,
-            rgba: img.rgba,
+        Ok(frame.map(|frame| {
+            let img = frame.image;
+            FfiPrecipTypeFrame {
+                image: FfiRadarOverlayImage {
+                    width: img.width,
+                    height: img.height,
+                    north: img.north,
+                    south: img.south,
+                    west: img.west,
+                    east: img.east,
+                    rgba: img.rgba,
+                },
+                fallback: frame.fallback,
+            }
         }))
     }
 
