@@ -8,6 +8,7 @@
 //! shortcut: history delegates to the Open-Meteo ERA5 archive; HKO station
 //! archives are separate daily files. upgrade if a compact archive appears.
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, ReportHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, DailyForecast,
     WeatherResponse, WeatherSource, get_json_url_limited,
@@ -390,9 +391,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(resp)
 }
 
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 // ---- local weather forecast text ----
 
@@ -662,6 +660,28 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         .collect())
 }
 
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["HK"],
+    tz: TzRule::Fixed(480),
+    base_credits: &[(
+        "Hong Kong Observatory (DATA.GOV.HK)",
+        "https://data.gov.hk",
+    )],
+    forecast_days: 9,
+    current: CurrentHandler::Native(super::hko::current_weather),
+    weather: WeatherHandler::Native(super::hko::weather),
+    history: HistoryHandler::OpenMeteoByDesign,
+    alerts: AlertsHandler::Native(super::hko::alerts),
+    official_uv: Some(super::hko::official_uv),
+    report: ReportHandler::Simple(super::hko::report),
+    station_markers: StationMarkersHandler::Bbox(super::hko::station_markers_in_bbox),
+    ..ProviderSpec::new(
+        super::ProviderId::Hko,
+        "hko",
+        "Hong Kong Observatory",
+    )
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -787,7 +807,7 @@ mod tests {
         let _ = official_uv(22.302, 114.174).expect("live uv");
         let alerts = alerts(22.302, 114.174).expect("live warnings");
         assert!(alerts.alerts.iter().all(|a| a.alert_source_label.as_deref() == Some("HKO")));
-        let history = history_day(22.302, 114.174, "2026-12-16").expect("live history");
+        let history = crate::provider::open_meteo::history_day(22.302, 114.174, "2026-12-16").expect("live history");
         assert!(history.is_some_and(|w| !w.weather.is_empty()));
     }
 

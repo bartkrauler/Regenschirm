@@ -6,6 +6,7 @@
 //! and the official UV index. Both v1 (`/v1/environment`) and v2
 //! (`/v2/real-time/api`) data.gov.sg bases are in use.
 
+use super::registry::{ProviderSpec, TzRule, CurrentHandler, HistoryHandler, RadarHandler, RainNowcastHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
     get_json_url_limited,
@@ -361,9 +362,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(resp)
 }
 
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 // ---- two-hour forecast nowcast ----
 
@@ -830,6 +828,31 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         .collect())
 }
 
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["SG"],
+    tz: TzRule::Fixed(480),
+    base_credits: &[(
+        "NEA / MSS (Singapore Open Data Licence)",
+        "https://data.gov.sg",
+    )],
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::nea::current_weather),
+    weather: WeatherHandler::Native(super::nea::weather),
+    history: HistoryHandler::OpenMeteoByDesign,
+    official_uv: Some(super::nea::official_uv),
+    rain_nowcast: RainNowcastHandler::Simple(super::nea::rain_nowcast),
+    radar: RadarHandler::Coverage {
+        frames: super::nea::radar_frames,
+        widget: super::nea::widget_radar_frames,
+    },
+    station_markers: StationMarkersHandler::Bbox(super::nea::station_markers_in_bbox),
+    ..ProviderSpec::new(
+        super::ProviderId::Nea,
+        "nea",
+        "National Environment Agency / MSS (Singapore)",
+    )
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1009,7 +1032,7 @@ mod tests {
         let _ = official_uv(1.3521, 103.8198).expect("live uv");
         let frames = radar_frames(1.3521, 103.8198, "100km").expect("live radar");
         assert!(!frames.is_empty() && !frames.has_forecast);
-        let history = history_day(1.3521, 103.8198, "2026-12-16").expect("live history");
+        let history = crate::provider::open_meteo::history_day(1.3521, 103.8198, "2026-12-16").expect("live history");
         assert!(history.is_some_and(|w| !w.weather.is_empty()));
     }
 

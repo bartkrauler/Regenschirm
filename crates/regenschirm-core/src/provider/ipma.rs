@@ -8,6 +8,7 @@
 //! Regenschirm's source code, not IPMA's remote data; commercial forks must
 //! replace or disable this endpoint).
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
 };
@@ -258,9 +259,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(om)
 }
 
-pub fn history_day(lat: f64, lon: f64, day: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, day)
-}
 
 fn load_station_features() -> ApiResult<Vec<StationFeature>> {
     let st_bytes = crate::provider::cached_get_bytes(
@@ -295,6 +293,22 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["PT"],
+    tz: TzRule::Custom(super::time::ipma_offset),
+    base_credits: &[(
+        "IPMA (Portugal, non-commercial attribution)",
+        "https://api.ipma.pt",
+    )],
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::ipma::current_weather),
+    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::ipma::weather),
+    history: HistoryHandler::OpenMeteoByDesign,
+    alerts: AlertsHandler::MeteoAlarm,
+    station_markers: StationMarkersHandler::Bbox(super::ipma::station_markers_in_bbox),
+    ..ProviderSpec::new(super::ProviderId::Ipma, "ipma", "IPMA (Portugal)")
+};
 
 #[cfg(test)]
 mod tests {

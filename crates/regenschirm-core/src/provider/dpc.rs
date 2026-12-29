@@ -8,6 +8,7 @@
 //! SpA), falling back to Open-Meteo on error. ERA5 history comes from
 //! Open-Meteo and warnings from the shared MeteoAlarm Italy feed.
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource};
 use crate::provider::{
     ProviderId, cached_get_bytes, limit_radar_frames, map_ordered, to_local_rfc3339,
@@ -217,9 +218,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     })
 }
 
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 // ---- Radar-DPC WMS ----
 
@@ -654,6 +652,41 @@ pub fn station_markers_in_bbox(
     Ok(parse_meteoam_point_obs_stations(&v))
 }
 
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["IT"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[(
+        "Protezione Civile — Radar-DPC (CC BY-SA 4.0)",
+        "https://radar.protezionecivile.it",
+    )],
+    active_credits: Some(&[
+        (
+            "Protezione Civile — Radar-DPC (CC BY-SA 4.0)",
+            "https://radar.protezionecivile.it",
+        ),
+        (
+            "Servizio Meteo AM",
+            "https://www.meteoam.it/it/condizioni-utilizzo",
+        ),
+    ]),
+    metric_source_name: Some("Servizio Meteo AM"),
+    forecast_days: 5,
+    current: CurrentHandler::Native(super::dpc::current_weather),
+    weather: WeatherHandler::Native(super::dpc::weather),
+    history: HistoryHandler::OpenMeteoByDesign,
+    alerts: AlertsHandler::MeteoAlarm,
+    radar: RadarHandler::National {
+        frames: super::dpc::radar_frames,
+        widget: Some(super::dpc::widget_radar_frames),
+    },
+    station_markers: StationMarkersHandler::Bbox(super::dpc::station_markers_in_bbox),
+    ..ProviderSpec::new(
+        super::ProviderId::Dpc,
+        "dpc",
+        "Protezione Civile — Radar-DPC",
+    )
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -778,7 +811,7 @@ mod tests {
         let forecast = weather(41.9028, 12.4964).expect("live forecast");
         assert!(forecast.hourly_open_meteo && !forecast.weather.is_empty());
         let date = (Utc::now() - Duration::days(2)).format("%Y-%m-%d").to_string();
-        let history = history_day(41.9028, 12.4964, &date).expect("live history");
+        let history = crate::provider::open_meteo::history_day(41.9028, 12.4964, &date).expect("live history");
         assert!(history.is_some_and(|w| !w.weather.is_empty()));
         let frames = radar_frames(41.9028, 12.4964).expect("live radar");
         assert!(!frames.is_empty());

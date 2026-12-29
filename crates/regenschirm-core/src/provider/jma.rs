@@ -8,6 +8,7 @@
 //! Public Data License 1.0 (`出典：気象庁`). Hourly curves and ERA5 history
 //! come from Open-Meteo.
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, DailyForecast,
     WeatherResponse, WeatherSource,
@@ -489,9 +490,6 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     })
 }
 
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 #[derive(Default, Deserialize)]
 struct TargetTime {
@@ -812,6 +810,32 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["JP"],
+    tz: TzRule::Fixed(540),
+    base_credits: &[(
+        "Japan Meteorological Agency (JMA)",
+        "https://www.jma.go.jp",
+    )],
+    forecast_days: 8,
+    current: CurrentHandler::Native(super::jma::current_weather),
+    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::jma::weather),
+    history: HistoryHandler::OpenMeteoByDesign,
+    alerts: AlertsHandler::Native(super::jma::alerts),
+    report: ReportHandler::Simple(super::jma::report),
+    rain_nowcast: RainNowcastHandler::Simple(super::jma::rain_nowcast),
+    radar: RadarHandler::Coverage {
+        frames: super::jma::radar_frames,
+        widget: super::jma::widget_radar_frames,
+    },
+    station_markers: StationMarkersHandler::Bbox(super::jma::station_markers_in_bbox),
+    ..ProviderSpec::new(
+        super::ProviderId::Jma,
+        "jma",
+        "Japan Meteorological Agency (JMA)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

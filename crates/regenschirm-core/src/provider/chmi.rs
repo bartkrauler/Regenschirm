@@ -7,6 +7,7 @@
 //! from Open-Meteo and is credited separately. Station lists are indexed by
 //! WSI and cached in-process for 24 h.
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
     get_bytes_url_optional,
@@ -325,12 +326,6 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 }
 
 // ---- forecast: Open-Meteo (credited separately) ----
-
-pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
-    let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
-    resp.hourly_open_meteo = true;
-    Ok(resp)
-}
 
 // ---- daily history ----
 
@@ -846,6 +841,29 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["CZ"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[("ČHMÚ (CC BY 4.0)", "https://opendata.chmi.cz")],
+    history_source_label: Some("ČHMÚ"),
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::chmi::current_weather),
+    history: HistoryHandler::Native(super::chmi::history_day),
+    alerts: AlertsHandler::MeteoAlarm,
+    rain_nowcast: RainNowcastHandler::Simple(super::chmi::rain_nowcast),
+    report: ReportHandler::Simple(super::chmi::report),
+    radar: RadarHandler::National {
+        frames: super::chmi::radar_frames,
+        widget: Some(super::chmi::widget_radar_frames),
+    },
+    station_markers: StationMarkersHandler::Bbox(super::chmi::station_markers_in_bbox),
+    ..ProviderSpec::new(
+        super::ProviderId::Chmi,
+        "chmi",
+        "Czech Hydrometeorological Institute (ČHMÚ)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

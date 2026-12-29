@@ -10,7 +10,8 @@
 //! a quota refusal (HTTP 429, or HTTP 403 "Quota exceeded") pauses radar
 //! with an empty frame set instead of disturbing weather/warnings.
 
-use crate::api::{ApiResult, WeatherResponse};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler};
+use crate::api::ApiResult;
 use crate::provider::{ProviderId, limit_radar_frames, wms_mercator_box};
 use crate::radar::{
     RadarFrameData, RadarFrames, RadarOverlayImage, RadarQuota, WIDGET_FALLBACK_6_10MIN,
@@ -34,20 +35,6 @@ static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
 static QUOTA: Mutex<Option<RadarQuota>> = Mutex::new(None);
 type RadarCache = Option<HashMap<String, (Instant, Vec<u8>)>>;
 static CACHE: Mutex<RadarCache> = Mutex::new(None);
-
-pub fn current_weather(lat: f64, lon: f64) -> ApiResult<crate::api::CurrentResponse> {
-    crate::provider::open_meteo::current_weather(lat, lon)
-}
-
-pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
-    let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
-    resp.hourly_open_meteo = true;
-    Ok(resp)
-}
-
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 /// Last quota KNMI reported to this process, if any.
 pub fn known_quota() -> Option<RadarQuota> {
@@ -388,6 +375,21 @@ pub(crate) fn widget_radar_frames(
     radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
 }
 
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["NL"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[("KNMI (CC BY 4.0)", "https://www.knmi.nl")],
+    forecast_days: 10,
+    current: CurrentHandler::OpenMeteoByDesign,
+    history: HistoryHandler::OpenMeteoByDesign,
+    alerts: AlertsHandler::MeteoAlarm,
+    radar: RadarHandler::Coverage {
+        frames: super::knmi::radar_frames,
+        widget: super::knmi::widget_radar_frames,
+    },
+    ..ProviderSpec::new(super::ProviderId::Knmi, "knmi", "KNMI")
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,8 +540,13 @@ mod tests {
     #[test]
     #[ignore = "network: live KNMI anonymous WMS (shared quota), Open-Meteo and MeteoAlarm"]
     fn live_knmi_radar_and_open_meteo() {
-        let _ = current_weather(52.370, 4.900).expect("live current");
-        let forecast = weather(52.370, 4.900).expect("live forecast");
+        let _ = crate::provider::open_meteo::current_weather(52.370, 4.900).expect("live current");
+        let cache = crate::cache::Cache::new(
+            std::env::temp_dir().join("regenschirm-knmi-live"),
+        );
+        let forecast = crate::provider::weather(
+            &cache, 52.370, 4.900, "", "", "Europe/Amsterdam", false, false,
+        ).expect("live forecast");
         assert!(forecast.hourly_open_meteo && !forecast.weather.is_empty());
         let frames = radar_frames(52.370, 4.900, "150km").expect("live radar");
         // An exhausted shared quota yields empty frames + note, not an error.

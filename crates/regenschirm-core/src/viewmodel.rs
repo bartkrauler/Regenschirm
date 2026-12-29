@@ -529,12 +529,9 @@ pub fn source_text_for_sources(
 ) -> String {
     use crate::provider::ProviderId;
     if let Some(id) = provider.filter(|id| *id != ProviderId::Dwd) {
-        let provider_name = match id {
-            ProviderId::Dpc => "Servizio Meteo AM",
-            _ => id.display_name(),
-        };
+        let provider_name = id.spec().metric_source_name.unwrap_or(id.display_name());
         return match kind {
-            MetricKind::Pressure if matches!(id, ProviderId::OpenMeteo | ProviderId::HungaroMet | ProviderId::Knmi | ProviderId::Bmkg | ProviderId::Ims) => {
+            MetricKind::Pressure if id.spec().current_open_meteo_by_design() => {
                 tr("Open-Meteo; regional analysis: Open-Meteo")
             }
             MetricKind::Pressure => tr_fmt(
@@ -569,7 +566,7 @@ pub fn source_text_for_sources(
                 _ => "PEGELONLINE (WSV)".to_string(),
             },
             MetricKind::Aurora => "NOAA SWPC".to_string(),
-            _ if matches!(id, ProviderId::HungaroMet | ProviderId::Knmi | ProviderId::Bmkg | ProviderId::Ims) => "Open-Meteo".to_string(),
+            _ if id.spec().current_open_meteo_by_design() => "Open-Meteo".to_string(),
             _ => provider_name.to_string(),
         };
     }

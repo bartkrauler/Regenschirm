@@ -10,6 +10,7 @@
 //! whole-series download, too heavy for mobile); VMA location filtering
 //! matches the reverse-geocoded county name instead of polygons.
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FireDangerHandler, RadarHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
@@ -1155,6 +1156,35 @@ pub fn pollen(lat: f64, lon: f64) -> ApiResult<Option<crate::pollen::PollenRepor
     let today = crate::provider::local_date(lat, lon, Utc::now());
     Ok(parse_pollen_report(&region.name, resp, today))
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["SE"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[("SMHI (CC BY 4.0)", "https://opendata.smhi.se")],
+    pollen_credit: Some((
+        "Pollenrapporten / NRM (CC BY-SA 4.0)",
+        "https://api.pollenrapporten.se",
+    )),
+    civil_credit: Some((
+        "Sveriges Radio / Krisinformation (VMA)",
+        "https://vmaapi.sr.se",
+    )),
+    forecast_days: 10,
+    civil_alerts: true,
+    current: CurrentHandler::Native(super::smhi::current_weather),
+    weather: WeatherHandler::Native(super::smhi::weather),
+    alerts: AlertsHandler::Native(super::smhi::alerts),
+    warning_map: Some(WarningMapHandler::Coords(super::smhi::warning_map)),
+    radar: RadarHandler::National {
+        frames: super::smhi::radar_frames,
+        widget: Some(super::smhi::widget_radar_frames),
+    },
+    pollen: Some(super::smhi::pollen),
+    pollen_fallback_on_err: true,
+    fire_danger: FireDangerHandler::Simple(super::smhi::fire_danger),
+    station_markers: StationMarkersHandler::National(super::smhi::station_markers),
+    ..ProviderSpec::new(super::ProviderId::Smhi, "smhi", "SMHI")
+};
 
 #[cfg(test)]
 mod tests {

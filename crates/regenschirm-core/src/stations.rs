@@ -8,6 +8,7 @@
 
 use crate::api::ApiResult;
 use crate::pollen::distance_km;
+use crate::provider::registry::StationMarkersHandler;
 use crate::provider::ProviderId;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -740,33 +741,11 @@ fn fetch_provider_stations(
     west: f64,
     east: f64,
 ) -> ApiResult<Vec<StationMarker>> {
-    match provider {
-        ProviderId::Dwd => fetch_brightsky(north, south, west, east),
-        ProviderId::Smhi => crate::provider::smhi::station_markers(),
-        ProviderId::Fmi => crate::provider::fmi::station_markers(),
-        ProviderId::GeoSphere => crate::provider::geosphere::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Nws => crate::provider::nws::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Eccc => crate::provider::eccc::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Dmi => crate::provider::dmi::station_markers_in_bbox(north, south, west, east),
-        ProviderId::MeteoSwiss => crate::provider::meteoswiss::station_markers_in_bbox(north, south, west, east),
-        ProviderId::MetEireann => crate::provider::met_eireann::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Imgw => crate::provider::imgw::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Lhmt => crate::provider::lhmt::station_markers_in_bbox(north, south, west, east),
-        ProviderId::MeteoLux => crate::provider::meteolux::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Hko => crate::provider::hko::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Nea => crate::provider::nea::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Chmi => crate::provider::chmi::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Dhmz => crate::provider::dhmz::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Arso => crate::provider::arso::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Imo => crate::provider::imo::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Rmi => crate::provider::rmi::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Ilmateenistus => crate::provider::ilmateenistus::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Anm => crate::provider::anm::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Dpc => crate::provider::dpc::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Jma => crate::provider::jma::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Ipma => crate::provider::ipma::station_markers_in_bbox(north, south, west, east),
-        ProviderId::Lvgmc => crate::provider::lvgmc::station_markers_in_bbox(north, south, west, east),
-        _ => Ok(Vec::new()),
+    match provider.spec().station_markers {
+        StationMarkersHandler::None => Ok(Vec::new()),
+        StationMarkersHandler::DwdBrightSky => fetch_brightsky(north, south, west, east),
+        StationMarkersHandler::National(handler) => handler(),
+        StationMarkersHandler::Bbox(handler) => handler(north, south, west, east),
     }
 }
 

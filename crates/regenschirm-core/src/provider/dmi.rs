@@ -6,6 +6,7 @@
 //! intentionally not served (HDF5 only). Longitudes west of 20°W switch to the
 //! west-domain `harmonie_ig_sf` collection; otherwise `harmonie_dini_sf`.
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, HorizonExtend, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
@@ -522,6 +523,26 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
     }
     Ok(markers)
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["DK", "GL", "FO"],
+    tz: TzRule::Custom(super::time::dmi_offset),
+    base_credits: &[("DMI (CC BY 4.0)", "https://opendataapi.dmi.dk")],
+    history_source_label: Some("DMI"),
+    forecast_days: 3,
+    horizon_extend: HorizonExtend::MergeOpenMeteo,
+    current: CurrentHandler::Native(super::dmi::current_weather),
+    weather: WeatherHandler::Native(super::dmi::weather),
+    history: HistoryHandler::Native(super::dmi::history_day),
+    alerts: AlertsHandler::MeteoAlarmDynamic,
+    storms: Some((super::dmi::storms, super::dmi::storms_local)),
+    station_markers: StationMarkersHandler::Bbox(super::dmi::station_markers_in_bbox),
+    ..ProviderSpec::new(
+        super::ProviderId::Dmi,
+        "dmi",
+        "Danish Meteorological Institute (DMI)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

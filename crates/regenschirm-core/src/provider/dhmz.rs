@@ -7,6 +7,7 @@
 //! feed; the 7-day forecast falls back to Open-Meteo when the nearest
 //! observation station is over 30 km away or has no matching forecast entry.
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FireDangerHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource,
 };
@@ -420,6 +421,25 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["HR"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[("DHMZ (Open Licence Croatia)", "https://meteo.hr")],
+    forecast_days: 7,
+    current: CurrentHandler::Native(super::dhmz::current_weather),
+    weather: WeatherHandler::Native(super::dhmz::weather),
+    alerts: AlertsHandler::MeteoAlarm,
+    official_uv: Some(super::dhmz::official_uv),
+    biowetter: Some(super::dhmz::biowetter),
+    fire_danger: FireDangerHandler::WithCache(super::dhmz::fire_danger),
+    station_markers: StationMarkersHandler::Bbox(super::dhmz::station_markers_in_bbox),
+    ..ProviderSpec::new(
+        super::ProviderId::Dhmz,
+        "dhmz",
+        "Croatian Meteorological and Hydrological Service (DHMZ)",
+    )
+};
 
 #[cfg(test)]
 fn parse_forecast(xml: &str, station_name: &str, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord>> {

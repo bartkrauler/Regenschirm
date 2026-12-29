@@ -5,6 +5,7 @@
 //! and tags are ASCII). Hourly charts and ERA5 history come from Open-Meteo;
 //! warnings and polygons come from the shared MeteoAlarm Israel feed.
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, WeatherHandler};
 use crate::api::{ApiResult, DailyForecast, WeatherResponse};
 use crate::provider::{cached_get_bytes, finite_f64, xml};
 use chrono::Utc;
@@ -117,9 +118,25 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(om)
 }
 
-pub fn history_day(lat: f64, lon: f64, day: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, day)
-}
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["IL"],
+    tz: TzRule::IsraelDst,
+    base_credits: &[(
+        "Israel Meteorological Service (IMS)",
+        "https://ims.gov.il/en/termOfuse",
+    )],
+    forecast_days: 7,
+    current: CurrentHandler::OpenMeteoByDesign,
+    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::ims::weather),
+    history: HistoryHandler::OpenMeteoByDesign,
+    alerts: AlertsHandler::MeteoAlarm,
+    ..ProviderSpec::new(
+        super::ProviderId::Ims,
+        "ims",
+        "Israel Meteorological Service (IMS)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

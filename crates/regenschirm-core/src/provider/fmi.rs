@@ -8,6 +8,7 @@
 //! shortcut: radar is not served (FMI WMS is evaluation-only in their
 //! ToS; GeoTIFF download + TIFF decoding is out of scope here).
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
@@ -828,6 +829,27 @@ pub fn air_quality(lat: f64, lon: f64) -> ApiResult<crate::air::AirResponse> {
     let xml = String::from_utf8(bytes).map_err(|e| format!("FMI SILAM UTF-8: {e}"))?;
     parse_silam_air_quality(&xml)
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["FI"],
+    tz: TzRule::EuDst(120),
+    base_credits: &[("FMI (CC BY 4.0)", "https://opendata.fmi.fi")],
+    history_source_label: Some("FMI"),
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::fmi::current_weather),
+    weather: WeatherHandler::Native(super::fmi::weather),
+    history: HistoryHandler::Native(super::fmi::history_day),
+    alerts: AlertsHandler::Native(super::fmi::alerts),
+    warning_map: Some(WarningMapHandler::Coords(super::fmi::warning_map)),
+    storms: Some((super::fmi::storms, super::fmi::storms_local)),
+    air_quality: Some(super::fmi::air_quality),
+    station_markers: StationMarkersHandler::National(super::fmi::station_markers),
+    ..ProviderSpec::new(
+        super::ProviderId::Fmi,
+        "fmi",
+        "Finnish Meteorological Institute (FMI)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

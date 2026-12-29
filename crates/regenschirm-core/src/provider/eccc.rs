@@ -9,6 +9,7 @@
 //! shortcut: daily periods carry no timestamps, so synthetic records are
 //! placed at 15:00/23:00 local time of the derived calendar date.
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
@@ -707,8 +708,8 @@ fn radar_frames_limited(
 pub fn rain_nowcast(
     lat: f64,
     lon: f64,
-    coverage: &str,
     now: DateTime<Utc>,
+    coverage: &str,
 ) -> ApiResult<Option<Nowcast>> {
     let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
     let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
@@ -833,6 +834,36 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
     *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), stations.clone()));
     Ok(stations)
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["CA"],
+    tz: TzRule::Custom(super::time::eccc_offset),
+    base_credits: &[(
+        "Environment and Climate Change Canada",
+        "https://api.weather.gc.ca",
+    )],
+    history_source_label: Some("Environment and Climate Change Canada"),
+    forecast_days: 7,
+    map_layers: true,
+    current: CurrentHandler::Native(super::eccc::current_weather),
+    weather: WeatherHandler::Native(super::eccc::weather),
+    history: HistoryHandler::Native(super::eccc::history_day),
+    alerts: AlertsHandler::Native(super::eccc::alerts),
+    warning_map: Some(WarningMapHandler::Coords(super::eccc::warning_map)),
+    rain_nowcast: RainNowcastHandler::WithCoverage(super::eccc::rain_nowcast),
+    official_uv: Some(super::eccc::official_uv),
+    report: ReportHandler::Simple(super::eccc::report),
+    radar: RadarHandler::Coverage {
+        frames: super::eccc::radar_frames,
+        widget: super::eccc::widget_radar_frames,
+    },
+    station_markers: StationMarkersHandler::Bbox(super::eccc::station_markers_in_bbox),
+    ..ProviderSpec::new(
+        super::ProviderId::Eccc,
+        "eccc",
+        "Environment and Climate Change Canada",
+    )
+};
 
 #[cfg(test)]
 mod tests {

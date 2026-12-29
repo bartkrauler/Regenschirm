@@ -9,6 +9,7 @@
 //! shortcut: history delegates to the Open-Meteo ERA5 archive (NCEI
 //! station inventories are too heavy for a mobile client).
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, HistoryHandler, RadarHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
@@ -767,9 +768,6 @@ fn parse_afd(v: &serde_json::Value, wfo: &str, lat: f64, lon: f64) -> Option<Tex
 
 // ---- history via Open-Meteo archive (see module shortcut) ----
 
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 // ---- RIDGE2 radar WMS ----
 
@@ -911,6 +909,34 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
     *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), stations.clone()));
     Ok(stations)
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["US", "PR", "VI", "GU", "MP"],
+    tz: TzRule::Custom(super::time::nws_offset),
+    base_credits: &[(
+        "NOAA / National Weather Service",
+        "https://api.weather.gov",
+    )],
+    forecast_days: 7,
+    civil_alerts: true,
+    current: CurrentHandler::Native(super::nws::current_weather),
+    weather: WeatherHandler::Native(super::nws::weather),
+    history: HistoryHandler::OpenMeteoByDesign,
+    alerts: AlertsHandler::Native(super::nws::alerts),
+    warning_map: Some(WarningMapHandler::Coords(super::nws::warning_map)),
+    report: ReportHandler::Simple(super::nws::report),
+    flood: FloodHandler::SharedFlood,
+    radar: RadarHandler::Coverage {
+        frames: super::nws::radar_frames,
+        widget: super::nws::widget_radar_frames,
+    },
+    station_markers: StationMarkersHandler::Bbox(super::nws::station_markers_in_bbox),
+    ..ProviderSpec::new(
+        super::ProviderId::Nws,
+        "nws",
+        "National Weather Service (NOAA)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

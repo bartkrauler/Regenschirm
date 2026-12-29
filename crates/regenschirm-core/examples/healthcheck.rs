@@ -411,7 +411,7 @@ fn main() {
     });
     run(&mut rows, "HKO", "GET Open-Meteo ERA5 history", || {
         optional_doc(
-            provider::hko::history_day(HK.0, HK.1, &history_date),
+            provider::open_meteo::history_day(HK.0, HK.1, &history_date),
             |w| format!("{} records", w.weather.len()),
             "no data for test date",
         )
@@ -441,7 +441,7 @@ fn main() {
     });
     run(&mut rows, "NEA / MSS", "GET Open-Meteo ERA5 history", || {
         optional_doc(
-            provider::nea::history_day(SG.0, SG.1, &history_date),
+            provider::open_meteo::history_day(SG.0, SG.1, &history_date),
             |w| format!("{} records", w.weather.len()),
             "no data for test date",
         )
@@ -449,7 +449,7 @@ fn main() {
 
     // ---- Czechia: CHMI ----
     run(&mut rows, "CHMI", "GET Open-Meteo hourly forecast", || {
-        weather_outcome(provider::chmi::weather(CZ.0, CZ.1))
+        weather_outcome(provider::weather(&cache, CZ.0, CZ.1, "", "", "Europe/Prague", false, false))
     });
     run(&mut rows, "CHMI", "GET metadata + 10-minute observations", || {
         current_outcome(provider::chmi::current_weather(CZ.0, CZ.1))
@@ -567,7 +567,7 @@ fn main() {
 
     // ---- Belgium: RMI / KMI ----
     run(&mut rows, "RMI / KMI", "GET Open-Meteo hourly forecast", || {
-        weather_outcome(provider::rmi::weather(BE.0, BE.1))
+        weather_outcome(provider::weather(&cache, BE.0, BE.1, "", "", "Europe/Brussels", false, false))
     });
     run(&mut rows, "RMI / KMI", "GET aws_station + aws_10min", || {
         current_outcome(provider::rmi::current_weather(BE.0, BE.1))
@@ -620,7 +620,7 @@ fn main() {
 
     // ---- Romania: ANM ----
     run(&mut rows, "ANM", "GET Open-Meteo hourly forecast", || {
-        weather_outcome(provider::anm::weather(RO.0, RO.1))
+        weather_outcome(provider::weather(&cache, RO.0, RO.1, "", "", "Europe/Bucharest", false, false))
     });
     run(&mut rows, "ANM", "GET starea-vremii observations", || {
         current_outcome(provider::anm::current_weather(RO.0, RO.1))
@@ -645,7 +645,7 @@ fn main() {
     });
     run(&mut rows, "DPC", "GET Open-Meteo ERA5 history", || {
         optional_doc(
-            provider::dpc::history_day(IT.0, IT.1, &history_date),
+            provider::open_meteo::history_day(IT.0, IT.1, &history_date),
             |w| format!("{} records", w.weather.len()),
             "no data for test date",
         )
@@ -684,7 +684,7 @@ fn main() {
 
     // ---- Hungary: HungaroMet ----
     run(&mut rows, "HungaroMet", "GET Open-Meteo hourly forecast", || {
-        weather_outcome(provider::hungaromet::weather(HU.0, HU.1))
+        weather_outcome(provider::weather(&cache, HU.0, HU.1, "", "", "Europe/Budapest", false, false))
     });
     run(&mut rows, "HungaroMet", "GET radar composite NetCDF-ZIP", || {
         ok_or_fail(provider::hungaromet::radar_frames(HU.0, HU.1, "150km"), |f| {
@@ -697,7 +697,7 @@ fn main() {
 
     // ---- Netherlands: KNMI ----
     run(&mut rows, "KNMI", "GET Open-Meteo hourly forecast", || {
-        weather_outcome(provider::knmi::weather(NL.0, NL.1))
+        weather_outcome(provider::weather(&cache, NL.0, NL.1, "", "", "Europe/Amsterdam", false, false))
     });
     run(&mut rows, "KNMI", "GET anonymous WMS radar (shared quota)", || {
         ok_or_fail(provider::knmi::radar_frames(NL.0, NL.1, "150km"), |f| {

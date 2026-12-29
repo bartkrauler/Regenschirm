@@ -5,6 +5,7 @@
 //! forecast from Open-Meteo. Warnings use the shared MeteoAlarm Belgium feed.
 //! Station pressure is reduced to mean sea level with the station altitude.
 
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource,
     get_json_url_limited,
@@ -277,14 +278,6 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     fallback.ok_or_else(|| "RMI 10-minute observation is unavailable".to_string())
 }
 
-// ---- forecast: Open-Meteo ----
-
-pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
-    let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
-    resp.hourly_open_meteo = true;
-    Ok(resp)
-}
-
 // ---- daily history ----
 
 #[derive(Default, Deserialize)]
@@ -400,6 +393,26 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         .collect())
 }
 
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["BE"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[(
+        "RMI / KMI Belgium (CC BY 4.0)",
+        "https://opendata.meteo.be",
+    )],
+    history_source_label: Some("RMI / KMI"),
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::rmi::current_weather),
+    history: HistoryHandler::Native(super::rmi::history_day),
+    alerts: AlertsHandler::MeteoAlarm,
+    station_markers: StationMarkersHandler::Bbox(super::rmi::station_markers_in_bbox),
+    ..ProviderSpec::new(
+        super::ProviderId::Rmi,
+        "rmi",
+        "Royal Meteorological Institute of Belgium (RMI / KMI)",
+    )
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,7 +500,12 @@ mod tests {
         let coastal = current_weather(51.2154, 2.9286).expect("live coastal current");
         assert!(coastal.weather.wind_speed_10.is_some(), "coastal station lacks wind");
         assert!(coastal.weather.pressure_msl.is_some(), "coastal station lacks pressure");
-        let forecast = weather(50.8503, 4.3517).expect("live forecast");
+        let cache = crate::cache::Cache::new(
+            std::env::temp_dir().join("regenschirm-rmi-live"),
+        );
+        let forecast = crate::provider::weather(
+            &cache, 50.8503, 4.3517, "", "", "Europe/Brussels", false, false,
+        ).expect("live forecast");
         assert!(forecast.hourly_open_meteo && !forecast.weather.is_empty());
         let date = (Utc::now() - Duration::days(2)).format("%Y-%m-%d").to_string();
         let history = history_day(50.8503, 4.3517, &date).expect("live history");
