@@ -721,7 +721,11 @@ fun RadarCard(
             val model = slot?.isModel == true
             delay(if (model) 700 else 400)
             if (model && (overlayLoading || mapOverlayKey != overlayKey)) continue
-            if (latestPrecipTypeWanted && precipLoadingSlot != null) continue
+            if (
+                latestPrecipTypeWanted &&
+                precipLoadingSlot != null &&
+                precipOverlayKey != slot?.timestamp
+            ) continue
             if (currentIndex !in slots.indices) continue
             val next = (currentIndex + 1) % slots.size
             selectedTimestamp = slots[next].timestamp

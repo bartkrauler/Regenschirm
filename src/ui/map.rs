@@ -1723,7 +1723,9 @@ impl MapSection {
                     let precip_waiting = current_slot.as_ref().is_some_and(precip_slot_eligible)
                         && this.precip_toggle.is_active()
                         && this.precip_available.get()
-                        && this.precip_loading.get();
+                        && this.precip_loading.get()
+                        && this.precip_wanted.borrow().as_deref()
+                            != this.precip_key.borrow().as_deref();
                     if (current_model && this.map_layer_loading.get()) || precip_waiting {
                         // Wait for the visible forecast/precipitation image instead
                         // of skipping over unloaded slots.
@@ -1871,7 +1873,7 @@ impl MapSection {
         let mode = self.precip_toggle.is_active()
             && self.precip_available.get()
             && slot.is_some_and(precip_slot_eligible);
-        if !mode {
+        let Some(slot) = slot.filter(|_| mode) else {
             *self.precip_wanted.borrow_mut() = None;
             self.precip_showing.set(false);
             self.precip_gen.set(self.precip_gen.get().wrapping_add(1));
@@ -1880,8 +1882,7 @@ impl MapSection {
             *self.precip_key.borrow_mut() = None;
             self.precip_area.queue_draw();
             return;
-        }
-        let Some(slot) = slot else { return; };
+        };
         let Some((lat, lon)) = self.location.get() else {
             *self.precip_wanted.borrow_mut() = None;
             return;
