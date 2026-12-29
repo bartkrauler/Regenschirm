@@ -180,6 +180,7 @@ impl Ctx {
         // A manual refresh also re-tries providers that were backed off.
         regenschirm_core::provider::reset_brightsky_backoff();
         regenschirm_core::wind_field::reset_backoff();
+        self.map.refresh_wind();
         if self.settings.string("location-mode") == "auto" {
             self.recheck_location(true);
         } else {

@@ -841,6 +841,7 @@ mod tests {
         tiled: bool,
         tile_w: u16,
         tile_h: u16,
+        rows_per_strip: u16,
         compression: u16,
         transform: Option<[f64; 16]>,
         scale: Option<[f64; 3]>,
@@ -901,7 +902,7 @@ mod tests {
                 }
             }
         } else {
-            let rows_per_strip = 2usize.min(image_height);
+            let rows_per_strip = (f.rows_per_strip as usize).clamp(1, image_height);
             let strips = image_height.div_ceil(rows_per_strip);
             for strip in 0..strips {
                 let y0 = strip * rows_per_strip;
@@ -998,7 +999,7 @@ mod tests {
         } else {
             tags.extend([
                 Tag { tag: 273, typ: 4, count: offsets.len() as u32, value: offsets_tag },
-                Tag { tag: 278, typ: 3, count: 1, value: short(2, order) },
+                Tag { tag: 278, typ: 3, count: 1, value: short(f.rows_per_strip, order) },
                 Tag { tag: 279, typ: 4, count: counts.len() as u32, value: counts_tag },
             ]);
         }
@@ -1054,6 +1055,7 @@ mod tests {
             tiled,
             tile_w: 4,
             tile_h: 4,
+            rows_per_strip: 2,
             compression: 1,
             transform: Some([
                 0.25, 0.0, 0.0, 10.0,
@@ -1086,14 +1088,37 @@ mod tests {
         f.transform = None;
         f.scale = Some([0.25, 0.25, 0.0]);
         f.tiepoint = Some([0.0, 0.0, 0.0, 10.0, 50.0, 0.0]);
+        f.rows_per_strip = 1;
         let grid = parse_geotiff(&build_tiff(&f)).unwrap();
         assert_eq!((grid.width, grid.height), (3, 2));
         assert!((grid.west - 10.0).abs() < 1e-12);
         assert!((grid.north - 50.0).abs() < 1e-12);
+        assert_eq!(grid.u, vec![10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
+        assert_eq!(grid.v, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         assert_eq!(grid.sample(49.875, 10.125), Some((10.0, 1.0)));
         // Midpoint of the four surrounding cell centres.
         assert_eq!(grid.sample(49.75, 10.25), Some((30.0, 3.0)));
         assert_eq!(grid.sample(49.75, 10.375), Some((35.0, 3.5)));
+    }
+
+    #[test]
+    fn multi_tile_geotiffs_decode_all_tiles_in_order() {
+        let mut f = fixture(ByteOrder::Big, true);
+        f.width = 5;
+        f.height = 2;
+        f.tile_w = 4;
+        f.tile_h = 2;
+        f.samples = (0..10)
+            .map(|i| ((i * 10 + 10) as f32, (i + 1) as f32))
+            .collect();
+        let grid = parse_geotiff(&build_tiff(&f)).unwrap();
+        assert_eq!((grid.width, grid.height), (5, 2));
+        assert_eq!(
+            grid.u,
+            (0..10).map(|i| (i * 10 + 10) as f32).collect::<Vec<_>>()
+        );
+        assert_eq!(grid.v, (0..10).map(|i| (i + 1) as f32).collect::<Vec<_>>());
+        assert!((grid.east - 11.25).abs() < 1e-12);
     }
 
     #[test]

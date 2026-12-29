@@ -83,6 +83,7 @@ pub struct MapSection {
     wind_timer: Rc<RefCell<Option<glib::SourceId>>>,
     wind_gen: Rc<Cell<u64>>,
     wind_pending: Rc<RefCell<Option<String>>>,
+    wind_key: Rc<RefCell<Option<String>>>,
     legend_storm: gtk::Widget,
     legend_area: gtk::Widget,
     legend_warn: gtk::Widget,
@@ -391,6 +392,7 @@ impl MapSection {
         let wind_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let wind_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let wind_pending: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let wind_key: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let wind_available: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let wind_area = gtk::DrawingArea::new();
         wind_area.set_hexpand(true);
@@ -895,6 +897,7 @@ impl MapSection {
                 wind_timer: wind_timer.clone(),
                 wind_gen: wind_gen.clone(),
                 wind_pending: wind_pending.clone(),
+                wind_key: wind_key.clone(),
                 legend_storm: legend_storm.clone(), legend_area: legend_area.clone(),
                 legend_warn: legend_warn.clone(), coverage_note: coverage_note.clone(), quota_note: quota_note.clone(),
                 storms: storms.clone(), warnings: warnings.clone(),
@@ -992,7 +995,7 @@ impl MapSection {
             playbar: playbar_wrap.clone().upcast(),
             legend_intensity, legend_model, legend_wind,
             wind_area, wind_toggle, wind_available, wind_grid, wind_particles, wind_rng,
-            wind_timer, wind_gen, wind_pending,
+            wind_timer, wind_gen, wind_pending, wind_key,
             legend_storm, legend_area,
             legend_warn, coverage_note, quota_note,
             storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
@@ -1057,6 +1060,7 @@ impl MapSection {
         self.map_layer_cache.borrow_mut().clear();
         self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
         self.wind_pending.borrow_mut().take();
+        self.wind_key.borrow_mut().take();
         if let Some(id) = self.wind_timer.borrow_mut().take() {
             id.remove();
         }
@@ -1170,6 +1174,7 @@ impl MapSection {
         self.map_layer_credit.set_visible(false);
         self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
         self.wind_pending.borrow_mut().take();
+        self.wind_key.borrow_mut().take();
         self.clear_wind_grid();
         let layers = regenschirm_core::map_layers::layers(lat, lon);
         let mut has_content = false;
@@ -1806,6 +1811,7 @@ impl MapSection {
             self.stop_wind_timer();
             self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
             self.wind_pending.borrow_mut().take();
+            self.wind_key.borrow_mut().take();
             self.wind_area.set_visible(false);
             self.wind_particles.borrow_mut().clear();
             self.update_model_legend();
@@ -1841,9 +1847,12 @@ impl MapSection {
             &self.settings.string("radar-coverage"),
         ) as f64;
         let Some(key) = self.wind_request_key(time_iso) else { return; };
-        if self.wind_pending.borrow().is_some() {
+        if self.wind_pending.borrow().is_some()
+            || self.wind_key.borrow().as_deref() == Some(key.as_str())
+        {
             return;
         }
+        *self.wind_key.borrow_mut() = Some(key.clone());
         *self.wind_pending.borrow_mut() = Some(key.clone());
         let generation = self.wind_gen.get().wrapping_add(1);
         self.wind_gen.set(generation);
@@ -1884,6 +1893,18 @@ impl MapSection {
                 }
             }
         });
+    }
+
+    /// Retry the current wind slot after a manual refresh.
+    pub fn refresh_wind(&self) {
+        *self.wind_key.borrow_mut() = None;
+        *self.wind_pending.borrow_mut() = None;
+        let slot = self
+            .timeline
+            .borrow()
+            .get(self.slider.value() as usize)
+            .map(|slot| slot.timestamp.clone());
+        self.fetch_wind_for_slot(slot.as_deref());
     }
 
     fn clear_wind_grid(&self) {
