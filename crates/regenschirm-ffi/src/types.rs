@@ -603,6 +603,14 @@ pub struct FfiTimelineSlot {
     pub is_model: bool,
 }
 
+#[derive(uniffi::Record, Debug, Clone, Copy, PartialEq)]
+pub struct FfiGeoBounds {
+    pub north: f64,
+    pub south: f64,
+    pub west: f64,
+    pub east: f64,
+}
+
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiMapLayerImage {
     pub png: Vec<u8>,

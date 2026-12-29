@@ -29,6 +29,7 @@ use crate::units::Units;
 use crate::warning_map::WarningMap;
 use adw::prelude::*;
 use regenschirm_core::hymecng;
+use regenschirm_core::map_layers::{same_instant, timeline_slot_index};
 use regenschirm_core::wind_field::{self, WindGrid};
 use shumate::prelude::*;
 use chrono::Datelike;
@@ -3185,82 +3186,16 @@ fn fill_station_popover(
     }
 }
 
-fn normalize_lon(lon: f64) -> f64 {
-    (lon + 180.0).rem_euclid(360.0) - 180.0
-}
-
 fn station_bbox_from_points(
     points: &[(f64, f64)],
     centre: (f64, f64),
     pad: f64,
 ) -> Option<(f64, f64, f64, f64)> {
-    if points.is_empty() || !centre.0.is_finite() || !centre.1.is_finite() {
+    if !centre.0.is_finite() {
         return None;
     }
-    let mut north = f64::NEG_INFINITY;
-    let mut south = f64::INFINITY;
-    let mut raw_west = f64::INFINITY;
-    let mut raw_east = f64::NEG_INFINITY;
-    for &(lat, lon) in points {
-        if !lat.is_finite() || !lon.is_finite() {
-            continue;
-        }
-        north = north.max(lat);
-        south = south.min(lat);
-        raw_west = raw_west.min(lon);
-        raw_east = raw_east.max(lon);
-    }
-    if !north.is_finite() || !south.is_finite() || !raw_west.is_finite() || !raw_east.is_finite() {
-        return None;
-    }
-    let (west, east) = if raw_east - raw_west >= 359.999 {
-        (-180.0, 180.0)
-    } else {
-        let (mut min_delta, mut max_delta) = (f64::INFINITY, f64::NEG_INFINITY);
-        for &(_, lon) in points {
-            if !lon.is_finite() {
-                continue;
-            }
-            let delta = normalize_lon(lon - centre.1);
-            min_delta = min_delta.min(delta);
-            max_delta = max_delta.max(delta);
-        }
-        let min_lon = centre.1 + min_delta;
-        let max_lon = centre.1 + max_delta;
-        if max_lon - min_lon + 2.0 * pad >= 360.0 {
-            (-180.0, 180.0)
-        } else {
-            (normalize_lon(min_lon - pad), normalize_lon(max_lon + pad))
-        }
-    };
-    Some(((north + pad).min(90.0), (south - pad).max(-90.0), west, east))
-}
-
-fn same_instant(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
-    }
-    match (crate::api::parse_ts(a), crate::api::parse_ts(b)) {
-        (Some(a), Some(b)) => a.with_timezone(&chrono::Utc) == b.with_timezone(&chrono::Utc),
-        _ => false,
-    }
-}
-
-fn timeline_slot_index(
-    slots: &[regenschirm_core::map_layers::TimelineSlot],
-    timestamp: &str,
-) -> Option<usize> {
-    if let Some(target) =
-        crate::api::parse_ts(timestamp).map(|ts| ts.with_timezone(&chrono::Utc))
-    {
-        if let Some(index) = slots.iter().position(|slot| {
-            crate::api::parse_ts(&slot.timestamp)
-                .is_some_and(|ts| ts.with_timezone(&chrono::Utc) == target)
-        }) {
-            return Some(index);
-        }
-    }
-    slots.iter().position(|slot| slot.timestamp == timestamp)
+    regenschirm_core::stations::viewport_bounds_from_points(points, centre.1, pad)
+        .map(|bounds| (bounds.north, bounds.south, bounds.west, bounds.east))
 }
 
 #[cfg(test)]

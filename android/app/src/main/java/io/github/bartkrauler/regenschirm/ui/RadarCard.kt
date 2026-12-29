@@ -151,6 +151,10 @@ import uniffi.regenschirm_ffi.FfiTimelineSlot
 import uniffi.regenschirm_ffi.FfiWarningPopup
 import uniffi.regenschirm_ffi.FfiWindGrid
 import uniffi.regenschirm_ffi.FfiWindSpeedBand
+import uniffi.regenschirm_ffi.mergeTimelineSlots as ffiMergeTimelineSlots
+import uniffi.regenschirm_ffi.nowFrameIndex as ffiNowFrameIndex
+import uniffi.regenschirm_ffi.resolveTimelineIndex as ffiResolveTimelineIndex
+import uniffi.regenschirm_ffi.stationViewportBounds as ffiStationViewportBounds
 import java.io.File
 import java.io.IOException
 import java.time.OffsetDateTime
@@ -1917,28 +1921,7 @@ internal fun parseTimelineInstant(timestamp: String): Instant? =
 internal fun mergeTimelineSlots(
     radarFrames: List<String>,
     modelSlots: List<FfiTimelineSlot>,
-): List<FfiTimelineSlot> {
-    val radarSlots = radarFrames.map { FfiTimelineSlot(timestamp = it, isModel = false) }
-    val lastRadar = radarSlots.mapNotNull { parseTimelineInstant(it.timestamp) }.maxOrNull()
-    val validModel = modelSlots.filter { slot ->
-        slot.isModel && lastRadar?.let { last ->
-            parseTimelineInstant(slot.timestamp)?.let { it > last } ?: false
-        } ?: slot.isModel
-    }
-    val sorted = (radarSlots + validModel).sortedWith(
-        compareBy<FfiTimelineSlot>(
-            { parseTimelineInstant(it.timestamp)?.epochSecond ?: Long.MIN_VALUE },
-            { it.timestamp },
-            { it.isModel },
-        ),
-    )
-    val seenInstants = HashSet<Instant>()
-    val seenStrings = HashSet<String>()
-    return sorted.filter { slot ->
-        val instant = parseTimelineInstant(slot.timestamp)
-        if (instant != null) seenInstants.add(instant) else seenStrings.add(slot.timestamp)
-    }
-}
+): List<FfiTimelineSlot> = ffiMergeTimelineSlots(radarFrames, modelSlots)
 
 internal fun resolveTimelineIndex(
     slots: List<FfiTimelineSlot>,
@@ -1946,46 +1929,16 @@ internal fun resolveTimelineIndex(
     jumpToFirstModel: Boolean,
     preferModel: Boolean?,
     now: Instant = Instant.now(),
-): Int {
-    if (slots.isEmpty()) return 0
-    if (jumpToFirstModel) {
-        val firstModel = slots.indexOfFirst { it.isModel }
-        if (firstModel >= 0) return firstModel
-    }
-    if (selectedTimestamp != null) {
-        val target = parseTimelineInstant(selectedTimestamp)
-        if (target != null) {
-            val exact = slots.indexOfFirst { parseTimelineInstant(it.timestamp) == target }
-            if (exact >= 0) return exact
-            val candidates = slots.withIndex()
-                .filter { preferModel == null || it.value.isModel == preferModel }
-                .ifEmpty { slots.withIndex() }
-                .filter { parseTimelineInstant(it.value.timestamp) != null }
-            candidates.minByOrNull { (_, slot) ->
-                abs(parseTimelineInstant(slot.timestamp)!!.epochSecond - target.epochSecond)
-            }?.let { return it.index }
-        } else {
-            val exact = slots.indexOfFirst { it.timestamp == selectedTimestamp }
-            if (exact >= 0) return exact
-        }
-    }
-    return nowFrameIndex(slots.map { it.timestamp }, now)
-}
+): Int = ffiResolveTimelineIndex(
+    slots,
+    selectedTimestamp,
+    jumpToFirstModel,
+    preferModel,
+    now.epochSecond,
+).toInt()
 
-internal fun nowFrameIndex(timestamps: List<String>, now: Instant = Instant.now()): Int {
-    var bestIndex = 0
-    var bestDistance = Long.MAX_VALUE
-    timestamps.forEachIndexed { i, ts ->
-        runCatching {
-            val distance = abs(OffsetDateTime.parse(ts).toInstant().epochSecond - now.epochSecond)
-            if (distance < bestDistance) {
-                bestDistance = distance
-                bestIndex = i
-            }
-        }
-    }
-    return bestIndex
-}
+internal fun nowFrameIndex(timestamps: List<String>, now: Instant = Instant.now()): Int =
+    ffiNowFrameIndex(timestamps, now.epochSecond).toInt()
 
 internal fun frameLabel(
     timestamp: String?,
@@ -3521,9 +3474,6 @@ private fun stationViewportFor(map: MapLibreMap, view: MapView): StationViewport
     )
 }
 
-private fun normalizeLongitude(lon: Double): Double =
-    ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
-
 internal fun stationViewportBounds(
     lats: List<Double>,
     lons: List<Double>,
@@ -3531,29 +3481,12 @@ internal fun stationViewportBounds(
     zoom: Double,
     pad: Double = 0.05,
 ): StationViewport? {
-    if (lats.isEmpty() || lats.size != lons.size) return null
-    if (lats.any { !it.isFinite() } || lons.any { !it.isFinite() } || !centreLon.isFinite()) return null
-    val north = lats.maxOrNull()!!
-    val south = lats.minOrNull()!!
-    val rawWest = lons.minOrNull()!!
-    val rawEast = lons.maxOrNull()!!
-    val (west, east) = if (rawEast - rawWest >= 359.999) {
-        -180.0 to 180.0
-    } else {
-        val deltas = lons.map { normalizeLongitude(it - centreLon) }
-        val minLon = centreLon + deltas.minOrNull()!!
-        val maxLon = centreLon + deltas.maxOrNull()!!
-        if (maxLon - minLon + 2 * pad >= 360.0) {
-            -180.0 to 180.0
-        } else {
-            normalizeLongitude(minLon - pad) to normalizeLongitude(maxLon + pad)
-        }
-    }
+    val bounds = ffiStationViewportBounds(lats, lons, centreLon, pad) ?: return null
     return StationViewport(
-        north = (north + pad).coerceAtMost(90.0),
-        south = (south - pad).coerceAtLeast(-90.0),
-        west = west,
-        east = east,
+        north = bounds.north,
+        south = bounds.south,
+        west = bounds.west,
+        east = bounds.east,
         zoom = zoom,
     )
 }

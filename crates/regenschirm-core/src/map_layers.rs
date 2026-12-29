@@ -738,6 +738,173 @@ fn fetch_layer_time_capabilities_from(
     caps
 }
 
+fn parsed_utc(timestamp: &str) -> Option<DateTime<Utc>> {
+    parse_ts(timestamp).map(|ts| ts.with_timezone(&Utc))
+}
+
+/// True when two timestamps denote the same instant, or are identical raw
+/// strings (so unparseable timestamps can still be matched verbatim).
+pub fn same_instant(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    match (parse_ts(a), parse_ts(b)) {
+        (Some(a), Some(b)) => a.with_timezone(&Utc) == b.with_timezone(&Utc),
+        _ => false,
+    }
+}
+
+fn now_frame_index_iter<'a>(
+    timestamps: impl Iterator<Item = &'a str>,
+    now: DateTime<Utc>,
+) -> Option<usize> {
+    let mut any = false;
+    let mut best: Option<(usize, u64)> = None;
+    for (index, timestamp) in timestamps.enumerate() {
+        any = true;
+        if let Some(ts) = parse_ts(timestamp) {
+            let distance = ts.timestamp().abs_diff(now.timestamp());
+            if best.is_none_or(|(_, best_distance)| distance < best_distance) {
+                best = Some((index, distance));
+            }
+        }
+    }
+    if !any {
+        None
+    } else {
+        Some(best.map_or(0, |(index, _)| index))
+    }
+}
+
+/// Index of the timestamp closest to `now`, falling back to index 0 when no
+/// timestamp parses; returns `None` for an empty slice.
+pub fn now_frame_index(timestamps: &[String], now: DateTime<Utc>) -> Option<usize> {
+    now_frame_index_iter(timestamps.iter().map(String::as_str), now)
+}
+
+/// Find a timeline slot matching `timestamp` by parsed UTC instant first, then
+/// by exact raw string (for unparseable timestamps).
+pub fn timeline_slot_index(slots: &[TimelineSlot], timestamp: &str) -> Option<usize> {
+    if let Some(target) = parsed_utc(timestamp)
+        && let Some(index) = slots.iter().position(|slot| {
+            parsed_utc(&slot.timestamp) == Some(target)
+        })
+    {
+        return Some(index);
+    }
+    slots.iter().position(|slot| slot.timestamp == timestamp)
+}
+
+/// Merge radar frames and forecast model slots into one sorted, deduplicated
+/// timeline, dropping model slots at or before the newest radar frame.
+pub fn merge_timeline_slots(
+    radar_frames: &[String],
+    model_slots: &[TimelineSlot],
+) -> Vec<TimelineSlot> {
+    let mut slots: Vec<TimelineSlot> = radar_frames
+        .iter()
+        .map(|timestamp| TimelineSlot {
+            timestamp: timestamp.clone(),
+            is_model: false,
+        })
+        .collect();
+    let last_radar = slots
+        .iter()
+        .filter_map(|slot| parsed_utc(&slot.timestamp))
+        .max();
+    slots.extend(
+        model_slots
+            .iter()
+            .filter(|slot| {
+                slot.is_model
+                    && match last_radar {
+                        Some(last) => parsed_utc(&slot.timestamp)
+                            .is_some_and(|instant| instant > last),
+                        None => true,
+                    }
+            })
+            .cloned(),
+    );
+    slots.sort_by(|a, b| {
+        let a_epoch = parsed_utc(&a.timestamp)
+            .map(|ts| ts.timestamp())
+            .unwrap_or(i64::MIN);
+        let b_epoch = parsed_utc(&b.timestamp)
+            .map(|ts| ts.timestamp())
+            .unwrap_or(i64::MIN);
+        (a_epoch, &a.timestamp, a.is_model).cmp(&(b_epoch, &b.timestamp, b.is_model))
+    });
+    let mut seen_instants = HashSet::new();
+    let mut seen_strings = HashSet::new();
+    slots
+        .into_iter()
+        .filter(|slot| match parsed_utc(&slot.timestamp) {
+            Some(instant) => seen_instants.insert(instant),
+            None => seen_strings.insert(slot.timestamp.clone()),
+        })
+        .collect()
+}
+
+/// Pick the slot to show: jump to the first model slot, match the selected
+/// timestamp (preferring the requested model/radar segment on a miss), or fall
+/// back to the frame closest to `now`.
+pub fn resolve_timeline_index(
+    slots: &[TimelineSlot],
+    selected_timestamp: Option<&str>,
+    jump_to_first_model: bool,
+    prefer_model: Option<bool>,
+    now: DateTime<Utc>,
+) -> Option<usize> {
+    if slots.is_empty() {
+        return None;
+    }
+    if jump_to_first_model
+        && let Some(index) = slots.iter().position(|slot| slot.is_model)
+    {
+        return Some(index);
+    }
+    if let Some(selected) = selected_timestamp {
+        if let Some(target) = parsed_utc(selected) {
+            if let Some(index) = slots.iter().position(|slot| {
+                parsed_utc(&slot.timestamp).is_some_and(|instant| instant == target)
+            }) {
+                return Some(index);
+            }
+            let target_epoch = target.timestamp();
+            let matching: Vec<(usize, &TimelineSlot)> = slots
+                .iter()
+                .enumerate()
+                .filter(|(_, slot)| {
+                    prefer_model.is_none_or(|want| slot.is_model == want)
+                })
+                .collect();
+            let pool = if matching.is_empty() {
+                slots.iter().enumerate().collect()
+            } else {
+                matching
+            };
+            if let Some(index) = pool
+                .into_iter()
+                .filter_map(|(index, slot)| {
+                    parsed_utc(&slot.timestamp).map(|ts| {
+                        (index, ts.timestamp().abs_diff(target_epoch))
+                    })
+                })
+                .min_by_key(|(_, distance)| *distance)
+                .map(|(index, _)| index)
+            {
+                return Some(index);
+            }
+        } else if let Some(index) = slots
+            .iter()
+            .position(|slot| slot.timestamp == selected)
+        {
+            return Some(index);
+        }
+    }
+    now_frame_index_iter(slots.iter().map(|s| s.timestamp.as_str()), now)
+}
+
 fn format_timestamp(ts: DateTime<Utc>, offset: FixedOffset) -> String {
     let local = ts.with_timezone(&offset);
     if offset.local_minus_utc() == 0 {
@@ -1147,6 +1314,180 @@ mod tests {
         assert!(slots.iter().all(|s| parse_ts(&s.timestamp)
             .is_some_and(|ts| ts.with_timezone(&Utc) >= parse_ts("2026-12-27T12:00:00Z")
                 .unwrap().with_timezone(&Utc))));
+    }
+
+    #[test]
+    fn timeline_instant_helpers_handle_offsets_and_unparseable_strings() {
+        assert!(same_instant("2026-12-27T12:00:00Z", "2026-12-27T13:00:00+01:00"));
+        assert!(same_instant("2026-01-01T00:00:00+14:00", "2025-12-31T10:00:00Z"));
+        assert!(!same_instant("2026-12-27T12:00:00Z", "2026-12-27T12:00:01Z"));
+        assert!(same_instant("not-a-time", "not-a-time"));
+        assert!(!same_instant("not-a-time", "other"));
+
+        let slots = vec![
+            TimelineSlot { timestamp: "2026-12-27T10:00:00Z".into(), is_model: false },
+            TimelineSlot { timestamp: "2026-12-27T12:00:00+01:00".into(), is_model: true },
+            TimelineSlot { timestamp: "2026-12-27T12:00:00Z".into(), is_model: true },
+        ];
+        assert_eq!(timeline_slot_index(&slots, "2026-12-27T11:00:00Z"), Some(1));
+        assert_eq!(timeline_slot_index(&slots, "2026-12-27T12:00:00Z"), Some(2));
+        assert_eq!(timeline_slot_index(&slots, "not-a-time"), None);
+
+        let raw = vec![TimelineSlot { timestamp: "not-a-time".into(), is_model: false }];
+        assert_eq!(timeline_slot_index(&raw, "not-a-time"), Some(0));
+    }
+
+    #[test]
+    fn now_frame_index_picks_closest_with_ties_and_fallback() {
+        let at = |value: &str| parse_ts(value).unwrap().with_timezone(&Utc);
+        assert_eq!(now_frame_index(&[], at("2026-01-01T14:00:00Z")), None);
+        let frames = vec![
+            "2026-01-01T14:00:00Z".to_string(),
+            "2026-01-01T15:05:00+01:00".to_string(), // 14:05Z
+        ];
+        assert_eq!(now_frame_index(&frames, at("2026-01-01T14:04:00Z")), Some(1));
+        // A tie keeps the earlier frame.
+        assert_eq!(now_frame_index(&frames, at("2026-01-01T14:02:30Z")), Some(0));
+        let garbage = vec!["not a timestamp".to_string()];
+        assert_eq!(now_frame_index(&garbage, at("2026-01-01T14:04:00Z")), Some(0));
+    }
+
+    #[test]
+    fn merge_timeline_slots_sorts_dedupes_and_drops_stale_model_slots() {
+        let radar = vec![
+            "2026-01-01T12:00:00Z".to_string(),
+            "2026-01-01T11:00:00Z".to_string(),
+        ];
+        let model = vec![
+            TimelineSlot { timestamp: "2026-01-01T11:30:00Z".into(), is_model: true },
+            TimelineSlot { timestamp: "2026-01-01T12:00:00Z".into(), is_model: true },
+            TimelineSlot { timestamp: "2026-01-01T13:00:00Z".into(), is_model: true },
+            TimelineSlot { timestamp: "2026-01-01T13:00:00+00:00".into(), is_model: true },
+            TimelineSlot { timestamp: "2026-01-01T14:00:00Z".into(), is_model: false },
+        ];
+        let slots = merge_timeline_slots(&radar, &model);
+        let got: Vec<_> = slots
+            .iter()
+            .map(|slot| (slot.timestamp.as_str(), slot.is_model))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("2026-01-01T11:00:00Z", false),
+                ("2026-01-01T12:00:00Z", false),
+                ("2026-01-01T13:00:00+00:00", true),
+            ],
+        );
+
+        // Same instant with different offsets collapses; the raw string tie
+        // break matches the old frontend sort order.
+        let duplicates = vec![
+            "2026-01-01T12:00:00Z".to_string(),
+            "2026-01-01T13:00:00+01:00".to_string(),
+        ];
+        let deduped = merge_timeline_slots(&duplicates, &[]);
+        assert_eq!(deduped.len(), 1);
+        assert_eq!(deduped[0].timestamp, "2026-01-01T12:00:00Z");
+
+        // Without parseable radar timestamps, model slots survive; stale or
+        // unparseable model slots are dropped once a parseable radar frame exists.
+        let models = vec![
+            TimelineSlot { timestamp: "not-a-time".into(), is_model: true },
+            TimelineSlot { timestamp: "not-a-time".into(), is_model: true },
+            TimelineSlot { timestamp: "2026-01-01T12:00:00Z".into(), is_model: true },
+        ];
+        let merged = merge_timeline_slots(&[], &models);
+        let got: Vec<_> = merged
+            .iter()
+            .map(|slot| (slot.timestamp.as_str(), slot.is_model))
+            .collect();
+        assert_eq!(
+            got,
+            vec![("not-a-time", true), ("2026-01-01T12:00:00Z", true)],
+        );
+        let with_radar = merge_timeline_slots(
+            &["2026-01-01T12:00:00Z".to_string()],
+            &[
+                TimelineSlot { timestamp: "not-a-time".into(), is_model: true },
+                TimelineSlot { timestamp: "2026-01-01T13:00:00Z".into(), is_model: true },
+            ],
+        );
+        assert_eq!(with_radar.len(), 2);
+        assert_eq!(with_radar[1].timestamp, "2026-01-01T13:00:00Z");
+    }
+
+    #[test]
+    fn resolve_timeline_index_matches_selected_and_prefers_segment() {
+        let at = |value: &str| parse_ts(value).unwrap().with_timezone(&Utc);
+        let slots = vec![
+            TimelineSlot { timestamp: "2026-01-01T11:00:00Z".into(), is_model: false },
+            TimelineSlot { timestamp: "2026-01-01T12:00:00Z".into(), is_model: false },
+            TimelineSlot { timestamp: "2026-01-01T13:00:00Z".into(), is_model: true },
+            TimelineSlot { timestamp: "2026-01-01T14:00:00Z".into(), is_model: true },
+        ];
+        let now = at("2026-01-01T12:05:00Z");
+        assert_eq!(resolve_timeline_index(&[], None, false, None, now), None);
+        assert_eq!(resolve_timeline_index(&slots, None, false, None, now), Some(1));
+        assert_eq!(resolve_timeline_index(&slots, None, true, None, now), Some(2));
+        // No model slot: jump falls through to the normal selection.
+        assert_eq!(resolve_timeline_index(&slots[..2], None, true, None, now), Some(1));
+        assert_eq!(
+            resolve_timeline_index(&slots, Some("2026-01-01T14:00:00Z"), false, Some(true), now),
+            Some(3),
+        );
+        assert_eq!(
+            resolve_timeline_index(&slots, Some("2026-01-01T10:00:00Z"), false, Some(false), now),
+            Some(0),
+        );
+        assert_eq!(
+            resolve_timeline_index(&slots, Some("2026-01-01T10:00:00Z"), false, Some(true), now),
+            Some(2),
+        );
+        // Same instant with an offset still matches exactly.
+        assert_eq!(
+            resolve_timeline_index(&slots, Some("2026-01-01T13:00:00+01:00"), false, None, now),
+            Some(1),
+        );
+        // Equal distance across radar/model keeps the earlier candidate.
+        assert_eq!(
+            resolve_timeline_index(&slots, Some("2026-01-01T12:30:00Z"), false, None, now),
+            Some(1),
+        );
+        assert_eq!(
+            resolve_timeline_index(&slots, Some("2026-01-01T12:30:00Z"), false, Some(true), now),
+            Some(2),
+        );
+
+        let raw_slots = vec![
+            TimelineSlot { timestamp: "raw-b".into(), is_model: false },
+            TimelineSlot { timestamp: "raw-a".into(), is_model: true },
+        ];
+        assert_eq!(
+            resolve_timeline_index(&raw_slots, Some("raw-a"), false, None, now),
+            Some(1),
+        );
+        assert_eq!(
+            resolve_timeline_index(&raw_slots, Some("missing"), false, None, now),
+            Some(0),
+        );
+
+        // A matched prefer_model segment with no parseable timestamps falls
+        // back to now instead of switching segments.
+        let unparseable_model = vec![
+            TimelineSlot { timestamp: "2026-01-01T10:00:00Z".into(), is_model: false },
+            TimelineSlot { timestamp: "2026-01-01T12:00:00Z".into(), is_model: false },
+            TimelineSlot { timestamp: "bad".into(), is_model: true },
+        ];
+        assert_eq!(
+            resolve_timeline_index(
+                &unparseable_model,
+                Some("2026-01-01T13:00:00Z"),
+                false,
+                Some(true),
+                at("2026-01-01T10:00:00Z"),
+            ),
+            Some(0),
+        );
     }
 
     #[test]
