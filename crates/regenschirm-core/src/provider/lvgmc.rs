@@ -6,6 +6,7 @@
 //! the hourly chart comes from Open-Meteo. Warnings and polygons come from
 //! the shared MeteoAlarm Latvia feed; ERA5 history comes from Open-Meteo.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
 };
@@ -149,6 +150,14 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["LV"],
+    tz: TzRule::EuDst(120),
+    base_credits: &[("LVĢMC / data.gov.lv (CC0-1.0)", "https://data.gov.lv")],
+    uses_meteoalarm_credit: true,
+    ..ProviderSpec::new(super::ProviderId::Lvgmc, "lvgmc", "LVĢMC (Latvia)")
+};
 
 #[cfg(test)]
 fn parse_obs_for_station(csv: &str, station_id: &str) -> Option<(String, HashMap<String, f64>)> {

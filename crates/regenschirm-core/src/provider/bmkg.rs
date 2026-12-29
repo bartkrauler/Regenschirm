@@ -5,6 +5,7 @@
 //! English/Indonesian weather warnings via RSS/CAP (`alerts/nowcast/en`).
 //! Extended days (4–10) and ERA5 history come from Open-Meteo.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{ApiResult, WeatherRecord, WeatherResponse, parse_ts};
 use crate::provider::{ProviderId, cached_get_bytes, to_local_rfc3339};
 use serde::Deserialize;
@@ -147,6 +148,14 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
 pub fn history_day(lat: f64, lon: f64, day: &str) -> ApiResult<Option<WeatherResponse>> {
     crate::provider::open_meteo::history_day(lat, lon, day)
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["ID"],
+    tz: TzRule::Custom(super::time::bmkg_offset),
+    base_credits: &[("BMKG (Data Terbuka)", "https://data.bmkg.go.id")],
+    current_open_meteo_by_design: true,
+    ..ProviderSpec::new(super::ProviderId::Bmkg, "bmkg", "BMKG (Indonesia)")
+};
 
 #[cfg(test)]
 mod tests {

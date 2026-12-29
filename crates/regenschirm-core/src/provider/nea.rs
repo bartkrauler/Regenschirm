@@ -6,6 +6,7 @@
 //! and the official UV index. Both v1 (`/v1/environment`) and v2
 //! (`/v2/real-time/api`) data.gov.sg bases are in use.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
     get_json_url_limited,
@@ -823,6 +824,20 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["SG"],
+    tz: TzRule::Fixed(480),
+    base_credits: &[(
+        "NEA / MSS (Singapore Open Data Licence)",
+        "https://data.gov.sg",
+    )],
+    ..ProviderSpec::new(
+        super::ProviderId::Nea,
+        "nea",
+        "National Environment Agency / MSS (Singapore)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

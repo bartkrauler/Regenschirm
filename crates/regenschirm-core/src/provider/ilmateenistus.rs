@@ -5,6 +5,7 @@
 //! county warnings (`hoiatus.php`) merged with the shared MeteoAlarm Estonia
 //! polygons without duplicates. The hourly forecast comes from Open-Meteo.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather,
     WeatherResponse, WeatherSource, parse_ts,
@@ -1008,6 +1009,21 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["EE"],
+    tz: TzRule::EuDst(120),
+    base_credits: &[(
+        "Estonian Environment Agency (CC BY 4.0)",
+        "https://www.ilmateenistus.ee",
+    )],
+    uses_meteoalarm_credit: true,
+    ..ProviderSpec::new(
+        super::ProviderId::Ilmateenistus,
+        "ilmateenistus",
+        "Estonian Environment Agency (Ilmateenistus)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

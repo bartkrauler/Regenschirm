@@ -6,6 +6,7 @@
 //! is Open-Meteo. ANM reports station pressure (QFE) without station altitude,
 //! so `pressure_msl` stays empty rather than mixing pressure references.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherResponse, WeatherSource, parse_ts,
 };
@@ -320,6 +321,21 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["RO"],
+    tz: TzRule::EuDst(120),
+    base_credits: &[(
+        "Administrația Națională de Meteorologie (CC BY 4.0)",
+        "https://www.meteoromania.ro",
+    )],
+    uses_meteoalarm_credit: true,
+    ..ProviderSpec::new(
+        super::ProviderId::Anm,
+        "anm",
+        "Administrația Națională de Meteorologie (ANM)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

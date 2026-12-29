@@ -6,6 +6,7 @@
 //! app's ephemeris/daily fields. Warnings combine the shared MeteoAlarm
 //! Luxembourg polygons with MeteoLux vigilances without duplicates.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather,
     DailyForecast, WeatherRecord, WeatherResponse, WeatherSource, get_json_url_limited,
@@ -865,6 +866,15 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         elevation_m: Some(376.0),
     }])
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["LU"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[("MeteoLux / ANA (CC0)", "https://metapi.ana.lu")],
+    uses_meteoalarm_credit: true,
+    history_source_label: Some("MeteoLux"),
+    ..ProviderSpec::new(super::ProviderId::MeteoLux, "meteolux", "MeteoLux")
+};
 
 #[cfg(test)]
 mod tests {

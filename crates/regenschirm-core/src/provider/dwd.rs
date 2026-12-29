@@ -14,6 +14,7 @@
 //! radar calls honour an open breaker (skipping the request during a known
 //! outage) but neither trip nor reset it.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{ApiResult, AlertsResponse, CurrentResponse, WeatherResponse};
 use crate::biowetter::BiowetterReport;
 use crate::cache::Cache;
@@ -95,3 +96,30 @@ pub fn fire_danger(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<FireDa
 pub fn report(lat: f64, lon: f64, state: Option<&str>) -> ApiResult<Option<DwdReport>> {
     crate::report::fetch(lat, lon, state)
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["DE"],
+    tz: TzRule::ProviderOwned,
+    base_credits: &[
+        (
+            "Deutscher Wetterdienst (DWD) via Bright Sky",
+            "https://brightsky.dev",
+        ),
+        ("BBK / NINA (warnung.bund.de)", "https://warnung.bund.de"),
+    ],
+    active_credits: Some(&[
+        (
+            "Deutscher Wetterdienst (DWD) via Bright Sky",
+            "https://brightsky.dev",
+        ),
+        ("DWD Open Data", "https://opendata.dwd.de"),
+        ("DWD GeoServer", "https://maps.dwd.de"),
+    ]),
+    civil_credit: Some(("BBK / NINA (warnung.bund.de)", "https://warnung.bund.de")),
+    history_source_label: Some("DWD via Bright Sky"),
+    ..ProviderSpec::new(
+        super::ProviderId::Dwd,
+        "dwd",
+        "Deutscher Wetterdienst (DWD)",
+    )
+};

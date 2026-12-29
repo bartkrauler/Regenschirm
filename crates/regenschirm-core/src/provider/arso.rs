@@ -7,6 +7,7 @@
 //! MeteoAlarm Slovenia feed; the hourly forecast and optional day 6–10
 //! extension use Open-Meteo and are credited separately.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
 };
@@ -643,6 +644,18 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["SI"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[("ARSO (CC BY 4.0)", "https://meteo.arso.gov.si")],
+    uses_meteoalarm_credit: true,
+    ..ProviderSpec::new(
+        super::ProviderId::Arso,
+        "arso",
+        "Slovenian Environment Agency (ARSO)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

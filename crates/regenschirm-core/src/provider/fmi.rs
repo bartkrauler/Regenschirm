@@ -8,6 +8,7 @@
 //! shortcut: radar is not served (FMI WMS is evaluation-only in their
 //! ToS; GeoTIFF download + TIFF decoding is out of scope here).
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
@@ -830,6 +831,18 @@ pub fn air_quality(lat: f64, lon: f64) -> ApiResult<crate::air::AirResponse> {
     let xml = String::from_utf8(bytes).map_err(|e| format!("FMI SILAM UTF-8: {e}"))?;
     parse_silam_air_quality(&xml)
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["FI"],
+    tz: TzRule::EuDst(120),
+    base_credits: &[("FMI (CC BY 4.0)", "https://opendata.fmi.fi")],
+    history_source_label: Some("FMI"),
+    ..ProviderSpec::new(
+        super::ProviderId::Fmi,
+        "fmi",
+        "Finnish Meteorological Institute (FMI)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

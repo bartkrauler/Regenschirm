@@ -9,6 +9,7 @@
 //! `weather_with_model` marks `hourly_open_meteo` for provider-by-design
 //! hourly data (e.g. MeteoSwiss ICON-CH1).
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     get_json_url_limited,
@@ -259,6 +260,13 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
     let records = hourly_records(&resp);
     Ok(Some(WeatherResponse { weather: records, fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, }))
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    tz: TzRule::ProviderOwned,
+    base_credits: &[("Open-Meteo (CC BY 4.0)", "https://open-meteo.com")],
+    current_open_meteo_by_design: true,
+    ..ProviderSpec::new(super::ProviderId::OpenMeteo, "openmeteo", "Open-Meteo")
+};
 
 #[cfg(test)]
 mod tests {

@@ -158,30 +158,7 @@ impl HistoryUi {
 /// Data source of the history view; NWS history is served by the Open-Meteo
 /// archive, SMHI and MET Norway do not expose history here.
 fn source_name(lat: f64, lon: f64, fallback: bool) -> String {
-    use regenschirm_core::provider::ProviderId;
-    if fallback {
-        return "Open-Meteo".to_string();
-    }
-    match regenschirm_core::provider::resolve(lat, lon) {
-        ProviderId::Dwd => tr("DWD via Bright Sky"),
-        ProviderId::Nws | ProviderId::OpenMeteo | ProviderId::Smhi | ProviderId::MetNo => {
-            "Open-Meteo".to_string()
-        }
-        ProviderId::GeoSphere => "GeoSphere Austria".to_string(),
-        ProviderId::Eccc => "Environment and Climate Change Canada".to_string(),
-        ProviderId::Dmi => "DMI".to_string(),
-        ProviderId::Fmi => "FMI".to_string(),
-        ProviderId::MeteoSwiss => "MeteoSwiss".to_string(),
-        ProviderId::MetEireann | ProviderId::Imgw | ProviderId::Hko | ProviderId::Nea
-        | ProviderId::Dhmz | ProviderId::Arso | ProviderId::Ilmateenistus
-        | ProviderId::Anm | ProviderId::Dpc | ProviderId::Jma | ProviderId::HungaroMet
-        | ProviderId::Knmi | ProviderId::Ipma | ProviderId::Lvgmc | ProviderId::Bmkg | ProviderId::Ims => "Open-Meteo".to_string(),
-        ProviderId::Lhmt => "LHMT / Meteo.lt".to_string(),
-        ProviderId::MeteoLux => "MeteoLux".to_string(),
-        ProviderId::Chmi => "ČHMÚ".to_string(),
-        ProviderId::Imo => "Veðurstofa Íslands".to_string(),
-        ProviderId::Rmi => "RMI / KMI".to_string(),
-    }
+    regenschirm_core::provider::history_source_label(lat, lon, fallback)
 }
 
 pub fn show_dialog(

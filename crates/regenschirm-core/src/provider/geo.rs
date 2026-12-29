@@ -43,43 +43,10 @@ const FEED_FALLBACK_KM: f64 = 10.0;
 const KM_PER_DEG_LAT: f64 = 111.32;
 
 /// ISO 3166-1 alpha-2 code -> national provider; everything else uses
-/// Open-Meteo. Keep in sync with `ProviderId`, `capabilities.rs`,
-/// `fetch.rs`, `attribution.rs` and `time::local_offset`, and ensure the
-/// packed `countries` table has a ring for every code mapped here.
+/// Open-Meteo. Codes live in each provider's `SPEC`; ensure the packed
+/// `countries` table has a ring for every code mapped there.
 pub(crate) fn provider_for(code: &str) -> ProviderId {
-    match code {
-        "DE" => ProviderId::Dwd,
-        "AT" => ProviderId::GeoSphere,
-        "SE" => ProviderId::Smhi,
-        "NO" => ProviderId::MetNo,
-        "DK" | "GL" | "FO" => ProviderId::Dmi,
-        "FI" => ProviderId::Fmi,
-        "CH" => ProviderId::MeteoSwiss,
-        "IE" => ProviderId::MetEireann,
-        "PL" => ProviderId::Imgw,
-        "LT" => ProviderId::Lhmt,
-        "LU" => ProviderId::MeteoLux,
-        "HK" => ProviderId::Hko,
-        "SG" => ProviderId::Nea,
-        "CZ" => ProviderId::Chmi,
-        "HR" => ProviderId::Dhmz,
-        "SI" => ProviderId::Arso,
-        "IS" => ProviderId::Imo,
-        "BE" => ProviderId::Rmi,
-        "EE" => ProviderId::Ilmateenistus,
-        "RO" => ProviderId::Anm,
-        "IT" => ProviderId::Dpc,
-        "CA" => ProviderId::Eccc,
-        "JP" => ProviderId::Jma,
-        "HU" => ProviderId::HungaroMet,
-        "NL" => ProviderId::Knmi,
-        "PT" => ProviderId::Ipma,
-        "LV" => ProviderId::Lvgmc,
-        "ID" => ProviderId::Bmkg,
-        "IL" => ProviderId::Ims,
-        "US" | "PR" | "VI" | "GU" | "MP" => ProviderId::Nws,
-        _ => ProviderId::OpenMeteo,
-    }
+    super::registry::provider_for_iso(code)
 }
 
 fn in_bbox(lat: f64, lon: f64, bbox: (f64, f64, f64, f64), pad: f64) -> bool {

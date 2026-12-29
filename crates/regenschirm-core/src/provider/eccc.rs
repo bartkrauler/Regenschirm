@@ -9,6 +9,7 @@
 //! shortcut: daily periods carry no timestamps, so synthetic records are
 //! placed at 15:00/23:00 local time of the derived calendar date.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
@@ -834,6 +835,21 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
     *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), stations.clone()));
     Ok(stations)
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["CA"],
+    tz: TzRule::Custom(super::time::eccc_offset),
+    base_credits: &[(
+        "Environment and Climate Change Canada",
+        "https://api.weather.gc.ca",
+    )],
+    history_source_label: Some("Environment and Climate Change Canada"),
+    ..ProviderSpec::new(
+        super::ProviderId::Eccc,
+        "eccc",
+        "Environment and Climate Change Canada",
+    )
+};
 
 #[cfg(test)]
 mod tests {

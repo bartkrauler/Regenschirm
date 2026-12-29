@@ -6,6 +6,7 @@
 //! endpoints are keyless. Timeseries GeoJSON returns parameter arrays aligned
 //! with one shared `timestamps` list.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
@@ -270,6 +271,21 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["AT"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[(
+        "GeoSphere Austria (CC BY 4.0)",
+        "https://data.hub.geosphere.at",
+    )],
+    history_source_label: Some("GeoSphere Austria"),
+    ..ProviderSpec::new(
+        super::ProviderId::GeoSphere,
+        "geosphere",
+        "GeoSphere Austria",
+    )
+};
 
 #[cfg(test)]
 fn parse_tawes(body: &str) -> ApiResult<TsResp> {

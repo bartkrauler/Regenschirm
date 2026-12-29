@@ -8,6 +8,7 @@
 //! Regenschirm's source code, not IPMA's remote data; commercial forks must
 //! replace or disable this endpoint).
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
 };
@@ -296,6 +297,17 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["PT"],
+    tz: TzRule::Custom(super::time::ipma_offset),
+    base_credits: &[(
+        "IPMA (Portugal, non-commercial attribution)",
+        "https://api.ipma.pt",
+    )],
+    uses_meteoalarm_credit: true,
+    ..ProviderSpec::new(super::ProviderId::Ipma, "ipma", "IPMA (Portugal)")
+};
 
 #[cfg(test)]
 mod tests {

@@ -11,6 +11,7 @@
 //! Shortcuts are marked `shortcut:` where a longitude band approximates a
 //! real timezone; upgrade to bundled tz data if exact regional zones matter.
 
+use super::registry::TzRule;
 use super::{cap_feed, geo, meteoalarm, resolve, ProviderId};
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Timelike, Utc, Weekday};
 
@@ -154,91 +155,94 @@ fn zone_minutes(base_minutes: i32, dst: bool) -> FixedOffset {
         .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"))
 }
 
+// shortcut: the Azores/mainland split is approximated at 25°W;
+// both follow EU DST. upgrade if other Portuguese islands are added.
+pub(super) fn ipma_offset(_lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
+    if lon < -25.0 {
+        zone_minutes(-60, is_eu_dst(utc))
+    } else {
+        zone_minutes(0, is_eu_dst(utc))
+    }
+}
+
+pub(super) fn bmkg_offset(_lat: f64, lon: f64, _utc: DateTime<Utc>) -> FixedOffset {
+    zone_minutes(
+        cap_feed::fixed_offset_minutes("ID", lon).unwrap_or(420),
+        false,
+    )
+}
+
+// shortcut: Greenland (Nuuk) stays at UTC-2 all year; east/north
+// Greenland uses other zones. upgrade to tz data if needed.
+pub(super) fn dmi_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
+    if lon > -10.0 && lon < -5.0 && lat > 60.0 {
+        zone_minutes(0, is_eu_dst(utc))
+    } else if lon <= -10.0 {
+        zone_minutes(-120, false)
+    } else {
+        zone_minutes(60, is_eu_dst(utc))
+    }
+}
+
+// shortcut: Canadian/US zones are approximated by longitude bands (e.g.
+// Saskatchewan has no DST, Arizona switches later); upgrade to tz data if
+// exact provincial borders ever matter.
+pub(super) fn eccc_offset(_lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
+    if lon > -60.0 {
+        // Newfoundland: UTC-3:30, DST UTC-2:30.
+        zone_minutes(-210, is_na_dst(utc, -210))
+    } else if lon > -68.0 {
+        zone_minutes(-240, is_na_dst(utc, -240))
+    } else if lon > -88.0 {
+        zone_minutes(-300, is_na_dst(utc, -300))
+    } else if lon > -102.0 {
+        zone_minutes(-360, is_na_dst(utc, -360))
+    } else if lon > -115.0 {
+        zone_minutes(-420, is_na_dst(utc, -420))
+    } else {
+        zone_minutes(-480, is_na_dst(utc, -480))
+    }
+}
+
+pub(super) fn nws_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
+    // Outlying US zones first, then approximate CONUS bands by longitude.
+    // Guam / Northern Mariana Islands use UTC+10; the `lat < 25.0`
+    // guard keeps the western Aleutians (52°N, 172°E) out of Guam time.
+    if lat < 25.0 && lon > 140.0 {
+        zone_minutes(600, false) // Guam / Northern Mariana Islands (ChST)
+    } else if lat < 20.0 && lon > -70.0 {
+        zone_minutes(-240, false) // Puerto Rico / USVI
+    } else if lat < 24.0 && lon < -150.0 {
+        zone_minutes(-600, false) // Hawaii
+    } else if lat > 51.0 && (lon < -130.0 || lon > 140.0) {
+        // Alaska incl. the Aleutians across the antimeridian: west of
+        // 169°W (or east of 140°E) uses Hawaii-Aleutian time (UTC-10
+        // standard, UTC-9 with DST).
+        if lon > 140.0 || lon < -169.0 {
+            zone_minutes(-600, is_na_dst(utc, -600))
+        } else {
+            zone_minutes(-540, is_na_dst(utc, -540))
+        }
+    } else if lon > -85.0 {
+        zone_minutes(-300, is_na_dst(utc, -300))
+    } else if lon > -102.0 {
+        zone_minutes(-360, is_na_dst(utc, -360))
+    } else if lon > -115.0 {
+        zone_minutes(-420, is_na_dst(utc, -420))
+    } else {
+        zone_minutes(-480, is_na_dst(utc, -480))
+    }
+}
+
 /// Wall-clock offset for one provider at one instant.
-///
-/// shortcut: Canadian/US zones are approximated by longitude bands (e.g.
-/// Saskatchewan has no DST, Arizona switches later); upgrade to tz data if
-/// exact provincial borders ever matter.
-pub(crate) fn local_offset(id: ProviderId, _lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
-    match id {
+pub(crate) fn local_offset(id: ProviderId, lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
+    match id.spec().tz {
         // Both already carry the location's offset in their timestamps.
-        ProviderId::Dwd | ProviderId::OpenMeteo => {
-            FixedOffset::east_opt(0).expect("UTC")
-        }
-        ProviderId::GeoSphere | ProviderId::Smhi | ProviderId::MetNo | ProviderId::MeteoSwiss
-        | ProviderId::Imgw | ProviderId::MeteoLux | ProviderId::Chmi | ProviderId::Dhmz
-        | ProviderId::Arso | ProviderId::Rmi | ProviderId::Dpc | ProviderId::HungaroMet
-        | ProviderId::Knmi => {
-            zone_minutes(60, is_eu_dst(utc))
-        }
-        ProviderId::Jma => zone_minutes(540, false),
-        // shortcut: the Azores/mainland split is approximated at 25°W;
-        // both follow EU DST. upgrade if other Portuguese islands are added.
-        ProviderId::Ipma if lon < -25.0 => zone_minutes(-60, is_eu_dst(utc)),
-        ProviderId::Ipma => zone_minutes(0, is_eu_dst(utc)),
-        ProviderId::Lvgmc => zone_minutes(120, is_eu_dst(utc)),
-        ProviderId::Ims => zone_minutes(120, is_israel_dst(utc)),
-        ProviderId::Bmkg => zone_minutes(
-            cap_feed::fixed_offset_minutes("ID", lon).unwrap_or(420),
-            false,
-        ),
-        ProviderId::Lhmt | ProviderId::Ilmateenistus | ProviderId::Anm => {
-            zone_minutes(120, is_eu_dst(utc))
-        }
-        ProviderId::Hko | ProviderId::Nea => zone_minutes(480, false),
-        ProviderId::Imo => zone_minutes(0, false),
-        ProviderId::MetEireann => zone_minutes(0, is_eu_dst(utc)),
-        // shortcut: Greenland (Nuuk) stays at UTC-2 all year; east/north
-        // Greenland uses other zones. upgrade to tz data if needed.
-        ProviderId::Dmi if lon > -10.0 && lon < -5.0 && _lat > 60.0 => zone_minutes(0, is_eu_dst(utc)),
-        ProviderId::Dmi if lon <= -10.0 => zone_minutes(-120, false),
-        ProviderId::Dmi => zone_minutes(60, is_eu_dst(utc)),
-        ProviderId::Fmi => zone_minutes(120, is_eu_dst(utc)),
-        ProviderId::Eccc => {
-            if lon > -60.0 {
-                // Newfoundland: UTC-3:30, DST UTC-2:30.
-                zone_minutes(-210, is_na_dst(utc, -210))
-            } else if lon > -68.0 {
-                zone_minutes(-240, is_na_dst(utc, -240))
-            } else if lon > -88.0 {
-                zone_minutes(-300, is_na_dst(utc, -300))
-            } else if lon > -102.0 {
-                zone_minutes(-360, is_na_dst(utc, -360))
-            } else if lon > -115.0 {
-                zone_minutes(-420, is_na_dst(utc, -420))
-            } else {
-                zone_minutes(-480, is_na_dst(utc, -480))
-            }
-        }
-        // Outlying US zones first, then approximate CONUS bands by longitude.
-        ProviderId::Nws => {
-            // Guam / Northern Mariana Islands use UTC+10; the `_lat < 25.0`
-            // guard keeps the western Aleutians (52°N, 172°E) out of Guam time.
-            if _lat < 25.0 && lon > 140.0 {
-                zone_minutes(600, false) // Guam / Northern Mariana Islands (ChST)
-            } else if _lat < 20.0 && lon > -70.0 {
-                zone_minutes(-240, false) // Puerto Rico / USVI
-            } else if _lat < 24.0 && lon < -150.0 {
-                zone_minutes(-600, false) // Hawaii
-            } else if _lat > 51.0 && (lon < -130.0 || lon > 140.0) {
-                // Alaska incl. the Aleutians across the antimeridian: west of
-                // 169°W (or east of 140°E) uses Hawaii-Aleutian time (UTC-10
-                // standard, UTC-9 with DST).
-                if lon > 140.0 || lon < -169.0 {
-                    zone_minutes(-600, is_na_dst(utc, -600))
-                } else {
-                    zone_minutes(-540, is_na_dst(utc, -540))
-                }
-            } else if lon > -85.0 {
-                zone_minutes(-300, is_na_dst(utc, -300))
-            } else if lon > -102.0 {
-                zone_minutes(-360, is_na_dst(utc, -360))
-            } else if lon > -115.0 {
-                zone_minutes(-420, is_na_dst(utc, -420))
-            } else {
-                zone_minutes(-480, is_na_dst(utc, -480))
-            }
-        }
+        TzRule::ProviderOwned => FixedOffset::east_opt(0).expect("UTC"),
+        TzRule::Fixed(minutes) => zone_minutes(minutes, false),
+        TzRule::EuDst(minutes) => zone_minutes(minutes, is_eu_dst(utc)),
+        TzRule::IsraelDst => zone_minutes(120, is_israel_dst(utc)),
+        TzRule::Custom(offset) => offset(lat, lon, utc),
     }
 }
 

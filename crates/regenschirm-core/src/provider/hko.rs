@@ -8,6 +8,7 @@
 //! shortcut: history delegates to the Open-Meteo ERA5 archive; HKO station
 //! archives are separate daily files. upgrade if a compact archive appears.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, DailyForecast,
     WeatherResponse, WeatherSource, get_json_url_limited,
@@ -660,6 +661,20 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["HK"],
+    tz: TzRule::Fixed(480),
+    base_credits: &[(
+        "Hong Kong Observatory (DATA.GOV.HK)",
+        "https://data.gov.hk",
+    )],
+    ..ProviderSpec::new(
+        super::ProviderId::Hko,
+        "hko",
+        "Hong Kong Observatory",
+    )
+};
 
 #[cfg(test)]
 mod tests {

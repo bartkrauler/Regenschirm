@@ -5,6 +5,7 @@
 //! Warnings come from the shared MeteoAlarm Lithuania feed in the provider
 //! facade. Place and station metadata lists are cached in-process for 24 h.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource,
     get_bytes_url_optional, get_json_url_limited,
@@ -401,6 +402,22 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["LT"],
+    tz: TzRule::EuDst(120),
+    base_credits: &[(
+        "LHMT / Meteo.lt (CC BY-SA 4.0)",
+        "https://www.meteo.lt",
+    )],
+    uses_meteoalarm_credit: true,
+    history_source_label: Some("LHMT / Meteo.lt"),
+    ..ProviderSpec::new(
+        super::ProviderId::Lhmt,
+        "lhmt",
+        "Lithuanian Hydrometeorological Service (LHMT)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

@@ -10,6 +10,7 @@
 //! whole-series download, too heavy for mobile); VMA location filtering
 //! matches the reverse-geocoded county name instead of polygons.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
@@ -1156,6 +1157,21 @@ pub fn pollen(lat: f64, lon: f64) -> ApiResult<Option<crate::pollen::PollenRepor
     let today = crate::provider::local_date(lat, lon, Utc::now());
     Ok(parse_pollen_report(&region.name, resp, today))
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["SE"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[("SMHI (CC BY 4.0)", "https://opendata.smhi.se")],
+    pollen_credit: Some((
+        "Pollenrapporten / NRM (CC BY-SA 4.0)",
+        "https://api.pollenrapporten.se",
+    )),
+    civil_credit: Some((
+        "Sveriges Radio / Krisinformation (VMA)",
+        "https://vmaapi.sr.se",
+    )),
+    ..ProviderSpec::new(super::ProviderId::Smhi, "smhi", "SMHI")
+};
 
 #[cfg(test)]
 mod tests {

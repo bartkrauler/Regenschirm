@@ -5,6 +5,7 @@
 //! NetCDF-3 classic (`CDF\x01`) reflectivity grids, inflated with flate2
 //! under a hard 4 MB cap and parsed without any C NetCDF/HDF5 dependency.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{ApiResult, WeatherResponse};
 use crate::provider::{
     ProviderId, cached_get_bytes, limit_radar_frames, map_ordered,
@@ -465,6 +466,22 @@ fn radar_frames_limited(
     }
     Ok(RadarFrames { frames, has_forecast: false, quota: None })
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["HU"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[(
+        "Hungarian Meteorological Service (HungaroMet) (CC BY 4.0)",
+        "https://odp.met.hu",
+    )],
+    uses_meteoalarm_credit: true,
+    current_open_meteo_by_design: true,
+    ..ProviderSpec::new(
+        super::ProviderId::HungaroMet,
+        "hungaromet",
+        "Hungarian Meteorological Service (HungaroMet)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

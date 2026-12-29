@@ -10,6 +10,7 @@
 //! a quota refusal (HTTP 429, or HTTP 403 "Quota exceeded") pauses radar
 //! with an empty frame set instead of disturbing weather/warnings.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{ApiResult, WeatherResponse};
 use crate::provider::{ProviderId, limit_radar_frames, wms_mercator_box};
 use crate::radar::{
@@ -386,6 +387,15 @@ pub(crate) fn widget_radar_frames(
 ) -> ApiResult<RadarFrames> {
     radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["NL"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[("KNMI (CC BY 4.0)", "https://www.knmi.nl")],
+    uses_meteoalarm_credit: true,
+    current_open_meteo_by_design: true,
+    ..ProviderSpec::new(super::ProviderId::Knmi, "knmi", "KNMI")
+};
 
 #[cfg(test)]
 mod tests {

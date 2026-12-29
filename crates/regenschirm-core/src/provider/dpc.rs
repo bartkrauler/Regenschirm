@@ -8,6 +8,7 @@
 //! SpA), falling back to Open-Meteo on error. ERA5 history comes from
 //! Open-Meteo and warnings from the shared MeteoAlarm Italy feed.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource};
 use crate::provider::{
     ProviderId, cached_get_bytes, limit_radar_frames, map_ordered, to_local_rfc3339,
@@ -653,6 +654,32 @@ pub fn station_markers_in_bbox(
         .map_err(|e| format!("MeteoAM station parse: {e}"))?;
     Ok(parse_meteoam_point_obs_stations(&v))
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["IT"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[(
+        "Protezione Civile — Radar-DPC (CC BY-SA 4.0)",
+        "https://radar.protezionecivile.it",
+    )],
+    active_credits: Some(&[
+        (
+            "Protezione Civile — Radar-DPC (CC BY-SA 4.0)",
+            "https://radar.protezionecivile.it",
+        ),
+        (
+            "Servizio Meteo AM",
+            "https://www.meteoam.it/it/condizioni-utilizzo",
+        ),
+    ]),
+    uses_meteoalarm_credit: true,
+    metric_source_name: Some("Servizio Meteo AM"),
+    ..ProviderSpec::new(
+        super::ProviderId::Dpc,
+        "dpc",
+        "Protezione Civile — Radar-DPC",
+    )
+};
 
 #[cfg(test)]
 mod tests {

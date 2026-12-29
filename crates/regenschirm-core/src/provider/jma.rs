@@ -8,6 +8,7 @@
 //! Public Data License 1.0 (`出典：気象庁`). Hourly curves and ERA5 history
 //! come from Open-Meteo.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, DailyForecast,
     WeatherResponse, WeatherSource,
@@ -813,6 +814,20 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["JP"],
+    tz: TzRule::Fixed(540),
+    base_credits: &[(
+        "Japan Meteorological Agency (JMA)",
+        "https://www.jma.go.jp",
+    )],
+    ..ProviderSpec::new(
+        super::ProviderId::Jma,
+        "jma",
+        "Japan Meteorological Agency (JMA)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

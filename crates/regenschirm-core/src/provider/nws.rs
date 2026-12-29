@@ -9,6 +9,7 @@
 //! shortcut: history delegates to the Open-Meteo ERA5 archive (NCEI
 //! station inventories are too heavy for a mobile client).
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
@@ -915,6 +916,20 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
     *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), stations.clone()));
     Ok(stations)
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["US", "PR", "VI", "GU", "MP"],
+    tz: TzRule::Custom(super::time::nws_offset),
+    base_credits: &[(
+        "NOAA / National Weather Service",
+        "https://api.weather.gov",
+    )],
+    ..ProviderSpec::new(
+        super::ProviderId::Nws,
+        "nws",
+        "National Weather Service (NOAA)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

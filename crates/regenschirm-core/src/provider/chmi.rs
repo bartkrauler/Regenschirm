@@ -7,6 +7,7 @@
 //! from Open-Meteo and is credited separately. Station lists are indexed by
 //! WSI and cached in-process for 24 h.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
     get_bytes_url_optional,
@@ -847,6 +848,19 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["CZ"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[("ČHMÚ (CC BY 4.0)", "https://opendata.chmi.cz")],
+    uses_meteoalarm_credit: true,
+    history_source_label: Some("ČHMÚ"),
+    ..ProviderSpec::new(
+        super::ProviderId::Chmi,
+        "chmi",
+        "Czech Hydrometeorological Institute (ČHMÚ)",
+    )
+};
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
 //! Provider routing architecture: resolve -> Capabilities -> fetch.
 //!
-//! `id::resolve` maps a coordinate to a national weather service (or the
+//! `resolve` maps a coordinate to a national weather service (or the
 //! global `OpenMeteo` fallback) using the offline country rings in `geo`.
 //! `capabilities` states which Regenschirm features that provider can
 //! honestly serve (with `capabilities_for` adding place-dependent overrides);
@@ -65,7 +65,7 @@ pub use crate::api::reset_brightsky_backoff;
 mod attribution;
 mod capabilities;
 mod fetch;
-mod id;
+mod registry;
 mod time;
 
 #[cfg(test)]
@@ -80,7 +80,8 @@ pub use fetch::{
     supports_official_uv, warning_map, warning_map_cached, warning_region_changed,
     warning_region_key, warning_regions_comparable, weather, widget_radar_frames,
 };
-pub use id::{resolve, ProviderId};
+pub use geo::resolve;
+pub use registry::{history_source_label, ProviderId};
 pub use time::{local_date, place_offset};
 pub(crate) use fetch::{current_icon, current_icon_at, wms_mercator_box};
 pub(crate) use http_cache::cached_get_bytes;

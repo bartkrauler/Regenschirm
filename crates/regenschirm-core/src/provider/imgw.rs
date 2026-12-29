@@ -10,6 +10,7 @@
 //! are matched to the user's voivodeship (TERYT prefix) and shown list-only.
 //! upgrade if a county polygon dataset is added.
 
+use super::registry::{ProviderSpec, TzRule};
 use crate::api::{Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, WeatherResponse, WeatherSource};
 use crate::flood::FloodReport;
 use crate::provider::{ProviderId, valid_path_id};
@@ -453,6 +454,13 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         })
         .collect())
 }
+
+pub(crate) const SPEC: ProviderSpec = ProviderSpec {
+    iso_codes: &["PL"],
+    tz: TzRule::EuDst(60),
+    base_credits: &[("IMGW-PIB (open data)", "https://danepubliczne.imgw.pl")],
+    ..ProviderSpec::new(super::ProviderId::Imgw, "imgw", "IMGW-PIB")
+};
 
 #[cfg(test)]
 mod tests {
