@@ -156,11 +156,10 @@ fn main_city_from_address(
 fn region_from_address(address: Option<&NomAddress>, city: &str) -> Option<String> {
     let a = address?;
     for candidate in [&a.state, &a.province, &a.region] {
-        if let Some(region) = non_empty(candidate.as_deref()) {
-            if !region.eq_ignore_ascii_case(city) {
+        if let Some(region) = non_empty(candidate.as_deref())
+            && !region.eq_ignore_ascii_case(city) {
                 return Some(region);
             }
-        }
     }
     None
 }
@@ -282,16 +281,14 @@ pub fn format_place(
             && state.as_deref().is_none_or(|st| !st.eq_ignore_ascii_case(c))
     });
     let mut out = vec![city];
-    if show_state {
-        if let Some(state) = state {
+    if show_state
+        && let Some(state) = state {
             out.push(state);
         }
-    }
-    if show_country {
-        if let Some(country) = country {
+    if show_country
+        && let Some(country) = country {
             out.push(country);
         }
-    }
     out.join(", ")
 }
 
@@ -446,8 +443,8 @@ pub fn reverse_geocode(lat: f64, lon: f64, lang: &str) -> ApiResult<ResolvedPlac
 }
 
 /// In-memory reverse-geocode cache: 24 h TTL, cleared wholesale at 128 entries.
-static PLACE_CACHE: OnceLock<Mutex<HashMap<(i64, i64, String), (Instant, ResolvedPlace)>>> =
-    OnceLock::new();
+type PlaceCache = HashMap<(i64, i64, String), (Instant, ResolvedPlace)>;
+static PLACE_CACHE: OnceLock<Mutex<PlaceCache>> = OnceLock::new();
 
 /// Key at ~1 km precision plus language, matching the disk entry resolution.
 fn place_cache_key(lat: f64, lon: f64, lang: &str) -> (i64, i64, String) {
@@ -536,11 +533,10 @@ pub fn serialize_saved(list: &[SavedLocation]) -> String {
 /// Newest first, duplicate coordinates move to the top instead of repeating.
 /// Preserves an existing `alert_filter` when the caller passes `None`.
 pub fn add_saved(list: &mut Vec<SavedLocation>, mut place: SavedLocation) {
-    if place.alert_filter.is_none() {
-        if let Some(existing) = list.iter().find(|saved| same_place(saved, &place)) {
+    if place.alert_filter.is_none()
+        && let Some(existing) = list.iter().find(|saved| same_place(saved, &place)) {
             place.alert_filter = existing.alert_filter.clone();
         }
-    }
     list.retain(|saved| !same_place(saved, &place));
     list.insert(0, place);
     list.truncate(MAX_SAVED);
@@ -563,11 +559,10 @@ pub fn set_saved_alert_filter(
     let normalized = min_severity
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty());
-    if let Some(value) = normalized.as_deref() {
-        if value != "off" && crate::alerts::severity_rank(Some(value)) < 0 {
+    if let Some(value) = normalized.as_deref()
+        && value != "off" && crate::alerts::severity_rank(Some(value)) < 0 {
             return false;
         }
-    }
     if normalized.is_some()
         && !crate::alerts::AlertCategory::ALL
             .iter()

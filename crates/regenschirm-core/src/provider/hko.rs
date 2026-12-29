@@ -262,7 +262,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     let is_day = crate::provider::is_solar_day_ts(&timestamp, lon);
     let icon_code = raw.icon.first().copied().unwrap_or(60);
     let (condition, icon) = icon_condition(icon_code, is_day);
-    let mut best: Option<(f64, &Reading, Option<(f64, f64)>)> = None;
+    type StationMatch<'a> = (f64, &'a Reading, Option<(f64, f64)>);
+    let mut best: Option<StationMatch<'_>> = None;
     for reading in &raw.temperature.data {
         if reading_value(reading).is_none() {
             continue;

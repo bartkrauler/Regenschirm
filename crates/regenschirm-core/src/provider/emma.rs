@@ -133,9 +133,13 @@ fn country_chunks() -> &'static [CountryChunk] {
 /// count; each ring has a u16 point count followed by cumulative i16 lat/lon
 /// deltas relative to the previous point (starting from 0, scaled by `SCALE`
 /// and offset by the region origin).
+type RingPoint = (f64, f64);
+type Ring = Vec<RingPoint>;
+type Polygon = Vec<Ring>;
+
 fn read_polys(
     cur: &mut Cursor, origin_lat: i32, origin_lon: i32,
-) -> Option<Vec<Vec<Vec<(f64, f64)>>>> {
+) -> Option<Vec<Polygon>> {
     let poly_count = cur.u16()?;
     let mut polys = Vec::with_capacity(poly_count as usize);
     for _ in 0..poly_count {
@@ -210,7 +214,7 @@ fn load_country(iso: [u8; 2]) -> &'static [Region] {
     let loaded = LOADED.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = loaded.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(regions) = guard.get(&iso) {
-        return *regions;
+        return regions;
     }
     let Some(chunk) = country_chunks().iter().find(|chunk| chunk.iso == iso) else {
         return EMPTY_REGIONS;

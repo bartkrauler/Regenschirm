@@ -21,8 +21,12 @@ use crate::radar::{
 use crate::uv::OfficialUvReport;
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::time::Duration as StdDuration;
+
+type ManifestBounds = (f64, f64, f64, f64);
+type ManifestRecords = Vec<(String, String)>;
 
 const BASE: &str = "https://api.data.gov.sg/v1/environment";
 const V2_BASE: &str = "https://api-open.data.gov.sg/v2/real-time/api";
@@ -534,7 +538,7 @@ fn recolor_nea_png(
 ) -> Option<RadarOverlayImage> {
     let (width, height, rgba) = decode_png_rgba(bytes).ok()?;
     let mut out = vec![0u8; rgba.len()];
-    for (src, dst) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+    for (src, dst) in rgba.as_chunks::<4>().0.iter().zip(out.as_chunks_mut::<4>().0) {
         if let Some(value) = nea_value(src[0], src[1], src[2], src[3]) {
             dst.copy_from_slice(&color_rgba_for(value));
         }
@@ -619,7 +623,7 @@ fn valid_radar_image_url(url: &str) -> bool {
 /// `(north, south, west, east)`.
 fn parse_radar_manifest(
     manifest: &RadarManifest,
-) -> ApiResult<((f64, f64, f64, f64), Vec<(String, String)>)> {
+) -> ApiResult<(ManifestBounds, ManifestRecords)> {
     if manifest.code != 0 {
         return Err(format!("NEA radar manifest code {}", manifest.code));
     }
@@ -628,7 +632,9 @@ fn parse_radar_manifest(
     let valid_lat = |value: f64| value.is_finite() && (-90.0..=90.0).contains(&value);
     let valid_lon = |value: f64| value.is_finite() && (-180.0..=180.0).contains(&value);
     if !valid_lat(bounds.0) || !valid_lat(bounds.1) || !valid_lon(bounds.2) || !valid_lon(bounds.3)
-        || !(bounds.1 < bounds.0) || !(bounds.2 < bounds.3) {
+        || bounds.1.partial_cmp(&bounds.0) != Some(Ordering::Less)
+        || bounds.2.partial_cmp(&bounds.3) != Some(Ordering::Less)
+    {
         return Err("NEA radar manifest boundary box invalid".to_string());
     }
     let mut records: Vec<(String, String)> = manifest
@@ -648,7 +654,7 @@ fn parse_radar_manifest(
 fn fetch_radar_manifest(
     area: &str,
     date: &str,
-) -> ApiResult<((f64, f64, f64, f64), Vec<(String, String)>)> {
+) -> ApiResult<(ManifestBounds, ManifestRecords)> {
     let url = format!("{V2_BASE}/weather-radar-images/{area}");
     let bytes = cached_get_bytes(&url, &[("date", date.to_string())], BODY_LIMIT, MANIFEST_TTL)?;
     let manifest: RadarManifest =
@@ -1009,8 +1015,8 @@ mod tests {
         let img = recolor_nea_png(bytes, north, south, west, east).expect("frame");
         assert_eq!((img.width, img.height), (480, 480));
         assert_eq!((img.north, img.south, img.west, img.east), (north, south, west, east));
-        assert!(img.rgba.chunks_exact(4).any(|p| p[3] == 191), "rain recoloured");
-        assert!(img.rgba.chunks_exact(4).filter(|p| p[3] == 191).count() > 1000);
+        assert!(img.rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 191), "rain recoloured");
+        assert!(img.rgba.as_chunks::<4>().0.iter().filter(|p| p[3] == 191).count() > 1000);
     }
 
     #[test]

@@ -205,17 +205,17 @@ struct TawesStationRaw {
     is_active: Option<bool>,
 }
 
-static STATION_CACHE: OnceLock<Mutex<Option<(Instant, Vec<TawesStation>)>>> = OnceLock::new();
+type StationCache = Option<(Instant, Vec<TawesStation>)>;
+static STATION_CACHE: OnceLock<Mutex<StationCache>> = OnceLock::new();
 
 /// Active TAWES stations, cached in-process for 24 h; station ids may arrive
 /// as JSON numbers or strings, so normalise them to strings.
 fn tawes_stations() -> ApiResult<Vec<TawesStation>> {
     let cell = STATION_CACHE.get_or_init(|| Mutex::new(None));
-    if let Some((at, stations)) = cell.lock().unwrap().as_ref() {
-        if at.elapsed() < Duration::from_secs(24 * 3600) {
+    if let Some((at, stations)) = cell.lock().unwrap().as_ref()
+        && at.elapsed() < Duration::from_secs(24 * 3600) {
             return Ok(stations.clone());
         }
-    }
     let meta: TawesMeta = get_json_url_limited(
         &format!("{HUB}/station/current/tawes-v1-10min/metadata"),
         &[],

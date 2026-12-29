@@ -228,11 +228,10 @@ impl ClientState {
         if let Some((value, saved)) = bundle.alerts {
             // Offline fallback: the cached DWD area name can stand in until the
             // reverse geocoder resolves the main place name.
-            if self.automatic && self.place.is_empty() {
-                if let Some(place) = ttl::place_from_alerts(true, &value) {
+            if self.automatic && self.place.is_empty()
+                && let Some(place) = ttl::place_from_alerts(true, &value) {
                     self.place = location::clean_area_name(&place);
                 }
-            }
             self.report_state = value.location.as_ref().and_then(|l| l.state.clone());
             if self.alerts.is_none() {
                 self.alerts = Some(value);
@@ -279,15 +278,14 @@ impl ClientState {
         if let Some((value, saved)) = bundle.aurora {
             apply!("aurora", aurora, value, saved);
         }
-        if let Some(place) = bundle.place {
-            if self.automatic {
+        if let Some(place) = bundle.place
+            && self.automatic {
                 self.place = place.city;
                 self.place_state = place.state;
                 self.place_country = place.country;
                 self.place_resolved = true;
                 self.used_nominatim = true;
             }
-        }
     }
 
     /// Calendar day at the forecast place: the date (in its own offset) of the
@@ -367,7 +365,7 @@ impl ClientState {
                 .filter(|s| s.sunrise.is_some() || s.sunset.is_some())
                 .map(|s| {
                     let clock = |ts: &Option<String>| {
-                        ts.as_deref().and_then(|t| api::parse_ts(t)).map(|t| u.clock(&t))
+                        ts.as_deref().and_then(api::parse_ts).map(|t| u.clock(&t))
                     };
                     let sr = clock(&s.sunrise);
                     let ss = clock(&s.sunset);
@@ -554,7 +552,7 @@ impl ClientState {
                 let (value, raw, class) = self.tile_value(kind);
                 value.map(|v| {
                     let (tone_hex, tone_alpha) = if kind == MetricKind::CloudCover {
-                        (raw.map(|p| tone::cloud_tint_hex(p)), Some(0.18f32))
+                        (raw.map(tone::cloud_tint_hex), Some(0.18f32))
                     } else {
                         let tone = class.as_deref().and_then(Tone::from_class);
                         (tone.map(|t| t.hex_color().to_string()), tone.map(|t| t.tint_alpha()))
@@ -706,11 +704,10 @@ impl ClientState {
             .take(4)
             .cloned()
             .map(|mut t| {
-                if t.kind == FfiMetricKind::Moon {
-                    if let Some(sub) = t.sub.clone() {
+                if t.kind == FfiMetricKind::Moon
+                    && let Some(sub) = t.sub.clone() {
                         t.value = sub;
                     }
-                }
                 t
             })
             .collect();
@@ -885,6 +882,7 @@ impl ClientState {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_notifications_inner<F>(
     client: &RegenschirmClient,
     lat: f64,
@@ -934,8 +932,8 @@ where
             settings.notify_saved_places,
             Some(&cache),
         );
-        if !active_alerts_failed {
-            if let (Some(resp), Some(ids)) = (alerts.as_ref(), active_alert_ids.as_mut()) {
+        if !active_alerts_failed
+            && let (Some(resp), Some(ids)) = (alerts.as_ref(), active_alert_ids.as_mut()) {
                 let scoped = notifications::active_alert_ids_filtered(
                     resp, &settings, active_filter, now_utc, Some(&place),
                 );
@@ -946,7 +944,6 @@ where
                 ids.extend(scoped);
                 ids.extend(legacy);
             }
-        }
         // Saved places covered by the active check still have their own
         // notification tags; mirror the active tags so cleanup keeps them.
         // With saved-place notifications off, no tags are kept.
@@ -955,8 +952,8 @@ where
         } else {
             Vec::new()
         };
-        if !skipped_saved.is_empty() && !active_alerts_failed {
-            if let (Some(resp), Some(ids)) = (alerts.as_ref(), active_alert_ids.as_mut()) {
+        if !skipped_saved.is_empty() && !active_alerts_failed
+            && let (Some(resp), Some(ids)) = (alerts.as_ref(), active_alert_ids.as_mut()) {
                 for key in &skipped_saved {
                     let filter = notifications::skipped_saved_place_filter(
                         &all_saved, lat, lon, key,
@@ -966,7 +963,6 @@ where
                     ));
                 }
             }
-        }
         let rain_due = settings.notify_rain
             && caps.rain_nowcast
             && notifications::rain_notify_allowed(
@@ -1107,6 +1103,7 @@ impl RegenschirmClient {
     /// `valid` re-checks generation-sensitive preconditions under the lock; on
     /// failure the retry backoff stamp is recorded only if the request still
     /// belongs to the current location/generation.
+    #[allow(clippy::too_many_arguments)]
     fn finish_cached<T>(
         &self,
         lat: f64,
@@ -1454,11 +1451,10 @@ impl RegenschirmClient {
             let new_state = resp.location.as_ref().and_then(|l| l.state.clone());
             // Only an offline last resort when no resolved main place name exists;
             // never overwrite a reverse-geocoded city with a DWD warning cell.
-            if s.automatic && !s.place_resolved && s.place.is_empty() {
-                if let Some(p) = ttl::place_from_alerts(true, &resp) {
+            if s.automatic && !s.place_resolved && s.place.is_empty()
+                && let Some(p) = ttl::place_from_alerts(true, &resp) {
                     s.place = location::clean_area_name(&p);
                 }
-            }
             let refetch = s.report_region_refetch(lat, lon, new_state.as_deref());
             if new_state.is_some() { s.report_state = new_state; }
             s.alerts = Some(resp);
@@ -2648,6 +2644,7 @@ impl RegenschirmClient {
     /// mutex only guards short reads/writes; HTTP and PNG decode happen unlocked.
     /// `include_radar_image` adds up to six small frames for phone widgets; watch
     /// clients pass false to skip radar rendering and only take nowcast samples.
+    #[allow(clippy::too_many_arguments)]
     pub fn widget_snapshot(&self, lat: f64, lon: f64, place: String, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool, include_radar_image: bool) -> FfiWidgetSnapshot {
         self.update_settings(settings, system_language, clock_12h);
         let automatic = place.is_empty();

@@ -152,12 +152,11 @@ fn parse_forecast(json: &str, lat: f64, lon: f64) -> ApiResult<Vec<WeatherRecord
         if props.parameters.is_empty() {
             continue;
         }
-        if let Some(period) = &props.time_period {
-            if let Some(from) = crate::api::parse_ts(&period.from).map(|t| t.with_timezone(&Utc)) {
+        if let Some(period) = &props.time_period
+            && let Some(from) = crate::api::parse_ts(&period.from).map(|t| t.with_timezone(&Utc)) {
                 periods.insert(from, props);
                 continue;
             }
-        }
         if props.parameters.contains_key("temperature") {
             instants.push((ts, props));
         }
@@ -473,11 +472,10 @@ fn fetch_warnings(lat: f64, lon: f64) -> ApiResult<Vec<IeWarning>> {
             if !w.status.is_empty() && !w.status.eq_ignore_ascii_case("warning") {
                 return false;
             }
-            if let Some(expiry) = crate::api::parse_ts(&w.expiry) {
-                if expiry.with_timezone(&Utc) < now {
+            if let Some(expiry) = crate::api::parse_ts(&w.expiry)
+                && expiry.with_timezone(&Utc) < now {
                     return false;
                 }
-            }
             w.regions.is_empty() || w.regions.iter().any(|r| r.eq_ignore_ascii_case(county_code))
         })
         .collect())
@@ -634,7 +632,7 @@ pub fn report(lat: f64, lon: f64) -> ApiResult<Option<TextReport>> {
         }
     }
     let today = fields.get("today").cloned().unwrap_or_default();
-    if today.is_empty() && fields.get("tomorrow").map_or(true, |v| v.is_empty()) {
+    if today.is_empty() && fields.get("tomorrow").is_none_or(|v| v.is_empty()) {
         return Ok(None);
     }
     let issued = fields

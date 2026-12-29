@@ -167,7 +167,7 @@ fn main() {
     });
     run(&mut rows, "DWD GeoServer", "WMS satellite layer (PNG)", || {
         ok_or_fail(map_layers::fetch("satellite", DE.0, DE.1, 50_000.0), |img| {
-            format!("PNG {} KB", (img.png.len() + 1023) / 1024)
+            format!("PNG {} KB", img.png.len().div_ceil(1024))
         })
     });
     run(&mut rows, "BBK / NINA", "GET dashboard/110000000000.json (+ details)", || {
@@ -308,7 +308,7 @@ fn main() {
     run(&mut rows, "FMI", "GET CAP feed atom_fi-FI.xml", || {
         match http_get("https://alerts.fmi.fi/cap/feed/atom_fi-FI.xml", &[], BODY_LIMIT) {
             Ok(b) if String::from_utf8_lossy(&b).contains("<feed") => {
-                Outcome::Pass(format!("{} KB XML", (b.len() + 1023) / 1024))
+                Outcome::Pass(format!("{} KB XML", b.len().div_ceil(1024)))
             }
             Ok(_) => Outcome::Fail("response is not a CAP Atom feed".to_string()),
             Err(e) => Outcome::Fail(e),
@@ -1173,7 +1173,7 @@ fn as_json(bytes: &[u8]) -> Result<Value, String> {
 fn png_outcome(bytes: Result<Vec<u8>, String>) -> Outcome {
     match bytes {
         Ok(body) if body.starts_with(b"\x89PNG\r\n\x1a\n") => {
-            Outcome::Pass(format!("{} KB PNG", (body.len() + 1023) / 1024))
+            Outcome::Pass(format!("{} KB PNG", body.len().div_ceil(1024)))
         }
         Ok(_) => Outcome::Fail("response is not a PNG".to_string()),
         Err(error) => Outcome::Fail(error),
@@ -1278,7 +1278,7 @@ fn fmi_stations_probe() -> Outcome {
     ];
     match http_get("https://opendata.fmi.fi/wfs", &params, 2 * 1024 * 1024) {
         Ok(body) if body.windows(17).any(|w| w == b"FeatureCollection") => {
-            Outcome::Pass(format!("{} KB XML", (body.len() + 1023) / 1024))
+            Outcome::Pass(format!("{} KB XML", body.len().div_ceil(1024)))
         }
         Ok(_) => Outcome::Fail("response is not a WFS FeatureCollection".to_string()),
         Err(error) => Outcome::Fail(error),
@@ -1323,7 +1323,7 @@ fn smhi_radar_probe(now: DateTime<Utc>) -> Outcome {
     match found {
         Ok((count, link)) => match http_get(&link, &[], 2 * 1024 * 1024) {
             Ok(body) if body.starts_with(b"\x89PNG\r\n\x1a\n") => {
-                Outcome::Pass(format!("{count} frames, PNG {} KB", (body.len() + 1023) / 1024))
+                Outcome::Pass(format!("{count} frames, PNG {} KB", body.len().div_ceil(1024)))
             }
             Ok(_) => Outcome::Fail("radar frame is not a PNG".to_string()),
             Err(error) => Outcome::Fail(error),
@@ -1396,7 +1396,7 @@ fn nws_grid_probe() -> Outcome {
         }
         let grid = http_get(grid_url, &[], 8 * 1024 * 1024)?;
         as_json(&grid)?;
-        Ok(format!("grid data {} KB", (grid.len() + 1023) / 1024))
+        Ok(format!("grid data {} KB", grid.len().div_ceil(1024)))
     })();
     ok_or_fail(result, |detail| detail)
 }
@@ -1478,9 +1478,9 @@ fn ipwhois_probe() -> Outcome {
             let hint = http_get("https://ipwho.is/", &[], 64 * 1024)
                 .ok()
                 .and_then(|b| as_json(&b).ok())
-                .and_then(|v| {
+                .map(|v| {
                     let message = v.get("message").and_then(Value::as_str).unwrap_or("");
-                    Some(message.to_string())
+                    message.to_string()
                 });
             let lower = hint
                 .as_deref()

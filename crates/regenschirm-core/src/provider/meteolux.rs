@@ -411,11 +411,11 @@ fn current_from_forecast(raw: &WeatherRaw, lat: f64, lon: f64) -> Option<Current
 /// condition text/day-night and fills any missing HVD fields. The sensor id
 /// lists are ordered fallbacks for rows that omit some channels.
 fn current_from_hvd(raw: &WeatherRaw, hvd: &HvdRaw, lat: f64, lon: f64) -> CurrentResponse {
-    let forecast = raw.forecast.current.as_ref().and_then(|c| {
+    let forecast = raw.forecast.current.as_ref().map(|c| {
         let timestamp = local_stamp(&c.date, lat, lon);
         let is_day = crate::provider::is_solar_day_ts(&timestamp, lon);
         let (condition, icon) = icon_condition(&c.icon, is_day);
-        Some((timestamp, condition, icon, c))
+        (timestamp, condition, icon, c)
     });
     let items = &hvd.data;
     let timestamp = hvd
@@ -566,11 +566,10 @@ fn parse_text(items: Vec<ForecastText>) -> Option<DwdReport> {
     let mut synoptic = Vec::new();
     let mut forecasts = Vec::new();
     for item in items {
-        if let Some(synop) = item.synop.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            if !synoptic.contains(&synop.to_string()) {
+        if let Some(synop) = item.synop.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            && !synoptic.contains(&synop.to_string()) {
                 synoptic.push(synop.to_string());
             }
-        }
         let mut text = item.main.trim().to_string();
         if let Some(supp) = item.supp.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             if !text.is_empty() {
@@ -668,11 +667,10 @@ fn vigilance_alert(
     } else {
         vigilance_time(&v.datetime_end, lat, lon)
     };
-    if let Some(exp) = end {
-        if exp.with_timezone(&Utc) <= now {
+    if let Some(exp) = end
+        && exp.with_timezone(&Utc) <= now {
             return None;
         }
-    }
     let severity = severity_from_level(v.level);
     let description = v.description.trim().to_string();
     let headline = if description.is_empty() {

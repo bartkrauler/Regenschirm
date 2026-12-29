@@ -239,8 +239,8 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     om.hourly_open_meteo = true;
     if let Ok(loc) = nearest_location(lat, lon) {
         let url = format!("{BASE}/forecast/meteorology/cities/daily/{}.json", loc.global_id_local);
-        if let Ok(bytes) = cached_get_bytes(&url, &[], BODY_LIMIT, StdDuration::from_secs(1800)) {
-            if let Ok(resp) = serde_json::from_slice::<DailyResp>(&bytes) {
+        if let Ok(bytes) = cached_get_bytes(&url, &[], BODY_LIMIT, StdDuration::from_secs(1800))
+            && let Ok(resp) = serde_json::from_slice::<DailyResp>(&bytes) {
                 let daily = parse_daily(resp);
                 if !daily.is_empty() {
                     let daily = crate::provider::ensure_today_daily(
@@ -255,7 +255,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
                     om.daily = daily;
                 }
             }
-        }
     }
     Ok(om)
 }

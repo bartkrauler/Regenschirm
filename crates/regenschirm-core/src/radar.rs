@@ -8,14 +8,15 @@
 
 use base64::Engine;
 use chrono::{DateTime, Duration, FixedOffset, Utc};
+use std::cmp::Ordering;
 use std::io::{Read, Write};
 
 const A: f64 = 6378137.0;
-const B: f64 = 6356752.3142451802;
+const B: f64 = 6_356_752.314_245_18;
 const LAT_TS: f64 = 60.0;
 const LON0: f64 = 10.0;
-const X0: f64 = 543196.83521776402;
-const Y0: f64 = 3622588.8619310018;
+const X0: f64 = 543_196.835_217_764;
+const Y0: f64 = 3_622_588.861_931_002;
 
 /// A decoded radar sub-grid together with its origin in full-grid pixels.
 #[derive(Clone)]
@@ -80,7 +81,7 @@ pub fn decode(precip_b64: &str, bbox: &[i32]) -> Result<RadarGrid, String> {
     if raw.len() != expected {
         return Err(format!("radar size mismatch: {} bytes for {}x{}", raw.len(), width, height));
     }
-    let values = raw.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+    let values = raw.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
     Ok(RadarGrid { values, width, height, top, left })
 }
 
@@ -437,12 +438,11 @@ impl ViewportLut {
         for py in 0..self.height {
             let row_idx = &self.indices[py * self.width..(py + 1) * self.width];
             let row_buf = &mut buf[py * stride..py * stride + self.width * 4];
-            for (&idx, dst) in row_idx.iter().zip(row_buf.chunks_exact_mut(4)) {
-                if let Some(&v) = values.get(idx as usize) {
-                    if v > 0 {
+            for (&idx, dst) in row_idx.iter().zip(row_buf.as_chunks_mut::<4>().0) {
+                if let Some(&v) = values.get(idx as usize)
+                    && v > 0 {
                         dst.copy_from_slice(&premul_argb_for(v).to_ne_bytes());
                     }
-                }
             }
         }
     }
@@ -951,7 +951,11 @@ pub fn render_mercator_rgba(grid: &RadarGrid, max_dim: u32) -> Option<RadarOverl
     }
     let (min_x, max_x, min_y, max_y) = bounds;
     let (range_x, range_y) = (max_x - min_x, max_y - min_y);
-    if !(range_x > 0.0) || !(range_y > 0.0) { return None; }
+    if range_x.partial_cmp(&0.0) != Some(Ordering::Greater)
+        || range_y.partial_cmp(&0.0) != Some(Ordering::Greater)
+    {
+        return None;
+    }
     let longest = range_x.max(range_y);
     let width = ((max_dim as f64 * range_x / longest).round() as u32).clamp(1, max_dim);
     let height = ((max_dim as f64 * range_y / longest).round() as u32).clamp(1, max_dim);
@@ -1226,7 +1230,7 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
                 interlace = data[12];
             }
             b"PLTE" => {
-                for c in data.chunks_exact(3) {
+                for c in data.as_chunks::<3>().0 {
                     palette.push([c[0], c[1], c[2]]);
                 }
             }
@@ -1568,7 +1572,9 @@ pub fn smhi_tm_to_mercator(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> Option<
     }
     let (min_x, max_x, min_y, max_y) = bounds;
     let (range_x, range_y) = (max_x - min_x, max_y - min_y);
-    if !(range_x > 0.0) || !(range_y > 0.0) {
+    if range_x.partial_cmp(&0.0) != Some(Ordering::Greater)
+        || range_y.partial_cmp(&0.0) != Some(Ordering::Greater)
+    {
         return None;
     }
     let longest = range_x.max(range_y);
@@ -1635,7 +1641,7 @@ pub fn overlay_from_png(
 ) -> Option<RadarOverlayImage> {
     let (width, height, mut rgba) = decode_png_rgba(bytes).ok()?;
     if dim {
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel[3] = (pixel[3] as u16 * 191 / 255) as u8;
         }
     }
@@ -1656,11 +1662,16 @@ fn overlay_mercator_bounds(img: &RadarOverlayImage) -> (f64, f64, f64, f64) {
 /// edge pixels count as dry below half opacity. Pixel rows are Web-Mercator
 /// spaced, so latitude is mapped through Mercator instead of linearly.
 pub fn overlay_is_wet(img: &RadarOverlayImage, lat: f64, lon: f64) -> Option<bool> {
-    if img.width == 0 || img.height == 0 {
+    if img.width == 0 || img.height == 0 || !lat.is_finite() || !lon.is_finite() {
         return None;
     }
     let (mx, my) = mercator_xy(lat, lon);
     let (xmin, ymin, xmax, ymax) = overlay_mercator_bounds(img);
+    if xmax.partial_cmp(&xmin) != Some(Ordering::Greater)
+        || ymax.partial_cmp(&ymin) != Some(Ordering::Greater)
+    {
+        return None;
+    }
     if mx < xmin || mx > xmax || my < ymin || my > ymax {
         return None;
     }
@@ -1687,11 +1698,21 @@ pub fn crop_overlay_around(
     radius_m: f64,
     max_dim: u32,
 ) -> Option<RadarOverlayImage> {
-    if img.width == 0 || img.height == 0 || !(radius_m > 0.0) {
+    if img.width == 0
+        || img.height == 0
+        || !lat.is_finite()
+        || !lon.is_finite()
+        || radius_m.partial_cmp(&0.0) != Some(Ordering::Greater)
+    {
         return None;
     }
     let (mx, my) = mercator_xy(lat, lon);
     let (xmin, ymin, xmax, ymax) = overlay_mercator_bounds(img);
+    if xmax.partial_cmp(&xmin) != Some(Ordering::Greater)
+        || ymax.partial_cmp(&ymin) != Some(Ordering::Greater)
+    {
+        return None;
+    }
     if mx < xmin || mx > xmax || my < ymin || my > ymax {
         return None;
     }
@@ -1719,7 +1740,7 @@ pub fn crop_overlay_around(
     let mut rgba = vec![0u8; crop_w as usize * crop_h as usize * 4];
     for row in 0..crop_h as usize {
         let src = img.rgba.get((py0 + row) * src_stride + px0 * 4..(py0 + row) * src_stride + px1 * 4);
-        let Some(src) = src else { return None };
+        let src = src?;
         rgba[row * crop_w as usize * 4..(row + 1) * crop_w as usize * 4].copy_from_slice(src);
     }
     // Bounds of the cropped pixel rectangle, not the requested circle: the
@@ -1970,6 +1991,7 @@ mod overlay_tests {
     #[test]
     fn decodes_subbyte_palette_pngs_and_rejects_16bit_or_interlaced() {
         use std::io::Write;
+        #[allow(clippy::too_many_arguments)]
         fn make_png(w: u32, h: u32, bd: u8, ct: u8, interlace: u8, plte: &[u8], trns: &[u8], rows: &[Vec<u8>]) -> Vec<u8> {
             let mut raw = Vec::new();
             for row in rows {
@@ -2049,7 +2071,7 @@ mod overlay_tests {
     fn smhi_reprojection_drops_black_logo_and_mask() {
         // All-black source like the SMHI logo/background; the blue block is rain.
         let mut rgba = vec![0u8; 4 * 4 * 4];
-        for chunk in rgba.chunks_exact_mut(4) {
+        for chunk in rgba.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&[0, 0, 0, 255]);
         }
         for y in 0..2 {
@@ -2060,11 +2082,11 @@ mod overlay_tests {
         }
         let img = smhi_tm_to_mercator(&rgba, 4, 4, 64).expect("reprojected");
         assert!(
-            img.rgba.chunks_exact(4).any(|p| p == color_rgba_for(10)),
+            img.rgba.as_chunks::<4>().0.iter().any(|p| *p == color_rgba_for(10)),
             "blue rain must survive in the shared palette"
         );
         assert!(
-            !img.rgba.chunks_exact(4).any(|p| p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] > 0),
+            !img.rgba.as_chunks::<4>().0.iter().any(|p| p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] > 0),
             "black logo/background must be transparent"
         );
     }
@@ -2107,8 +2129,8 @@ mod overlay_tests {
         };
         let mut buf = vec![0u8; 2 * 4];
         paint_overlay_argb32(&overlay, &mut buf, 8, 2, 1, 0.0, 0.0, 0.0, 0.0, 256.0);
-        for pixel in buf.chunks_exact(4) {
-            let v = u32::from_ne_bytes(pixel.try_into().unwrap());
+        for pixel in buf.as_chunks::<4>().0 {
+            let v = u32::from_ne_bytes(*pixel);
             let (a, r, b) = (v >> 24, (v >> 16) & 0xff, v & 0xff);
             assert!(a > 0, "pixel must be painted: {v:08x}");
             assert!(r > 0 && b > 0, "expect a red/blue blend: {v:08x}");

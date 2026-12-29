@@ -632,7 +632,7 @@ fn phase4_provider_capabilities_and_attribution() {
     assert_eq!(resolve(59.437, 24.754), ProviderId::Ilmateenistus);
     assert!(ee.station && ee.radar && ee.rain_nowcast && ee.warnings && ee.warning_map && ee.report);
     assert!(!ee.history && ee.forecast_days == 10);
-    assert!(capabilities_for(50.8503, 4.3517).radar == false, "Belgium stays radar-deferred");
+    assert!(!capabilities_for(50.8503, 4.3517).radar, "Belgium stays radar-deferred");
 
     let ro = capabilities_for(44.4268, 26.1025);
     assert_eq!(resolve(44.4268, 26.1025), ProviderId::Anm);

@@ -27,6 +27,7 @@ use super::{cap_feed, geo, meteoalarm, resolve, ProviderId};
 
 /// Feature flags for one provider at one location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub struct Capabilities {
     /// Current conditions come from a provider station network.
     pub station: bool,
@@ -72,32 +73,6 @@ pub struct Capabilities {
 }
 
 // All features off: safe baseline for tests and new providers.
-impl Default for Capabilities {
-    fn default() -> Self {
-        Self {
-            station: false,
-            forecast_days: 0,
-            radar: false,
-            rain_nowcast: false,
-            warnings: false,
-            warning_map: false,
-            civil_alerts: false,
-            storms: false,
-            lightning_map: false,
-            history: false,
-            report: false,
-            pollen: false,
-            biowetter: false,
-            fire_danger: false,
-            map_layers: false,
-            flood: false,
-            road_weather: false,
-            precip_type_radar: false,
-            wind_particles: false,
-            horizon_extend: false,
-        }
-    }
-}
 
 impl Capabilities {
     /// The map section carries any layer: radar frames, warning polygons or

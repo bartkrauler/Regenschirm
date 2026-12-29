@@ -61,7 +61,8 @@ struct Station {
     altitude: Option<f64>,
 }
 
-static STATIONS: OnceLock<Mutex<Option<(Instant, Vec<Station>)>>> = OnceLock::new();
+type StationsCache = Option<(Instant, Vec<Station>)>;
+static STATIONS: OnceLock<Mutex<StationsCache>> = OnceLock::new();
 
 /// Keep active stations (`date_end` is set for closed sites); GeoJSON
 /// coordinates are `[lon, lat]`.
@@ -90,11 +91,10 @@ fn parse_stations(resp: FeatureCollection<StationProps>) -> Vec<Station> {
 
 fn load_stations() -> ApiResult<Vec<Station>> {
     let cell = STATIONS.get_or_init(|| Mutex::new(None));
-    if let Some((at, list)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if at.elapsed() < STATION_TTL {
+    if let Some((at, list)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed() < STATION_TTL {
             return Ok(list.clone());
         }
-    }
     let params = [
         ("service", "WFS".to_string()),
         ("version", "2.0.0".to_string()),

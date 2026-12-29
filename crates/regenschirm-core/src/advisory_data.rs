@@ -58,6 +58,7 @@ struct Country {
     polys: Vec<Poly>,
 }
 
+#[derive(Default)]
 struct Data {
     regions: Vec<Region>,
     coastline: Vec<Line>,
@@ -65,16 +66,6 @@ struct Data {
     countries: Vec<Country>,
 }
 
-impl Default for Data {
-    fn default() -> Self {
-        Self {
-            regions: Vec::new(),
-            coastline: Vec::new(),
-            gauges: Vec::new(),
-            countries: Vec::new(),
-        }
-    }
-}
 
 struct Cursor<'a> {
     data: &'a [u8],

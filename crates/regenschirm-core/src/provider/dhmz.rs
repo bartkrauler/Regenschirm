@@ -524,11 +524,10 @@ fn parse_uv_xml(xml: &str) -> Option<(String, Vec<(String, u8)>)> {
             let after = &segment[gt + 1..];
             let Some(end) = after.find("<") else { break };
             let raw = after[..end].trim();
-            if let Ok(v) = raw.replace(',', ".").parse::<f64>() {
-                if v.is_finite() && v >= 0.0 {
+            if let Ok(v) = raw.replace(',', ".").parse::<f64>()
+                && v.is_finite() && v >= 0.0 {
                     max = Some(max.map_or(v, |m: f64| m.max(v)));
                 }
-            }
             rest = &after[end..];
         }
         if let Some(value) = max {

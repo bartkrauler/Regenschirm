@@ -56,7 +56,8 @@ struct PointsResp {
     properties: PointsProps,
 }
 
-static POINTS_CACHE: OnceLock<Mutex<HashMap<(i64, i64), (Instant, PointsProps)>>> = OnceLock::new();
+type PointsCache = HashMap<(i64, i64), (Instant, PointsProps)>;
+static POINTS_CACHE: OnceLock<Mutex<PointsCache>> = OnceLock::new();
 
 /// Reject an all-default answer (200 with a changed shape) before it poisons
 /// the cache for a day; the error lets the Open-Meteo fallback engage.
@@ -78,11 +79,10 @@ fn checked_points(resp: PointsResp) -> ApiResult<PointsProps> {
 fn points(lat: f64, lon: f64) -> ApiResult<PointsProps> {
     let key = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
     let cell = POINTS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some((at, p)) = cell.lock().unwrap().get(&key) {
-        if at.elapsed().as_secs() < 24 * 3600 {
+    if let Some((at, p)) = cell.lock().unwrap().get(&key)
+        && at.elapsed().as_secs() < 24 * 3600 {
             return Ok(p.clone());
         }
-    }
     let resp: PointsResp = get_json_url_limited(
         &format!("{BASE}/points/{:.4},{:.4}", lat, lon),
         &[],
@@ -94,11 +94,10 @@ fn points(lat: f64, lon: f64) -> ApiResult<PointsProps> {
         // Drop expired entries first; only then the single oldest one. A full
         // clear would evict the current location and refetch it every call.
         map.retain(|_, (at, _)| at.elapsed().as_secs() < 24 * 3600);
-        if map.len() >= 64 {
-            if let Some(oldest) = map.iter().min_by_key(|(_, (at, _))| *at).map(|(key, _)| *key) {
+        if map.len() >= 64
+            && let Some(oldest) = map.iter().min_by_key(|(_, (at, _))| *at).map(|(key, _)| *key) {
                 map.remove(&oldest);
             }
-        }
     }
     map.insert(key, (Instant::now(), p.clone()));
     Ok(p)
@@ -340,11 +339,10 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
         ) {
             Ok(obs) => {
                 let mut resp = observation_to_current(&obs.properties, lat, lon);
-                if let Some(src) = resp.sources.first_mut() {
-                    if src.station_name.as_deref().is_none_or(|s| s.is_empty()) {
+                if let Some(src) = resp.sources.first_mut()
+                    && src.station_name.as_deref().is_none_or(|s| s.is_empty()) {
                         src.station_name = Some(id.to_string());
                     }
-                }
                 if resp.weather.temperature.is_some() {
                     return Ok(resp);
                 }
@@ -536,11 +534,10 @@ fn parse_hourly(body: &str, grid_body: Option<&str>, lat: f64, lon: f64) -> ApiR
         }
         // A clear icon over near-total grid sky cover is an hourly-period
         // leftover; darken it to cloudy.
-        if let Some(sky) = m_sky.get(&key) {
-            if *sky >= 90.0 && condition == "dry" && icon.starts_with("clear") {
+        if let Some(sky) = m_sky.get(&key)
+            && *sky >= 90.0 && condition == "dry" && icon.starts_with("clear") {
                 icon = "cloudy".to_string();
             }
-        }
         let precip = m_qpf.get(&key).copied();
         records.push(WeatherRecord {
             timestamp: crate::provider::to_local_rfc3339(&p.start_time, ProviderId::Nws, lat, lon),
@@ -848,8 +845,8 @@ fn radar_frames_limited(
     Ok(RadarFrames { frames, has_forecast: false, quota: None })
 }
 
-static NWS_STATIONS: OnceLock<Mutex<Option<(Instant, Vec<crate::stations::StationMarker>)>>> =
-    OnceLock::new();
+type NwsStationsCache = Option<(Instant, Vec<crate::stations::StationMarker>)>;
+static NWS_STATIONS: OnceLock<Mutex<NwsStationsCache>> = OnceLock::new();
 
 fn parse_nws_stations(resp: &serde_json::Value, out: &mut Vec<crate::stations::StationMarker>) {
     for f in resp.get("features").and_then(|v| v.as_array()).into_iter().flatten() {
@@ -904,11 +901,10 @@ fn fetch_nws_stations() -> ApiResult<Vec<crate::stations::StationMarker>> {
 /// NWS observation station network markers, cached in-process for 24 h.
 pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
     let cell = NWS_STATIONS.get_or_init(|| Mutex::new(None));
-    if let Some((at, stations)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if at.elapsed().as_secs() < 24 * 3600 {
+    if let Some((at, stations)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed().as_secs() < 24 * 3600 {
             return Ok(stations.clone());
         }
-    }
     let stations = fetch_nws_stations()?;
     *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), stations.clone()));
     Ok(stations)

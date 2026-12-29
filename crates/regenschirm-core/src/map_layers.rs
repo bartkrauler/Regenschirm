@@ -510,8 +510,8 @@ fn request(layer: &MapLayer, bbox: &str, time_iso: Option<&str>) -> Vec<(&'stati
         ("format", "image/png".to_string()),
         ("transparent", "true".to_string()),
     ];
-    if layer.supports_time {
-        if let Some(time) = time_iso.map(str::trim).filter(|s| !s.is_empty()) {
+    if layer.supports_time
+        && let Some(time) = time_iso.map(str::trim).filter(|s| !s.is_empty()) {
             // Timeline timestamps keep the location offset for display; WMS
             // TIME values stay in canonical UTC to avoid offset-format quirks.
             let canonical = parse_ts(time)
@@ -519,7 +519,6 @@ fn request(layer: &MapLayer, bbox: &str, time_iso: Option<&str>) -> Vec<(&'stati
                 .unwrap_or_else(|| time.to_string());
             params.push(("time", canonical));
         }
-    }
     params
 }
 
@@ -698,7 +697,7 @@ mod tests {
         // Stale radar timestamps never create model slots in the past.
         let stale = vec!["2026-12-27T07:00:00Z".to_string()];
         let future = unified_timeline(&stale, &DWD_TEMP, 52.52, 13.405, now);
-        assert_eq!(future.iter().filter(|s| s.is_model).next().unwrap().timestamp, "2026-12-27T12:00:00+01:00");
+        assert_eq!(future.iter().find(|s| s.is_model).unwrap().timestamp, "2026-12-27T12:00:00+01:00");
         let only_radar = unified_timeline(&stale, &SATELLITE, 52.52, 13.405, now);
         assert_eq!(only_radar.len(), 1);
     }

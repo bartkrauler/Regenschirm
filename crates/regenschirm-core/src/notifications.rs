@@ -397,6 +397,7 @@ pub fn check_saved_place_alerts(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn check_saved_place_alerts_scoped(
     resp: &AlertsResponse,
     settings: &AppSettings,
@@ -412,6 +413,7 @@ pub fn check_saved_place_alerts_scoped(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn check_saved_place_alerts_filtered(
     resp: &AlertsResponse,
     settings: &AppSettings,
@@ -470,6 +472,7 @@ pub fn pollen_notify_match(report: &PollenReport, selected: &[PollenKind]) -> Op
 /// Decide all notifications for one background check. Only sources the caller
 /// fetched (`Some`) and the switches in `settings` produce events; the result
 /// carries the state the caller must persist even when nothing fired.
+#[allow(clippy::too_many_arguments)]
 pub fn check_notifications(
     alerts: Option<&AlertsResponse>,
     rain: Option<Nowcast>,
@@ -488,6 +491,7 @@ pub fn check_notifications(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn check_notifications_scoped(
     alerts: Option<&AlertsResponse>,
     rain: Option<Nowcast>,
@@ -507,6 +511,7 @@ pub fn check_notifications_scoped(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn check_notifications_filtered(
     alerts: Option<&AlertsResponse>,
     rain: Option<Nowcast>,
@@ -533,19 +538,18 @@ pub fn check_notifications_filtered(
         last_aurora_notify: settings.last_aurora_notify,
     };
 
-    if settings.notify_warnings {
-        if let Some(resp) = alerts {
+    if settings.notify_warnings
+        && let Some(resp) = alerts {
             // A missing alert answer leaves persisted seen keys untouched.
             let active = filter_alerts(resp, &settings.notify_warning_min_severity, place_filter, now);
             let new = alert_diff(active, &settings.notified_alerts, seen_scope);
             result.notified_alerts = updated_seen_keys(resp, &settings.notified_alerts, now, seen_scope);
             result.events.extend(alert_events(new, units, now, de, None, Some(place)));
         }
-    }
 
-    if settings.notify_rain {
-        if let Some(Nowcast::Starting { starts_in_min, ends_at }) = rain {
-            if starts_in_min <= 60 && rain_notify_allowed(hour, settings.last_rain_notify, now_ts) {
+    if settings.notify_rain
+        && let Some(Nowcast::Starting { starts_in_min, ends_at }) = rain
+            && starts_in_min <= 60 && rain_notify_allowed(hour, settings.last_rain_notify, now_ts) {
                 let title = if starts_in_min <= 5 {
                     tr("Rain in the next few minutes")
                 } else {
@@ -563,11 +567,9 @@ pub fn check_notifications_filtered(
                 });
                 result.last_rain_notify = now_ts;
             }
-        }
-    }
 
-    if settings.notify_storms {
-        if let Some(nc) = storm {
+    if settings.notify_storms
+        && let Some(nc) = storm {
             let (starts_in_min, ends_at) = match nc {
                 StormNowcast::Active { ends_at } => (0, ends_at),
                 StormNowcast::Approaching { starts_in_min, ends_at } => (starts_in_min, ends_at),
@@ -593,11 +595,10 @@ pub fn check_notifications_filtered(
                 result.last_storm_notify = now_ts;
             }
         }
-    }
 
-    if settings.notify_aurora {
-        if let Some(report) = aurora {
-            if report.score >= crate::aurora::NOTIFY_SCORE
+    if settings.notify_aurora
+        && let Some(report) = aurora
+            && report.score >= crate::aurora::NOTIFY_SCORE
                 && aurora_notify_allowed(settings.last_aurora_notify, now_ts)
             {
                 let kp = report
@@ -616,12 +617,10 @@ pub fn check_notifications_filtered(
                 });
                 result.last_aurora_notify = now_ts;
             }
-        }
-    }
 
-    if settings.notify_pollen {
-        if let Some(report) = pollen {
-            if pollen_notify_allowed(today, hour, &settings.last_pollen_notify_date) {
+    if settings.notify_pollen
+        && let Some(report) = pollen
+            && pollen_notify_allowed(today, hour, &settings.last_pollen_notify_date) {
                 let selected = PollenKind::from_keys(&settings.pollen_filter);
                 if let Some((kind, level)) = pollen_notify_match(report, &selected) {
                     result.events.push(NotificationEvent {
@@ -634,8 +633,6 @@ pub fn check_notifications_filtered(
                     result.last_pollen_notify_date = today.to_string();
                 }
             }
-        }
-    }
 
     result
 }
@@ -660,9 +657,11 @@ mod tests {
         resp.alerts[0].severity = Some("minor".into());
         resp.alerts[0].source = crate::api::AlertSource::Katwarn;
         resp.alerts[0].external_id = Some("kat.test-1".into());
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
-        settings.notify_warning_min_severity = "severe".into();
+        let settings = AppSettings {
+            notify_warnings: true,
+            notify_warning_min_severity: "severe".into(),
+            ..Default::default()
+        };
         let now = Utc::now();
         let r = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), now, "2026-12-01", 12, "52.52,13.41");
         assert_eq!(r.events.len(), 1, "{:?}", r.events);
@@ -681,9 +680,11 @@ mod tests {
         resp.alerts[0].source = crate::api::AlertSource::Nina;
         resp.alerts[0].external_id = Some("mow.test-1".into());
         resp.alerts[0].is_cancel = true;
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
-        settings.notify_warning_min_severity = "minor".into();
+        let settings = AppSettings {
+            notify_warnings: true,
+            notify_warning_min_severity: "minor".into(),
+            ..Default::default()
+        };
         let now = Utc::now();
         let r = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), now, "2026-12-01", 12, "52.52,13.41");
         assert!(r.events.is_empty(), "{:?}", r.events);
@@ -700,9 +701,11 @@ mod tests {
         resp.alerts[0].source = crate::api::AlertSource::Dwd;
         resp.alerts[0].external_id = Some("meteoalarm.cancel-1".into());
         resp.alerts[0].is_cancel = true;
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
-        settings.notify_warning_min_severity = "minor".into();
+        let settings = AppSettings {
+            notify_warnings: true,
+            notify_warning_min_severity: "minor".into(),
+            ..Default::default()
+        };
         let r = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), Utc::now(), "2026-12-01", 12, "52.52,13.41");
         assert!(r.events.is_empty(), "{:?}", r.events);
     }
@@ -817,8 +820,10 @@ mod tests {
         resp.alerts.truncate(1);
         resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
         resp.alerts[0].severity = Some("severe".into());
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
+        let mut settings = AppSettings {
+            notify_warnings: true,
+            ..Default::default()
+        };
         let now = Utc::now();
         let (a, b) = ("52.52,13.41", "48.14,11.58");
         let r = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), now, "2026-12-01", 12, a);
@@ -866,9 +871,11 @@ mod tests {
             serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
         resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
         resp.alerts[0].severity = Some("severe".into());
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
-        settings.notify_rain = true;
+        let mut settings = AppSettings {
+            notify_warnings: true,
+            notify_rain: true,
+            ..Default::default()
+        };
         let now = Utc::now();
         let rain = Nowcast::Starting { starts_in_min: 20, ends_at: None };
         let r = check_notifications(Some(&resp), Some(rain), None, None, None, &settings, &units(), now, "2026-12-01", 12, "52.52,13.41");
@@ -891,8 +898,10 @@ mod tests {
         resp.alerts[0].onset = "2026-12-18T01:00:00+01:00".into();
         resp.alerts[0].expires = Some("2026-12-18T23:59:00+01:00".into());
         resp.alerts[0].severity = Some("moderate".into());
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
+        let mut settings = AppSettings {
+            notify_warnings: true,
+            ..Default::default()
+        };
         settings.notified_alerts.clear();
         let now = crate::api::parse_ts("2026-12-17T20:00:00Z").unwrap().with_timezone(&Utc);
         let r = check_notifications(
@@ -911,9 +920,11 @@ mod tests {
             serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
         resp.alerts.clear();
         resp.civil_failed = true;
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
-        settings.notified_alerts = vec!["52.52,13.41|nina:mow.test-1:severe:false".into()];
+        let settings = AppSettings {
+            notify_warnings: true,
+            notified_alerts: vec!["52.52,13.41|nina:mow.test-1:severe:false".into()],
+            ..Default::default()
+        };
         let r = check_notifications(Some(&resp), None, None, None, None, &settings, &units(), Utc::now(), "2026-12-01", 12, "52.52,13.41");
         assert!(
             r.notified_alerts.contains(&"52.52,13.41|nina:mow.test-1:severe:false".to_string()),
@@ -924,11 +935,13 @@ mod tests {
     #[test]
     fn alert_keys_of_other_places_are_capped() {
         let alerts = AlertsResponse { alerts: Vec::new(), location: None, civil_failed: false, civil_fetched_at: None };
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
-        settings.notified_alerts = (0..400)
-            .map(|i| format!("10.00,20.00|alert-{i}:minor"))
-            .collect();
+        let settings = AppSettings {
+            notify_warnings: true,
+            notified_alerts: (0..400)
+                .map(|i| format!("10.00,20.00|alert-{i}:minor"))
+                .collect(),
+            ..Default::default()
+        };
         let r = check_notifications(
             Some(&alerts), None, None, None, None, &settings, &units(),
             Utc::now(), "2026-12-01", 12, "52.52,13.41",
@@ -944,9 +957,11 @@ mod tests {
         resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
         resp.alerts[0].severity = Some("moderate".into());
         let now = Utc::now();
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
-        settings.notify_warning_min_severity = "minor".into();
+        let mut settings = AppSettings {
+            notify_warnings: true,
+            notify_warning_min_severity: "minor".into(),
+            ..Default::default()
+        };
         let ids = active_alert_ids(&resp, &settings, now, None);
         assert_eq!(ids, vec![format!("alert-{}", alert_key(&resp.alerts[0]))]);
         let saved = active_alert_ids(&resp, &settings, now, Some("53.55,9.99"));
@@ -968,9 +983,11 @@ mod tests {
             serde_json::from_str(include_str!("../../../tests/fixtures/alerts.json")).unwrap();
         resp.alerts[0].expires = Some("2099-01-01T00:00:00+01:00".into());
         resp.alerts[0].severity = Some("moderate".into());
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
-        settings.notify_saved_places = true;
+        let mut settings = AppSettings {
+            notify_warnings: true,
+            notify_saved_places: true,
+            ..Default::default()
+        };
         let now = Utc::now();
         let units = units();
 
@@ -1017,10 +1034,11 @@ mod tests {
     }
 
     fn settings_with_saved() -> AppSettings {
-        let mut s = AppSettings::default();
-        s.notify_warnings = true;
-        s.notify_saved_places = true;
-        s
+        AppSettings {
+            notify_warnings: true,
+            notify_saved_places: true,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -1149,10 +1167,12 @@ mod tests {
         resp.alerts[0].severity = Some("moderate".into());
         let old_key = scoped_alert_key(&resp.alerts[0], &base);
         let new_key = scoped_alert_key(&resp.alerts[0], &scope);
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
-        settings.notify_warning_min_severity = "minor".into();
-        settings.notified_alerts = vec![old_key.clone()];
+        let settings = AppSettings {
+            notify_warnings: true,
+            notify_warning_min_severity: "minor".into(),
+            notified_alerts: vec![old_key.clone()],
+            ..Default::default()
+        };
         let result = check_notifications_scoped(
             Some(&resp), None, None, None, None, &settings, &units(), Utc::now(),
             "2026-12-01", 12, &base, &scope,
@@ -1187,8 +1207,10 @@ mod tests {
             kp_days: Vec::new(),
             cloud_cover: Some(20.0),
         };
-        let mut settings = AppSettings::default();
-        settings.notify_aurora = true;
+        let mut settings = AppSettings {
+            notify_aurora: true,
+            ..Default::default()
+        };
         let now = Utc::now();
         let r = check_notifications(None, None, None, None, Some(&report), &settings, &units(), now, "2026-12-01", 23, "52.52,13.41");
         assert_eq!(r.events.len(), 1);

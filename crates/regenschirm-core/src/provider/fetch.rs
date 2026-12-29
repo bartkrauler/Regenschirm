@@ -160,6 +160,7 @@ pub fn current_weather(lat: f64, lon: f64, _tz: &str) -> ApiResult<CurrentRespon
 /// and an Open-Meteo fallback answer (already 10 days) is returned as-is.
 /// `confidence` optionally attaches the Open-Meteo ensemble band and never
 /// fails the forecast when that optional band fetch fails.
+#[allow(clippy::too_many_arguments)]
 pub fn weather(
     cache: &Cache,
     lat: f64,
@@ -227,7 +228,9 @@ fn with_confidence(
         Ok(mut response) if confidence => {
             // The opt-in ensemble band is optional: a failed band request keeps
             // the normal forecast without a band instead of failing the weather.
-            if let Ok(points) = crate::confidence::fetch(lat, lon) && !points.is_empty() {
+            if let Ok(points) = crate::confidence::fetch(lat, lon)
+                && !points.is_empty()
+            {
                 response.confidence = points;
                 response.confidence_open_meteo = true;
             }

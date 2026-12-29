@@ -239,7 +239,7 @@ fn pick_station(
         // not just the first non-empty one.
         values.iter()
             .filter(|map| !map.is_empty())
-            .filter_map(|map| nearest(map))
+            .filter_map(nearest)
             .min_by(|a, b| {
                 distance_km(lat, lon, a.1.pos.0, a.1.pos.1)
                     .total_cmp(&distance_km(lat, lon, b.1.pos.0, b.1.pos.1))
@@ -576,7 +576,7 @@ mod tests {
         assert_eq!(id, "A");
         assert_eq!(sample.value, 5.0);
         // B's wind is not mixed into A's response.
-        assert!(values[1].get("A").is_none());
+        assert!(!values[1].contains_key("A"));
 
         // Without any temperature, the globally nearest station of every
         // parameter wins (not just the first non-empty map).

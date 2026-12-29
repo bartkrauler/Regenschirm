@@ -336,7 +336,7 @@ fn fetch_tile(t: DateTime<Utc>, x: u32, y: u32) -> ApiResult<Vec<u8>> {
 /// failures are treated as blank too.
 fn has_any_pixel(bytes: &[u8]) -> bool {
     decode_png_rgba(bytes)
-        .map(|(_, _, rgba)| rgba.chunks_exact(4).any(|pixel| pixel[3] > 0))
+        .map(|(_, _, rgba)| rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0))
         .unwrap_or(false)
 }
 
@@ -795,13 +795,13 @@ mod tests {
         let (img, has_data) = stitch_overlay([tile, tile, tile, tile], bbox).unwrap();
         assert!(has_data);
         assert_eq!((img.width, img.height), (512, 512));
-        assert!(img.rgba.chunks_exact(4).any(|p| p[3] == 191), "radar colours must be painted");
+        assert!(img.rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 191), "radar colours must be painted");
         let (_, blank_has_data) = stitch_overlay([blank, blank, blank, blank], bbox).unwrap();
         assert!(!blank_has_data);
         let tiny = include_bytes!("../../../../tests/fixtures/png_rgba.png");
         assert!(stitch_overlay([tiny, tiny, tiny, tiny], bbox).is_none());
         let (_, _, rgba) = decode_png_rgba(blank).unwrap();
-        assert!(rgba.chunks_exact(4).all(|p| p[3] == 0));
+        assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0));
     }
 
     #[test]

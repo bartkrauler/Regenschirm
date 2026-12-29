@@ -17,6 +17,8 @@ uniffi::setup_scaffolding!();
 mod client;
 mod free_fns;
 mod helpers;
+#[cfg(test)]
+mod invariant_tests;
 mod settings;
 mod types;
 
@@ -45,7 +47,7 @@ mod tests {
     /// The core language is process-global; parallel tests must not race it.
     static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    fn lock() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn lock() -> std::sync::MutexGuard<'static, ()> {
         TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner())
     }
 
@@ -828,10 +830,12 @@ mod tests {
         let age = regenschirm_core::cache::MAX_AGE_SECS;
         let active_resp: AlertsResponse = cache.load("alerts", active_lat, active_lon, age).unwrap().0;
         let saved_resp: AlertsResponse = cache.load("alerts", saved_lat, saved_lon, age).unwrap().0;
-        let mut settings = AppSettings::default();
-        settings.notify_warnings = true;
-        settings.notify_saved_places = true;
-        settings.notify_warning_min_severity = "minor".into();
+        let settings = AppSettings {
+            notify_warnings: true,
+            notify_saved_places: true,
+            notify_warning_min_severity: "minor".into(),
+            ..Default::default()
+        };
         let now_utc = Utc::now();
         let active_ids = regenschirm_core::notifications::active_alert_ids(
             &active_resp, &settings, now_utc, None,

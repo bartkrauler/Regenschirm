@@ -272,14 +272,13 @@ impl ProximityDedup {
         let cell = ((m.lat / 0.01).floor() as i64, (m.lon / 0.01).floor() as i64);
         for d_lat in -1..=1 {
             for d_lon in -1..=1 {
-                if let Some(coords) = self.buckets.get(&(cell.0 + d_lat, cell.1 + d_lon)) {
-                    if coords
+                if let Some(coords) = self.buckets.get(&(cell.0 + d_lat, cell.1 + d_lon))
+                    && coords
                         .iter()
                         .any(|&(lat, lon)| distance_km(m.lat, m.lon, lat, lon) <= NEAR_DUP_KM)
                     {
                         return true;
                     }
-                }
             }
         }
         self.seen_ids.insert(m.id.clone());
@@ -466,8 +465,8 @@ fn tile_queries(north: f64, south: f64, west: f64, east: f64) -> Vec<(f64, f64, 
 /// reuses tiles instead of re-downloading ~1 MB per move. Fetches check the
 /// Bright Sky breaker (10 s timeout) in `api::brightsky_get` but do not open
 /// it: one slow tile must not knock DWD weather/alerts onto Open-Meteo.
-static SOURCES_CACHE: LazyLock<Mutex<HashMap<(i64, i64, u32), (Instant, Vec<StationMarker>)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+type SourcesCache = HashMap<(i64, i64, u32), (Instant, Vec<StationMarker>)>;
+static SOURCES_CACHE: LazyLock<Mutex<SourcesCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Separate cooldown for the station-tile path: a stalled `/sources` must
 /// fail fast on later tiles/pans without disturbing weather/alerts.
 const SOURCES_BACKOFF_SECS: u64 = 60;
@@ -568,13 +567,11 @@ fn brightsky_tile(lat: f64, lon: f64, radius_m: u32) -> ApiResult<Vec<StationMar
         (lon * 1000.0).round() as i64,
         radius_m,
     );
-    if let Ok(cache) = SOURCES_CACHE.lock() {
-        if let Some((at, markers)) = cache.get(&key) {
-            if at.elapsed() < SOURCES_TTL {
+    if let Ok(cache) = SOURCES_CACHE.lock()
+        && let Some((at, markers)) = cache.get(&key)
+            && at.elapsed() < SOURCES_TTL {
                 return Ok(markers.clone());
             }
-        }
-    }
     if sources_backoff_active() {
         return Err("request failed: station sources backoff active".into());
     }
@@ -617,11 +614,10 @@ fn merge_results(
             }
         }
     }
-    if !any_ok {
-        if let Some(e) = first_err {
+    if !any_ok
+        && let Some(e) = first_err {
             return Err(e);
         }
-    }
     Ok(out)
 }
 
@@ -781,14 +777,13 @@ fn fetch_in_bbox_with_providers(
     });
     let mut used = Vec::new();
     for (provider, result) in providers.iter().zip(results.iter()) {
-        if let Ok(markers) = result {
-            if markers
+        if let Ok(markers) = result
+            && markers
                 .iter()
                 .any(|m| point_in_bbox(m.lat, m.lon, north, south, west, east))
             {
                 used.push(*provider);
             }
-        }
     }
     let raw = merge_results(results, false)?;
     Ok((filter_bbox(&raw, north, south, west, east), used))

@@ -12,6 +12,7 @@ use crate::map_layers::{
 use crate::provider::{wms_mercator_box, ProviderId};
 use crate::units::{Units, WindUnit};
 use chrono::{Timelike, Utc};
+use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -49,7 +50,8 @@ impl WindGrid {
             || !lat.is_finite() || !lon.is_finite()
             || lat < self.south || lat > self.north
             || lon < self.west || lon > self.east
-            || !(self.east > self.west) || !(self.north > self.south)
+            || self.east.partial_cmp(&self.west) != Some(Ordering::Greater)
+            || self.north.partial_cmp(&self.south) != Some(Ordering::Greater)
         {
             return None;
         }
@@ -150,7 +152,7 @@ impl Tiff<'_> {
         match entry.typ {
             1 | 7 => out.extend(data.iter().map(|&v| v as u64)),
             3 | 8 => {
-                for chunk in data.chunks_exact(2) {
+                for chunk in data.as_chunks::<2>().0 {
                     out.push(if self.le {
                         u16::from_le_bytes([chunk[0], chunk[1]]) as u64
                     } else {
@@ -159,7 +161,7 @@ impl Tiff<'_> {
                 }
             }
             4 | 9 => {
-                for chunk in data.chunks_exact(4) {
+                for chunk in data.as_chunks::<4>().0 {
                     out.push(if self.le {
                         u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as u64
                     } else {
@@ -181,7 +183,7 @@ impl Tiff<'_> {
         let mut out = Vec::with_capacity(count);
         match entry.typ {
             11 => {
-                for chunk in data.chunks_exact(4) {
+                for chunk in data.as_chunks::<4>().0 {
                     let value = if self.le {
                         f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])
                     } else {
@@ -191,8 +193,8 @@ impl Tiff<'_> {
                 }
             }
             12 => {
-                for chunk in data.chunks_exact(8) {
-                    let raw: [u8; 8] = chunk.try_into().map_err(|_| "bad TIFF double")?;
+                for chunk in data.as_chunks::<8>().0 {
+                    let raw: [u8; 8] = *chunk;
                     out.push(if self.le { f64::from_le_bytes(raw) } else { f64::from_be_bytes(raw) });
                 }
             }
@@ -367,7 +369,8 @@ pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
         }
         let dx = transform[0];
         let dy = transform[5];
-        if !(dx > 0.0) || !(dy < 0.0)
+        if dx.partial_cmp(&0.0) != Some(Ordering::Greater)
+            || dy.partial_cmp(&0.0) != Some(Ordering::Less)
             || transform[1].abs() > 1e-9 || transform[4].abs() > 1e-9
         {
             return Err("wind grid must be north-up and axis-aligned".into());
@@ -391,7 +394,8 @@ pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
     let east = west + width as f64 * dx;
     let south = north + height as f64 * dy;
     if !west.is_finite() || !north.is_finite() || !east.is_finite() || !south.is_finite()
-        || !(east > west) || !(north > south)
+        || east.partial_cmp(&west) != Some(Ordering::Greater)
+        || north.partial_cmp(&south) != Some(Ordering::Greater)
     {
         return Err("invalid wind grid bounds".into());
     }
@@ -633,7 +637,9 @@ where
     let south = (south - 1.0).clamp(-90.0, 90.0);
     let west = (west - 1.0).clamp(-180.0, 180.0);
     let east = (east + 1.0).clamp(-180.0, 180.0);
-    if !(north > south) || !(east > west) {
+    if north.partial_cmp(&south) != Some(Ordering::Greater)
+        || east.partial_cmp(&west) != Some(Ordering::Greater)
+    {
         return Err("empty wind grid request box".into());
     }
     let timestamp = hour_key(time_iso);
