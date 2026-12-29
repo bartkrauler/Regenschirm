@@ -592,9 +592,9 @@ fun RadarCard(
         snapshotFlow { mapVisibility.visible }.first { it }
         val timeIso = currentSlot?.timestamp
         val loaded = withContext(Dispatchers.IO) { viewModel.fetchWindGrid(timeIso) }
-        // Keep the previous grid running while a new slot arrives or if the
-        // request fails; particles stay smooth across timeline changes.
-        if (loaded != null) windGrid = loaded
+        // Keep the previous grid visible while the next one loads; drop it on
+        // failure so the map never shows another slot's wind.
+        windGrid = loaded
     }
     LaunchedEffect(showStations, stationViewport) {
         val vp = stationViewport
@@ -1860,6 +1860,7 @@ private fun RadarMap(
                             map.uiSettings.isCompassEnabled = false
                             map.uiSettings.isLogoEnabled = false
                             map.uiSettings.isAttributionEnabled = false
+                            map.uiSettings.isTiltGesturesEnabled = false
                             map.addOnCameraMoveListener {
                                 bearing = map.cameraPosition.bearing.toFloat()
                                 captureWindCamera()

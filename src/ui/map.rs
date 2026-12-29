@@ -1165,10 +1165,7 @@ impl MapSection {
         self.map_layer_area.set_visible(false);
         self.map_layer_credit.set_visible(false);
         self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
-        self.wind_grid.borrow_mut().take();
-        self.wind_particles.borrow_mut().clear();
-        self.stop_wind_timer();
-        self.wind_area.queue_draw();
+        self.clear_wind_grid();
         let layers = regenschirm_core::map_layers::layers(lat, lon);
         let mut has_content = false;
         for layer in layers.iter().copied().filter(|l| !l.supports_time) {
@@ -1722,7 +1719,12 @@ impl MapSection {
         self.map.add_layer(&layer);
         *self.marker_layer.borrow_mut() = Some(layer);
         if self.wind_toggle.is_active() && self.wind_available.get() {
-            self.fetch_wind_for_slot(None);
+            let slot = self
+                .timeline
+                .borrow()
+                .get(self.slider.value() as usize)
+                .map(|slot| slot.timestamp.clone());
+            self.fetch_wind_for_slot(slot.as_deref());
         }
     }
 
@@ -1839,10 +1841,23 @@ impl MapSection {
                     this.wind_area.queue_draw();
                     this.start_wind_timer();
                 }
-                Ok(Err(error)) => eprintln!("regenschirm: wind flow: {error}"),
-                Err(_) => eprintln!("regenschirm: wind flow task failed"),
+                Ok(Err(error)) => {
+                    eprintln!("regenschirm: wind flow: {error}");
+                    this.clear_wind_grid();
+                }
+                Err(_) => {
+                    eprintln!("regenschirm: wind flow task failed");
+                    this.clear_wind_grid();
+                }
             }
         });
+    }
+
+    fn clear_wind_grid(&self) {
+        self.wind_grid.borrow_mut().take();
+        self.wind_particles.borrow_mut().clear();
+        self.stop_wind_timer();
+        self.wind_area.queue_draw();
     }
 
     fn start_wind_timer(&self) {
