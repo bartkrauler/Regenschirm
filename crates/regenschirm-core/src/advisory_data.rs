@@ -291,11 +291,11 @@ fn coast_distance_km(lat: f64, lon: f64, lines: &[Line]) -> f64 {
             };
             let px = ax + t * dx;
             let py = ay + t * dy;
-            let distance = (lon - px).hypot(lat - py);
+            let distance = dist_km(lat, lon, py, px);
             best = best.min(distance);
         }
     }
-    best * 111.32 * lat.to_radians().cos().abs().max(1e-6)
+    best
 }
 
 /// BSH coast region for places on the German coast or tidal rivers.
