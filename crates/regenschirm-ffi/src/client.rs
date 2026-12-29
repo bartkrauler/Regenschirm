@@ -1315,9 +1315,10 @@ impl RegenschirmClient {
         Ok(())
     }
 
-    /// Clear the Bright Sky outage cooldown (manual refresh).
+    /// Clear provider outage cooldowns (manual refresh).
     pub fn reset_provider_backoff(&self) {
         regenschirm_core::provider::reset_brightsky_backoff();
+        regenschirm_core::wind_field::reset_backoff();
     }
 
     /// Returns true when the national provider recovered from the Open-Meteo

@@ -5,7 +5,7 @@
 //! that TIFF without any image-format crate, bilinearly samples the grid for
 //! animated particles and caches recent grids in memory.
 
-use crate::api::{get_bytes_url, parse_ts, ApiResult};
+use crate::api::{parse_ts, ApiResult};
 use crate::map_layers::{
     LegendStop, MapLayerLegend, MapLayerLegendStyle,
 };
@@ -13,7 +13,7 @@ use crate::provider::{wms_mercator_box, ProviderId};
 use crate::units::{Units, WindUnit};
 use chrono::{Timelike, Utc};
 use std::collections::{HashMap, VecDeque};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 pub const WCS_URL: &str = "https://maps.dwd.de/geoserver/dwd/wcs";
@@ -496,45 +496,99 @@ struct CacheEntry {
     fetched: Instant,
 }
 
-static CACHE: LazyLock<Mutex<VecDeque<CacheEntry>>> = LazyLock::new(|| Mutex::new(VecDeque::new()));
+/// Coordination record for one in-flight request: waiters block on `cv`
+/// until the leader stores the result in `done`.
+struct WindFlight {
+    done: Mutex<Option<ApiResult<WindGrid>>>,
+    cv: Condvar,
+}
+
+struct WindState {
+    cache: VecDeque<CacheEntry>,
+    flights: HashMap<String, Arc<WindFlight>>,
+    failed_until: HashMap<String, Instant>,
+}
+
+impl WindState {
+    fn cache_get(&mut self, key: &str) -> Option<WindGrid> {
+        let pos = self.cache.iter().position(|entry| entry.key == key)?;
+        if self.cache[pos].fetched.elapsed() >= CACHE_TTL {
+            self.cache.remove(pos);
+            return None;
+        }
+        let entry = self.cache.remove(pos)?;
+        let grid = entry.grid.clone();
+        self.cache.push_back(entry);
+        Some(grid)
+    }
+
+    fn cache_put(&mut self, key: String, grid: &WindGrid) {
+        self.cache.retain(|entry| entry.fetched.elapsed() < CACHE_TTL);
+        while self.cache.len() >= CACHE_MAX_ENTRIES {
+            self.cache.pop_front();
+        }
+        self.cache.push_back(CacheEntry { key, grid: grid.clone(), fetched: Instant::now() });
+    }
+
+    fn backoff_active(&self, key: &str) -> bool {
+        self.failed_until.get(key).is_some_and(|until| Instant::now() < *until)
+    }
+
+    fn note_failure(&mut self, key: &str) {
+        let now = Instant::now();
+        self.failed_until.retain(|_, until| now < *until);
+        self.failed_until
+            .insert(key.to_string(), now + Duration::from_secs(FAILURE_BACKOFF_SECS));
+    }
+}
+
+static STATE: LazyLock<Mutex<WindState>> = LazyLock::new(|| {
+    Mutex::new(WindState {
+        cache: VecDeque::new(),
+        flights: HashMap::new(),
+        failed_until: HashMap::new(),
+    })
+});
 
 const FAILURE_BACKOFF_SECS: u64 = 60;
-static FAILURE_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 
-fn fetch_backoff_active() -> bool {
-    FAILURE_UNTIL
-        .lock()
-        .ok()
-        .and_then(|guard| *guard)
-        .is_some_and(|until| Instant::now() < until)
+/// Clear wind fetch cooldowns (manual refresh).
+pub fn reset_backoff() {
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    state.failed_until.clear();
 }
 
-fn trip_fetch_backoff() {
-    if let Ok(mut guard) = FAILURE_UNTIL.lock() {
-        *guard = Some(Instant::now() + Duration::from_secs(FAILURE_BACKOFF_SECS));
+/// Leader's drop guard: always removes the flight and wakes waiters, even
+/// if the leader panics or is cancelled before finishing.
+struct FlightGuard<'a> {
+    state: &'a Mutex<WindState>,
+    key: String,
+    flight: Arc<WindFlight>,
+    finished: bool,
+}
+
+impl FlightGuard<'_> {
+    fn finish(mut self, result: ApiResult<WindGrid>) -> ApiResult<WindGrid> {
+        self.publish(result.clone());
+        self.finished = true;
+        result
+    }
+
+    fn publish(&self, result: ApiResult<WindGrid>) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.flights.remove(&self.key);
+        let mut done = self.flight.done.lock().unwrap_or_else(|e| e.into_inner());
+        *done = Some(result);
+        self.flight.cv.notify_all();
     }
 }
 
-fn cache_get(key: &str) -> Option<WindGrid> {
-    let mut cache = CACHE.lock().ok()?;
-    let pos = cache.iter().position(|entry| entry.key == key)?;
-    if cache[pos].fetched.elapsed() >= CACHE_TTL {
-        cache.remove(pos);
-        return None;
+impl Drop for FlightGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.publish(Err("request interrupted".into()));
+        }
     }
-    let entry = cache.remove(pos)?;
-    let grid = entry.grid.clone();
-    cache.push_back(entry);
-    Some(grid)
-}
-
-fn cache_put(key: String, grid: &WindGrid) {
-    let Ok(mut cache) = CACHE.lock() else { return; };
-    cache.retain(|entry| entry.fetched.elapsed() < CACHE_TTL);
-    while cache.len() >= CACHE_MAX_ENTRIES {
-        cache.pop_front();
-    }
-    cache.push_back(CacheEntry { key, grid: grid.clone(), fetched: Instant::now() });
 }
 
 /// Fetch and decode the ICON wind grid around a coordinate. The request adds
@@ -545,6 +599,21 @@ pub fn fetch(
     radius_m: f64,
     time_iso: Option<&str>,
 ) -> ApiResult<WindGrid> {
+    fetch_with(lat, lon, radius_m, time_iso, |params| {
+        crate::api::get_bytes_url_raw(WCS_URL, params, BODY_LIMIT)
+    })
+}
+
+fn fetch_with<F>(
+    lat: f64,
+    lon: f64,
+    radius_m: f64,
+    time_iso: Option<&str>,
+    download: F,
+) -> ApiResult<WindGrid>
+where
+    F: Fn(&[(&str, String)]) -> Result<Vec<u8>, ureq::Error>,
+{
     if crate::provider::resolve(lat, lon) != ProviderId::Dwd {
         return Err("wind flow is only available from DWD".into());
     }
@@ -567,12 +636,36 @@ pub fn fetch(
     let key = format!(
         "{timestamp}|{south:.4}|{north:.4}|{west:.4}|{east:.4}"
     );
-    if let Some(grid) = cache_get(&key) {
-        return Ok(grid);
+
+    let (flight, leader) = {
+        let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(grid) = state.cache_get(&key) {
+            return Ok(grid);
+        }
+        if let Some(flight) = state.flights.get(&key) {
+            (Arc::clone(flight), false)
+        } else if state.backoff_active(&key) {
+            return Err("wind grid fetch backoff active".into());
+        } else {
+            let flight = Arc::new(WindFlight {
+                done: Mutex::new(None),
+                cv: Condvar::new(),
+            });
+            state.flights.insert(key.clone(), Arc::clone(&flight));
+            (flight, true)
+        }
+    };
+    if !leader {
+        let mut done = flight.done.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(result) = done.as_ref() {
+                return result.clone();
+            }
+            done = flight.cv.wait(done).unwrap_or_else(|e| e.into_inner());
+        }
     }
-    if fetch_backoff_active() {
-        return Err("wind grid fetch backoff active".into());
-    }
+
+    let guard = FlightGuard { state: &STATE, key: key.clone(), flight, finished: false };
     let params = [
         ("service", "WCS".to_string()),
         ("version", "2.0.1".to_string()),
@@ -583,17 +676,26 @@ pub fn fetch(
         ("subset", format!("time(\"{timestamp}\")")),
         ("format", "image/tiff".to_string()),
     ];
-    let grid = match get_bytes_url(WCS_URL, &params, BODY_LIMIT)
-        .and_then(|bytes| parse_geotiff(&bytes))
-    {
-        Ok(grid) => grid,
+    let result = match download(&params) {
+        Ok(bytes) => parse_geotiff(&bytes),
         Err(error) => {
-            trip_fetch_backoff();
-            return Err(error);
+            if crate::api::should_trip_breaker(&error) {
+                let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                state.note_failure(&key);
+            }
+            Err(format!("request failed: {error}"))
         }
     };
-    cache_put(key, &grid);
-    Ok(grid)
+    match result {
+        Ok(grid) => {
+            let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            state.cache_put(key.clone(), &grid);
+            state.failed_until.remove(&key);
+            drop(state);
+            guard.finish(Ok(grid))
+        }
+        Err(error) => guard.finish(Err(error)),
+    }
 }
 
 fn wind_legend_stops(unit: WindUnit) -> (&'static str, &'static [LegendStop]) {
@@ -1083,24 +1185,95 @@ mod tests {
         assert!(fetch(48.8566, 2.3522, 100_000.0, None).is_err());
     }
 
+    static WIND_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
-    fn failed_wind_fetch_trips_a_short_backoff() {
-        if let Ok(mut guard) = FAILURE_UNTIL.lock() {
-            *guard = None;
-        }
-        trip_fetch_backoff();
-        assert!(fetch_backoff_active());
-        // While the cooldown is open, a DWD fetch fails locally without HTTP.
-        let error = fetch(
-            52.52,
-            13.405,
-            100_000.0,
-            Some("2026-01-01T00:00:00Z"),
-        )
+    fn failed_wind_fetch_backoff_is_keyed_and_only_trips_on_transport_errors() {
+        let _guard = WIND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_backoff();
+        let (lat, lon, radius) = (52.52, 13.405, 100_000.0);
+        let slot0 = Some("2026-01-01T00:00:00Z");
+        let slot1 = Some("2026-01-01T01:00:00Z");
+        let slot2 = Some("2026-01-01T02:00:00Z");
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let count = || calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // A 5xx failure opens the cooldown for this exact request only.
+        let error = fetch_with(lat, lon, radius, slot0, |_| {
+            count();
+            Err(ureq::Error::StatusCode(503))
+        })
+        .unwrap_err();
+        assert!(error.contains("request failed"), "{error}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let error = fetch_with(lat, lon, radius, slot0, |_| {
+            count();
+            Ok(Vec::new())
+        })
         .unwrap_err();
         assert!(error.contains("backoff"), "{error}");
-        if let Ok(mut guard) = FAILURE_UNTIL.lock() {
-            *guard = None;
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // A 4xx rejection and a corrupt GeoTIFF do not open the cooldown.
+        let error = fetch_with(lat, lon, radius, slot1, |_| {
+            count();
+            Err(ureq::Error::StatusCode(400))
+        })
+        .unwrap_err();
+        assert!(error.contains("request failed"), "{error}");
+        let error = fetch_with(lat, lon, radius, slot1, |_| {
+            count();
+            Ok(b"not a tiff".to_vec())
+        })
+        .unwrap_err();
+        assert!(error.contains("TIFF"), "{error}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+        // A manual reset clears the cooldown for the failed request.
+        reset_backoff();
+        let grid = fetch_with(lat, lon, radius, slot0, |_| {
+            count();
+            Ok(build_tiff(&fixture(ByteOrder::Big, true)))
+        })
+        .unwrap();
+        assert_eq!(grid.width, 3);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
+
+        // Another hour keeps failing fast only for its own failed request.
+        let error = fetch_with(lat, lon, radius, slot2, |_| Err(ureq::Error::StatusCode(500)))
+            .unwrap_err();
+        assert!(error.contains("request failed"), "{error}");
+        assert!(fetch_with(lat, lon, radius, slot2, |_| Ok(Vec::new()))
+            .unwrap_err()
+            .contains("backoff"));
+        reset_backoff();
+    }
+
+    #[test]
+    fn concurrent_wind_fetches_share_one_download() {
+        let _guard = WIND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (lat, lon, radius) = (52.52, 13.405, 100_000.0);
+        let slot = Some("2031-03-01T00:00:00Z");
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let bytes = Arc::new(build_tiff(&fixture(ByteOrder::Big, true)));
+        let mut threads = Vec::new();
+        for _ in 0..2 {
+            let calls = Arc::clone(&calls);
+            let barrier = Arc::clone(&barrier);
+            let bytes = Arc::clone(&bytes);
+            threads.push(std::thread::spawn(move || {
+                barrier.wait();
+                fetch_with(lat, lon, radius, slot, |_| {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(bytes.as_ref().clone())
+                })
+                .unwrap()
+                .width
+            }));
         }
+        for thread in threads {
+            assert_eq!(thread.join().unwrap(), 3);
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
