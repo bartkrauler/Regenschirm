@@ -385,7 +385,7 @@ fn uv_from_feature(feature: &Value, lat: f64, lon: f64) -> Option<OfficialUvRepo
     let local_ts = |h: &Value| s_at(h, &["timestamp"])
         .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Eccc, lat, lon));
     let today_str = hours.first()
-        .and_then(&local_ts)
+        .and_then(local_ts)
         .and_then(|t| t.get(..10).map(|s| s.to_string()));
     // ECCC has no daily UV product here: take the max hourly index per local
     // calendar date for today, tomorrow and the day after.
