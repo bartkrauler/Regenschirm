@@ -6,7 +6,7 @@
 //! and the official UV index. Both v1 (`/v1/environment`) and v2
 //! (`/v2/real-time/api`) data.gov.sg bases are in use.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, CurrentHandler, HistoryHandler, RadarHandler, RainNowcastHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
     get_json_url_limited,
@@ -832,6 +832,17 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "NEA / MSS (Singapore Open Data Licence)",
         "https://data.gov.sg",
     )],
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::nea::current_weather),
+    weather: WeatherHandler::Native(super::nea::weather),
+    history: HistoryHandler::OpenMeteoByDesign(super::nea::history_day),
+    official_uv: Some(super::nea::official_uv),
+    rain_nowcast: RainNowcastHandler::Simple(super::nea::rain_nowcast),
+    radar: RadarHandler::Coverage {
+        frames: super::nea::radar_frames,
+        widget: super::nea::widget_radar_frames,
+    },
+    station_markers: StationMarkersHandler::Bbox(super::nea::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::Nea,
         "nea",

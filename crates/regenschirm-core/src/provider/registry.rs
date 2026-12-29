@@ -5,6 +5,16 @@
 //! below registers them in `ProviderId` order so lookups stay a single array
 //! index.
 
+use crate::api::{AlertsResponse, ApiResult, CurrentResponse, WeatherResponse};
+use crate::biowetter::BiowetterReport;
+use crate::cache::Cache;
+use crate::fire_danger::FireDangerReport;
+use crate::pollen::PollenReport;
+use crate::radar::{Nowcast, RadarFrames};
+use crate::report::DwdReport;
+use crate::storms::StormData;
+use crate::uv::OfficialUvReport;
+use crate::warning_map::WarningMap;
 use chrono::{DateTime, FixedOffset, Utc};
 
 /// Wall-clock offset rule for a provider's UTC timestamps.
@@ -22,6 +32,139 @@ pub(crate) enum TzRule {
     Custom(fn(f64, f64, DateTime<Utc>) -> FixedOffset),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum HorizonExtend {
+    None,
+    /// Merge days after the national horizon from Open-Meteo (GeoSphere, DMI, BMKG).
+    MergeOpenMeteo,
+    /// Provider-specific horizon extension (ARSO).
+    Custom(fn(WeatherResponse, f64, f64) -> WeatherResponse),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CurrentHandler {
+    /// Open-Meteo supplies current conditions directly, without a fallback.
+    OpenMeteoByDesign,
+    /// National current conditions with the Open-Meteo fallback.
+    Native(fn(f64, f64) -> ApiResult<CurrentResponse>),
+    /// DWD Bright Sky current conditions (`DWD_TZ`) with fallback.
+    Dwd,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum WeatherHandler {
+    /// National hourly/daily forecast with fallback and horizon extension.
+    Native(fn(f64, f64) -> ApiResult<WeatherResponse>),
+    /// Open-Meteo hourly forecast by design; no second fallback.
+    OpenMeteoHourlyByDesign(fn(f64, f64) -> ApiResult<WeatherResponse>),
+    /// DWD Bright Sky forecast window with fallback.
+    Dwd,
+    /// MeteoSwiss cache-backed forecast with fallback.
+    MeteoSwiss,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum HistoryHandler {
+    None,
+    /// National history with Open-Meteo archive fallback on error.
+    Native(fn(f64, f64, &str) -> ApiResult<Option<WeatherResponse>>),
+    /// Open-Meteo archive by design; no second fallback.
+    OpenMeteoByDesign(fn(f64, f64, &str) -> ApiResult<Option<WeatherResponse>>),
+    /// DWD Bright Sky full date-window history with fallback.
+    Dwd,
+    /// MeteoSwiss cache-backed station history with fallback.
+    MeteoSwiss,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum AlertsHandler {
+    None,
+    /// Pure MeteoAlarm country feed.
+    MeteoAlarm,
+    /// MeteoAlarm feed whose static capability baseline stays off (DMI).
+    MeteoAlarmDynamic,
+    /// National alerts merged with MeteoAlarm warnings (MeteoLux, Ilmateenistus).
+    NativePlusMeteoAlarm(fn(f64, f64) -> ApiResult<AlertsResponse>),
+    /// National CAP feed with country-feed caching (BMKG).
+    CapFeed,
+    /// Open-Meteo fallback: CAP feed when present, otherwise MeteoAlarm.
+    GlobalFallback,
+    /// National alert feed.
+    Native(fn(f64, f64) -> ApiResult<AlertsResponse>),
+    /// DWD weather alerts plus civil protection (`DWD_TZ`).
+    Dwd,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum WarningMapHandler {
+    Coords(fn(f64, f64) -> ApiResult<WarningMap>),
+    WithNow(fn(f64, f64, DateTime<Utc>) -> ApiResult<WarningMap>),
+}
+
+type WidgetRadarFn = fn(f64, f64, DateTime<Utc>) -> ApiResult<RadarFrames>;
+type CoverageRainNowcastFn = fn(f64, f64, DateTime<Utc>, &str) -> ApiResult<Option<Nowcast>>;
+type StormFn = fn(f64, f64, DateTime<Utc>) -> ApiResult<StormData>;
+type OfficialUvFn = fn(f64, f64) -> ApiResult<Option<OfficialUvReport>>;
+type AirQualityFn = fn(f64, f64) -> ApiResult<crate::air::AirResponse>;
+type PollenFn = fn(f64, f64) -> ApiResult<Option<PollenReport>>;
+type BiowetterFn = fn(f64, f64) -> ApiResult<Option<BiowetterReport>>;
+
+#[derive(Clone, Copy)]
+pub(crate) enum RadarHandler {
+    None,
+    /// DWD compresses radar frames in the client; the widget fetch errors.
+    DwdBrightSky,
+    /// National radar frames; `None` widget reuses `frames`.
+    National {
+        frames: fn(f64, f64) -> ApiResult<RadarFrames>,
+        widget: Option<WidgetRadarFn>,
+    },
+    /// Coverage-sized radar frames.
+    Coverage {
+        frames: fn(f64, f64, &str) -> ApiResult<RadarFrames>,
+        widget: fn(f64, f64, &str, DateTime<Utc>) -> ApiResult<RadarFrames>,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum RainNowcastHandler {
+    None,
+    Dwd,
+    Simple(fn(f64, f64, DateTime<Utc>) -> ApiResult<Option<Nowcast>>),
+    WithCoverage(CoverageRainNowcastFn),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FireDangerHandler {
+    None,
+    Simple(fn(f64, f64) -> ApiResult<Option<FireDangerReport>>),
+    WithCache(fn(&Cache, f64, f64) -> ApiResult<Option<FireDangerReport>>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ReportHandler {
+    None,
+    Simple(fn(f64, f64) -> ApiResult<Option<DwdReport>>),
+    WithState(fn(f64, f64, Option<&str>) -> ApiResult<Option<DwdReport>>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FloodHandler {
+    None,
+    SharedFlood,
+    /// Shared flood service with location-dependent static capability (Open-Meteo).
+    SharedFloodDynamic,
+    Custom(fn(f64, f64) -> ApiResult<Option<crate::flood::FloodReport>>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StationMarkersHandler {
+    None,
+    DwdBrightSky,
+    National(fn() -> ApiResult<Vec<crate::stations::StationMarker>>),
+    Bbox(fn(f64, f64, f64, f64) -> ApiResult<Vec<crate::stations::StationMarker>>),
+}
+
 /// Everything routing, attribution, time and UI labels need to know about one
 /// provider.
 pub(crate) struct ProviderSpec {
@@ -37,14 +180,34 @@ pub(crate) struct ProviderSpec {
     pub civil_credit: Option<(&'static str, &'static str)>,
     /// Added when `used.pollen && !used.pollen_open_meteo`.
     pub pollen_credit: Option<(&'static str, &'static str)>,
-    /// Adds the MeteoAlarm credit when `used.alerts`.
-    pub uses_meteoalarm_credit: bool,
-    /// Current/hourly forecast is Open-Meteo by design, not a fallback.
-    pub current_open_meteo_by_design: bool,
     /// Override for `viewmodel::source_text_for_sources`.
     pub metric_source_name: Option<&'static str>,
     /// Exact history source label; `None` means `"Open-Meteo"`.
     pub history_source_label: Option<&'static str>,
+    pub forecast_days: u8,
+    pub civil_alerts: bool,
+    pub map_layers: bool,
+    pub road_weather: bool,
+    pub precip_type_radar: bool,
+    pub wind_particles: bool,
+    pub horizon_extend: HorizonExtend,
+    pub current: CurrentHandler,
+    pub weather: WeatherHandler,
+    pub history: HistoryHandler,
+    pub alerts: AlertsHandler,
+    pub warning_map: Option<WarningMapHandler>,
+    pub radar: RadarHandler,
+    pub rain_nowcast: RainNowcastHandler,
+    pub storms: Option<(StormFn, StormFn)>,
+    pub official_uv: Option<OfficialUvFn>,
+    pub air_quality: Option<AirQualityFn>,
+    pub pollen: Option<PollenFn>,
+    pub pollen_fallback_on_err: bool,
+    pub biowetter: Option<BiowetterFn>,
+    pub fire_danger: FireDangerHandler,
+    pub report: ReportHandler,
+    pub flood: FloodHandler,
+    pub station_markers: StationMarkersHandler,
 }
 
 impl ProviderSpec {
@@ -63,11 +226,50 @@ impl ProviderSpec {
             active_credits: None,
             civil_credit: None,
             pollen_credit: None,
-            uses_meteoalarm_credit: false,
-            current_open_meteo_by_design: false,
             metric_source_name: None,
             history_source_label: None,
+            forecast_days: 0,
+            civil_alerts: false,
+            map_layers: false,
+            road_weather: false,
+            precip_type_radar: false,
+            wind_particles: false,
+            horizon_extend: HorizonExtend::None,
+            current: CurrentHandler::OpenMeteoByDesign,
+            weather: WeatherHandler::OpenMeteoHourlyByDesign(super::open_meteo::weather),
+            history: HistoryHandler::None,
+            alerts: AlertsHandler::None,
+            warning_map: None,
+            radar: RadarHandler::None,
+            rain_nowcast: RainNowcastHandler::None,
+            storms: None,
+            official_uv: None,
+            air_quality: None,
+            pollen: None,
+            pollen_fallback_on_err: false,
+            biowetter: None,
+            fire_danger: FireDangerHandler::None,
+            report: ReportHandler::None,
+            flood: FloodHandler::None,
+            station_markers: StationMarkersHandler::None,
         }
+    }
+
+    pub(crate) fn has_station(&self) -> bool {
+        !matches!(self.station_markers, StationMarkersHandler::None)
+    }
+
+    pub(crate) fn uses_meteoalarm_credit(&self) -> bool {
+        matches!(
+            self.alerts,
+            AlertsHandler::MeteoAlarm
+                | AlertsHandler::NativePlusMeteoAlarm(_)
+                | AlertsHandler::MeteoAlarmDynamic
+        )
+    }
+
+    pub(crate) fn current_open_meteo_by_design(&self) -> bool {
+        matches!(self.current, CurrentHandler::OpenMeteoByDesign)
     }
 }
 
@@ -206,6 +408,39 @@ mod tests {
     fn every_provider_has_a_base_credit() {
         for &id in ProviderId::ALL {
             assert!(!id.spec().base_credits.is_empty(), "{id:?} has no base credit");
+        }
+    }
+
+    #[test]
+    fn every_provider_has_a_forecast_horizon() {
+        for &id in ProviderId::ALL {
+            assert!(id.spec().forecast_days > 0, "{id:?} has no forecast days");
+        }
+    }
+
+    #[test]
+    fn native_warning_map_only_with_native_alerts() {
+        for &id in ProviderId::ALL {
+            let spec = id.spec();
+            if spec.warning_map.is_some() {
+                assert!(
+                    matches!(spec.alerts, AlertsHandler::Native(_)),
+                    "{id:?} has a native warning map without native alerts"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn open_meteo_hourly_providers_have_no_horizon_extension() {
+        for &id in ProviderId::ALL {
+            let spec = id.spec();
+            if matches!(spec.weather, WeatherHandler::OpenMeteoHourlyByDesign(_)) {
+                assert!(
+                    matches!(spec.horizon_extend, HorizonExtend::None),
+                    "{id:?} cannot extend an Open-Meteo hourly forecast"
+                );
+            }
         }
     }
 }

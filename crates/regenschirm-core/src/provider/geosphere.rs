@@ -6,7 +6,7 @@
 //! endpoints are keyless. Timeseries GeoJSON returns parameter arrays aligned
 //! with one shared `timestamps` list.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, HorizonExtend, RainNowcastHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
@@ -280,6 +280,15 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "https://data.hub.geosphere.at",
     )],
     history_source_label: Some("GeoSphere Austria"),
+    forecast_days: 3,
+    horizon_extend: HorizonExtend::MergeOpenMeteo,
+    current: CurrentHandler::Native(super::geosphere::current_weather),
+    weather: WeatherHandler::Native(super::geosphere::weather),
+    history: HistoryHandler::Native(super::geosphere::history_day),
+    alerts: AlertsHandler::Native(super::geosphere::alerts),
+    warning_map: Some(WarningMapHandler::Coords(super::geosphere::warning_map)),
+    rain_nowcast: RainNowcastHandler::Simple(super::geosphere::rain_nowcast),
+    station_markers: StationMarkersHandler::Bbox(super::geosphere::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::GeoSphere,
         "geosphere",

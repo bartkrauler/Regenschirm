@@ -10,7 +10,7 @@
 //! images are not published, so overlays could not be georeferenced
 //! correctly); the 2-hour Nowcast API covers the rain-nowcast feature.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, RainNowcastHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource,
@@ -533,6 +533,13 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["NO"],
     tz: TzRule::EuDst(60),
     base_credits: &[("MET Norway (CC BY 4.0)", "https://api.met.no")],
+    forecast_days: 9,
+    current: CurrentHandler::Native(super::metno::current_weather),
+    weather: WeatherHandler::Native(super::metno::weather),
+    alerts: AlertsHandler::Native(super::metno::alerts),
+    warning_map: Some(WarningMapHandler::Coords(super::metno::warning_map)),
+    rain_nowcast: RainNowcastHandler::Simple(super::metno::rain_nowcast),
+    air_quality: Some(super::metno::air_quality),
     ..ProviderSpec::new(super::ProviderId::MetNo, "metno", "MET Norway")
 };
 

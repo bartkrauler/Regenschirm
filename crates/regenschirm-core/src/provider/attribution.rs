@@ -131,7 +131,7 @@ pub fn active_attribution(
             if let Some((name, url)) = spec.civil_credit.filter(|_| !used.civil_failed) {
                 out.push((name, url));
             }
-            if spec.uses_meteoalarm_credit || id == ProviderId::OpenMeteo {
+            if spec.uses_meteoalarm_credit() || id == ProviderId::OpenMeteo {
                 out.push(("MeteoAlarm (CC BY 4.0)", "https://meteoalarm.org"));
             }
         }

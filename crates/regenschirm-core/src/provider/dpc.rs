@@ -8,7 +8,7 @@
 //! SpA), falling back to Open-Meteo on error. ERA5 history comes from
 //! Open-Meteo and warnings from the shared MeteoAlarm Italy feed.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource};
 use crate::provider::{
     ProviderId, cached_get_bytes, limit_radar_frames, map_ordered, to_local_rfc3339,
@@ -672,8 +672,17 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
             "https://www.meteoam.it/it/condizioni-utilizzo",
         ),
     ]),
-    uses_meteoalarm_credit: true,
     metric_source_name: Some("Servizio Meteo AM"),
+    forecast_days: 5,
+    current: CurrentHandler::Native(super::dpc::current_weather),
+    weather: WeatherHandler::Native(super::dpc::weather),
+    history: HistoryHandler::OpenMeteoByDesign(super::dpc::history_day),
+    alerts: AlertsHandler::MeteoAlarm,
+    radar: RadarHandler::National {
+        frames: super::dpc::radar_frames,
+        widget: Some(super::dpc::widget_radar_frames),
+    },
+    station_markers: StationMarkersHandler::Bbox(super::dpc::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::Dpc,
         "dpc",

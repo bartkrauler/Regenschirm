@@ -5,7 +5,7 @@
 //! Warnings come from the shared MeteoAlarm Lithuania feed in the provider
 //! facade. Place and station metadata lists are cached in-process for 24 h.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource,
     get_bytes_url_optional, get_json_url_limited,
@@ -410,8 +410,13 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "LHMT / Meteo.lt (CC BY-SA 4.0)",
         "https://www.meteo.lt",
     )],
-    uses_meteoalarm_credit: true,
     history_source_label: Some("LHMT / Meteo.lt"),
+    forecast_days: 7,
+    current: CurrentHandler::Native(super::lhmt::current_weather),
+    weather: WeatherHandler::Native(super::lhmt::weather),
+    history: HistoryHandler::Native(super::lhmt::history_day),
+    alerts: AlertsHandler::MeteoAlarm,
+    station_markers: StationMarkersHandler::Bbox(super::lhmt::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::Lhmt,
         "lhmt",

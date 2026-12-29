@@ -5,7 +5,7 @@
 //! county warnings (`hoiatus.php`) merged with the shared MeteoAlarm Estonia
 //! polygons without duplicates. The hourly forecast comes from Open-Meteo.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather,
     WeatherResponse, WeatherSource, parse_ts,
@@ -1017,7 +1017,18 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "Estonian Environment Agency (CC BY 4.0)",
         "https://www.ilmateenistus.ee",
     )],
-    uses_meteoalarm_credit: true,
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::ilmateenistus::current_weather),
+    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::ilmateenistus::weather),
+    alerts: AlertsHandler::NativePlusMeteoAlarm(super::ilmateenistus::alerts),
+    official_uv: Some(super::ilmateenistus::official_uv),
+    report: ReportHandler::Simple(super::ilmateenistus::report),
+    rain_nowcast: RainNowcastHandler::WithCoverage(super::ilmateenistus::rain_nowcast),
+    radar: RadarHandler::Coverage {
+        frames: super::ilmateenistus::radar_frames,
+        widget: super::ilmateenistus::widget_radar_frames,
+    },
+    station_markers: StationMarkersHandler::Bbox(super::ilmateenistus::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::Ilmateenistus,
         "ilmateenistus",

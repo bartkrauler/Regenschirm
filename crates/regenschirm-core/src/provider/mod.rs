@@ -65,7 +65,7 @@ pub use crate::api::reset_brightsky_backoff;
 mod attribution;
 mod capabilities;
 mod fetch;
-mod registry;
+pub(crate) mod registry;
 mod time;
 
 #[cfg(test)]

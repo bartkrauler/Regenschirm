@@ -9,7 +9,7 @@
 //! shortcut: history delegates to the Open-Meteo ERA5 archive (NCEI
 //! station inventories are too heavy for a mobile client).
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, HistoryHandler, RadarHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
@@ -924,6 +924,20 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "NOAA / National Weather Service",
         "https://api.weather.gov",
     )],
+    forecast_days: 7,
+    civil_alerts: true,
+    current: CurrentHandler::Native(super::nws::current_weather),
+    weather: WeatherHandler::Native(super::nws::weather),
+    history: HistoryHandler::OpenMeteoByDesign(super::nws::history_day),
+    alerts: AlertsHandler::Native(super::nws::alerts),
+    warning_map: Some(WarningMapHandler::Coords(super::nws::warning_map)),
+    report: ReportHandler::Simple(super::nws::report),
+    flood: FloodHandler::SharedFlood,
+    radar: RadarHandler::Coverage {
+        frames: super::nws::radar_frames,
+        widget: super::nws::widget_radar_frames,
+    },
+    station_markers: StationMarkersHandler::Bbox(super::nws::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::Nws,
         "nws",

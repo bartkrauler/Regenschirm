@@ -10,7 +10,7 @@
 //! whole-series download, too heavy for mobile); VMA location filtering
 //! matches the reverse-geocoded county name instead of polygons.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FireDangerHandler, RadarHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
@@ -1170,6 +1170,20 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "Sveriges Radio / Krisinformation (VMA)",
         "https://vmaapi.sr.se",
     )),
+    forecast_days: 10,
+    civil_alerts: true,
+    current: CurrentHandler::Native(super::smhi::current_weather),
+    weather: WeatherHandler::Native(super::smhi::weather),
+    alerts: AlertsHandler::Native(super::smhi::alerts),
+    warning_map: Some(WarningMapHandler::Coords(super::smhi::warning_map)),
+    radar: RadarHandler::National {
+        frames: super::smhi::radar_frames,
+        widget: Some(super::smhi::widget_radar_frames),
+    },
+    pollen: Some(super::smhi::pollen),
+    pollen_fallback_on_err: true,
+    fire_danger: FireDangerHandler::Simple(super::smhi::fire_danger),
+    station_markers: StationMarkersHandler::National(super::smhi::station_markers),
     ..ProviderSpec::new(super::ProviderId::Smhi, "smhi", "SMHI")
 };
 

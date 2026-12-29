@@ -529,7 +529,7 @@ pub fn source_text_for_sources(
     if let Some(id) = provider.filter(|id| *id != ProviderId::Dwd) {
         let provider_name = id.spec().metric_source_name.unwrap_or(id.display_name());
         return match kind {
-            MetricKind::Pressure if id.spec().current_open_meteo_by_design => {
+            MetricKind::Pressure if id.spec().current_open_meteo_by_design() => {
                 tr("Open-Meteo; regional analysis: Open-Meteo")
             }
             MetricKind::Pressure => tr_fmt(
@@ -564,7 +564,7 @@ pub fn source_text_for_sources(
                 _ => "PEGELONLINE (WSV)".to_string(),
             },
             MetricKind::Aurora => "NOAA SWPC".to_string(),
-            _ if id.spec().current_open_meteo_by_design => "Open-Meteo".to_string(),
+            _ if id.spec().current_open_meteo_by_design() => "Open-Meteo".to_string(),
             _ => provider_name.to_string(),
         };
     }

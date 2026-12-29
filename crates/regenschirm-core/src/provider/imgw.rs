@@ -10,7 +10,7 @@
 //! are matched to the user's voivodeship (TERYT prefix) and shown list-only.
 //! upgrade if a county polygon dataset is added.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, WeatherResponse, WeatherSource};
 use crate::flood::FloodReport;
 use crate::provider::{ProviderId, valid_path_id};
@@ -459,6 +459,12 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["PL"],
     tz: TzRule::EuDst(60),
     base_credits: &[("IMGW-PIB (open data)", "https://danepubliczne.imgw.pl")],
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::imgw::current_weather),
+    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::imgw::weather),
+    alerts: AlertsHandler::Native(super::imgw::alerts),
+    flood: FloodHandler::Custom(super::imgw::hydro_report),
+    station_markers: StationMarkersHandler::Bbox(super::imgw::station_markers_in_bbox),
     ..ProviderSpec::new(super::ProviderId::Imgw, "imgw", "IMGW-PIB")
 };
 

@@ -8,7 +8,7 @@
 //! shortcut: history delegates to the Open-Meteo ERA5 archive; HKO station
 //! archives are separate daily files. upgrade if a compact archive appears.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, ReportHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, DailyForecast,
     WeatherResponse, WeatherSource, get_json_url_limited,
@@ -669,6 +669,14 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "Hong Kong Observatory (DATA.GOV.HK)",
         "https://data.gov.hk",
     )],
+    forecast_days: 9,
+    current: CurrentHandler::Native(super::hko::current_weather),
+    weather: WeatherHandler::Native(super::hko::weather),
+    history: HistoryHandler::OpenMeteoByDesign(super::hko::history_day),
+    alerts: AlertsHandler::Native(super::hko::alerts),
+    official_uv: Some(super::hko::official_uv),
+    report: ReportHandler::Simple(super::hko::report),
+    station_markers: StationMarkersHandler::Bbox(super::hko::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::Hko,
         "hko",

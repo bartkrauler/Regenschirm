@@ -7,7 +7,7 @@
 //! MeteoAlarm Slovenia feed; the hourly forecast and optional day 6–10
 //! extension use Open-Meteo and are credited separately.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HorizonExtend, RadarHandler, ReportHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
 };
@@ -649,7 +649,17 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["SI"],
     tz: TzRule::EuDst(60),
     base_credits: &[("ARSO (CC BY 4.0)", "https://meteo.arso.gov.si")],
-    uses_meteoalarm_credit: true,
+    forecast_days: 5,
+    horizon_extend: HorizonExtend::Custom(super::arso::extend_horizon),
+    current: CurrentHandler::Native(super::arso::current_weather),
+    weather: WeatherHandler::Native(super::arso::weather),
+    alerts: AlertsHandler::MeteoAlarm,
+    radar: RadarHandler::National {
+        frames: super::arso::radar_frames,
+        widget: None,
+    },
+    report: ReportHandler::Simple(super::arso::report),
+    station_markers: StationMarkersHandler::Bbox(super::arso::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::Arso,
         "arso",

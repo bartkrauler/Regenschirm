@@ -6,7 +6,7 @@
 //! the hourly chart comes from Open-Meteo. Warnings and polygons come from
 //! the shared MeteoAlarm Latvia feed; ERA5 history comes from Open-Meteo.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
 };
@@ -155,7 +155,12 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["LV"],
     tz: TzRule::EuDst(120),
     base_credits: &[("LVĢMC / data.gov.lv (CC0-1.0)", "https://data.gov.lv")],
-    uses_meteoalarm_credit: true,
+    forecast_days: 8,
+    current: CurrentHandler::Native(super::lvgmc::current_weather),
+    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::lvgmc::weather),
+    history: HistoryHandler::OpenMeteoByDesign(super::lvgmc::history_day),
+    alerts: AlertsHandler::MeteoAlarm,
+    station_markers: StationMarkersHandler::Bbox(super::lvgmc::station_markers_in_bbox),
     ..ProviderSpec::new(super::ProviderId::Lvgmc, "lvgmc", "LVĢMC (Latvia)")
 };
 

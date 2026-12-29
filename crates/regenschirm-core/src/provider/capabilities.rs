@@ -19,6 +19,10 @@
 //! Keep this matrix in sync with `fetch.rs` routing and `attribution.rs`;
 //! `provider/tests.rs` asserts the key provider combinations.
 
+use super::registry::{
+    AlertsHandler, FireDangerHandler, FloodHandler, HistoryHandler, ProviderSpec, RadarHandler,
+    RainNowcastHandler, ReportHandler,
+};
 use super::{cap_feed, geo, meteoalarm, resolve, ProviderId};
 
 /// Feature flags for one provider at one location.
@@ -140,254 +144,110 @@ pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
 /// working implementation reachable by the frontends (directly or through
 /// `fetch.rs`).
 pub fn capabilities(id: ProviderId) -> Capabilities {
-    match id {
-        ProviderId::Dwd => Capabilities {
-            station: true, forecast_days: 10, radar: true,
-            rain_nowcast: true, warnings: true,
-            warning_map: true, civil_alerts: true, storms: true,
-            lightning_map: true,
-            history: true, report: true, pollen: true, biowetter: true,
-            fire_danger: true, map_layers: true, flood: true, road_weather: true, precip_type_radar: true, wind_particles: true, horizon_extend: false,
-        },
-        ProviderId::OpenMeteo => Capabilities {
-            station: false, forecast_days: 10, radar: false,
-            rain_nowcast: false, warnings: false,
-            warning_map: false, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::GeoSphere => Capabilities {
-            station: true, forecast_days: 3, radar: false,
-            rain_nowcast: true, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: true,
-        },
-        ProviderId::Smhi => Capabilities {
-            station: true, forecast_days: 10, radar: true,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: true, storms: false,
-            lightning_map: false,
-            history: false, report: false, pollen: true, biowetter: false,
-            fire_danger: true, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Nws => Capabilities {
-            station: true, forecast_days: 7, radar: true,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: true, storms: false,
-            lightning_map: false,
-            history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: true, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Eccc => Capabilities {
-            station: true, forecast_days: 7, radar: true,
-            rain_nowcast: true, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: true, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::MetNo => Capabilities {
-            station: false, forecast_days: 9, radar: false,
-            rain_nowcast: true, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: false, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Dmi => Capabilities {
-            station: true, forecast_days: 3, radar: false,
-            rain_nowcast: false, warnings: false,
-            warning_map: false, civil_alerts: false, storms: true,
-            lightning_map: true,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: true,
-        },
-        ProviderId::Fmi => Capabilities {
-            station: true, forecast_days: 10, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: true,
-            lightning_map: true,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::MeteoSwiss => Capabilities {
-            station: true, forecast_days: 9, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: true, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::MetEireann => Capabilities {
-            station: true, forecast_days: 10, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: false, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Imgw => Capabilities {
-            station: true, forecast_days: 10, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: false, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: false, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: true, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Lhmt => Capabilities {
-            station: true, forecast_days: 7, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::MeteoLux => Capabilities {
-            station: true, forecast_days: 5, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: false, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Hko => Capabilities {
-            station: true, forecast_days: 9, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: false, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Nea => Capabilities {
-            station: true, forecast_days: 10, radar: true,
-            rain_nowcast: true, warnings: false,
-            warning_map: false, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Chmi => Capabilities {
-            station: true, forecast_days: 10, radar: true,
-            rain_nowcast: true, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Dhmz => Capabilities {
-            station: true, forecast_days: 7, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: false, report: false, pollen: false, biowetter: true,
-            fire_danger: true, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Arso => Capabilities {
-            station: true, forecast_days: 5, radar: true,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: false, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: true,
-        },
-        ProviderId::Imo => Capabilities {
-            station: true, forecast_days: 10, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Rmi => Capabilities {
-            station: true, forecast_days: 10, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Ilmateenistus => Capabilities {
-            station: true, forecast_days: 10, radar: true,
-            rain_nowcast: true, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: false, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Anm => Capabilities {
-            station: true, forecast_days: 10, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: false, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Dpc => Capabilities {
-            station: true, forecast_days: 5, radar: true,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Jma => Capabilities {
-            station: true, forecast_days: 8, radar: true,
-            rain_nowcast: true, warnings: true,
-            warning_map: false, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: true, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::HungaroMet => Capabilities {
-            station: false, forecast_days: 10, radar: true,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Knmi => Capabilities {
-            station: false, forecast_days: 10, radar: true,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Ipma => Capabilities {
-            station: true, forecast_days: 10, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Lvgmc => Capabilities {
-            station: true, forecast_days: 8, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
-        ProviderId::Bmkg => Capabilities {
-            station: false, forecast_days: 3, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: true,
-        },
-        ProviderId::Ims => Capabilities {
-            station: false, forecast_days: 7, radar: false,
-            rain_nowcast: false, warnings: true,
-            warning_map: true, civil_alerts: false, storms: false,
-            lightning_map: false,
-            history: true, report: false, pollen: false, biowetter: false,
-            fire_danger: false, map_layers: false, flood: false, road_weather: false, precip_type_radar: false, wind_particles: false, horizon_extend: false,
-        },
+    id.spec().capabilities()
+}
+
+impl ProviderSpec {
+    pub(crate) fn capabilities(&self) -> Capabilities {
+        let warnings = matches!(
+            self.alerts,
+            AlertsHandler::MeteoAlarm
+                | AlertsHandler::NativePlusMeteoAlarm(_)
+                | AlertsHandler::CapFeed
+                | AlertsHandler::Native(_)
+                | AlertsHandler::Dwd
+        );
+        let warning_map = match self.alerts {
+            AlertsHandler::MeteoAlarm
+            | AlertsHandler::NativePlusMeteoAlarm(_)
+            | AlertsHandler::CapFeed
+            | AlertsHandler::Dwd => true,
+            AlertsHandler::Native(_) => self.warning_map.is_some(),
+            AlertsHandler::None | AlertsHandler::MeteoAlarmDynamic | AlertsHandler::GlobalFallback => {
+                false
+            }
+        };
+        let storms = self.storms.is_some();
+        Capabilities {
+            station: self.has_station(),
+            forecast_days: self.forecast_days,
+            radar: !matches!(self.radar, RadarHandler::None),
+            rain_nowcast: !matches!(self.rain_nowcast, RainNowcastHandler::None),
+            warnings,
+            warning_map,
+            civil_alerts: self.civil_alerts,
+            storms,
+            lightning_map: storms,
+            history: !matches!(self.history, HistoryHandler::None),
+            report: !matches!(self.report, ReportHandler::None),
+            pollen: self.pollen.is_some(),
+            biowetter: self.biowetter.is_some(),
+            fire_danger: !matches!(self.fire_danger, FireDangerHandler::None),
+            map_layers: self.map_layers,
+            flood: matches!(
+                self.flood,
+                FloodHandler::SharedFlood | FloodHandler::Custom(_)
+            ),
+            road_weather: self.road_weather,
+            precip_type_radar: self.precip_type_radar,
+            wind_particles: self.wind_particles,
+            horizon_extend: !matches!(self.horizon_extend, super::registry::HorizonExtend::None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(caps: Capabilities) -> String {
+        format!(
+            "station={} days={} radar={} rain={} warn={} map={} civil={} storms={} lightning={} history={} report={} pollen={} bio={} fire={} layers={} flood={} road={} precip={} wind={} horizon={}",
+            caps.station, caps.forecast_days, caps.radar, caps.rain_nowcast, caps.warnings,
+            caps.warning_map, caps.civil_alerts, caps.storms, caps.lightning_map, caps.history,
+            caps.report, caps.pollen, caps.biowetter, caps.fire_danger, caps.map_layers,
+            caps.flood, caps.road_weather, caps.precip_type_radar, caps.wind_particles,
+            caps.horizon_extend
+        )
+    }
+
+    #[test]
+    fn static_capabilities_match_the_provider_matrix() {
+        let expected = [
+            "Dwd station=true days=10 radar=true rain=true warn=true map=true civil=true storms=true lightning=true history=true report=true pollen=true bio=true fire=true layers=true flood=true road=true precip=true wind=true horizon=false",
+            "GeoSphere station=true days=3 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=true",
+            "Smhi station=true days=10 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=false report=false pollen=true bio=false fire=true layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Nws station=true days=7 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=true report=true pollen=false bio=false fire=false layers=false flood=true road=false precip=false wind=false horizon=false",
+            "Eccc station=true days=7 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false layers=true flood=false road=false precip=false wind=false horizon=false",
+            "MetNo station=false days=9 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=false report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Dmi station=true days=3 radar=false rain=false warn=false map=false civil=false storms=true lightning=true history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=true",
+            "Fmi station=true days=10 radar=false rain=false warn=true map=true civil=false storms=true lightning=true history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "MeteoSwiss station=true days=9 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=true bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "MetEireann station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Imgw station=true days=10 radar=false rain=false warn=true map=false civil=false storms=false lightning=false history=false report=false pollen=false bio=false fire=false layers=false flood=true road=false precip=false wind=false horizon=false",
+            "Lhmt station=true days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "MeteoLux station=true days=5 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Hko station=true days=9 radar=false rain=false warn=true map=false civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Nea station=true days=10 radar=true rain=true warn=false map=false civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Chmi station=true days=10 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Dhmz station=true days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=false pollen=false bio=true fire=true layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Arso station=true days=5 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=true",
+            "Imo station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Rmi station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Ilmateenistus station=true days=10 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Anm station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Dpc station=true days=5 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Jma station=true days=8 radar=true rain=true warn=true map=false civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "HungaroMet station=false days=10 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Knmi station=false days=10 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Ipma station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Lvgmc station=true days=8 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Bmkg station=false days=3 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=true",
+            "Ims station=false days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "OpenMeteo station=false days=10 radar=false rain=false warn=false map=false civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+        ];
+        for (id, want) in ProviderId::ALL.iter().zip(expected) {
+            assert_eq!(format!("{id:?} {}", line(capabilities(*id))), want, "{id:?}");
+        }
     }
 }

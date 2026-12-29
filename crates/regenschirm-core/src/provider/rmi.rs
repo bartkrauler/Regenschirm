@@ -5,7 +5,7 @@
 //! forecast from Open-Meteo. Warnings use the shared MeteoAlarm Belgium feed.
 //! Station pressure is reduced to mean sea level with the station altitude.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse, WeatherSource,
     get_json_url_limited,
@@ -408,8 +408,13 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "RMI / KMI Belgium (CC BY 4.0)",
         "https://opendata.meteo.be",
     )],
-    uses_meteoalarm_credit: true,
     history_source_label: Some("RMI / KMI"),
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::rmi::current_weather),
+    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::rmi::weather),
+    history: HistoryHandler::Native(super::rmi::history_day),
+    alerts: AlertsHandler::MeteoAlarm,
+    station_markers: StationMarkersHandler::Bbox(super::rmi::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::Rmi,
         "rmi",

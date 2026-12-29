@@ -10,7 +10,7 @@
 //! shortcut: radar is not included; Met Éireann's open data portal requires an
 //! account/login for radar products. upgrade if a public radar feed appears.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, WeatherRecord,
     WeatherResponse, WeatherSource, get_json_url_limited,
@@ -684,6 +684,13 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["IE"],
     tz: TzRule::EuDst(0),
     base_credits: &[("Met Éireann Open Data", "https://www.met.ie")],
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::met_eireann::current_weather),
+    weather: WeatherHandler::Native(super::met_eireann::weather),
+    alerts: AlertsHandler::Native(super::met_eireann::alerts),
+    warning_map: Some(WarningMapHandler::Coords(super::met_eireann::warning_map)),
+    report: ReportHandler::Simple(super::met_eireann::report),
+    station_markers: StationMarkersHandler::Bbox(super::met_eireann::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::MetEireann,
         "meteireann",

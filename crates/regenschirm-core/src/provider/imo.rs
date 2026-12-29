@@ -5,7 +5,7 @@
 //! Forecasts come from `xmlweather.vedur.is` for the full 10-day horizon;
 //! Open-Meteo supplies only the shared fetch fallback.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     Alert, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, WeatherRecord,
     WeatherResponse, WeatherSource, get_bytes_url_optional, get_json_url_limited,
@@ -674,6 +674,13 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "https://www.vedur.is",
     )],
     history_source_label: Some("Veðurstofa Íslands"),
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::imo::current_weather),
+    weather: WeatherHandler::Native(super::imo::weather),
+    history: HistoryHandler::Native(super::imo::history_day),
+    alerts: AlertsHandler::Native(super::imo::alerts),
+    warning_map: Some(WarningMapHandler::WithNow(super::imo::warning_map)),
+    station_markers: StationMarkersHandler::Bbox(super::imo::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::Imo,
         "imo",

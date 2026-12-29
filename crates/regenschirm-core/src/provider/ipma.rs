@@ -8,7 +8,7 @@
 //! Regenschirm's source code, not IPMA's remote data; commercial forks must
 //! replace or disable this endpoint).
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
 };
@@ -305,7 +305,12 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "IPMA (Portugal, non-commercial attribution)",
         "https://api.ipma.pt",
     )],
-    uses_meteoalarm_credit: true,
+    forecast_days: 10,
+    current: CurrentHandler::Native(super::ipma::current_weather),
+    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::ipma::weather),
+    history: HistoryHandler::OpenMeteoByDesign(super::ipma::history_day),
+    alerts: AlertsHandler::MeteoAlarm,
+    station_markers: StationMarkersHandler::Bbox(super::ipma::station_markers_in_bbox),
     ..ProviderSpec::new(super::ProviderId::Ipma, "ipma", "IPMA (Portugal)")
 };
 

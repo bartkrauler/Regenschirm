@@ -9,7 +9,7 @@
 //! shortcut: daily periods carry no timestamps, so synthetic records are
 //! placed at 15:00/23:00 local time of the derived calendar date.
 
-use super::registry::{ProviderSpec, TzRule};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
@@ -726,6 +726,16 @@ pub fn rain_nowcast(
     Ok(nowcast_from_frames(&frames, lat, lon, now))
 }
 
+/// Facade-order wrapper for `ProviderSpec`'s `(lat, lon, now, coverage)`.
+pub(crate) fn rain_nowcast_for(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    coverage: &str,
+) -> ApiResult<Option<Nowcast>> {
+    rain_nowcast(lat, lon, coverage, now)
+}
+
 fn fetch_frames(
     lat: f64,
     lon: f64,
@@ -844,6 +854,21 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "https://api.weather.gc.ca",
     )],
     history_source_label: Some("Environment and Climate Change Canada"),
+    forecast_days: 7,
+    map_layers: true,
+    current: CurrentHandler::Native(super::eccc::current_weather),
+    weather: WeatherHandler::Native(super::eccc::weather),
+    history: HistoryHandler::Native(super::eccc::history_day),
+    alerts: AlertsHandler::Native(super::eccc::alerts),
+    warning_map: Some(WarningMapHandler::Coords(super::eccc::warning_map)),
+    rain_nowcast: RainNowcastHandler::WithCoverage(super::eccc::rain_nowcast_for),
+    official_uv: Some(super::eccc::official_uv),
+    report: ReportHandler::Simple(super::eccc::report),
+    radar: RadarHandler::Coverage {
+        frames: super::eccc::radar_frames,
+        widget: super::eccc::widget_radar_frames,
+    },
+    station_markers: StationMarkersHandler::Bbox(super::eccc::station_markers_in_bbox),
     ..ProviderSpec::new(
         super::ProviderId::Eccc,
         "eccc",
