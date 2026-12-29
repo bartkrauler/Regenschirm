@@ -369,13 +369,22 @@ class RadarCardTest {
 
     @Test
     fun windColorsFollowTheSharedSpeedScale() {
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF93C5FD), windColorForSpeed(1f))
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF38BDF8), windColorForSpeed(5f))
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF34D399), windColorForSpeed(10f))
-        assertEquals(androidx.compose.ui.graphics.Color(0xFFFBBF24), windColorForSpeed(15f))
-        assertEquals(androidx.compose.ui.graphics.Color(0xFFF97316), windColorForSpeed(20f))
-        assertEquals(androidx.compose.ui.graphics.Color(0xFFEF4444), windColorForSpeed(30f))
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF991B1B), windColorForSpeed(40f))
+        val bands = listOf(
+            10f to androidx.compose.ui.graphics.Color(0xFF93C5FD),
+            20f to androidx.compose.ui.graphics.Color(0xFF38BDF8),
+            40f to androidx.compose.ui.graphics.Color(0xFF34D399),
+            60f to androidx.compose.ui.graphics.Color(0xFFFBBF24),
+            80f to androidx.compose.ui.graphics.Color(0xFFF97316),
+            120f to androidx.compose.ui.graphics.Color(0xFFEF4444),
+            null to androidx.compose.ui.graphics.Color(0xFF991B1B),
+        )
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF93C5FD), windColorForSpeed(1f, bands))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF38BDF8), windColorForSpeed(5f, bands))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF34D399), windColorForSpeed(10f, bands))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFBBF24), windColorForSpeed(15f, bands))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF97316), windColorForSpeed(20f, bands))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFEF4444), windColorForSpeed(30f, bands))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF991B1B), windColorForSpeed(40f, bands))
     }
 
 

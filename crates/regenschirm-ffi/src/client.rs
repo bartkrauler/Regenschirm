@@ -1658,6 +1658,17 @@ impl RegenschirmClient {
         legend_to_ffi(&legend, comma)
     }
 
+    /// Wind particle speed bands (upper km/h limit and color), matching the legend.
+    pub fn wind_particles_bands(&self) -> Vec<FfiWindSpeedBand> {
+        regenschirm_core::wind_field::speed_bands()
+            .iter()
+            .map(|&(max_kmh, color_hex)| FfiWindSpeedBand {
+                max_kmh: max_kmh.is_finite().then_some(max_kmh as f64),
+                color_hex: color_hex.to_string(),
+            })
+            .collect()
+    }
+
     /// Fetch the ICON 10 m wind grid around the active place for one timeline slot.
     pub fn fetch_wind_grid(&self, time_iso: Option<String>) -> Result<FfiWindGrid, FfiError> {
         let (lat, lon, _) = self.loc()?;

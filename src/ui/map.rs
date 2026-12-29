@@ -1919,6 +1919,7 @@ impl MapSection {
             || !self.wind_toggle.is_active()
             || !self.wind_available.get()
             || !self.map.is_mapped()
+            || self.wind_grid.borrow().is_none()
         {
             return;
         }
@@ -1944,9 +1945,9 @@ impl MapSection {
     }
 
     fn tick_wind(&self) {
-        let Some((north, south, west, east)) = self.stations_bbox() else { return; };
         let grid = self.wind_grid.borrow();
         let Some(grid) = grid.as_ref() else { return; };
+        let Some((north, south, west, east)) = self.stations_bbox() else { return; };
         let mut particles = self.wind_particles.borrow_mut();
         let mut rng = self.wind_rng.borrow_mut();
         step_wind_particles(

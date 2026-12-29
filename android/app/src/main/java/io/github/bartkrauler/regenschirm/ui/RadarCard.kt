@@ -146,6 +146,7 @@ import uniffi.regenschirm_ffi.FfiStationDetail
 import uniffi.regenschirm_ffi.FfiTimelineSlot
 import uniffi.regenschirm_ffi.FfiWarningPopup
 import uniffi.regenschirm_ffi.FfiWindGrid
+import uniffi.regenschirm_ffi.FfiWindSpeedBand
 import java.io.File
 import java.io.IOException
 import java.time.OffsetDateTime
@@ -367,6 +368,7 @@ fun RadarCard(
     }
     var showWindFlow by remember(hasWindFlow) { mutableStateOf(false) }
     var windLegend by remember(hasWindFlow) { mutableStateOf<FfiMapLayerLegend?>(null) }
+    var windBands by remember(hasWindFlow) { mutableStateOf<List<FfiWindSpeedBand>>(emptyList()) }
     var windGrid by remember(lat, lon) { mutableStateOf<FfiWindGrid?>(null) }
     var mapLayers by remember(lat, lon, hasSatellite) {
         mutableStateOf<List<FfiMapLayerInfo>>(emptyList())
@@ -385,7 +387,11 @@ fun RadarCard(
     }
     LaunchedEffect(hasWindFlow, dataVersion) {
         if (hasWindFlow) {
-            windLegend = withContext(Dispatchers.IO) { viewModel.windParticlesLegend() }
+            val (legend, bands) = withContext(Dispatchers.IO) {
+                viewModel.windParticlesLegend() to viewModel.windParticlesBands()
+            }
+            windLegend = legend
+            windBands = bands
         }
     }
 
@@ -780,6 +786,7 @@ fun RadarCard(
                         hasWindFlow = hasWindFlow,
                         showWindFlow = showWindFlow && hasWindFlow,
                         windGrid = windGrid,
+                        windBands = windBands,
                         onToggleWindFlow = { showWindFlow = !showWindFlow },
                         mapVisible = mapVisible,
                         mapLayerOptions = mapLayers,
@@ -1670,6 +1677,7 @@ private fun RadarMap(
     hasWindFlow: Boolean,
     showWindFlow: Boolean,
     windGrid: FfiWindGrid?,
+    windBands: List<FfiWindSpeedBand>,
     onToggleWindFlow: () -> Unit,
     mapVisible: Boolean,
     mapLayerOptions: List<uniffi.regenschirm_ffi.FfiMapLayerInfo>,
@@ -1916,6 +1924,7 @@ private fun RadarMap(
             WindFlowOverlay(
                 grid = windGrid,
                 camera = windCamera,
+                bands = windBands,
                 active = mapVisible && showWindFlow,
                 modifier = Modifier.matchParentSize(),
             )
@@ -2524,17 +2533,11 @@ private fun pushWindTrail(particle: WindParticle) {
     }
 }
 
-internal fun windColorForSpeed(speedMs: Float): Color {
+internal fun windColorForSpeed(speedMs: Float, bands: List<Pair<Float?, Color>>): Color {
     val kmh = if (speedMs.isFinite()) speedMs.coerceAtLeast(0f) * 3.6f else 0f
-    return when {
-        kmh < 10f -> Color(0xFF93C5FD)
-        kmh < 20f -> Color(0xFF38BDF8)
-        kmh < 40f -> Color(0xFF34D399)
-        kmh < 60f -> Color(0xFFFBBF24)
-        kmh < 80f -> Color(0xFFF97316)
-        kmh < 120f -> Color(0xFFEF4444)
-        else -> Color(0xFF991B1B)
-    }
+    val band = bands.firstOrNull { (maxKmh, _) -> maxKmh == null || kmh < maxKmh }
+        ?: bands.lastOrNull()
+    return band?.second ?: Color.Gray
 }
 
 internal fun stepWindParticles(
@@ -2589,6 +2592,7 @@ internal fun stepWindParticles(
 private fun WindFlowOverlay(
     grid: FfiWindGrid?,
     camera: WindCamera?,
+    bands: List<FfiWindSpeedBand>,
     active: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -2613,6 +2617,14 @@ private fun WindFlowOverlay(
     val latestGrid by rememberUpdatedState(currentGrid)
     val latestCamera by rememberUpdatedState(currentCamera)
     val latestActive by rememberUpdatedState(active)
+    val colorBands = remember(bands) {
+        bands.map { band ->
+            val color = runCatching {
+                Color(android.graphics.Color.parseColor(band.colorHex))
+            }.getOrElse { Color.Gray }
+            band.maxKmh?.toFloat() to color
+        }
+    }
     LaunchedEffect(currentGrid, active, resumed) {
         if (!active || !resumed) return@LaunchedEffect
         val random = Random(0x5EED)
@@ -2644,7 +2656,7 @@ private fun WindFlowOverlay(
             if (particle.trailCount < 2) continue
             val wind = sampleWindGrid(currentGrid, particle.lat, particle.lon) ?: continue
             val speed = hypot(wind.first.toDouble(), wind.second.toDouble()).toFloat()
-            val color = windColorForSpeed(speed)
+            val color = windColorForSpeed(speed, colorBands)
             path.reset()
             var started = false
             for (i in 0 until particle.trailCount) {

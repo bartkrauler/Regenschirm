@@ -540,6 +540,13 @@ pub struct FfiMapLayerImage {
     pub attribution: String,
 }
 
+#[derive(uniffi::Record, Debug, Clone, PartialEq)]
+pub struct FfiWindSpeedBand {
+    /// Upper speed in km/h; `None` is the open-ended top band.
+    pub max_kmh: Option<f64>,
+    pub color_hex: String,
+}
+
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiWindGrid {
     pub width: u32,

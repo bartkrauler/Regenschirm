@@ -790,6 +790,9 @@ class WeatherViewModel internal constructor(
             ),
         )
 
+    fun windParticlesBands(): List<uniffi.regenschirm_ffi.FfiWindSpeedBand> =
+        runCatching { client.windParticlesBands() }.getOrDefault(emptyList())
+
     fun stationMarkersAvailable(
         north: Double,
         south: Double,

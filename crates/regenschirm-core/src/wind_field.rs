@@ -706,51 +706,68 @@ where
     }
 }
 
+/// Upper km/h limit of each speed band and its color; the last band is
+/// open-ended.
+const SPEED_BANDS: [(f32, &str); 7] = [
+    (10.0, "#93C5FD"),
+    (20.0, "#38BDF8"),
+    (40.0, "#34D399"),
+    (60.0, "#FBBF24"),
+    (80.0, "#F97316"),
+    (120.0, "#EF4444"),
+    (f32::INFINITY, "#991B1B"),
+];
+
+/// Upper km/h limits and colors of the wind-particle speed bands.
+pub fn speed_bands() -> &'static [(f32, &'static str)] {
+    &SPEED_BANDS
+}
+
 fn wind_legend_stops(unit: WindUnit) -> (&'static str, &'static [LegendStop]) {
     const KMH: &[LegendStop] = &[
-        LegendStop { color_hex: "#93C5FD", label: "0" },
-        LegendStop { color_hex: "#38BDF8", label: "10" },
-        LegendStop { color_hex: "#34D399", label: "20" },
-        LegendStop { color_hex: "#FBBF24", label: "40" },
-        LegendStop { color_hex: "#F97316", label: "60" },
-        LegendStop { color_hex: "#EF4444", label: "80" },
-        LegendStop { color_hex: "#991B1B", label: "120" },
+        LegendStop { color_hex: SPEED_BANDS[0].1, label: "0" },
+        LegendStop { color_hex: SPEED_BANDS[1].1, label: "10" },
+        LegendStop { color_hex: SPEED_BANDS[2].1, label: "20" },
+        LegendStop { color_hex: SPEED_BANDS[3].1, label: "40" },
+        LegendStop { color_hex: SPEED_BANDS[4].1, label: "60" },
+        LegendStop { color_hex: SPEED_BANDS[5].1, label: "80" },
+        LegendStop { color_hex: SPEED_BANDS[6].1, label: "120" },
     ];
     const MS: &[LegendStop] = &[
-        LegendStop { color_hex: "#93C5FD", label: "0" },
-        LegendStop { color_hex: "#38BDF8", label: "3" },
-        LegendStop { color_hex: "#34D399", label: "6" },
-        LegendStop { color_hex: "#FBBF24", label: "11" },
-        LegendStop { color_hex: "#F97316", label: "17" },
-        LegendStop { color_hex: "#EF4444", label: "22" },
-        LegendStop { color_hex: "#991B1B", label: "33" },
+        LegendStop { color_hex: SPEED_BANDS[0].1, label: "0" },
+        LegendStop { color_hex: SPEED_BANDS[1].1, label: "3" },
+        LegendStop { color_hex: SPEED_BANDS[2].1, label: "6" },
+        LegendStop { color_hex: SPEED_BANDS[3].1, label: "11" },
+        LegendStop { color_hex: SPEED_BANDS[4].1, label: "17" },
+        LegendStop { color_hex: SPEED_BANDS[5].1, label: "22" },
+        LegendStop { color_hex: SPEED_BANDS[6].1, label: "33" },
     ];
     const MPH: &[LegendStop] = &[
-        LegendStop { color_hex: "#93C5FD", label: "0" },
-        LegendStop { color_hex: "#38BDF8", label: "6" },
-        LegendStop { color_hex: "#34D399", label: "12" },
-        LegendStop { color_hex: "#FBBF24", label: "25" },
-        LegendStop { color_hex: "#F97316", label: "37" },
-        LegendStop { color_hex: "#EF4444", label: "50" },
-        LegendStop { color_hex: "#991B1B", label: "75" },
+        LegendStop { color_hex: SPEED_BANDS[0].1, label: "0" },
+        LegendStop { color_hex: SPEED_BANDS[1].1, label: "6" },
+        LegendStop { color_hex: SPEED_BANDS[2].1, label: "12" },
+        LegendStop { color_hex: SPEED_BANDS[3].1, label: "25" },
+        LegendStop { color_hex: SPEED_BANDS[4].1, label: "37" },
+        LegendStop { color_hex: SPEED_BANDS[5].1, label: "50" },
+        LegendStop { color_hex: SPEED_BANDS[6].1, label: "75" },
     ];
     const KN: &[LegendStop] = &[
-        LegendStop { color_hex: "#93C5FD", label: "0" },
-        LegendStop { color_hex: "#38BDF8", label: "5" },
-        LegendStop { color_hex: "#34D399", label: "11" },
-        LegendStop { color_hex: "#FBBF24", label: "22" },
-        LegendStop { color_hex: "#F97316", label: "32" },
-        LegendStop { color_hex: "#EF4444", label: "43" },
-        LegendStop { color_hex: "#991B1B", label: "65" },
+        LegendStop { color_hex: SPEED_BANDS[0].1, label: "0" },
+        LegendStop { color_hex: SPEED_BANDS[1].1, label: "5" },
+        LegendStop { color_hex: SPEED_BANDS[2].1, label: "11" },
+        LegendStop { color_hex: SPEED_BANDS[3].1, label: "22" },
+        LegendStop { color_hex: SPEED_BANDS[4].1, label: "32" },
+        LegendStop { color_hex: SPEED_BANDS[5].1, label: "43" },
+        LegendStop { color_hex: SPEED_BANDS[6].1, label: "65" },
     ];
     const BFT: &[LegendStop] = &[
-        LegendStop { color_hex: "#93C5FD", label: "0" },
-        LegendStop { color_hex: "#38BDF8", label: "2" },
-        LegendStop { color_hex: "#34D399", label: "4" },
-        LegendStop { color_hex: "#FBBF24", label: "6" },
-        LegendStop { color_hex: "#F97316", label: "7" },
-        LegendStop { color_hex: "#EF4444", label: "9" },
-        LegendStop { color_hex: "#991B1B", label: "12" },
+        LegendStop { color_hex: SPEED_BANDS[0].1, label: "0" },
+        LegendStop { color_hex: SPEED_BANDS[1].1, label: "2" },
+        LegendStop { color_hex: SPEED_BANDS[2].1, label: "4" },
+        LegendStop { color_hex: SPEED_BANDS[3].1, label: "6" },
+        LegendStop { color_hex: SPEED_BANDS[4].1, label: "7" },
+        LegendStop { color_hex: SPEED_BANDS[5].1, label: "9" },
+        LegendStop { color_hex: SPEED_BANDS[6].1, label: "12" },
     ];
     match unit {
         WindUnit::Kmh => ("km/h", KMH),
@@ -776,22 +793,13 @@ pub fn wind_flow_legend(units: &Units) -> MapLayerLegend {
 /// RGBA color for a particle at the given wind speed, matching the legend.
 pub fn speed_color_rgba(speed_ms: f32) -> [u8; 4] {
     let kmh = if speed_ms.is_finite() { speed_ms.max(0.0) * 3.6 } else { 0.0 };
-    let (r, g, b) = if kmh < 10.0 {
-        (0x93, 0xC5, 0xFD)
-    } else if kmh < 20.0 {
-        (0x38, 0xBD, 0xF8)
-    } else if kmh < 40.0 {
-        (0x34, 0xD3, 0x99)
-    } else if kmh < 60.0 {
-        (0xFB, 0xBF, 0x24)
-    } else if kmh < 80.0 {
-        (0xF9, 0x73, 0x16)
-    } else if kmh < 120.0 {
-        (0xEF, 0x44, 0x44)
-    } else {
-        (0x99, 0x1B, 0x1B)
-    };
-    [r, g, b, 220]
+    let (_, hex) = SPEED_BANDS
+        .iter()
+        .find(|(max, _)| kmh < *max)
+        .unwrap_or(&SPEED_BANDS[SPEED_BANDS.len() - 1]);
+    let hex = hex.trim_start_matches('#');
+    let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0);
+    [channel(0), channel(2), channel(4), 220]
 }
 
 #[cfg(test)]

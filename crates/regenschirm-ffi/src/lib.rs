@@ -484,6 +484,16 @@ mod tests {
         let wind = client.wind_particles_legend();
         assert_eq!(wind.stops.len(), 7);
         assert!(!wind.unit.is_empty());
+        let bands = client.wind_particles_bands();
+        assert_eq!(bands.len(), wind.stops.len());
+        assert!(
+            bands
+                .iter()
+                .zip(wind.stops.iter())
+                .all(|(band, stop)| band.color_hex == stop.color_hex)
+        );
+        assert_eq!(bands[0].max_kmh, Some(10.0));
+        assert_eq!(bands[6].max_kmh, None);
         let paris = client.set_location(
             48.8566,
             2.3522,
