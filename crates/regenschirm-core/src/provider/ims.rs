@@ -118,9 +118,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(om)
 }
 
-pub fn history_day(lat: f64, lon: f64, day: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, day)
-}
 
 pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["IL"],
@@ -132,7 +129,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 7,
     current: CurrentHandler::OpenMeteoByDesign,
     weather: WeatherHandler::OpenMeteoHourlyByDesign(super::ims::weather),
-    history: HistoryHandler::OpenMeteoByDesign(super::ims::history_day),
+    history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::MeteoAlarm,
     ..ProviderSpec::new(
         super::ProviderId::Ims,

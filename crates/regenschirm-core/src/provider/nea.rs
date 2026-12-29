@@ -358,9 +358,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(resp)
 }
 
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 // ---- two-hour forecast nowcast ----
 
@@ -835,7 +832,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 10,
     current: CurrentHandler::Native(super::nea::current_weather),
     weather: WeatherHandler::Native(super::nea::weather),
-    history: HistoryHandler::OpenMeteoByDesign(super::nea::history_day),
+    history: HistoryHandler::OpenMeteoByDesign,
     official_uv: Some(super::nea::official_uv),
     rain_nowcast: RainNowcastHandler::Simple(super::nea::rain_nowcast),
     radar: RadarHandler::Coverage {
@@ -1029,7 +1026,7 @@ mod tests {
         let _ = official_uv(1.3521, 103.8198).expect("live uv");
         let frames = radar_frames(1.3521, 103.8198, "100km").expect("live radar");
         assert!(!frames.is_empty() && !frames.has_forecast);
-        let history = history_day(1.3521, 103.8198, "2026-12-16").expect("live history");
+        let history = crate::provider::open_meteo::history_day(1.3521, 103.8198, "2026-12-16").expect("live history");
         assert!(history.is_some_and(|w| !w.weather.is_empty()));
     }
 

@@ -116,17 +116,21 @@ pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
     // MeteoAlarm / national CAP feeds fill the warning gap only where that
     // country has a feed (Denmark yes, Greenland no; the Open-Meteo fallback
     // uses MeteoAlarm in Europe and ClimWeb/ONM CAP feeds in 25 African countries).
-    if matches!(id, ProviderId::Dmi | ProviderId::OpenMeteo) {
+    if matches!(
+        id.spec().alerts,
+        AlertsHandler::MeteoAlarmDynamic | AlertsHandler::GlobalFallback
+    ) {
         let iso = geo::country_code(lat, lon);
         let has_meteoalarm = iso.and_then(meteoalarm::feed_slug).is_some();
-        let has_cap = id == ProviderId::OpenMeteo && iso.is_some_and(cap_feed::has_feed);
+        let has_cap = matches!(id.spec().alerts, AlertsHandler::GlobalFallback)
+            && iso.is_some_and(cap_feed::has_feed);
         let has_feed = has_meteoalarm || has_cap;
         caps.warnings = has_feed;
         caps.warning_map = has_feed;
     }
     // River gauges: Environment Agency in Great Britain and Vigicrues/Hub'Eau
     // in France (both use the Open-Meteo fallback).
-    if id == ProviderId::OpenMeteo
+    if matches!(id.spec().flood, FloodHandler::SharedFloodDynamic)
         && matches!(geo::country_code(lat, lon), Some("GB") | Some("FR"))
     {
         caps.flood = true;
@@ -246,6 +250,7 @@ mod tests {
             "Ims station=false days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
             "OpenMeteo station=false days=10 radar=false rain=false warn=false map=false civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
         ];
+        assert_eq!(ProviderId::ALL.len(), expected.len());
         for (id, want) in ProviderId::ALL.iter().zip(expected) {
             assert_eq!(format!("{id:?} {}", line(capabilities(*id))), want, "{id:?}");
         }

@@ -281,7 +281,7 @@ pub fn history_day(
     let id = resolve(lat, lon);
     let primary = match id.spec().history {
         HistoryHandler::None => return Ok(None),
-        HistoryHandler::OpenMeteoByDesign(handler) => return handler(lat, lon, day),
+        HistoryHandler::OpenMeteoByDesign => return open_meteo::history_day(lat, lon, day),
         HistoryHandler::Dwd => dwd::history_day(lat, lon, date, last_date, DWD_TZ),
         HistoryHandler::MeteoSwiss => meteoswiss::history_day(cache, lat, lon, day),
         HistoryHandler::Native(handler) => handler(lat, lon, day),
@@ -383,7 +383,9 @@ pub fn warning_region_key(lat: f64, lon: f64) -> Option<String> {
 /// own point check.
 pub fn warning_regions_comparable(cache: Option<&Cache>, lat: f64, lon: f64) -> bool {
     let id = resolve(lat, lon);
-    if id == ProviderId::OpenMeteo && cap_feed::has_feed_for_point(lat, lon) {
+    if matches!(id.spec().alerts, AlertsHandler::GlobalFallback)
+        && cap_feed::has_feed_for_point(lat, lon)
+    {
         return false;
     }
     if !uses_emma_warning_regions(id) {
@@ -415,7 +417,9 @@ pub fn warning_region_changed(from_lat: f64, from_lon: f64, to_lat: f64, to_lon:
     if from_iso != to_iso {
         return true;
     }
-    if from_provider == ProviderId::OpenMeteo && from_iso.is_some_and(cap_feed::has_feed) {
+    if matches!(from_provider.spec().alerts, AlertsHandler::GlobalFallback)
+        && from_iso.is_some_and(cap_feed::has_feed)
+    {
         return false;
     }
     if uses_emma_warning_regions(from_provider) {

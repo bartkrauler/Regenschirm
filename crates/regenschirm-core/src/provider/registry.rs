@@ -69,7 +69,7 @@ pub(crate) enum HistoryHandler {
     /// National history with Open-Meteo archive fallback on error.
     Native(fn(f64, f64, &str) -> ApiResult<Option<WeatherResponse>>),
     /// Open-Meteo archive by design; no second fallback.
-    OpenMeteoByDesign(fn(f64, f64, &str) -> ApiResult<Option<WeatherResponse>>),
+    OpenMeteoByDesign,
     /// DWD Bright Sky full date-window history with fallback.
     Dwd,
     /// MeteoSwiss cache-backed station history with fallback.
@@ -357,14 +357,11 @@ pub fn history_source_label(lat: f64, lon: f64, fallback: bool) -> String {
     if fallback {
         return "Open-Meteo".to_string();
     }
-    let id = super::resolve(lat, lon);
-    if id == ProviderId::Dwd {
-        return crate::i18n::tr("DWD via Bright Sky");
-    }
-    id.spec()
+    let label = super::resolve(lat, lon)
+        .spec()
         .history_source_label
-        .unwrap_or("Open-Meteo")
-        .to_string()
+        .unwrap_or("Open-Meteo");
+    crate::i18n::tr(label)
 }
 
 #[cfg(test)]
@@ -442,5 +439,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn native_history_providers_have_source_labels() {
+        for &id in ProviderId::ALL {
+            let spec = id.spec();
+            assert_eq!(
+                spec.history_source_label.is_some(),
+                matches!(
+                    spec.history,
+                    HistoryHandler::Native(_) | HistoryHandler::Dwd | HistoryHandler::MeteoSwiss
+                ),
+                "{id:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn history_source_label_handles_native_open_meteo_and_fallback() {
+        assert_eq!(history_source_label(52.52, 13.405, false), "DWD via Bright Sky");
+        assert_eq!(history_source_label(48.2082, 16.3738, false), "GeoSphere Austria");
+        assert_eq!(history_source_label(49.6116, 6.1319, false), "Open-Meteo");
+        assert_eq!(history_source_label(48.8566, 2.3522, false), "Open-Meteo");
+        assert_eq!(history_source_label(52.52, 13.405, true), "Open-Meteo");
     }
 }

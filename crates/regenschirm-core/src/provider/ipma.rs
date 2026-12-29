@@ -260,9 +260,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(om)
 }
 
-pub fn history_day(lat: f64, lon: f64, day: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, day)
-}
 
 fn load_station_features() -> ApiResult<Vec<StationFeature>> {
     let st_bytes = crate::provider::cached_get_bytes(
@@ -308,7 +305,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 10,
     current: CurrentHandler::Native(super::ipma::current_weather),
     weather: WeatherHandler::OpenMeteoHourlyByDesign(super::ipma::weather),
-    history: HistoryHandler::OpenMeteoByDesign(super::ipma::history_day),
+    history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::MeteoAlarm,
     station_markers: StationMarkersHandler::Bbox(super::ipma::station_markers_in_bbox),
     ..ProviderSpec::new(super::ProviderId::Ipma, "ipma", "IPMA (Portugal)")

@@ -267,7 +267,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 10,
     current: CurrentHandler::OpenMeteoByDesign,
     weather: WeatherHandler::OpenMeteoHourlyByDesign(super::open_meteo::weather),
-    history: HistoryHandler::OpenMeteoByDesign(super::open_meteo::history_day),
+    history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::GlobalFallback,
     flood: FloodHandler::SharedFloodDynamic,
     ..ProviderSpec::new(super::ProviderId::OpenMeteo, "openmeteo", "Open-Meteo")

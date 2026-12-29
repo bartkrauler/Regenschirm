@@ -491,9 +491,6 @@ pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
     })
 }
 
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 #[derive(Default, Deserialize)]
 struct TargetTime {
@@ -825,7 +822,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 8,
     current: CurrentHandler::Native(super::jma::current_weather),
     weather: WeatherHandler::OpenMeteoHourlyByDesign(super::jma::weather),
-    history: HistoryHandler::OpenMeteoByDesign(super::jma::history_day),
+    history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::Native(super::jma::alerts),
     report: ReportHandler::Simple(super::jma::report),
     rain_nowcast: RainNowcastHandler::Simple(super::jma::rain_nowcast),

@@ -411,7 +411,7 @@ fn main() {
     });
     run(&mut rows, "HKO", "GET Open-Meteo ERA5 history", || {
         optional_doc(
-            provider::hko::history_day(HK.0, HK.1, &history_date),
+            provider::open_meteo::history_day(HK.0, HK.1, &history_date),
             |w| format!("{} records", w.weather.len()),
             "no data for test date",
         )
@@ -441,7 +441,7 @@ fn main() {
     });
     run(&mut rows, "NEA / MSS", "GET Open-Meteo ERA5 history", || {
         optional_doc(
-            provider::nea::history_day(SG.0, SG.1, &history_date),
+            provider::open_meteo::history_day(SG.0, SG.1, &history_date),
             |w| format!("{} records", w.weather.len()),
             "no data for test date",
         )
@@ -645,7 +645,7 @@ fn main() {
     });
     run(&mut rows, "DPC", "GET Open-Meteo ERA5 history", || {
         optional_doc(
-            provider::dpc::history_day(IT.0, IT.1, &history_date),
+            provider::open_meteo::history_day(IT.0, IT.1, &history_date),
             |w| format!("{} records", w.weather.len()),
             "no data for test date",
         )

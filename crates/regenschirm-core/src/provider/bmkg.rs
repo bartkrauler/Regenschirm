@@ -145,9 +145,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     })
 }
 
-pub fn history_day(lat: f64, lon: f64, day: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, day)
-}
 
 pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["ID"],
@@ -157,7 +154,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     horizon_extend: HorizonExtend::MergeOpenMeteo,
     current: CurrentHandler::OpenMeteoByDesign,
     weather: WeatherHandler::Native(super::bmkg::weather),
-    history: HistoryHandler::OpenMeteoByDesign(super::bmkg::history_day),
+    history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::CapFeed,
     ..ProviderSpec::new(super::ProviderId::Bmkg, "bmkg", "BMKG (Indonesia)")
 };

@@ -708,8 +708,8 @@ fn radar_frames_limited(
 pub fn rain_nowcast(
     lat: f64,
     lon: f64,
-    coverage: &str,
     now: DateTime<Utc>,
+    coverage: &str,
 ) -> ApiResult<Option<Nowcast>> {
     let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
     let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
@@ -724,16 +724,6 @@ pub fn rain_nowcast(
         return Err("ECCC radar unavailable".into());
     }
     Ok(nowcast_from_frames(&frames, lat, lon, now))
-}
-
-/// Facade-order wrapper for `ProviderSpec`'s `(lat, lon, now, coverage)`.
-pub(crate) fn rain_nowcast_for(
-    lat: f64,
-    lon: f64,
-    now: DateTime<Utc>,
-    coverage: &str,
-) -> ApiResult<Option<Nowcast>> {
-    rain_nowcast(lat, lon, coverage, now)
 }
 
 fn fetch_frames(
@@ -861,7 +851,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     history: HistoryHandler::Native(super::eccc::history_day),
     alerts: AlertsHandler::Native(super::eccc::alerts),
     warning_map: Some(WarningMapHandler::Coords(super::eccc::warning_map)),
-    rain_nowcast: RainNowcastHandler::WithCoverage(super::eccc::rain_nowcast_for),
+    rain_nowcast: RainNowcastHandler::WithCoverage(super::eccc::rain_nowcast),
     official_uv: Some(super::eccc::official_uv),
     report: ReportHandler::Simple(super::eccc::report),
     radar: RadarHandler::Coverage {

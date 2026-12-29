@@ -771,9 +771,6 @@ fn parse_afd(v: &serde_json::Value, wfo: &str, lat: f64, lon: f64) -> Option<Tex
 
 // ---- history via Open-Meteo archive (see module shortcut) ----
 
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 // ---- RIDGE2 radar WMS ----
 
@@ -928,7 +925,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     civil_alerts: true,
     current: CurrentHandler::Native(super::nws::current_weather),
     weather: WeatherHandler::Native(super::nws::weather),
-    history: HistoryHandler::OpenMeteoByDesign(super::nws::history_day),
+    history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::Native(super::nws::alerts),
     warning_map: Some(WarningMapHandler::Coords(super::nws::warning_map)),
     report: ReportHandler::Simple(super::nws::report),

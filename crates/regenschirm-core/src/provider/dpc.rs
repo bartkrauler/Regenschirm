@@ -218,9 +218,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     })
 }
 
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 // ---- Radar-DPC WMS ----
 
@@ -676,7 +673,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 5,
     current: CurrentHandler::Native(super::dpc::current_weather),
     weather: WeatherHandler::Native(super::dpc::weather),
-    history: HistoryHandler::OpenMeteoByDesign(super::dpc::history_day),
+    history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::MeteoAlarm,
     radar: RadarHandler::National {
         frames: super::dpc::radar_frames,
@@ -814,7 +811,7 @@ mod tests {
         let forecast = weather(41.9028, 12.4964).expect("live forecast");
         assert!(forecast.hourly_open_meteo && !forecast.weather.is_empty());
         let date = (Utc::now() - Duration::days(2)).format("%Y-%m-%d").to_string();
-        let history = history_day(41.9028, 12.4964, &date).expect("live history");
+        let history = crate::provider::open_meteo::history_day(41.9028, 12.4964, &date).expect("live history");
         assert!(history.is_some_and(|w| !w.weather.is_empty()));
         let frames = radar_frames(41.9028, 12.4964).expect("live radar");
         assert!(!frames.is_empty());

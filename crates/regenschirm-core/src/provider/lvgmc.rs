@@ -158,7 +158,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 8,
     current: CurrentHandler::Native(super::lvgmc::current_weather),
     weather: WeatherHandler::OpenMeteoHourlyByDesign(super::lvgmc::weather),
-    history: HistoryHandler::OpenMeteoByDesign(super::lvgmc::history_day),
+    history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::MeteoAlarm,
     station_markers: StationMarkersHandler::Bbox(super::lvgmc::station_markers_in_bbox),
     ..ProviderSpec::new(super::ProviderId::Lvgmc, "lvgmc", "LVĢMC (Latvia)")
@@ -380,9 +380,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(merge_lvgmc_daily(resp, daily, lat, lon, chrono::Utc::now()))
 }
 
-pub fn history_day(lat: f64, lon: f64, day: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, day)
-}
 
 #[cfg(test)]
 mod tests {

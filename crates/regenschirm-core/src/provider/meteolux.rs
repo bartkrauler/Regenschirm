@@ -871,7 +871,6 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["LU"],
     tz: TzRule::EuDst(60),
     base_credits: &[("MeteoLux / ANA (CC0)", "https://metapi.ana.lu")],
-    history_source_label: Some("MeteoLux"),
     forecast_days: 5,
     current: CurrentHandler::Native(super::meteolux::current_weather),
     weather: WeatherHandler::Native(super::meteolux::weather),

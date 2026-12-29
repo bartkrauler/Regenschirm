@@ -25,19 +25,12 @@ const TTL: StdDuration = StdDuration::from_secs(120);
 const MAX_INFLATED: u64 = 4 * 1024 * 1024;
 const OVERLAY_MAX_DIM: u32 = 512;
 
-pub fn current_weather(lat: f64, lon: f64) -> ApiResult<crate::api::CurrentResponse> {
-    crate::provider::open_meteo::current_weather(lat, lon)
-}
-
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
     resp.hourly_open_meteo = true;
     Ok(resp)
 }
 
-pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherResponse>> {
-    crate::provider::open_meteo::history_day(lat, lon, date)
-}
 
 // ---- ZIP inflate (single deflated entry) ----
 
@@ -477,7 +470,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 10,
     current: CurrentHandler::OpenMeteoByDesign,
     weather: WeatherHandler::OpenMeteoHourlyByDesign(super::hungaromet::weather),
-    history: HistoryHandler::OpenMeteoByDesign(super::hungaromet::history_day),
+    history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::MeteoAlarm,
     radar: RadarHandler::Coverage {
         frames: super::hungaromet::radar_frames,
@@ -601,7 +594,7 @@ mod tests {
     #[test]
     #[ignore = "network: live HungaroMet, Open-Meteo and MeteoAlarm"]
     fn live_hungaromet_radar_and_open_meteo() {
-        let _ = current_weather(47.4979, 19.0402).expect("live current");
+        let _ = crate::provider::open_meteo::current_weather(47.4979, 19.0402).expect("live current");
         let forecast = weather(47.4979, 19.0402).expect("live forecast");
         assert!(forecast.hourly_open_meteo && !forecast.weather.is_empty());
         let frames = radar_frames(47.4979, 19.0402, "150km").expect("live radar");
