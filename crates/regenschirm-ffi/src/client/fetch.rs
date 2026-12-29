@@ -7,7 +7,7 @@ impl RegenschirmClient {
     pub fn fetch_current(&self) -> Result<bool, FfiError> {
         let (lat, lon, tz, generation) = self.loc_gen()?;
         let cache = self.with_state(|s| s.cache.clone());
-        let resp = match api::current_weather(lat, lon, &tz) {
+        let resp = match self.with_client_lang(|| api::current_weather(lat, lon, &tz)) {
             Ok(resp) => resp,
             Err(e) => {
                 self.mark_failed(lat, lon, generation, "current", ttl::CURRENT_TTL_SECS);
@@ -47,16 +47,18 @@ impl RegenschirmClient {
         });
         let start = ttl::day_start(chrono::Local::now());
         let cache = self.with_state(|s| s.cache.clone());
-        let result = api::weather(
-            &cache,
-            lat,
-            lon,
-            &start.to_rfc3339(),
-            &(start + chrono::Duration::days(10)).to_rfc3339(),
-            &tz,
-            extend,
-            confidence,
-        );
+        let result = self.with_client_lang(|| {
+            api::weather(
+                &cache,
+                lat,
+                lon,
+                &start.to_rfc3339(),
+                &(start + chrono::Duration::days(10)).to_rfc3339(),
+                &tz,
+                extend,
+                confidence,
+            )
+        });
         let weather_key = regenschirm_core::cache::weather_key(extend, confidence);
         self.finish_cached(
             lat, lon, generation,
@@ -72,7 +74,9 @@ impl RegenschirmClient {
         let (lat, lon, tz, generation) = self.loc_gen()?;
         if !regenschirm_core::provider::capabilities_for(lat, lon).warnings { return Ok(false); }
         let cache = self.with_state(|s| s.cache.clone());
-        let resp = match regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz) {
+        let resp = match self.with_client_lang(|| {
+            regenschirm_core::provider::alerts_cached(&cache, lat, lon, &tz)
+        }) {
             Ok(resp) => resp,
             Err(e) => {
                 self.with_state(|s| {
@@ -220,7 +224,9 @@ impl RegenschirmClient {
         // Warning polygons live on the map even where there is no radar.
         if !caps.warning_map { return Ok(()); }
         let cache = self.with_state(|s| s.cache.clone());
-        let value = match regenschirm_core::provider::warning_map_cached(&cache, lat, lon, Utc::now()) {
+        let value = match self.with_client_lang(|| {
+            regenschirm_core::provider::warning_map_cached(&cache, lat, lon, Utc::now())
+        }) {
             Ok(v) => v,
             Err(e) => {
                 self.mark_failed(lat, lon, generation, "warning_map", ttl::WARNING_MAP_TTL_SECS);
@@ -367,7 +373,9 @@ impl RegenschirmClient {
     pub fn fetch_report(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
         let state_name = self.with_state(|s| s.report_state.clone());
-        let result = regenschirm_core::provider::report(lat, lon, state_name.as_deref());
+        let result = self.with_client_lang(|| {
+            regenschirm_core::provider::report(lat, lon, state_name.as_deref())
+        });
         self.finish_report(lat, lon, generation, state_name.as_deref(), result)
     }
 }

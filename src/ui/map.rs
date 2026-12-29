@@ -82,6 +82,7 @@ pub struct MapSection {
     current_overlay_key: Rc<RefCell<Option<String>>>,
     slot_overlays: Rc<RefCell<HashMap<String, radar::RadarOverlayImage>>>,
     timeline: Rc<RefCell<Vec<regenschirm_core::map_layers::TimelineSlot>>>,
+    caps_in_flight: Rc<RefCell<Option<(String, (f64, f64))>>>,
     layer_btn: gtk::MenuButton,
     has_other_layers: Rc<Cell<bool>>,
     map_layer_credit: gtk::Label,
@@ -628,6 +629,8 @@ impl MapSection {
             Rc::new(RefCell::new(HashMap::new()));
         let timeline: Rc<RefCell<Vec<regenschirm_core::map_layers::TimelineSlot>>> =
             Rc::new(RefCell::new(Vec::new()));
+        let caps_in_flight: Rc<RefCell<Option<(String, (f64, f64))>>> =
+            Rc::new(RefCell::new(None));
 
         let stations_toggle = layer_toggle("mark-location-symbolic", &tr("Stations"), false);
         stations_toggle.set_visible(false);
@@ -1175,6 +1178,7 @@ impl MapSection {
                 current_overlay_key: current_overlay_key.clone(),
                 slot_overlays: slot_overlays.clone(),
                 timeline: timeline.clone(),
+                caps_in_flight: caps_in_flight.clone(),
                 layer_btn: layer_btn.clone(),
                 has_other_layers: has_other_layers.clone(),
                 map_layer_credit: map_layer_credit.clone(),
@@ -1304,7 +1308,7 @@ impl MapSection {
             precip_toggle, precip_available, precip_showing, precip_key,
             precip_loading, precip_wanted,
             layer_list_box, layer_buttons, layer_updating, selected_layer,
-            current_overlay_key, slot_overlays, timeline,
+            current_overlay_key, slot_overlays, timeline, caps_in_flight,
             layer_btn, has_other_layers, map_layer_credit, settings: settings.clone(),
             warnings_area, storm_area, rain_toggle, storm_toggle, warn_toggle,
             playbar: playbar_wrap.clone().upcast(),
@@ -1592,6 +1596,48 @@ impl MapSection {
         self.update_model_legend();
     }
 
+    fn ensure_layer_capabilities(&self, layer: regenschirm_core::map_layers::MapLayer) {
+        if !layer.supports_time || layer.max_hours == 0 {
+            return;
+        }
+        let Some((lat, lon)) = self.location.get() else { return; };
+        if regenschirm_core::map_layers::cached_layer_time_capabilities(&layer).is_some() {
+            return;
+        }
+        let key = (layer.id.to_string(), (lat, lon));
+        if self.caps_in_flight.borrow().as_ref() == Some(&key) {
+            return;
+        }
+        *self.caps_in_flight.borrow_mut() = Some(key.clone());
+        let panel = self.clone();
+        let layer_id = layer.id.to_string();
+        glib::MainContext::default().spawn_local(async move {
+            let loaded = gio::spawn_blocking(move || {
+                regenschirm_core::map_layers::fetch_layer_time_capabilities(&layer)
+            })
+            .await;
+            let still_in_flight = panel.caps_in_flight.borrow().as_ref() == Some(&key);
+            if still_in_flight {
+                *panel.caps_in_flight.borrow_mut() = None;
+            }
+            if !matches!(loaded, Ok(Some(_))) {
+                return;
+            }
+            if panel.location.get() != Some((lat, lon))
+                || panel.selected_layer.borrow().as_deref() != Some(layer_id.as_str())
+            {
+                return;
+            }
+            let current_ts = panel
+                .timeline
+                .borrow()
+                .get(panel.slider.value() as usize)
+                .map(|slot| slot.timestamp.clone());
+            panel.rebuild_timeline();
+            panel.apply_timeline(current_ts.as_deref(), current_ts.is_none());
+        });
+    }
+
     fn select_map_layer(&self, id: &str) {
         let Some(layer) = self.current_layer(id) else { return; };
         let previous_ts = self
@@ -1634,6 +1680,7 @@ impl MapSection {
                 self.fetch_map_layer_at(layer.id, None);
             }
         }
+        self.ensure_layer_capabilities(layer);
         self.update_model_legend();
     }
 
@@ -1677,8 +1724,9 @@ impl MapSection {
         let slots = match selected.as_deref().and_then(|id| self.current_layer(id)) {
             Some(layer) if layer.supports_time && layer.max_hours > 0 => {
                 let (lat, lon) = location.unwrap_or((0.0, 0.0));
-                regenschirm_core::map_layers::unified_timeline(
-                    &radar, &layer, lat, lon, chrono::Utc::now(),
+                let caps = regenschirm_core::map_layers::cached_layer_time_capabilities(&layer);
+                regenschirm_core::map_layers::unified_timeline_with_capabilities(
+                    &radar, &layer, lat, lon, chrono::Utc::now(), caps.as_ref(),
                 )
             }
             _ => radar
@@ -2617,6 +2665,14 @@ impl MapSection {
         *self.timestamps.borrow_mut() = timestamps;
         self.data_gen.set(self.data_gen.get().wrapping_add(1));
         self.rebuild_timeline();
+        if let Some(layer) = self
+            .selected_layer
+            .borrow()
+            .as_deref()
+            .and_then(|id| self.current_layer(id))
+        {
+            self.ensure_layer_capabilities(layer);
+        }
 
         let len = self.timeline.borrow().len();
         if len == 0 {

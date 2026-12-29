@@ -1,11 +1,14 @@
 //! Offline invariant tests for the FFI client boundary. No network calls.
 
-use crate::RegenschirmClient;
+use crate::{FfiAppSettings, RegenschirmClient};
 use chrono::{Duration, FixedOffset, Utc};
-use regenschirm_core::api::{WeatherRecord, WeatherResponse};
+use regenschirm_core::api::{CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse};
 use regenschirm_core::cache::{weather_key, Cache};
+use regenschirm_core::i18n::{Lang, tr_lang};
+use regenschirm_core::settings::AppSettings;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Barrier};
 
 struct TempDir(PathBuf);
 
@@ -211,4 +214,111 @@ fn cached_edge_numeric_values_render_without_panicking() {
     assert!(snap.precip_chart.columns.is_finite() && snap.precip_chart.columns > 0.0);
     assert!(snap.precip_chart.ticks.iter().all(|tick| tick.y.is_finite()));
     assert!(!snap.sources.is_empty());
+}
+
+#[test]
+fn concurrent_clients_keep_their_own_language() {
+    let _guard = crate::tests::lock();
+    let global = regenschirm_core::i18n::lang();
+    let dir = TempDir::new("languages");
+    let cache = Cache::new(dir.path().to_path_buf());
+    let (lat, lon) = (52.52, 13.405);
+    cache.save(
+        "current",
+        lat,
+        lon,
+        &CurrentResponse {
+            weather: CurrentWeather {
+                timestamp: Utc::now().to_rfc3339(),
+                source_id: None,
+                icon: Some("cloudy".into()),
+                condition: Some("cloudy".into()),
+                temperature: Some(10.0),
+                dew_point: None,
+                relative_humidity: Some(50.0),
+                pressure_msl: None,
+                visibility: None,
+                cloud_cover: None,
+                precipitation_60: None,
+                sunshine_60: None,
+                solar_60: None,
+                wind_speed_10: None,
+                wind_direction_10: None,
+                wind_gust_speed_10: None,
+            },
+            sources: Vec::new(),
+            fallback: false,
+        },
+    );
+    let settings = FfiAppSettings::from(&AppSettings::default());
+    let make_client = |language: &str| {
+        let client = RegenschirmClient::new(dir.path().to_string_lossy().into_owned());
+        client.update_settings(settings.clone(), language.to_string(), false);
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        client
+    };
+    let de = Arc::new(make_client("de"));
+    let fr = Arc::new(make_client("fr"));
+    let barrier = Arc::new(Barrier::new(2));
+    let de_thread = {
+        let client = de.clone();
+        let barrier = barrier.clone();
+        let settings = settings.clone();
+        std::thread::spawn(move || {
+            for _ in 0..100 {
+                barrier.wait();
+                assert_eq!(
+                    client.tr("Cloud cover".into()),
+                    tr_lang(Lang::De, "Cloud cover")
+                );
+                assert!(client.list_map_layers().iter().any(|l| {
+                    l.title == tr_lang(Lang::De, "Temperature (ICON)")
+                }));
+                let snap = client.snapshot();
+                assert!(snap.tiles.iter().any(|tile| {
+                    tile.kind == crate::FfiMetricKind::Humidity
+                        && tile.title == tr_lang(Lang::De, "Humidity")
+                }));
+                let result = client.check_saved_place_notifications(
+                    "Europe/Berlin".into(),
+                    settings.clone(),
+                    "de".into(),
+                    false,
+                );
+                assert!(result.events.is_empty());
+            }
+        })
+    };
+    let fr_thread = {
+        let client = fr.clone();
+        let barrier = barrier.clone();
+        let settings = settings.clone();
+        std::thread::spawn(move || {
+            for _ in 0..100 {
+                barrier.wait();
+                assert_eq!(
+                    client.tr("Cloud cover".into()),
+                    tr_lang(Lang::Fr, "Cloud cover")
+                );
+                assert!(client.list_map_layers().iter().any(|l| {
+                    l.title == tr_lang(Lang::Fr, "Temperature (ICON)")
+                }));
+                let snap = client.snapshot();
+                assert!(snap.tiles.iter().any(|tile| {
+                    tile.kind == crate::FfiMetricKind::Humidity
+                        && tile.title == tr_lang(Lang::Fr, "Humidity")
+                }));
+                let result = client.check_saved_place_notifications(
+                    "Europe/Berlin".into(),
+                    settings.clone(),
+                    "fr".into(),
+                    false,
+                );
+                assert!(result.events.is_empty());
+            }
+        })
+    };
+    de_thread.join().unwrap();
+    fr_thread.join().unwrap();
+    assert_eq!(regenschirm_core::i18n::lang(), global);
 }

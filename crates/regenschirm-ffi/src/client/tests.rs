@@ -142,6 +142,15 @@ use super::map::station_detail_time;
         assert_eq!(precip.legend.unit, "mm / 3 h");
         assert!(precip.legend.stops.iter().any(|s| s.label == "0.1" || s.label == "0,1"));
 
+        // Pre-seed capabilities so the FFI test never hits the network.
+        let start = Utc::now() + chrono::Duration::hours(2);
+        regenschirm_core::map_layers::cache_layer_time_capabilities(
+            &regenschirm_core::map_layers::DWD_TEMP,
+            regenschirm_core::map_layers::LayerTimeCapabilities {
+                times: (0..4).map(|h| start + chrono::Duration::hours(h)).collect(),
+                reference_time: None,
+            },
+        );
         let timeline = client.map_layer_timeline("model-temp".into(), Vec::new());
         assert!(timeline.iter().any(|s| s.is_model));
         assert!(timeline.windows(2).all(|w| !w[0].is_model || w[1].is_model));
