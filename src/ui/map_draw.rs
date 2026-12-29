@@ -8,6 +8,7 @@
 use crate::i18n::tr;
 use regenschirm_core::map_layers::{legend_label, MapLayer, MapLayerLegend, MapLayerLegendStyle};
 use regenschirm_core::road_weather::{IceRisk, RoadCluster};
+use regenschirm_core::wind_field::{self, WindGrid};
 use regenschirm_core::stations::StationCluster;
 use crate::storms::StormData;
 use crate::units::Units;
@@ -810,6 +811,180 @@ fn draw_wind_barb_legend(
     }
 }
 
+pub(super) const WIND_PARTICLE_COUNT: usize = 350;
+const WIND_TRAIL_LEN: usize = 6;
+/// Visual advection speed in screen pixels per second per m/s of wind.
+const WIND_VISUAL_SPEED: f64 = 4.0;
+
+#[derive(Clone)]
+pub(super) struct WindParticle {
+    pub lat: f64,
+    pub lon: f64,
+    age: f32,
+    max_age: f32,
+    trail: [(f64, f64); WIND_TRAIL_LEN],
+    trail_len: usize,
+}
+
+pub(super) struct WindRng(u64);
+
+impl WindRng {
+    pub(super) fn new(seed: u64) -> Self {
+        Self(seed | 1)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn next_f64(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+fn spawn_wind_particle(rng: &mut WindRng, bounds: (f64, f64, f64, f64)) -> WindParticle {
+    let (north, south, west, east) = bounds;
+    let lat = south + rng.next_f64() * (north - south);
+    let lon = west + rng.next_f64() * (east - west);
+    WindParticle {
+        lat,
+        lon,
+        age: 0.0,
+        max_age: 1.2 + rng.next_f64() as f32 * 1.8,
+        trail: [(lat, lon); WIND_TRAIL_LEN],
+        trail_len: 1,
+    }
+}
+
+fn push_wind_trail(particle: &mut WindParticle) {
+    let point = (particle.lat, particle.lon);
+    if particle.trail_len < WIND_TRAIL_LEN {
+        particle.trail[particle.trail_len] = point;
+        particle.trail_len += 1;
+    } else {
+        particle.trail.copy_within(1..WIND_TRAIL_LEN, 0);
+        particle.trail[WIND_TRAIL_LEN - 1] = point;
+    }
+}
+
+fn wind_bounds(grid: &WindGrid, view: (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    let north = view.0.min(grid.north);
+    let south = view.1.max(grid.south);
+    let west = view.2.max(grid.west);
+    let east = view.3.min(grid.east);
+    (north > south && east > west).then_some((north, south, west, east))
+}
+
+/// Advance the particle set by one frame; respawn expired or out-of-view
+/// particles so density stays even across pans and zooms.
+pub(super) fn step_wind_particles(
+    particles: &mut Vec<WindParticle>,
+    grid: &WindGrid,
+    view: (f64, f64, f64, f64),
+    zoom: f64,
+    dt: f32,
+    rng: &mut WindRng,
+) {
+    let Some(bounds) = wind_bounds(grid, view) else {
+        particles.clear();
+        return;
+    };
+    if particles.is_empty() {
+        for _ in 0..WIND_PARTICLE_COUNT {
+            particles.push(spawn_wind_particle(rng, bounds));
+        }
+        return;
+    }
+    let zoom = zoom.clamp(0.0, 22.0);
+    let lat_rad = ((bounds.0 + bounds.1) * 0.5).to_radians();
+    let meters_per_px = (40_075_016.686 * lat_rad.cos() / (512.0 * 2f64.powf(zoom))).max(1.0);
+    for particle in particles.iter_mut() {
+        particle.age += dt;
+        let in_bounds = particle.lat >= bounds.1
+            && particle.lat <= bounds.0
+            && particle.lon >= bounds.2
+            && particle.lon <= bounds.3;
+        let Some((u, v)) = grid.sample(particle.lat, particle.lon) else {
+            *particle = spawn_wind_particle(rng, bounds);
+            continue;
+        };
+        if !in_bounds || particle.age >= particle.max_age {
+            *particle = spawn_wind_particle(rng, bounds);
+            continue;
+        }
+        let metres = WIND_VISUAL_SPEED * dt as f64 * meters_per_px;
+        let dlat = v as f64 * metres / 111_320.0;
+        let dlon = u as f64 * metres
+            / (111_320.0 * particle.lat.to_radians().cos().max(0.15));
+        particle.lat = (particle.lat + dlat).clamp(-85.0, 85.0);
+        particle.lon += dlon;
+        if grid.sample(particle.lat, particle.lon).is_none() {
+            *particle = spawn_wind_particle(rng, bounds);
+        } else {
+            push_wind_trail(particle);
+        }
+    }
+}
+
+/// Draw the animated wind-flow particles as short, speed-coloured streaks.
+pub(super) fn draw_wind_particles(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    viewport: &shumate::Viewport,
+    grid: &WindGrid,
+    particles: &[WindParticle],
+) {
+    if w <= 0 || h <= 0 || particles.is_empty() {
+        return;
+    }
+    cr.set_line_cap(gtk::cairo::LineCap::Round);
+    cr.set_line_join(gtk::cairo::LineJoin::Round);
+    for particle in particles {
+        let (u, v) = grid.sample(particle.lat, particle.lon).unwrap_or((0.0, 0.0));
+        let [r, g, b, a] = wind_field::speed_color_rgba(u.hypot(v));
+        let mut previous: Option<(f64, f64)> = None;
+        cr.new_path();
+        for &(lat, lon) in particle.trail.iter().take(particle.trail_len) {
+            let (x, y) = viewport.location_to_widget_coords(area, lat, lon);
+            if !x.is_finite() || !y.is_finite() {
+                previous = None;
+                continue;
+            }
+            if let Some((px, py)) = previous {
+                cr.move_to(px, py);
+                cr.line_to(x, y);
+            }
+            previous = Some((x, y));
+        }
+        cr.set_source_rgba(
+            r as f64 / 255.0,
+            g as f64 / 255.0,
+            b as f64 / 255.0,
+            (a as f64 / 255.0) * 0.85,
+        );
+        cr.set_line_width(1.6);
+        let _ = cr.stroke();
+        if let Some((x, y)) = previous {
+            cr.new_path();
+            cr.arc(x, y, 1.25, 0.0, std::f64::consts::TAU);
+            cr.set_source_rgba(
+                r as f64 / 255.0,
+                g as f64 / 255.0,
+                b as f64 / 255.0,
+                (a as f64 / 255.0).min(0.95),
+            );
+            let _ = cr.fill();
+        }
+    }
+}
+
 pub(super) struct Legend {
     pub(super) root: gtk::Widget,
     pub(super) intensity: gtk::Widget,
@@ -991,6 +1166,45 @@ mod tests {
             Some(at("2026-12-17T10:02:00+00:00")),
         );
         assert_eq!(next_warning_expiry(&warnings, at("2026-12-17T10:02:00+00:00")), None);
+    }
+
+    #[test]
+    fn wind_particles_advect_and_respawn() {
+        let grid = WindGrid {
+            width: 3,
+            height: 2,
+            north: 50.0,
+            south: 49.5,
+            west: 10.0,
+            east: 10.75,
+            u: vec![10.0; 6],
+            v: vec![5.0; 6],
+        };
+        let view = (49.9, 49.6, 10.1, 10.6);
+        let particle = WindParticle {
+            lat: 49.75,
+            lon: 10.375,
+            age: 0.0,
+            max_age: 10.0,
+            trail: [(49.75, 10.375); WIND_TRAIL_LEN],
+            trail_len: 1,
+        };
+        let mut particles = vec![particle];
+        let mut rng = WindRng::new(7);
+        step_wind_particles(&mut particles, &grid, view, 7.0, 0.033, &mut rng);
+        let moved = &particles[0];
+        assert!(moved.lon > 10.375);
+        assert!(moved.lat > 49.75);
+        assert_eq!(moved.trail_len, 2);
+        assert_eq!(moved.trail[0], (49.75, 10.375));
+        // An expired particle is respawned inside the grid/view overlap.
+        particles[0].age = 11.0;
+        step_wind_particles(&mut particles, &grid, view, 7.0, 0.033, &mut rng);
+        let respawned = &particles[0];
+        assert!((49.6..=49.9).contains(&respawned.lat));
+        assert!((10.1..=10.6).contains(&respawned.lon));
+        assert_eq!(respawned.age, 0.0);
+        assert_eq!(respawned.trail_len, 1);
     }
 
     #[test]

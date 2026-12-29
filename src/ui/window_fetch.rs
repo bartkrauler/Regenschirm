@@ -177,8 +177,10 @@ impl Ctx {
 
     /// Refresh button / F5: in automatic mode follow the user before loading.
     pub(super) fn refresh_all(&self) {
-        // A manual refresh also re-tries a provider that was backed off.
+        // A manual refresh also re-tries providers that were backed off.
         regenschirm_core::provider::reset_brightsky_backoff();
+        regenschirm_core::wind_field::reset_backoff();
+        self.map.refresh_wind();
         if self.settings.string("location-mode") == "auto" {
             self.recheck_location(true);
         } else {

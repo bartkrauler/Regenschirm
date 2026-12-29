@@ -86,11 +86,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path as ComposePath
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -147,13 +149,28 @@ import uniffi.regenschirm_ffi.FfiStationDetail
 import uniffi.regenschirm_ffi.FfiStormMonitorEntry
 import uniffi.regenschirm_ffi.FfiTimelineSlot
 import uniffi.regenschirm_ffi.FfiWarningPopup
+import uniffi.regenschirm_ffi.FfiWindGrid
+import uniffi.regenschirm_ffi.FfiWindSpeedBand
 import java.io.File
 import java.io.IOException
 import java.time.OffsetDateTime
 import java.time.Instant
 import java.util.LinkedHashMap
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sinh
+import kotlin.math.tan
+import kotlin.random.Random
 
 private const val RADAR_SOURCE = "regenschirm-radar"
 private const val RADAR_LAYER = "regenschirm-radar-layer"
@@ -346,6 +363,7 @@ fun RadarCard(
     hasRoadWeather: Boolean = false,
     hasPrecipType: Boolean = false,
     radarCoverage: String = "",
+    hasWindFlow: Boolean = false,
     quotaNote: String? = null,
     focusToken: Int,
     dataVersion: Int,
@@ -365,6 +383,10 @@ fun RadarCard(
     }
     var showPrecipType by remember(hasPrecipType) { mutableStateOf(false) }
     var precipLegend by remember(hasPrecipType) { mutableStateOf<FfiMapLayerLegend?>(null) }
+    var showWindFlow by remember(hasWindFlow) { mutableStateOf(false) }
+    var windLegend by remember(hasWindFlow) { mutableStateOf<FfiMapLayerLegend?>(null) }
+    var windBands by remember(hasWindFlow) { mutableStateOf<List<FfiWindSpeedBand>>(emptyList()) }
+    var windGrid by remember(lat, lon) { mutableStateOf<FfiWindGrid?>(null) }
     var mapLayers by remember(lat, lon, hasSatellite) {
         mutableStateOf<List<FfiMapLayerInfo>>(emptyList())
     }
@@ -383,6 +405,15 @@ fun RadarCard(
     LaunchedEffect(hasPrecipType, dataVersion) {
         if (hasPrecipType) {
             precipLegend = withContext(Dispatchers.IO) { viewModel.precipTypeLegend() }
+        }
+    }
+    LaunchedEffect(hasWindFlow, dataVersion) {
+        if (hasWindFlow) {
+            val (legend, bands) = withContext(Dispatchers.IO) {
+                viewModel.windParticlesLegend() to viewModel.windParticlesBands()
+            }
+            windLegend = legend
+            windBands = bands
         }
     }
 
@@ -672,6 +703,30 @@ fun RadarCard(
             }
         }
     }
+    val windHour = currentSlot?.timestamp?.let { parseTimelineInstant(it)?.epochSecond?.div(3600) }
+    val windTimeIso = currentSlot?.timestamp
+    val latestWindHour = rememberUpdatedState(windHour)
+    val latestWindTimeIso = rememberUpdatedState(windTimeIso)
+    LaunchedEffect(showWindFlow, hasWindFlow, lat, lon) {
+        if (!showWindFlow || !hasWindFlow) return@LaunchedEffect
+        snapshotFlow { mapVisibility.visible }.first { it }
+        var doneKey: Pair<Long?, Int>? = null
+        while (true) {
+            val requestKey = latestWindHour.value to latestDataVersion
+            if (requestKey == doneKey) {
+                snapshotFlow { latestWindHour.value to latestDataVersion }
+                    .first { it != doneKey }
+                continue
+            }
+            val loaded = withContext(Dispatchers.IO) {
+                viewModel.fetchWindGrid(latestWindTimeIso.value)
+            }
+            doneKey = requestKey
+            // Keep the previous grid visible while the next one loads; drop it
+            // on failure so the map never shows another slot's wind.
+            windGrid = loaded
+        }
+    }
     LaunchedEffect(showStations, stationViewport) {
         val vp = stationViewport
         if (!showStations || vp == null) {
@@ -765,7 +820,7 @@ fun RadarCard(
         if (autoplayState.value) playing = true
     }
 
-    LaunchedEffect(autoplay, hasStorms, hasRadar, hasSatellite, hasPrecipType) {
+    LaunchedEffect(autoplay, hasStorms, hasRadar, hasSatellite, hasPrecipType, hasWindFlow) {
         if (autoplay) playing = true
         if (!hasStorms) showStorms = false
         if (!hasRadar) showRain = false
@@ -776,6 +831,10 @@ fun RadarCard(
         if (!hasStations) showStations = false
         if (!hasRoadWeather) showRoadWeather = false
         if (!hasPrecipType) showPrecipType = false
+        if (!hasWindFlow) {
+            showWindFlow = false
+            windGrid = null
+        }
     }
     LaunchedEffect(roadWeatherAvailable) {
         if (!roadWeatherAvailable) showRoadWeather = false
@@ -892,6 +951,12 @@ fun RadarCard(
                         showPrecipType = showPrecipType,
                         precipTypeOverlay = if (precipOverlayShown) precipOverlay else null,
                         onTogglePrecipType = { showPrecipType = !showPrecipType },
+                        hasWindFlow = hasWindFlow,
+                        showWindFlow = showWindFlow && hasWindFlow,
+                        windGrid = windGrid,
+                        windBands = windBands,
+                        onToggleWindFlow = { showWindFlow = !showWindFlow },
+                        mapVisible = mapVisible,
                         mapLayerOptions = mapLayers,
                         selectedLayerId = selectedLayer?.id,
                         showSatellite = needMapLayer && mapOverlay != null,
@@ -1199,6 +1264,19 @@ fun RadarCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
+            }
+            if (showWindFlow && hasWindFlow) {
+                windLegend?.let { legend ->
+                    ModelLayerLegend(legend, tr = tr)
+                    windGrid?.attribution?.takeIf { it.isNotBlank() }?.let { attribution ->
+                        Text(
+                            text = attribution,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
             }
             RadarLegend(
                 showRadar = hasRadar && !currentIsModel && !precipOverlayShown,
@@ -1999,6 +2077,12 @@ private fun RadarMap(
     showPrecipType: Boolean,
     precipTypeOverlay: RadarFrameImage?,
     onTogglePrecipType: () -> Unit,
+    hasWindFlow: Boolean,
+    showWindFlow: Boolean,
+    windGrid: FfiWindGrid?,
+    windBands: List<FfiWindSpeedBand>,
+    onToggleWindFlow: () -> Unit,
+    mapVisible: Boolean,
     mapLayerOptions: List<uniffi.regenschirm_ffi.FfiMapLayerInfo>,
     selectedLayerId: String?,
     hasStations: Boolean,
@@ -2048,8 +2132,9 @@ private fun RadarMap(
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember(dark) { mutableStateOf<Style?>(null) }
     var bearing by remember(dark) { mutableFloatStateOf(0f) }
+    var windCamera by remember { mutableStateOf<WindCamera?>(null) }
     var layersExpanded by remember { mutableStateOf(false) }
-    val anyLayer = hasRadar || hasStorms || hasWarnings || hasPrecipType ||
+    val anyLayer = hasRadar || hasStorms || hasWarnings || hasPrecipType || hasWindFlow ||
         mapLayerOptions.isNotEmpty() || hasStations || hasRoadWeather
     LaunchedEffect(anyLayer) { if (!anyLayer) layersExpanded = false }
     BackHandler(enabled = layersExpanded) { layersExpanded = false }
@@ -2094,6 +2179,25 @@ private fun RadarMap(
         }
     }
 
+    LaunchedEffect(showWindFlow, mapVisible, mapLibreMap, mapView) {
+        val map = mapLibreMap
+        val view = mapView
+        if (showWindFlow && map != null && view != null) {
+            val position = map.cameraPosition
+            val target = position.target
+            if (target != null && view.width > 0 && view.height > 0) {
+                windCamera = windCameraFor(
+                    target.latitude,
+                    target.longitude,
+                    position.zoom,
+                    position.bearing.toDouble(),
+                    view.width.toDouble(),
+                    view.height.toDouble(),
+                    view.resources.displayMetrics.density.toDouble(),
+                )
+            }
+        }
+    }
     LaunchedEffect(showStations, mapLibreMap, mapView) {
         val map = mapLibreMap
         val view = mapView
@@ -2148,11 +2252,29 @@ private fun RadarMap(
                         view.getMapAsync { map ->
                             if (view in destroyedViews || mapView !== view) return@getMapAsync
                             mapLibreMap = map
+                            fun captureWindCamera() {
+                                val position = map.cameraPosition
+                                val target = position.target ?: return
+                                val width = view.width
+                                val height = view.height
+                                if (width > 0 && height > 0) {
+                                    windCamera = windCameraFor(
+                                        target.latitude,
+                                        target.longitude,
+                                        position.zoom,
+                                        position.bearing.toDouble(),
+                                        width.toDouble(),
+                                        height.toDouble(),
+                                        view.resources.displayMetrics.density.toDouble(),
+                                    )
+                                }
+                            }
                             if (centerLat != null && centerLon != null) {
                                 map.cameraPosition = CameraPosition.Builder()
                                     .target(LatLng(centerLat, centerLon))
                                     .zoom(7.0)
                                     .build()
+                                captureWindCamera()
                             }
                             map.addOnMapClickListener { latLng ->
                                 if (layersExpanded) {
@@ -2227,10 +2349,13 @@ private fun RadarMap(
                             map.uiSettings.isCompassEnabled = false
                             map.uiSettings.isLogoEnabled = false
                             map.uiSettings.isAttributionEnabled = false
+                            map.uiSettings.isTiltGesturesEnabled = false
                             map.addOnCameraMoveListener {
                                 bearing = map.cameraPosition.bearing.toFloat()
+                                captureWindCamera()
                             }
                             map.addOnCameraIdleListener {
+                                captureWindCamera()
                                 val vp = stationViewportFor(map, view)
                                 if (vp != null) {
                                     currentOnRoadAvailability(vp)
@@ -2259,6 +2384,16 @@ private fun RadarMap(
                         styleReady = null
                     }
                 },
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+
+        if (showWindFlow && windGrid != null) {
+            WindFlowOverlay(
+                grid = windGrid,
+                camera = windCamera,
+                bands = windBands,
+                active = mapVisible && showWindFlow,
                 modifier = Modifier.matchParentSize(),
             )
         }
@@ -2361,7 +2496,7 @@ private fun RadarMap(
                             )
                         }
                         val timedLayers = mapLayerOptions.filter { it.supportsTime }
-                        if (timedLayers.isNotEmpty()) {
+                        if (timedLayers.isNotEmpty() || hasWindFlow) {
                             Text(
                                 text = tr("Model forecast"),
                                 style = MaterialTheme.typography.labelLarge,
@@ -2376,6 +2511,14 @@ private fun RadarMap(
                                     icon = mapLayerIcon(layer.kind),
                                     label = label,
                                     onClick = { onSelectMapLayer(layer) },
+                                )
+                            }
+                            if (hasWindFlow) {
+                                MapLayerOption(
+                                    selected = showWindFlow,
+                                    icon = Icons.Filled.Air,
+                                    label = tr("Wind flow (ICON)"),
+                                    onClick = onToggleWindFlow,
                                 )
                             }
                         }
@@ -2752,6 +2895,361 @@ private fun RadarMap(
 internal fun isPrecipTypeSlotCurrent(timestamp: String?, now: Instant = Instant.now()): Boolean {
     val instant = parseTimelineInstant(timestamp ?: return false) ?: return false
     return !instant.isAfter(now.plusSeconds(30))
+}
+
+internal const val WIND_PARTICLE_COUNT = 350
+internal const val WIND_TRAIL_LENGTH = 6
+private const val WIND_VISUAL_SPEED = 4.0
+private const val MAP_WORLD_SIZE = 512.0
+private const val MAX_MERCATOR_LAT = 85.05112878
+
+internal data class WindCamera(
+    val centerLat: Double,
+    val centerLon: Double,
+    val zoom: Double,
+    val bearing: Double,
+    val density: Double,
+    val north: Double,
+    val south: Double,
+    val west: Double,
+    val east: Double,
+)
+
+internal class WindParticle(
+    var lat: Double,
+    var lon: Double,
+    var age: Float,
+    var maxAge: Float,
+) {
+    val trailLat = DoubleArray(WIND_TRAIL_LENGTH)
+    val trailLon = DoubleArray(WIND_TRAIL_LENGTH)
+    var trailCount: Int = 0
+}
+
+private class WindParticleField {
+    val particles = ArrayList<WindParticle>(WIND_PARTICLE_COUNT)
+    var version by mutableIntStateOf(0)
+}
+
+private fun mercatorX(lon: Double): Double = (lon + 180.0) / 360.0
+
+private fun mercatorY(lat: Double): Double {
+    val r = Math.toRadians(lat.coerceIn(-MAX_MERCATOR_LAT, MAX_MERCATOR_LAT))
+    return 0.5 - ln(tan(r) + 1.0 / cos(r)) / (2.0 * PI)
+}
+
+internal fun windCameraFor(
+    centerLat: Double,
+    centerLon: Double,
+    zoom: Double,
+    bearing: Double,
+    width: Double,
+    height: Double,
+    density: Double,
+): WindCamera {
+    val clampedLat = centerLat.coerceIn(-MAX_MERCATOR_LAT, MAX_MERCATOR_LAT)
+    val world = MAP_WORLD_SIZE * density * 2.0.pow(zoom.coerceIn(0.0, 22.0))
+    val cx = mercatorX(centerLon) * world
+    val cy = mercatorY(clampedLat) * world
+    val b = Math.toRadians(bearing)
+    val cosB = cos(b)
+    val sinB = sin(b)
+    var north = -90.0
+    var south = 90.0
+    var west = 180.0
+    var east = -180.0
+    for ((sx, sy) in listOf(
+        0.0 to 0.0,
+        width to 0.0,
+        0.0 to height,
+        width to height,
+    )) {
+        val dxs = sx - width / 2.0
+        val dys = sy - height / 2.0
+        val dx = dxs * cosB - dys * sinB
+        val dy = dxs * sinB + dys * cosB
+        val nx = (cx + dx) / world
+        val ny = (cy + dy) / world
+        val lon = nx * 360.0 - 180.0
+        val lat = Math.toDegrees(atan(sinh(PI * (1.0 - 2.0 * ny))))
+        north = max(north, lat)
+        south = min(south, lat)
+        west = min(west, lon)
+        east = max(east, lon)
+    }
+    return WindCamera(clampedLat, centerLon, zoom, bearing, density, north, south, west, east)
+}
+
+internal fun projectWindPoint(
+    lat: Double,
+    lon: Double,
+    camera: WindCamera,
+    width: Float,
+    height: Float,
+): androidx.compose.ui.geometry.Offset {
+    val world = MAP_WORLD_SIZE * camera.density * 2.0.pow(camera.zoom.coerceIn(0.0, 22.0))
+    val dx = (mercatorX(lon) - mercatorX(camera.centerLon)) * world
+    val dy = (mercatorY(lat) - mercatorY(camera.centerLat)) * world
+    val b = Math.toRadians(camera.bearing)
+    val cosB = cos(b)
+    val sinB = sin(b)
+    val sx = dx * cosB + dy * sinB
+    val sy = -dx * sinB + dy * cosB
+    return androidx.compose.ui.geometry.Offset(
+        (width / 2.0 + sx).toFloat(),
+        (height / 2.0 + sy).toFloat(),
+    )
+}
+
+internal fun sampleWindGrid(grid: FfiWindGrid, lat: Double, lon: Double): Pair<Float, Float>? {
+    val w = grid.width.toInt()
+    val h = grid.height.toInt()
+    if (w <= 0 || h <= 0 || grid.u.size < w * h || grid.v.size < w * h) return null
+    if (!lat.isFinite() || !lon.isFinite()) return null
+    if (lat < grid.south || lat > grid.north || lon < grid.west || lon > grid.east) return null
+    if (!(grid.east > grid.west) || !(grid.north > grid.south)) return null
+    val maxCol = (w - 1).toDouble()
+    val maxRow = (h - 1).toDouble()
+    val fx = (((lon - grid.west) / (grid.east - grid.west)) * w - 0.5)
+        .coerceIn(0.0, max(0.0, maxCol))
+    val fy = (((grid.north - lat) / (grid.north - grid.south)) * h - 0.5)
+        .coerceIn(0.0, max(0.0, maxRow))
+    val c0 = floor(fx).toInt()
+    val r0 = floor(fy).toInt()
+    val c1 = min(c0 + 1, w - 1)
+    val r1 = min(r0 + 1, h - 1)
+    val tx = (fx - c0).toFloat()
+    val ty = (fy - r0).toFloat()
+    fun at(values: List<Float>, row: Int, col: Int): Float {
+        val value = values[row * w + col]
+        return if (value.isFinite()) value else 0f
+    }
+    fun interp(values: List<Float>): Float {
+        val top = at(values, r0, c0) + (at(values, r0, c1) - at(values, r0, c0)) * tx
+        val bottom = at(values, r1, c0) + (at(values, r1, c1) - at(values, r1, c0)) * tx
+        return top + (bottom - top) * ty
+    }
+    return interp(grid.u) to interp(grid.v)
+}
+
+internal fun spawnWindParticle(
+    random: Random,
+    north: Double,
+    south: Double,
+    west: Double,
+    east: Double,
+): WindParticle {
+    val lat = south + random.nextDouble() * (north - south)
+    val lon = west + random.nextDouble() * (east - west)
+    val particle = WindParticle(
+        lat = lat,
+        lon = lon,
+        age = 0f,
+        maxAge = 1.2f + random.nextFloat() * 1.8f,
+    )
+    particle.trailLat[0] = lat
+    particle.trailLon[0] = lon
+    particle.trailCount = 1
+    return particle
+}
+
+private fun resetWindParticle(
+    particle: WindParticle,
+    random: Random,
+    north: Double,
+    south: Double,
+    west: Double,
+    east: Double,
+) {
+    val fresh = spawnWindParticle(random, north, south, west, east)
+    particle.lat = fresh.lat
+    particle.lon = fresh.lon
+    particle.age = fresh.age
+    particle.maxAge = fresh.maxAge
+    particle.trailLat[0] = fresh.trailLat[0]
+    particle.trailLon[0] = fresh.trailLon[0]
+    particle.trailCount = 1
+}
+
+private fun pushWindTrail(particle: WindParticle) {
+    if (particle.trailCount < WIND_TRAIL_LENGTH) {
+        particle.trailLat[particle.trailCount] = particle.lat
+        particle.trailLon[particle.trailCount] = particle.lon
+        particle.trailCount++
+    } else {
+        for (i in 0 until WIND_TRAIL_LENGTH - 1) {
+            particle.trailLat[i] = particle.trailLat[i + 1]
+            particle.trailLon[i] = particle.trailLon[i + 1]
+        }
+        particle.trailLat[WIND_TRAIL_LENGTH - 1] = particle.lat
+        particle.trailLon[WIND_TRAIL_LENGTH - 1] = particle.lon
+    }
+}
+
+internal fun windColorForSpeed(speedMs: Float, bands: List<Pair<Float?, Color>>): Color {
+    val kmh = if (speedMs.isFinite()) speedMs.coerceAtLeast(0f) * 3.6f else 0f
+    val band = bands.firstOrNull { (maxKmh, _) -> maxKmh == null || kmh < maxKmh }
+        ?: bands.lastOrNull()
+    return band?.second ?: Color.Gray
+}
+
+internal fun stepWindParticles(
+    particles: MutableList<WindParticle>,
+    grid: FfiWindGrid,
+    camera: WindCamera,
+    dtSeconds: Float,
+    random: Random = Random.Default,
+) {
+    val north = min(camera.north, grid.north)
+    val south = max(camera.south, grid.south)
+    val west = max(camera.west, grid.west)
+    val east = min(camera.east, grid.east)
+    if (!(north > south) || !(east > west)) return
+    if (particles.isEmpty()) {
+        repeat(WIND_PARTICLE_COUNT) {
+            particles.add(spawnWindParticle(random, north, south, west, east))
+        }
+        return
+    }
+    val midLat = ((north + south) * 0.5).coerceIn(-MAX_MERCATOR_LAT, MAX_MERCATOR_LAT)
+    val world = MAP_WORLD_SIZE * camera.density * 2.0.pow(camera.zoom.coerceIn(0.0, 22.0))
+    val metersPerPixel = max(40_075_016.686 * cos(Math.toRadians(midLat)) / world, 1.0)
+    val dt = dtSeconds.coerceIn(0f, 0.1f).toDouble()
+    val metresPerSpeed = dt * WIND_VISUAL_SPEED * metersPerPixel
+    for (particle in particles) {
+        particle.age += dtSeconds.coerceAtLeast(0f)
+        val wind = sampleWindGrid(grid, particle.lat, particle.lon)
+        val inBounds = particle.lat in south..north && particle.lon in west..east
+        if (wind == null || !inBounds || particle.age >= particle.maxAge) {
+            resetWindParticle(particle, random, north, south, west, east)
+            continue
+        }
+        val dLat = wind.second * metresPerSpeed / 111_320.0
+        val dLon = wind.first * metresPerSpeed /
+            (111_320.0 * max(cos(Math.toRadians(particle.lat)), 0.15))
+        val newLat = (particle.lat + dLat).coerceIn(-85.0, 85.0)
+        val newLon = particle.lon + dLon
+        if (sampleWindGrid(grid, newLat, newLon) == null ||
+            newLat !in south..north || newLon !in west..east
+        ) {
+            resetWindParticle(particle, random, north, south, west, east)
+        } else {
+            particle.lat = newLat
+            particle.lon = newLon
+            pushWindTrail(particle)
+        }
+    }
+}
+
+@Composable
+private fun WindFlowOverlay(
+    grid: FfiWindGrid?,
+    camera: WindCamera?,
+    bands: List<FfiWindSpeedBand>,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val currentGrid = grid ?: return
+    val currentCamera = camera ?: return
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> resumed = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> resumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val field = remember { WindParticleField() }
+    val latestGrid by rememberUpdatedState(currentGrid)
+    val latestCamera by rememberUpdatedState(currentCamera)
+    val latestActive by rememberUpdatedState(active)
+    val colorBands = remember(bands) {
+        bands.map { band ->
+            val color = runCatching {
+                Color(android.graphics.Color.parseColor(band.colorHex))
+            }.getOrElse { Color.Gray }
+            band.maxKmh?.toFloat() to color
+        }
+    }
+    LaunchedEffect(currentGrid, active, resumed) {
+        if (!active || !resumed) return@LaunchedEffect
+        val random = Random(0x5EED)
+        var lastStepNanos = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (!latestActive || !resumed) {
+                    lastStepNanos = 0L
+                } else if (lastStepNanos == 0L) {
+                    lastStepNanos = now
+                    stepWindParticles(field.particles, latestGrid, latestCamera, 0.016f, random)
+                    field.version++
+                } else if (now - lastStepNanos >= 33_000_000L) {
+                    val dt = ((now - lastStepNanos) / 1_000_000_000.0)
+                        .toFloat()
+                        .coerceIn(0.016f, 0.066f)
+                    stepWindParticles(field.particles, latestGrid, latestCamera, dt, random)
+                    field.version++
+                    lastStepNanos = now
+                }
+            }
+        }
+    }
+    ComposeCanvas(modifier = modifier) {
+        if (field.version < 0) return@ComposeCanvas
+        val path = ComposePath()
+        val stroke = Stroke(width = 1.6.dp.toPx())
+        for (particle in field.particles) {
+            if (particle.trailCount < 2) continue
+            val wind = sampleWindGrid(currentGrid, particle.lat, particle.lon) ?: continue
+            val speed = hypot(wind.first.toDouble(), wind.second.toDouble()).toFloat()
+            val color = windColorForSpeed(speed, colorBands)
+            path.reset()
+            var started = false
+            for (i in 0 until particle.trailCount) {
+                val point = projectWindPoint(
+                    particle.trailLat[i],
+                    particle.trailLon[i],
+                    currentCamera,
+                    size.width,
+                    size.height,
+                )
+                if (!point.x.isFinite() || !point.y.isFinite()) {
+                    started = false
+                    continue
+                }
+                if (!started) {
+                    path.moveTo(point.x, point.y)
+                    started = true
+                } else {
+                    path.lineTo(point.x, point.y)
+                }
+            }
+            drawPath(path, color.copy(alpha = 0.85f), style = stroke)
+            val head = projectWindPoint(
+                particle.lat,
+                particle.lon,
+                currentCamera,
+                size.width,
+                size.height,
+            )
+            if (head.x.isFinite() && head.y.isFinite() &&
+                head.x in -8f..(size.width + 8f) && head.y in -8f..(size.height + 8f)
+            ) {
+                drawCircle(
+                    color = color.copy(alpha = 0.95f),
+                    radius = 1.25.dp.toPx(),
+                    center = head,
+                )
+            }
+        }
+    }
 }
 
 private fun userGeoJson(lat: Double, lon: Double): String =

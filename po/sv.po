@@ -1978,3 +1978,12 @@ msgstr "Nederbördstyp från DWD HymecNG (endast tidigare och aktuell radar)"
 
 msgid "Precipitation type is available for past & current radar only"
 msgstr "Nederbördstyp finns endast för tidigare och aktuell radar"
+
+msgid "Wind flow (ICON)"
+msgstr "Vindflöde (ICON)"
+
+msgid "10 m wind flow"
+msgstr "Vindflöde på 10 m"
+
+msgid "Animated particles show wind direction and speed at 10 m above ground"
+msgstr "Animerade partiklar visar vindriktning och vindhastighet 10 m över marken"

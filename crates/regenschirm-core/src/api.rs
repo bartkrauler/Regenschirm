@@ -71,7 +71,7 @@ fn trip_brightsky_backoff() {
 
 /// Only real service/transport failures open the breaker; a 404 simply means
 /// no station/data at this coordinate.
-fn should_trip_breaker(error: &ureq::Error) -> bool {
+pub(crate) fn should_trip_breaker(error: &ureq::Error) -> bool {
     match error {
         ureq::Error::StatusCode(code) => *code == 429 || (500..=599).contains(code),
         _ => true,
@@ -238,12 +238,12 @@ fn get_body_timeout(
     resp.body_mut().with_config().limit(limit).lossy_utf8(true).read_to_string()
 }
 
-fn get_bytes_url_inner(
+fn get_bytes_url_ureq(
     url: &str,
     params: &[(&str, String)],
     limit: u64,
     timeout: Option<Duration>,
-) -> ApiResult<Vec<u8>> {
+) -> Result<Vec<u8>, ureq::Error> {
     let mut req = http_agent().get(url);
     for (k, v) in params {
         req = req.query(k, v);
@@ -251,13 +251,30 @@ fn get_bytes_url_inner(
     let mut resp = match request_timeout(timeout) {
         Some(timeout) => req.config().timeout_global(Some(timeout)).build().call(),
         None => req.call(),
-    }
-    .map_err(|e| format!("request failed: {e}"))?;
+    }?;
     resp.body_mut()
         .with_config()
         .limit(limit)
         .read_to_vec()
-        .map_err(|e| format!("request failed: {e}"))
+}
+
+fn get_bytes_url_inner(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+    timeout: Option<Duration>,
+) -> ApiResult<Vec<u8>> {
+    get_bytes_url_ureq(url, params, limit, timeout).map_err(|e| format!("request failed: {e}"))
+}
+
+/// GET raw bytes, keeping the `ureq` error so callers can tell transport/5xx
+/// failures from 4xx rejections.
+pub(crate) fn get_bytes_url_raw(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+) -> Result<Vec<u8>, ureq::Error> {
+    get_bytes_url_ureq(url, params, limit, None)
 }
 
 /// GET raw bytes from any host with a body-size cap.

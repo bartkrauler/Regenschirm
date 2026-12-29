@@ -377,6 +377,8 @@ pub struct FfiCapabilities {
     pub road_weather: bool,
     /// DWD HymecNG precipitation-type overlay is available for past/current radar.
     pub precip_type_radar: bool,
+    /// DWD WCS 10 m wind field is available for animated wind-flow particles.
+    pub wind_particles: bool,
     /// The outlook can be extended to 10 days from Open-Meteo where the national
     /// provider stops short (e.g. GeoSphere, DMI, ARSO; enabled by default).
     pub horizon_extend: bool,
@@ -395,6 +397,7 @@ impl From<regenschirm_core::provider::Capabilities> for FfiCapabilities {
             fire_danger: c.fire_danger, map_layers: c.map_layers, flood: c.flood,
             road_weather: c.road_weather,
             precip_type_radar: c.precip_type_radar,
+            wind_particles: c.wind_particles,
             horizon_extend: c.horizon_extend,
         }
     }
@@ -604,6 +607,27 @@ pub struct FfiTimelineSlot {
 pub struct FfiMapLayerImage {
     pub png: Vec<u8>,
     pub north: f64, pub south: f64, pub west: f64, pub east: f64,
+    pub attribution: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone, PartialEq)]
+pub struct FfiWindSpeedBand {
+    /// Upper speed in km/h; `None` is the open-ended top band.
+    pub max_kmh: Option<f64>,
+    pub color_hex: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiWindGrid {
+    pub width: u32,
+    pub height: u32,
+    pub north: f64,
+    pub south: f64,
+    pub west: f64,
+    pub east: f64,
+    /// Row-major (north -> south, west -> east), metres per second.
+    pub u: Vec<f32>,
+    pub v: Vec<f32>,
     pub attribution: String,
 }
 

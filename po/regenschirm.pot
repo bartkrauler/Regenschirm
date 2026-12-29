@@ -1970,4 +1970,12 @@ msgid "Precipitation type from DWD HymecNG (past and current radar only)"
 msgstr ""
 
 msgid "Precipitation type is available for past & current radar only"
+
+msgid "Wind flow (ICON)"
+msgstr ""
+
+msgid "10 m wind flow"
+msgstr ""
+
+msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr ""

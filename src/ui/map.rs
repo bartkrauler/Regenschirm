@@ -11,9 +11,10 @@
 //! disconnected by `dispose` on window destroy to break reference cycles.
 
 use super::map_draw::{
-    draw_compass, draw_road_weather, draw_stations, draw_storms, draw_warnings, layer_toggle,
-    legend, model_legend, model_legend_for, now_frame_index, road_risk_color,
-    schedule_warning_expiry, warning_popover,
+    draw_compass, draw_road_weather, draw_stations, draw_storms, draw_warnings,
+    draw_wind_particles, layer_toggle, legend, model_legend, model_legend_for, now_frame_index,
+    road_risk_color, schedule_warning_expiry, step_wind_particles, warning_popover, WindParticle,
+    WindRng,
 };
 use super::map_tiles::{
     load_style, placeholder_renderer, LutKey, MapLayerCache, RadarRenderCache, VectorTileSource,
@@ -28,6 +29,7 @@ use crate::units::Units;
 use crate::warning_map::WarningMap;
 use adw::prelude::*;
 use regenschirm_core::hymecng;
+use regenschirm_core::wind_field::{self, WindGrid};
 use shumate::prelude::*;
 use chrono::Datelike;
 use std::cell::{Cell, RefCell};
@@ -95,6 +97,17 @@ pub struct MapSection {
     legend_model: gtk::Box,
     legend_precip: gtk::Box,
     precip_note: gtk::Label,
+    legend_wind: gtk::Box,
+    wind_area: gtk::DrawingArea,
+    wind_toggle: gtk::ToggleButton,
+    wind_available: Rc<Cell<bool>>,
+    wind_grid: Rc<RefCell<Option<WindGrid>>>,
+    wind_particles: Rc<RefCell<Vec<WindParticle>>>,
+    wind_rng: Rc<RefCell<WindRng>>,
+    wind_timer: Rc<RefCell<Option<glib::SourceId>>>,
+    wind_gen: Rc<Cell<u64>>,
+    wind_pending: Rc<RefCell<Option<String>>>,
+    wind_key: Rc<RefCell<Option<String>>>,
     legend_storm: gtk::Widget,
     legend_area: gtk::Widget,
     legend_warn: gtk::Widget,
@@ -488,6 +501,31 @@ impl MapSection {
             });
         }
 
+        let wind_grid: Rc<RefCell<Option<WindGrid>>> = Rc::new(RefCell::new(None));
+        let wind_particles: Rc<RefCell<Vec<WindParticle>>> = Rc::new(RefCell::new(Vec::new()));
+        let wind_rng: Rc<RefCell<WindRng>> = Rc::new(RefCell::new(WindRng::new(0x9E37_79B9_7F4A_7C15)));
+        let wind_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+        let wind_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let wind_pending: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let wind_key: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let wind_available: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let wind_area = gtk::DrawingArea::new();
+        wind_area.set_hexpand(true);
+        wind_area.set_vexpand(true);
+        wind_area.set_can_target(false);
+        wind_area.set_can_focus(false);
+        wind_area.set_visible(false);
+        {
+            let vp = viewport.clone();
+            let grid = wind_grid.clone();
+            let particles = wind_particles.clone();
+            wind_area.set_draw_func(move |area, cr, w, h| {
+                let grid = grid.borrow();
+                let Some(grid) = grid.as_ref() else { return; };
+                draw_wind_particles(area, cr, w, h, &vp, grid, &particles.borrow());
+            });
+        }
+
         let viewport_changed_id = viewport.connect_changed({
             let radar_area = radar_area.clone();
             let map_layer_area = map_layer_area.clone();
@@ -499,6 +537,7 @@ impl MapSection {
             let stations = stations_clusters.clone();
             let road_area = road_area.clone();
             let road_clusters = road_clusters.clone();
+            let wind_area = wind_area.clone();
             move |vp| {
                 let _ = vp;
                 if radar_area.is_visible() { radar_area.queue_draw(); }
@@ -511,6 +550,9 @@ impl MapSection {
                 }
                 if road_area.is_visible() && !road_clusters.borrow().is_empty() {
                     road_area.queue_draw();
+                }
+                if wind_area.is_visible() {
+                    wind_area.queue_draw();
                 }
             }
         });
@@ -531,6 +573,8 @@ impl MapSection {
         map_overlay.set_measure_overlay(&stations_area, false);
         map_overlay.add_overlay(&road_area);
         map_overlay.set_measure_overlay(&road_area, false);
+        map_overlay.add_overlay(&wind_area);
+        map_overlay.set_measure_overlay(&wind_area, false);
 
         // Layer button floats bottom-left above the map and opens a native
         // popover with the available layer toggles.
@@ -590,6 +634,11 @@ impl MapSection {
         let road_toggle = layer_toggle("weather-fog-symbolic", &tr("Road weather"), false);
         road_toggle.set_visible(false);
         road_toggle.set_tooltip_text(Some(&tr("Road weather")));
+        let wind_toggle = layer_toggle("weather-windy-symbolic", &tr("Wind flow (ICON)"), false);
+        wind_toggle.set_visible(false);
+        wind_toggle.set_tooltip_text(Some(&format!(
+            "{} · {}", tr("Wind flow (ICON)"), wind_field::ATTRIBUTION,
+        )));
 
         let layer_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
         layer_popover_box.set_margin_top(6);
@@ -1048,6 +1097,10 @@ impl MapSection {
         precip_note.set_wrap(true);
         precip_note.set_visible(false);
         section.content.append(&precip_note);
+        let legend_wind = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        legend_wind.set_visible(false);
+        fill_wind_legend_content(&legend_wind, &units.get());
+        section.content.append(&legend_wind);
         storm_toggle.connect_toggled({
             let bolt = legend.storm.clone();
             let area = legend.area.clone();
@@ -1134,6 +1187,17 @@ impl MapSection {
                 legend_model: legend_model.clone(),
                 legend_precip: legend_precip.clone(),
                 precip_note: precip_note.clone(),
+                legend_wind: legend_wind.clone(),
+                wind_area: wind_area.clone(),
+                wind_toggle: wind_toggle.clone(),
+                wind_available: wind_available.clone(),
+                wind_grid: wind_grid.clone(),
+                wind_particles: wind_particles.clone(),
+                wind_rng: wind_rng.clone(),
+                wind_timer: wind_timer.clone(),
+                wind_gen: wind_gen.clone(),
+                wind_pending: wind_pending.clone(),
+                wind_key: wind_key.clone(),
                 legend_storm: legend_storm.clone(), legend_area: legend_area.clone(),
                 legend_warn: legend_warn.clone(), coverage_note: coverage_note.clone(), quota_note: quota_note.clone(),
                 storms: storms.clone(), warnings: warnings.clone(),
@@ -1209,10 +1273,23 @@ impl MapSection {
                 move |_| this.jump_to_now()
             });
             handler_ids.borrow_mut().push((time_btn.clone().upcast(), id));
-            // Stop the playback timer when the window hides in the background.
+            // Stop playback and the wind animation while the map is unmapped.
             let id = map.connect_unmap({
                 let this = this.clone();
-                move |_| this.set_playing(false)
+                move |_| {
+                    this.set_playing(false);
+                    this.stop_wind_timer();
+                }
+            });
+            handler_ids.borrow_mut().push((map.clone().upcast(), id));
+            let id = map.connect_map({
+                let this = this.clone();
+                move |_| {
+                    if this.wind_toggle.is_active() && this.wind_available.get() {
+                        this.start_wind_timer();
+                        this.wind_area.queue_draw();
+                    }
+                }
             });
             handler_ids.borrow_mut().push((map.clone().upcast(), id));
             handler_ids.borrow_mut().push((viewport.clone().upcast(), viewport_changed_id));
@@ -1230,7 +1307,10 @@ impl MapSection {
             layer_btn, has_other_layers, map_layer_credit, settings: settings.clone(),
             warnings_area, storm_area, rain_toggle, storm_toggle, warn_toggle,
             playbar: playbar_wrap.clone().upcast(),
-            legend_intensity, legend_model, legend_precip, precip_note, legend_storm, legend_area,
+            legend_intensity, legend_model, legend_precip, precip_note, legend_wind,
+            wind_area, wind_toggle, wind_available, wind_grid, wind_particles, wind_rng,
+            wind_timer, wind_gen, wind_pending, wind_key,
+            legend_storm, legend_area,
             legend_warn, coverage_note, quota_note,
             storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
             stations_area, stations_toggle, stations_credit, stations_clusters, stations_hits,
@@ -1296,6 +1376,14 @@ impl MapSection {
             section.precip_toggle.clone().upcast(),
             precip_toggle_id,
         ));
+        let wind_toggle_id = section.wind_toggle.connect_toggled({
+            let section = section.clone();
+            move |button| section.set_wind_flow_active(button.is_active())
+        });
+        section.handler_ids.borrow_mut().push((
+            section.wind_toggle.clone().upcast(),
+            wind_toggle_id,
+        ));
         section
     }
 
@@ -1324,6 +1412,14 @@ impl MapSection {
         *self.precip_key.borrow_mut() = None;
         *self.precip_wanted.borrow_mut() = None;
         self.precip_showing.set(false);
+        self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
+        self.wind_pending.borrow_mut().take();
+        self.wind_key.borrow_mut().take();
+        if let Some(id) = self.wind_timer.borrow_mut().take() {
+            id.remove();
+        }
+        self.wind_grid.borrow_mut().take();
+        self.wind_particles.borrow_mut().clear();
         self.slot_overlays.borrow_mut().clear();
         self.timeline.borrow_mut().clear();
         self.current_overlay_key.borrow_mut().take();
@@ -1382,8 +1478,10 @@ impl MapSection {
         }
         let precip_toggle_on = self.precip_toggle.is_active() && self.precip_available.get();
         let precip_active = precip_toggle_on && self.precip_showing.get();
+        let wind_active = self.wind_toggle.is_active() && self.wind_available.get();
         self.legend_model.set_visible(show_model);
         self.legend_precip.set_visible(precip_active);
+        self.legend_wind.set_visible(wind_active);
         self.precip_note.set_visible(
             precip_toggle_on
                 && slot.as_ref().is_some_and(|slot| !precip_slot_eligible(slot)),
@@ -1463,28 +1561,33 @@ impl MapSection {
         *self.precip_wanted.borrow_mut() = None;
         self.precip_showing.set(false);
         self.precip_area.set_visible(false);
+        self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
+        self.wind_pending.borrow_mut().take();
+        self.wind_key.borrow_mut().take();
+        self.clear_wind_grid();
         let layers = regenschirm_core::map_layers::layers(lat, lon);
-        if layers.is_empty() {
-            self.layer_list_box.set_visible(false);
-            self.update_model_legend();
-            return;
-        }
-        self.layer_list_box.set_visible(true);
+        let mut has_content = false;
         for layer in layers.iter().copied().filter(|l| !l.supports_time) {
             self.add_layer_button(layer);
+            has_content = true;
         }
         let timed: Vec<_> = layers.iter().copied().filter(|l| l.supports_time).collect();
-        if !timed.is_empty() {
+        if !timed.is_empty() || self.wind_available.get() {
             let heading = gtk::Label::new(Some(&tr("Model forecast")));
             heading.add_css_class("caption");
             heading.add_css_class("dim-label");
             heading.set_xalign(0.0);
             heading.set_margin_top(4);
             self.layer_list_box.append(&heading);
+            has_content = true;
             for layer in timed {
                 self.add_layer_button(layer);
             }
+            if self.wind_available.get() {
+                self.layer_list_box.append(&self.wind_toggle);
+            }
         }
+        self.layer_list_box.set_visible(has_content);
         self.update_model_legend();
     }
 
@@ -2027,10 +2130,6 @@ impl MapSection {
         }
     }
 
-    pub fn set_units(&self, units: Units) {
-        self.units.set(units);
-    }
-
     pub fn set_autoplay(&self, on: bool) {
         self.autoplay.set(on);
         if !on {
@@ -2085,6 +2184,14 @@ impl MapSection {
         layer.add_marker(&marker);
         self.map.add_layer(&layer);
         *self.marker_layer.borrow_mut() = Some(layer);
+        if self.wind_toggle.is_active() && self.wind_available.get() {
+            let slot = self
+                .timeline
+                .borrow()
+                .get(self.slider.value() as usize)
+                .map(|slot| slot.timestamp.clone());
+            self.fetch_wind_for_slot(slot.as_deref());
+        }
     }
 
     /// Show only the map layers the provider supplies. The playbar (radar
@@ -2098,11 +2205,13 @@ impl MapSection {
         map_layers: bool,
         road_weather_available: bool,
         precip_type_radar: bool,
+        wind_particles: bool,
     ) {
         self.road_available.set(road_weather_available);
         self.precip_available.set(precip_type_radar);
+        self.wind_available.set(wind_particles);
         self.has_other_layers
-            .set(radar || warnings || storms || map_layers || precip_type_radar);
+            .set(radar || warnings || storms || map_layers || precip_type_radar || wind_particles);
         self.layer_btn.set_visible(
             self.has_other_layers.get()
                 || road_weather_available
@@ -2110,8 +2219,9 @@ impl MapSection {
                 || self.road_toggle.is_visible(),
         );
         self.radar_available.set(radar);
-        self.layer_list_box
-            .set_visible(map_layers && !self.layer_buttons.borrow().is_empty());
+        self.layer_list_box.set_visible(
+            (map_layers && !self.layer_buttons.borrow().is_empty()) || wind_particles,
+        );
         self.precip_toggle.set_visible(precip_type_radar);
         if !precip_type_radar {
             if self.precip_toggle.is_active() {
@@ -2120,6 +2230,16 @@ impl MapSection {
             *self.precip_wanted.borrow_mut() = None;
             self.precip_showing.set(false);
             self.precip_area.set_visible(false);
+        }
+        self.wind_toggle.set_visible(wind_particles);
+        if !wind_particles {
+            if self.wind_toggle.is_active() {
+                self.wind_toggle.set_active(false);
+            } else {
+                self.stop_wind_timer();
+            }
+            self.wind_area.set_visible(false);
+            self.wind_particles.borrow_mut().clear();
         }
         if !map_layers {
             self.clear_map_layer();
@@ -2275,6 +2395,172 @@ impl MapSection {
         });
     }
 
+    /// Update the units used by map legends (called when the user changes them).
+    pub fn set_units(&self, units: Units) {
+        self.units.set(units);
+        fill_wind_legend_content(&self.legend_wind, &units);
+        self.update_model_legend();
+    }
+
+    fn set_wind_flow_active(&self, on: bool) {
+        let on = on && self.wind_available.get();
+        if !on {
+            self.stop_wind_timer();
+            self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
+            self.wind_pending.borrow_mut().take();
+            self.wind_key.borrow_mut().take();
+            self.wind_area.set_visible(false);
+            self.wind_particles.borrow_mut().clear();
+            self.update_model_legend();
+            return;
+        }
+        self.wind_area.set_visible(true);
+        self.wind_area.queue_draw();
+        let slot = self.timeline.borrow().get(self.slider.value() as usize).cloned();
+        self.fetch_wind_for_slot(slot.as_ref().map(|slot| slot.timestamp.as_str()));
+        if self.map.is_mapped() {
+            self.start_wind_timer();
+        }
+        self.update_model_legend();
+    }
+
+    fn wind_request_key(&self, time_iso: Option<&str>) -> Option<String> {
+        let (lat, lon) = self.location.get()?;
+        let radius = regenschirm_core::settings::radar_radius_m(
+            &self.settings.string("radar-coverage"),
+        ) as f64;
+        Some(format!(
+            "{}|{lat:.4}|{lon:.4}|{radius:.0}",
+            wind_field::hour_key(time_iso)
+        ))
+    }
+
+    fn fetch_wind_for_slot(&self, time_iso: Option<&str>) {
+        if !self.wind_toggle.is_active() || !self.wind_available.get() {
+            return;
+        }
+        let Some((lat, lon)) = self.location.get() else { return; };
+        let radius = regenschirm_core::settings::radar_radius_m(
+            &self.settings.string("radar-coverage"),
+        ) as f64;
+        let Some(key) = self.wind_request_key(time_iso) else { return; };
+        if self.wind_pending.borrow().is_some()
+            || self.wind_key.borrow().as_deref() == Some(key.as_str())
+        {
+            return;
+        }
+        *self.wind_key.borrow_mut() = Some(key.clone());
+        *self.wind_pending.borrow_mut() = Some(key.clone());
+        let generation = self.wind_gen.get().wrapping_add(1);
+        self.wind_gen.set(generation);
+        let time = time_iso.map(str::to_string);
+        let this = self.clone();
+        glib::MainContext::default().spawn_local(async move {
+            let result = gio::spawn_blocking(move || {
+                wind_field::fetch(lat, lon, radius, time.as_deref())
+            })
+            .await;
+            if this.wind_gen.get() != generation {
+                return;
+            }
+            this.wind_pending.borrow_mut().take();
+            match result {
+                Ok(Ok(grid)) => {
+                    *this.wind_grid.borrow_mut() = Some(grid);
+                    this.wind_area.queue_draw();
+                    this.start_wind_timer();
+                }
+                Ok(Err(error)) => {
+                    eprintln!("regenschirm: wind flow: {error}");
+                    this.clear_wind_grid();
+                }
+                Err(_) => {
+                    eprintln!("regenschirm: wind flow task failed");
+                    this.clear_wind_grid();
+                }
+            }
+            if this.wind_toggle.is_active() && this.wind_available.get() {
+                let slot = this
+                    .timeline
+                    .borrow()
+                    .get(this.slider.value() as usize)
+                    .map(|slot| slot.timestamp.clone());
+                if this.wind_request_key(slot.as_deref()).as_deref() != Some(key.as_str()) {
+                    this.fetch_wind_for_slot(slot.as_deref());
+                }
+            }
+        });
+    }
+
+    /// Retry the current wind slot after a manual refresh.
+    pub fn refresh_wind(&self) {
+        *self.wind_key.borrow_mut() = None;
+        *self.wind_pending.borrow_mut() = None;
+        let slot = self
+            .timeline
+            .borrow()
+            .get(self.slider.value() as usize)
+            .map(|slot| slot.timestamp.clone());
+        self.fetch_wind_for_slot(slot.as_deref());
+    }
+
+    fn clear_wind_grid(&self) {
+        self.wind_grid.borrow_mut().take();
+        self.wind_particles.borrow_mut().clear();
+        self.stop_wind_timer();
+        self.wind_area.queue_draw();
+    }
+
+    fn start_wind_timer(&self) {
+        if self.wind_timer.borrow().is_some()
+            || !self.wind_toggle.is_active()
+            || !self.wind_available.get()
+            || !self.map.is_mapped()
+            || self.wind_grid.borrow().is_none()
+        {
+            return;
+        }
+        let this = self.clone();
+        let id = glib::timeout_add_local(Duration::from_millis(33), move || {
+            if !this.wind_toggle.is_active()
+                || !this.wind_available.get()
+                || !this.map.is_mapped()
+            {
+                *this.wind_timer.borrow_mut() = None;
+                return glib::ControlFlow::Break;
+            }
+            this.tick_wind();
+            glib::ControlFlow::Continue
+        });
+        *self.wind_timer.borrow_mut() = Some(id);
+    }
+
+    fn stop_wind_timer(&self) {
+        if let Some(id) = self.wind_timer.borrow_mut().take() {
+            id.remove();
+        }
+    }
+
+    fn tick_wind(&self) {
+        let grid = self.wind_grid.borrow();
+        let Some(grid) = grid.as_ref() else { return; };
+        let Some((north, south, west, east)) = self.stations_bbox() else { return; };
+        let mut particles = self.wind_particles.borrow_mut();
+        let mut rng = self.wind_rng.borrow_mut();
+        step_wind_particles(
+            &mut particles,
+            grid,
+            (north, south, west, east),
+            self.viewport.zoom_level(),
+            0.033,
+            &mut rng,
+        );
+        drop(rng);
+        drop(particles);
+        if self.wind_area.is_visible() {
+            self.wind_area.queue_draw();
+        }
+    }
     /// Subtle shared-quota counter under the coverage note (KNMI radar).
     pub fn set_quota_note(&self, note: Option<String>) {
         self.quota_note.set_text(note.as_deref().unwrap_or(""));
@@ -2451,6 +2737,9 @@ impl MapSection {
         }
         self.update_precip_for_slot(Some(&slot));
         self.update_radar_areas();
+        if self.wind_toggle.is_active() && self.wind_available.get() {
+            self.fetch_wind_for_slot(Some(slot.timestamp.as_str()));
+        }
         if let Some(ts) = crate::api::parse_ts(&slot.timestamp) {
             self.storm_bucket.set(Some(storms::bucket_epoch(ts.timestamp())));
             let clock = self.units.get().clock(&ts);
@@ -2679,6 +2968,21 @@ fn show_storm_monitor(
     page.add(&group);
     win.add(&page);
     win.present(Some(parent));
+}
+
+fn fill_wind_legend_content(box_: &gtk::Box, units: &Units) {
+    while let Some(child) = box_.first_child() {
+        box_.remove(&child);
+    }
+    let legend = wind_field::wind_flow_legend(units);
+    box_.append(&model_legend_for(&legend, units.comma));
+    let credit = gtk::Label::new(Some(&format!(
+        "{} · {}", tr("Wind flow (ICON)"), wind_field::ATTRIBUTION,
+    )));
+    credit.add_css_class("caption");
+    credit.add_css_class("dim-label");
+    credit.set_xalign(0.0);
+    box_.append(&credit);
 }
 
 fn fetch_station_detail(

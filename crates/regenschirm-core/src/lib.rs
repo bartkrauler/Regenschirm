@@ -41,6 +41,7 @@ pub mod sun;
 pub mod units;
 pub mod uv;
 pub mod warning_map;
+pub mod wind_field;
 pub mod notifications;
 pub mod settings;
 pub mod tone;

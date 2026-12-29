@@ -786,6 +786,24 @@ class WeatherViewModel internal constructor(
         client.renderPrecipTypeFrame(timeIso, maxDim.toUInt())
     }.getOrNull()
 
+    fun fetchWindGrid(timeIso: String?): uniffi.regenschirm_ffi.FfiWindGrid? = runCatching {
+        client.fetchWindGrid(timeIso)
+    }.getOrNull()
+
+    fun windParticlesLegend(): uniffi.regenschirm_ffi.FfiMapLayerLegend =
+        runCatching { client.windParticlesLegend() }.getOrDefault(
+            uniffi.regenschirm_ffi.FfiMapLayerLegend(
+                style = uniffi.regenschirm_ffi.FfiMapLayerLegendStyle.QUALITATIVE,
+                unit = "",
+                period = "",
+                description = "",
+                stops = emptyList(),
+            ),
+        )
+
+    fun windParticlesBands(): List<uniffi.regenschirm_ffi.FfiWindSpeedBand> =
+        runCatching { client.windParticlesBands() }.getOrDefault(emptyList())
+
     fun precipTypeLegend(): uniffi.regenschirm_ffi.FfiMapLayerLegend =
         runCatching { client.precipTypeLegend() }.getOrDefault(
             uniffi.regenschirm_ffi.FfiMapLayerLegend(

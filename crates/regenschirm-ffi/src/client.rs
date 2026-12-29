@@ -1358,9 +1358,10 @@ impl RegenschirmClient {
         Ok(())
     }
 
-    /// Clear the Bright Sky outage cooldown (manual refresh).
+    /// Clear provider outage cooldowns (manual refresh).
     pub fn reset_provider_backoff(&self) {
         regenschirm_core::provider::reset_brightsky_backoff();
+        regenschirm_core::wind_field::reset_backoff();
     }
 
     /// Returns true when the national provider recovered from the Open-Meteo
@@ -1789,6 +1790,53 @@ impl RegenschirmClient {
                 fallback: frame.fallback,
             }
         }))
+    }
+
+    /// Localized wind-speed color scale using the active wind unit.
+    pub fn wind_particles_legend(&self) -> FfiMapLayerLegend {
+        let (units, comma) = self.with_state(|s| (s.units, s.units.comma));
+        let legend = regenschirm_core::wind_field::wind_flow_legend(&units);
+        translated_legend_to_ffi(&legend, comma)
+    }
+
+    /// Wind particle speed bands (upper km/h limit and color), matching the legend.
+    pub fn wind_particles_bands(&self) -> Vec<FfiWindSpeedBand> {
+        regenschirm_core::wind_field::speed_bands()
+            .iter()
+            .map(|&(max_kmh, color_hex)| FfiWindSpeedBand {
+                max_kmh: max_kmh.is_finite().then_some(max_kmh as f64),
+                color_hex: color_hex.to_string(),
+            })
+            .collect()
+    }
+
+    /// Fetch the ICON 10 m wind grid around the active place for one timeline slot.
+    pub fn fetch_wind_grid(&self, time_iso: Option<String>) -> Result<FfiWindGrid, FfiError> {
+        let (lat, lon, _) = self.loc()?;
+        if !regenschirm_core::provider::capabilities_for(lat, lon).wind_particles {
+            return Err(err("wind flow is not available for this location".into()));
+        }
+        let radius = self.with_state(|s| {
+            regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64
+        });
+        let grid = regenschirm_core::wind_field::fetch(
+            lat,
+            lon,
+            radius,
+            time_iso.as_deref(),
+        )
+        .map_err(err)?;
+        Ok(FfiWindGrid {
+            width: grid.width,
+            height: grid.height,
+            north: grid.north,
+            south: grid.south,
+            west: grid.west,
+            east: grid.east,
+            u: grid.u,
+            v: grid.v,
+            attribution: regenschirm_core::wind_field::ATTRIBUTION.to_string(),
+        })
     }
 
     /// Fetch one raster layer as a PNG plus its geographic bounds. The

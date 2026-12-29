@@ -1978,3 +1978,12 @@ msgstr "Sademuoto DWD HymecNG:stä (vain mennyt ja nykyinen tutka)"
 
 msgid "Precipitation type is available for past & current radar only"
 msgstr "Sademuoto on saatavilla vain menneelle ja nykyiselle tutkalle"
+
+msgid "Wind flow (ICON)"
+msgstr "Tuulivirtaus (ICON)"
+
+msgid "10 m wind flow"
+msgstr "Tuulivirtaus 10 m korkeudella"
+
+msgid "Animated particles show wind direction and speed at 10 m above ground"
+msgstr "Animoidut hiukkaset näyttävät tuulen suunnan ja nopeuden 10 m korkeudella maanpinnasta"
