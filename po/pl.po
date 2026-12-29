@@ -1912,3 +1912,15 @@ msgstr "Czas"
 
 msgid "Condition"
 msgstr "Stan"
+
+msgid "Official storm surge forecast"
+msgstr "Oficjalna prognoza wezbrań sztormowych"
+
+msgid "Official avalanche bulletin"
+msgstr "Oficjalny komunikat lawinowy"
+
+msgid "BSH North Sea"
+msgstr "BSH Morze Północne"
+
+msgid "BSH Baltic Sea"
+msgstr "BSH Morze Bałtyckie"

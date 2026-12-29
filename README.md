@@ -425,6 +425,7 @@ For all 25 countries forecasts, hourly charts and ERA5 past weather come from [O
 - **City search:** [Nominatim](https://nominatim.org)
 - **Country borders for provider resolution:** [Natural Earth](https://www.naturalearthdata.com) (public domain), with Switzerland from [swisstopo](https://www.swisstopo.admin.ch), Ireland from geoBoundaries (Ordnance Survey Ireland, CC BY 4.0), Poland from geoBoundaries (OpenStreetMap, ODbL), Luxembourg, Lithuania, Hong Kong, Singapore, Slovenia, Czechia, Croatia, Iceland, Belgium, Estonia, Romania and Italy from geoBoundaries / OpenStreetMap (ODbL), the 25 African CAP warning countries, Japan, Hungary and the Netherlands from Natural Earth 1:50m (1:10m for Comoros and Seychelles)
 - **Warning region outlines:** [MeteoAlarm](https://meteoalarm.org) geocodes (CC BY 4.0)
+- **Advisory coverage data:** SLF warning regions (CC BY 4.0), [EAWS](https://www.avalanches.org) avalanche micro-regions (CC0), BSH WaterLevelForecast gauges (CC BY 4.0), and OpenStreetMap coastlines/country borders (ODbL)
 - **IP location fallback:** [ipwho.is](https://ipwho.is)
 
 </details>

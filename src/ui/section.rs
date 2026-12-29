@@ -85,6 +85,7 @@ impl Section {
 
     /// Show the error page and replace any previous retry callback.
     pub fn error(&self, msg: &str, retry: impl Fn() + 'static) {
+        self.root.set_visible(true);
         self.error_label.set_text(msg);
         *self.retry_cb.borrow_mut() = Some(Rc::new(retry));
         self.stack.set_visible_child_name("error");

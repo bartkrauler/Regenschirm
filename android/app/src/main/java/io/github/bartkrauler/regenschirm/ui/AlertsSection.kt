@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.bartkrauler.regenschirm.ui.theme.isHighContrast
 import uniffi.regenschirm_ffi.FfiAlert
+import uniffi.regenschirm_ffi.FfiExternalAdvisory
 
 /** Opens an ACTION_SEND chooser; blank text is ignored and missing share targets are swallowed. */
 internal fun sharePlainText(context: Context, text: String, chooserTitle: String) {
@@ -78,15 +79,19 @@ internal fun alertCardTint(
     else -> null
 }
 
+internal fun advisoryLinkText(advisory: FfiExternalAdvisory): String =
+    "${advisory.title} · ${advisory.provider} ↗"
+
 @Composable
 fun AlertsSection(
     alerts: List<FfiAlert>,
     tr: (String) -> String,
     note: String? = null,
+    advisories: List<FfiExternalAdvisory> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
-    // Nothing is rendered when the region is quiet and there is no update note.
-    if (alerts.isEmpty() && note == null) return
+    // Nothing is rendered when the region is quiet and there is no update note or link.
+    if (alerts.isEmpty() && note == null && advisories.isEmpty()) return
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = tr("Warnings"),
@@ -106,6 +111,21 @@ fun AlertsSection(
         alerts.forEach { alert ->
             AlertCard(alert, tr)
             Spacer(modifier = Modifier.height(8.dp))
+        }
+        if (advisories.isNotEmpty()) {
+            val uriHandler = LocalUriHandler.current
+            advisories.forEach { advisory ->
+                TextButton(
+                    onClick = { runCatching { uriHandler.openUri(advisory.url) } },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                    modifier = Modifier.padding(start = 4.dp),
+                ) {
+                    Text(
+                        text = advisoryLinkText(advisory),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
         }
     }
 }

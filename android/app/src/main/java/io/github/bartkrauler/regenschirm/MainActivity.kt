@@ -438,6 +438,7 @@ private fun RegenschirmApp(
                             Box(modifier = Modifier.bringIntoViewRequester(alertsRequester)) {
                                 AlertsSection(
                                     alerts = snapshot.alerts,
+                                    advisories = snapshot.externalAdvisories,
                                     tr = viewModel::tr,
                                     note = snapshot.alertsNote,
                                 )
@@ -489,7 +490,7 @@ private fun RegenschirmApp(
                                 ) {
                                     civilBanner()
                                     heroItem()
-                                    if (snapshot.alerts.isNotEmpty() || snapshot.alertsNote != null) alertsItem()
+                                    if (snapshot.alerts.isNotEmpty() || snapshot.alertsNote != null || snapshot.externalAdvisories.isNotEmpty()) alertsItem()
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         Column(
                                             modifier = Modifier.weight(1f),
@@ -520,7 +521,7 @@ private fun RegenschirmApp(
                                 ) {
                                     civilBanner()
                                     heroItem()
-                                    if (snapshot.alerts.isNotEmpty() || snapshot.alertsNote != null) alertsItem()
+                                    if (snapshot.alerts.isNotEmpty() || snapshot.alertsNote != null || snapshot.externalAdvisories.isNotEmpty()) alertsItem()
                                     hourlySection()
                                     if (snapshot.capabilities.hasMap) {
                                         radarSection()

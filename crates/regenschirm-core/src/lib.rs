@@ -9,6 +9,7 @@
 //! `map_layers`, `tone`, `units`, `viewmodel`, `notifications`). Frontends
 //! pass in a `Cache`, `AppSettings` and `Units` snapshot; nothing here touches
 //! UI toolkits.
+mod advisory_data;
 pub mod air;
 pub mod alerts;
 pub mod api;
@@ -19,6 +20,7 @@ pub mod confidence;
 pub mod biowetter;
 pub mod cache;
 pub mod daily;
+pub mod external_advisories;
 pub mod fire_danger;
 pub mod flood;
 pub mod history;

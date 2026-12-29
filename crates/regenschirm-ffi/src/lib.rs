@@ -481,6 +481,35 @@ mod tests {
     }
 
     #[test]
+    fn phase4_external_advisories_are_exposed_for_coastal_places() {
+        let _guard = lock();
+        let client = test_client();
+        client.update_settings(
+            FfiAppSettings::from(&AppSettings::default()),
+            "en".to_string(),
+            false,
+        );
+        let norderney = client.set_location(
+            53.7066,
+            7.1499,
+            "Norderney".into(),
+            false,
+            "Europe/Berlin".into(),
+        );
+        assert!(norderney.external_advisories.iter().any(|a| {
+            a.kind == FfiAdvisoryKind::StormSurge && a.provider.contains("North Sea")
+        }));
+        let berlin = client.set_location(
+            52.52,
+            13.405,
+            "Berlin".into(),
+            false,
+            "Europe/Berlin".into(),
+        );
+        assert!(berlin.external_advisories.is_empty());
+    }
+
+    #[test]
     fn cached_meteoalarm_feed_loads_offline_for_the_new_point() {
         let _guard = lock();
         use std::sync::atomic::{AtomicU64, Ordering};

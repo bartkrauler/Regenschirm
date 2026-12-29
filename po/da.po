@@ -1912,3 +1912,15 @@ msgstr "Tid"
 
 msgid "Condition"
 msgstr "Tilstand"
+
+msgid "Official storm surge forecast"
+msgstr "Officiel stormflodsprognose"
+
+msgid "Official avalanche bulletin"
+msgstr "Officielt lavinevarsel"
+
+msgid "BSH North Sea"
+msgstr "BSH Nordsøen"
+
+msgid "BSH Baltic Sea"
+msgstr "BSH Østersøen"

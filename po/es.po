@@ -1913,3 +1913,15 @@ msgstr "Hora"
 
 msgid "Condition"
 msgstr "Estado"
+
+msgid "Official storm surge forecast"
+msgstr "Pronóstico oficial de marejada ciclónica"
+
+msgid "Official avalanche bulletin"
+msgstr "Boletín oficial de aludes"
+
+msgid "BSH North Sea"
+msgstr "BSH Mar del Norte"
+
+msgid "BSH Baltic Sea"
+msgstr "BSH Mar Báltico"
