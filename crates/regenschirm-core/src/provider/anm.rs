@@ -6,9 +6,9 @@
 //! is Open-Meteo. ANM reports station pressure (QFE) without station altitude,
 //! so `pressure_msl` stays empty rather than mixing pressure references.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, StationMarkersHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, StationMarkersHandler};
 use crate::api::{
-    ApiResult, CurrentResponse, CurrentWeather, WeatherResponse, WeatherSource, parse_ts,
+    ApiResult, CurrentResponse, CurrentWeather, WeatherSource, parse_ts,
 };
 use crate::provider::{ProviderId, cached_get_bytes};
 use chrono::{NaiveDateTime, TimeZone, Utc};
@@ -301,13 +301,6 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     Ok(current_response(station, dist_km, lon))
 }
 
-pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
-    // ANM has no machine-readable hourly forecast here; Open-Meteo serves it.
-    let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
-    resp.hourly_open_meteo = true;
-    Ok(resp)
-}
-
 /// Romanian observation stations as map markers.
 pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
     Ok(load_stations()?
@@ -331,7 +324,6 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     )],
     forecast_days: 10,
     current: CurrentHandler::Native(super::anm::current_weather),
-    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::anm::weather),
     alerts: AlertsHandler::MeteoAlarm,
     station_markers: StationMarkersHandler::Bbox(super::anm::station_markers_in_bbox),
     ..ProviderSpec::new(
@@ -406,7 +398,12 @@ mod tests {
         let current = current_weather(44.4268, 26.1025).expect("live current");
         assert!(current.weather.temperature.is_some());
         assert!(current.weather.timestamp.contains('T'));
-        let forecast = weather(44.4268, 26.1025).expect("live forecast");
+        let cache = crate::cache::Cache::new(
+            std::env::temp_dir().join("regenschirm-anm-live"),
+        );
+        let forecast = crate::provider::weather(
+            &cache, 44.4268, 26.1025, "", "", "Europe/Bucharest", false, false,
+        ).expect("live forecast");
         assert!(forecast.hourly_open_meteo && !forecast.weather.is_empty());
         let _ = crate::provider::alerts(44.4268, 26.1025, "Europe/Bucharest").expect("live alerts");
         let _ = crate::provider::warning_map(44.4268, 26.1025, Utc::now()).expect("live map");

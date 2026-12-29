@@ -10,8 +10,8 @@
 //! are matched to the user's voivodeship (TERYT prefix) and shown list-only.
 //! upgrade if a county polygon dataset is added.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, StationMarkersHandler, WeatherHandler};
-use crate::api::{Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, WeatherResponse, WeatherSource};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, StationMarkersHandler};
+use crate::api::{Alert, AlertSource, AlertsResponse, ApiResult, CurrentResponse, CurrentWeather, WeatherSource};
 use crate::flood::FloodReport;
 use crate::provider::{ProviderId, valid_path_id};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
@@ -128,15 +128,6 @@ fn local_stamp(naive: NaiveDateTime, lat: f64, lon: f64) -> String {
 fn parse_local_time(text: &str, lat: f64, lon: f64) -> Option<String> {
     let naive = NaiveDateTime::parse_from_str(text.trim(), "%Y-%m-%d %H:%M:%S").ok()?;
     Some(local_stamp(naive, lat, lon))
-}
-
-// ---- forecast: Open-Meteo, transparently credited ----
-
-/// IMGW provides no hourly forecast; Open-Meteo is used by design.
-pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
-    let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
-    resp.hourly_open_meteo = true;
-    Ok(resp)
 }
 
 // ---- Synop current weather ----
@@ -461,7 +452,6 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     base_credits: &[("IMGW-PIB (open data)", "https://danepubliczne.imgw.pl")],
     forecast_days: 10,
     current: CurrentHandler::Native(super::imgw::current_weather),
-    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::imgw::weather),
     alerts: AlertsHandler::Native(super::imgw::alerts),
     flood: FloodHandler::Custom(super::imgw::hydro_report),
     station_markers: StationMarkersHandler::Bbox(super::imgw::station_markers_in_bbox),

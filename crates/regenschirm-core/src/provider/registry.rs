@@ -56,6 +56,8 @@ pub(crate) enum WeatherHandler {
     /// National hourly/daily forecast with fallback and horizon extension.
     Native(fn(f64, f64) -> ApiResult<WeatherResponse>),
     /// Open-Meteo hourly forecast by design; no second fallback.
+    OpenMeteoByDesign,
+    /// Open-Meteo hourly forecast merged with national daily rows.
     OpenMeteoHourlyByDesign(fn(f64, f64) -> ApiResult<WeatherResponse>),
     /// DWD Bright Sky forecast window with fallback.
     Dwd,
@@ -236,7 +238,7 @@ impl ProviderSpec {
             wind_particles: false,
             horizon_extend: HorizonExtend::None,
             current: CurrentHandler::OpenMeteoByDesign,
-            weather: WeatherHandler::OpenMeteoHourlyByDesign(super::open_meteo::weather),
+            weather: WeatherHandler::OpenMeteoByDesign,
             history: HistoryHandler::None,
             alerts: AlertsHandler::None,
             warning_map: None,
@@ -432,7 +434,10 @@ mod tests {
     fn open_meteo_hourly_providers_have_no_horizon_extension() {
         for &id in ProviderId::ALL {
             let spec = id.spec();
-            if matches!(spec.weather, WeatherHandler::OpenMeteoHourlyByDesign(_)) {
+            if matches!(
+                spec.weather,
+                WeatherHandler::OpenMeteoByDesign | WeatherHandler::OpenMeteoHourlyByDesign(_)
+            ) {
                 assert!(
                     matches!(spec.horizon_extend, HorizonExtend::None),
                     "{id:?} cannot extend an Open-Meteo hourly forecast"

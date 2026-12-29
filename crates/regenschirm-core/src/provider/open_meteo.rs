@@ -9,7 +9,7 @@
 //! `weather_with_model` marks `hourly_open_meteo` for provider-by-design
 //! hourly data (e.g. MeteoSwiss ICON-CH1).
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, HistoryHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, HistoryHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     get_json_url_limited,
@@ -266,7 +266,6 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     base_credits: &[("Open-Meteo (CC BY 4.0)", "https://open-meteo.com")],
     forecast_days: 10,
     current: CurrentHandler::OpenMeteoByDesign,
-    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::open_meteo::weather),
     history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::GlobalFallback,
     flood: FloodHandler::SharedFloodDynamic,

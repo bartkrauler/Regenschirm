@@ -173,6 +173,11 @@ pub fn weather(
     let id = resolve(lat, lon);
     let spec = id.spec();
     let primary = match spec.weather {
+        WeatherHandler::OpenMeteoByDesign => {
+            let resp = open_meteo::weather(lat, lon)
+                .map(|r| mark_open_meteo_hourly(id, r));
+            return with_confidence(resp, lat, lon, confidence);
+        }
         WeatherHandler::OpenMeteoHourlyByDesign(handler) => return with_confidence(handler(lat, lon), lat, lon, confidence),
         WeatherHandler::Dwd => {
             let (date, last_date) = dwd_day_window(Utc::now());
@@ -203,6 +208,13 @@ pub fn weather(
         _ => primary,
     };
     with_confidence(result, lat, lon, confidence)
+}
+
+/// National providers that use Open-Meteo hourly data credit it separately;
+/// the global Open-Meteo provider itself is already the default credit.
+pub(super) fn mark_open_meteo_hourly(id: ProviderId, mut response: WeatherResponse) -> WeatherResponse {
+    response.hourly_open_meteo = id != ProviderId::OpenMeteo;
+    response
 }
 
 fn with_confidence(

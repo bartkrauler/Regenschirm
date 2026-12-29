@@ -7,7 +7,7 @@
 //! from Open-Meteo and is credited separately. Station lists are indexed by
 //! WSI and cached in-process for 24 h.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherResponse, WeatherSource,
     get_bytes_url_optional,
@@ -327,12 +327,6 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 }
 
 // ---- forecast: Open-Meteo (credited separately) ----
-
-pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
-    let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
-    resp.hourly_open_meteo = true;
-    Ok(resp)
-}
 
 // ---- daily history ----
 
@@ -856,7 +850,6 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     history_source_label: Some("ČHMÚ"),
     forecast_days: 10,
     current: CurrentHandler::Native(super::chmi::current_weather),
-    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::chmi::weather),
     history: HistoryHandler::Native(super::chmi::history_day),
     alerts: AlertsHandler::MeteoAlarm,
     rain_nowcast: RainNowcastHandler::Simple(super::chmi::rain_nowcast),

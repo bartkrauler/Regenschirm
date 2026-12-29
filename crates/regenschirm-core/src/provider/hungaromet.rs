@@ -5,8 +5,8 @@
 //! NetCDF-3 classic (`CDF\x01`) reflectivity grids, inflated with flate2
 //! under a hard 4 MB cap and parsed without any C NetCDF/HDF5 dependency.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, WeatherHandler};
-use crate::api::{ApiResult, WeatherResponse};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler};
+use crate::api::ApiResult;
 use crate::provider::{
     ProviderId, cached_get_bytes, limit_radar_frames, map_ordered,
 };
@@ -24,13 +24,6 @@ const TTL: StdDuration = StdDuration::from_secs(120);
 /// Hard cap on the inflated NetCDF payload (the real grids are ~0.8 MB).
 const MAX_INFLATED: u64 = 4 * 1024 * 1024;
 const OVERLAY_MAX_DIM: u32 = 512;
-
-pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
-    let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
-    resp.hourly_open_meteo = true;
-    Ok(resp)
-}
-
 
 // ---- ZIP inflate (single deflated entry) ----
 
@@ -469,7 +462,6 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     )],
     forecast_days: 10,
     current: CurrentHandler::OpenMeteoByDesign,
-    weather: WeatherHandler::OpenMeteoHourlyByDesign(super::hungaromet::weather),
     history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::MeteoAlarm,
     radar: RadarHandler::Coverage {
@@ -595,7 +587,12 @@ mod tests {
     #[ignore = "network: live HungaroMet, Open-Meteo and MeteoAlarm"]
     fn live_hungaromet_radar_and_open_meteo() {
         let _ = crate::provider::open_meteo::current_weather(47.4979, 19.0402).expect("live current");
-        let forecast = weather(47.4979, 19.0402).expect("live forecast");
+        let cache = crate::cache::Cache::new(
+            std::env::temp_dir().join("regenschirm-hungaromet-live"),
+        );
+        let forecast = crate::provider::weather(
+            &cache, 47.4979, 19.0402, "", "", "Europe/Budapest", false, false,
+        ).expect("live forecast");
         assert!(forecast.hourly_open_meteo && !forecast.weather.is_empty());
         let frames = radar_frames(47.4979, 19.0402, "150km").expect("live radar");
         assert!(!frames.is_empty());

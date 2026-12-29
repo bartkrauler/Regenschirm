@@ -1,7 +1,9 @@
 //! Shared provider-infrastructure tests: routing/capabilities, attribution,
 //! response merging, local-time handling and the HTTP body cache.
 
-use super::fetch::{MarkFallback, merge_horizon_extension, with_open_meteo_fallback};
+use super::fetch::{
+    MarkFallback, mark_open_meteo_hourly, merge_horizon_extension, with_open_meteo_fallback,
+};
 use super::http_cache::{prune_body_cache, CachedBody, MAX_BODY_CACHE_ENTRIES};
 use super::time::dwd_day_window;
 use super::*;
@@ -9,6 +11,23 @@ use crate::api::{CurrentResponse, WeatherResponse};
 use std::collections::HashMap;
 use std::time::{Duration as StdDuration, Instant};
 
+
+#[test]
+fn open_meteo_hourly_is_flagged_only_for_national_providers() {
+    let response = || WeatherResponse {
+        weather: Vec::new(),
+        fallback: false,
+        days4_10_open_meteo: false,
+        daily: Vec::new(),
+        hourly_open_meteo: false,
+        confidence: Vec::new(),
+        confidence_open_meteo: false,
+    };
+    for id in [ProviderId::Chmi, ProviderId::Imgw, ProviderId::Anm, ProviderId::Knmi, ProviderId::Rmi, ProviderId::HungaroMet] {
+        assert!(mark_open_meteo_hourly(id, response()).hourly_open_meteo, "{id:?}");
+    }
+    assert!(!mark_open_meteo_hourly(ProviderId::OpenMeteo, response()).hourly_open_meteo);
+}
 
 #[test]
 fn wms_box_keeps_the_ground_radius_far_north() {
@@ -718,7 +737,9 @@ fn live_met_eireann_and_imgw() {
     let ie_report = met_eireann::report(53.27, -9.04).expect("ie report");
     assert!(ie_report.is_some_and(|r| !r.forecasts.is_empty()));
     let _ = met_eireann::alerts(53.27, -9.04).expect("ie alerts");
-    let pl = imgw::weather(52.23, 21.01).expect("pl forecast");
+    let cache = crate::cache::Cache::new(std::env::temp_dir().join("regenschirm-imgw-live"));
+    let pl = crate::provider::weather(&cache, 52.23, 21.01, "", "", "Europe/Warsaw", false, false)
+        .expect("pl forecast");
     assert!(pl.hourly_open_meteo && pl.weather.len() >= 48, "pl hours: {}", pl.weather.len());
     let pl_cur = imgw::current_weather(52.23, 21.01).expect("pl current");
     assert!(pl_cur.weather.temperature.is_some());
