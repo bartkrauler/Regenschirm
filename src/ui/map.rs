@@ -1878,6 +1878,7 @@ impl MapSection {
             && self.precip_image.borrow().is_some()
         {
             self.precip_showing.set(true);
+            self.precip_gen.set(self.precip_gen.get().wrapping_add(1));
             return;
         }
         if let Some(image) = self.precip_cache.borrow().get(&key).cloned() {
@@ -1891,7 +1892,7 @@ impl MapSection {
         }
         let generation = self.precip_gen.get().wrapping_add(1);
         self.precip_gen.set(generation);
-        let time = key.clone();
+        let time = slot.timestamp.clone();
         let this = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let result = gio::spawn_blocking(move || {
