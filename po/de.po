@@ -130,6 +130,9 @@ msgstr "Letztes Viertel"
 msgid "Light"
 msgstr "Hell"
 
+msgid "Light storm"
+msgstr "Leicht"
+
 msgid "Loading…"
 msgstr "Lädt…"
 
@@ -1930,3 +1933,27 @@ msgstr "Binnensee"
 
 msgid "until further notice"
 msgstr "bis auf Weiteres"
+
+msgid "Severe"
+msgstr "Schwer"
+
+msgid "Storm cluster"
+msgstr "Gewittercluster"
+
+msgid "Hail risk"
+msgstr "Hagelgefahr"
+
+msgid "VIL {value} kg/m²"
+msgstr "VIL {value} kg/m²"
+
+msgid "Cloud top {height} km"
+msgstr "Wolkenobergrenze {height} km"
+
+msgid "{count} track points"
+msgstr "{count} Zugbahnpunkte"
+
+msgid "Storm monitor"
+msgstr "Gewitter-Monitor"
+
+msgid "Storm monitor ({count})"
+msgstr "Gewitter-Monitor ({count})"

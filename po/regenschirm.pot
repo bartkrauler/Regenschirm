@@ -128,6 +128,9 @@ msgstr ""
 msgid "Light"
 msgstr ""
 
+msgid "Light storm"
+msgstr ""
+
 msgid "Loading…"
 msgstr ""
 
@@ -1927,4 +1930,27 @@ msgid "Inland lake"
 msgstr ""
 
 msgid "until further notice"
+
+msgid "Severe"
+msgstr ""
+
+msgid "Storm cluster"
+msgstr ""
+
+msgid "Hail risk"
+msgstr ""
+
+msgid "VIL {value} kg/m²"
+msgstr ""
+
+msgid "Cloud top {height} km"
+msgstr ""
+
+msgid "{count} track points"
+msgstr ""
+
+msgid "Storm monitor"
+msgstr ""
+
+msgid "Storm monitor ({count})"
 msgstr ""

@@ -131,6 +131,9 @@ msgstr "Viimeinen neljännes"
 msgid "Light"
 msgstr "Vaalea"
 
+msgid "Light storm"
+msgstr "Heikko"
+
 msgid "Loading…"
 msgstr "Ladataan…"
 
@@ -1933,3 +1936,27 @@ msgstr "Sisäjärvi"
 
 msgid "until further notice"
 msgstr "toistaiseksi"
+
+msgid "Severe"
+msgstr "Vakava"
+
+msgid "Storm cluster"
+msgstr "Ukkosrypäs"
+
+msgid "Hail risk"
+msgstr "Raesaderiski"
+
+msgid "VIL {value} kg/m²"
+msgstr "VIL {value} kg/m²"
+
+msgid "Cloud top {height} km"
+msgstr "Pilvenhuippu {height} km"
+
+msgid "{count} track points"
+msgstr "{count} reittipistettä"
+
+msgid "Storm monitor"
+msgstr "Ukkosvahti"
+
+msgid "Storm monitor ({count})"
+msgstr "Ukkosvahti ({count})"

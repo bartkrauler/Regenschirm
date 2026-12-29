@@ -521,6 +521,48 @@ mod tests {
     }
 
     #[test]
+    fn storm_monitor_and_cluster_tracks_expose_parsed_features() {
+        let _guard = lock();
+        let prev_lang = regenschirm_core::i18n::lang();
+        regenschirm_core::i18n::set_lang(regenschirm_core::i18n::Lang::En);
+        let client = test_client();
+        let now = Utc::now();
+        let stamp = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let cells_json = format!(
+            r#"{{"features":[{{"geometry":{{"type":"Point","coordinates":[13.5,52.5]}},
+                "properties":{{"AUTOWARN_RUNTIME":"{stamp}","LIGHTNING_RATE":12,"CELL_CATEGORY_KON":3,"II":46,
+                "HAIL_KON":1,"VIL":20,"CTH":950}}}}]}}"#
+        );
+        let clusters = regenschirm_core::storms::parse_clusters(
+            r#"{"features":[{"geometry":{"type":"Point","coordinates":[14.0,53.0]},
+                "properties":{"ID":"c1","STATUS":1,"II":48,
+                "SSPEED":45,"SDIR":270,"HIST":{"type":"LineString","coordinates":[[13.5,52.5],[14.0,53.0]]}}}]}"#,
+        ).unwrap();
+        let data = regenschirm_core::storms::StormData::from_parts(
+            regenschirm_core::storms::parse_cells(&cells_json).unwrap(),
+            std::collections::BTreeMap::new(),
+        )
+        .with_clusters(clusters);
+        client.set_location(52.52, 13.405, "Berlin".into(), false, "Europe/Berlin".into());
+        client.with_state(|s| {
+            s.units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+            s.storms = Some(data);
+        });
+        let entries = client.storm_monitor();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].category_label, "Extreme");
+        assert!(entries[0].detail_line.contains("Storm cluster"));
+        assert!(entries[0].detail_line.contains("2 track points"));
+        assert_eq!(entries[1].category_label, "Severe");
+        assert_eq!(entries[1].lightning_text.as_deref(), Some("12 / 5 min"));
+        assert!(entries[1].hail_text.is_some());
+        let geo = client.storms_geojson(0);
+        assert!(geo.tracks.contains("\"type\":\"LineString\""), "{}", geo.tracks);
+        assert!(geo.tracks.contains("\"color_hex\":\"#8E24AA\""), "{}", geo.tracks);
+        regenschirm_core::i18n::set_lang(prev_lang);
+    }
+
+    #[test]
     fn cached_meteoalarm_feed_loads_offline_for_the_new_point() {
         let _guard = lock();
         use std::sync::atomic::{AtomicU64, Ordering};

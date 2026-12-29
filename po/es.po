@@ -132,6 +132,9 @@ msgstr "Cuarto menguante"
 msgid "Light"
 msgstr "Claro"
 
+msgid "Light storm"
+msgstr "Leve"
+
 msgid "Loading…"
 msgstr "Cargando…"
 
@@ -1934,3 +1937,27 @@ msgstr "Lago interior"
 
 msgid "until further notice"
 msgstr "hasta nuevo aviso"
+
+msgid "Severe"
+msgstr "Grave"
+
+msgid "Storm cluster"
+msgstr "Clúster de tormentas"
+
+msgid "Hail risk"
+msgstr "Riesgo de granizo"
+
+msgid "VIL {value} kg/m²"
+msgstr "VIL {value} kg/m²"
+
+msgid "Cloud top {height} km"
+msgstr "Tope de nube {height} km"
+
+msgid "{count} track points"
+msgstr "{count} puntos de trayectoria"
+
+msgid "Storm monitor"
+msgstr "Monitor de tormentas"
+
+msgid "Storm monitor ({count})"
+msgstr "Monitor de tormentas ({count})"

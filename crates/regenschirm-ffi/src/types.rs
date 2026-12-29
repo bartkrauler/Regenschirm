@@ -506,6 +506,20 @@ pub struct FfiRadarOverlayImage {
     pub rgba: Vec<u8>,
 }
 
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiStormMonitorEntry {
+    pub lat: f64,
+    pub lon: f64,
+    pub distance_km: f64,
+    pub direction_from_user: String,
+    pub category_label: String,
+    pub color_hex: String,
+    pub movement_text: Option<String>,
+    pub lightning_text: Option<String>,
+    pub hail_text: Option<String>,
+    pub detail_line: String,
+}
+
 #[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FfiMapLayerKind {
     Satellite,
@@ -687,6 +701,8 @@ pub struct FfiStormGeoJson {
     pub points: String,
     /// 30-minute motion arrows as GeoJSON LineString features.
     pub arrows: String,
+    /// Cluster history tracks as GeoJSON LineString features.
+    pub tracks: String,
     /// Lightning forecast areas exist (DWD); false for DMI/FMI strike points.
     pub has_areas: bool,
 }

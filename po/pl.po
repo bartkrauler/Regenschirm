@@ -130,6 +130,9 @@ msgstr "Ostatnia kwadra"
 msgid "Light"
 msgstr "Jasny"
 
+msgid "Light storm"
+msgstr "Lekki"
+
 msgid "Loading…"
 msgstr "Wczytywanie…"
 
@@ -1933,3 +1936,27 @@ msgstr "Jezioro śródlądowe"
 
 msgid "until further notice"
 msgstr "do odwołania"
+
+msgid "Severe"
+msgstr "Poważny"
+
+msgid "Storm cluster"
+msgstr "Klaster burzowy"
+
+msgid "Hail risk"
+msgstr "Ryzyko gradu"
+
+msgid "VIL {value} kg/m²"
+msgstr "VIL {value} kg/m²"
+
+msgid "Cloud top {height} km"
+msgstr "Wierzchołek chmur {height} km"
+
+msgid "{count} track points"
+msgstr "{count} punktów trasy"
+
+msgid "Storm monitor"
+msgstr "Monitor burz"
+
+msgid "Storm monitor ({count})"
+msgstr "Monitor burz ({count})"

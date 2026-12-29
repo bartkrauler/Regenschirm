@@ -144,6 +144,7 @@ import uniffi.regenschirm_ffi.FfiRoadCluster
 import uniffi.regenschirm_ffi.FfiRoadStationDetail
 import uniffi.regenschirm_ffi.FfiStationCluster
 import uniffi.regenschirm_ffi.FfiStationDetail
+import uniffi.regenschirm_ffi.FfiStormMonitorEntry
 import uniffi.regenschirm_ffi.FfiTimelineSlot
 import uniffi.regenschirm_ffi.FfiWarningPopup
 import java.io.File
@@ -166,6 +167,8 @@ private const val STORMS_SOURCE = "regenschirm-storms"
 private const val STORMS_POINTS_SOURCE = "regenschirm-storms-points"
 private const val STORMS_ARROWS_SOURCE = "regenschirm-storms-arrows"
 private const val STORMS_ARROWS_LAYER = "regenschirm-storms-arrows-line"
+private const val STORMS_TRACKS_SOURCE = "regenschirm-storms-tracks"
+private const val STORMS_TRACKS_LAYER = "regenschirm-storms-tracks-line"
 private const val STORMS_FILL = "regenschirm-storms-fill"
 private const val STORMS_LINE = "regenschirm-storms-line"
 private const val STORMS_SYMBOL = "regenschirm-storms-symbol"
@@ -644,7 +647,11 @@ fun RadarCard(
     var stormsPolygons by remember { mutableStateOf("") }
     var stormsPoints by remember { mutableStateOf("") }
     var stormsArrows by remember { mutableStateOf("") }
+    var stormsTracks by remember { mutableStateOf("") }
     var hasStormAreas by remember { mutableStateOf(false) }
+    var stormEntries by remember(lat, lon) { mutableStateOf<List<FfiStormMonitorEntry>>(emptyList()) }
+    var stormMonitorOpen by remember { mutableStateOf(false) }
+    var stormFocus by remember { mutableStateOf<Pair<Double, Double>?>(null) }
 
     LaunchedEffect(focusToken) {
         if (focusToken > 0) playing = true
@@ -736,7 +743,10 @@ fun RadarCard(
             stormsPolygons = ""
             stormsPoints = ""
             stormsArrows = ""
+            stormsTracks = ""
             hasStormAreas = false
+            stormEntries = emptyList()
+            stormMonitorOpen = false
             return@LaunchedEffect
         }
         val stormIndex = if (radarFrameIndex >= 0) radarFrameIndex
@@ -745,7 +755,15 @@ fun RadarCard(
         stormsPolygons = geo.polygons
         stormsPoints = geo.points
         stormsArrows = geo.arrows
+        stormsTracks = geo.tracks
         hasStormAreas = geo.hasAreas
+    }
+    LaunchedEffect(dataVersion, hasStorms, showStorms, lat, lon) {
+        stormEntries = if (hasStorms && showStorms) {
+            withContext(Dispatchers.IO) { viewModel.stormMonitor() }
+        } else {
+            emptyList()
+        }
     }
 
     Card(
@@ -823,6 +841,9 @@ fun RadarCard(
                         stormsPolygons = stormsPolygons,
                         stormsPoints = stormsPoints,
                         stormsArrows = stormsArrows,
+                        stormsTracks = stormsTracks,
+                        stormFocus = stormFocus,
+                        onStormFocusHandled = { stormFocus = null },
                         dataVersion = dataVersion,
                         tr = tr,
                         bitmapForFrame = { index ->
@@ -1053,6 +1074,13 @@ fun RadarCard(
             if (activeLayer != null && (currentIsModel || !activeLayer.supportsTime)) {
                 ModelLayerLegend(activeLayer.legend, tr = tr)
             }
+            if (showStorms && stormEntries.isNotEmpty()) {
+                AssistChip(
+                    onClick = { stormMonitorOpen = true },
+                    label = { Text("${tr("Storm monitor")} (${stormEntries.size})") },
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             RadarLegend(
                 showRadar = hasRadar && !currentIsModel,
                 showStorms = showStorms && hasStorms,
@@ -1281,6 +1309,18 @@ fun RadarCard(
                 }
             }
         }
+    }
+
+    if (stormMonitorOpen) {
+        StormMonitorSheet(
+            entries = stormEntries,
+            tr = tr,
+            onDismiss = { stormMonitorOpen = false },
+            onSelect = { entry ->
+                stormFocus = entry.lat to entry.lon
+                stormMonitorOpen = false
+            },
+        )
     }
 
     popup?.let { warning ->
@@ -1829,6 +1869,9 @@ private fun RadarMap(
     stormsPolygons: String,
     stormsPoints: String,
     stormsArrows: String,
+    stormsTracks: String,
+    stormFocus: Pair<Double, Double>?,
+    onStormFocusHandled: () -> Unit,
     dataVersion: Int,
     tr: (String) -> String,
     bitmapForFrame: suspend (Int) -> RadarFrameImage?,
@@ -1845,6 +1888,7 @@ private fun RadarMap(
     val currentOnRoadViewport by rememberUpdatedState(onRoadViewport)
     val currentOnRoadAvailability by rememberUpdatedState(onRoadAvailability)
     val currentOnRoadTap by rememberUpdatedState(onRoadTap)
+    val currentOnStormFocusHandled by rememberUpdatedState(onStormFocusHandled)
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleReady by remember(dark) { mutableStateOf<Style?>(null) }
@@ -1914,6 +1958,14 @@ private fun RadarMap(
         if (showRoadWeather && map != null && view != null) {
             stationViewportFor(map, view)?.let(currentOnRoadViewport)
         }
+    }
+    LaunchedEffect(stormFocus, mapLibreMap) {
+        val target = stormFocus ?: return@LaunchedEffect
+        val map = mapLibreMap ?: return@LaunchedEffect
+        map.animateCamera(
+            CameraUpdateFactory.newLatLngZoom(LatLng(target.first, target.second), 9.0),
+        )
+        currentOnStormFocusHandled()
     }
 
     val compassSouth = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
@@ -2427,7 +2479,7 @@ private fun RadarMap(
         current.getLayer(WARNINGS_DASH_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
     }
 
-    LaunchedEffect(style, stormsPolygons, stormsPoints, stormsArrows, showStorms) {
+    LaunchedEffect(style, stormsPolygons, stormsPoints, stormsArrows, stormsTracks, showStorms) {
         val current = style ?: return@LaunchedEffect
         @Suppress("UNCHECKED_CAST")
         val polys = current.getSourceAs<GeoJsonSource>(STORMS_SOURCE)
@@ -2438,6 +2490,9 @@ private fun RadarMap(
         @Suppress("UNCHECKED_CAST")
         val arrows = current.getSourceAs<GeoJsonSource>(STORMS_ARROWS_SOURCE)
         if (arrows != null && stormsArrows.isNotBlank()) arrows.setGeoJson(stormsArrows)
+        @Suppress("UNCHECKED_CAST")
+        val tracks = current.getSourceAs<GeoJsonSource>(STORMS_TRACKS_SOURCE)
+        if (tracks != null && stormsTracks.isNotBlank()) tracks.setGeoJson(stormsTracks)
         val visibility = if (showStorms) {
             org.maplibre.android.style.layers.Property.VISIBLE
         } else {
@@ -2447,6 +2502,7 @@ private fun RadarMap(
         current.getLayer(STORMS_LINE)?.setProperties(PropertyFactory.visibility(visibility))
         current.getLayer(STORMS_SYMBOL)?.setProperties(PropertyFactory.visibility(visibility))
         current.getLayer(STORMS_ARROWS_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
+        current.getLayer(STORMS_TRACKS_LAYER)?.setProperties(PropertyFactory.visibility(visibility))
     }
 
     LaunchedEffect(style, stationsGeoJson, showStations) {
@@ -2549,6 +2605,20 @@ private fun setupLayers(style: Style, context: Context, centerLat: Double?, cent
                 PropertyFactory.lineColor(android.graphics.Color.parseColor("#FFD63F")),
                 PropertyFactory.lineOpacity(0.95f),
                 PropertyFactory.lineWidth(2.4f),
+                PropertyFactory.lineCap("round"),
+                PropertyFactory.lineJoin("round"),
+            )
+        },
+    )
+
+    style.addSource(GeoJsonSource(STORMS_TRACKS_SOURCE))
+    style.addLayer(
+        LineLayer(STORMS_TRACKS_LAYER, STORMS_TRACKS_SOURCE).apply {
+            setProperties(
+                PropertyFactory.lineColor(Expression.get("color_hex")),
+                PropertyFactory.lineOpacity(0.9f),
+                PropertyFactory.lineWidth(2.4f),
+                PropertyFactory.lineDasharray(arrayOf(2.5f, 2f)),
                 PropertyFactory.lineCap("round"),
                 PropertyFactory.lineJoin("round"),
             )
