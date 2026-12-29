@@ -7,6 +7,7 @@
 
 use crate::i18n::tr;
 use regenschirm_core::map_layers::{legend_label, MapLayer, MapLayerLegend, MapLayerLegendStyle};
+pub(super) use regenschirm_core::map_layers::now_frame_index;
 use regenschirm_core::road_weather::{IceRisk, RoadCluster};
 use regenschirm_core::wind_field::{self, WindGrid};
 use regenschirm_core::stations::StationCluster;
@@ -18,22 +19,6 @@ use shumate::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Index of the radar frame closest to `now`, falling back to frame 0 when no
-/// timestamp parses; returns `None` for an empty frame list.
-pub(super) fn now_frame_index(timestamps: &[String], now: chrono::DateTime<chrono::Utc>) -> Option<usize> {
-    if timestamps.is_empty() {
-        return None;
-    }
-    timestamps
-        .iter()
-        .enumerate()
-        .filter_map(|(i, t)| {
-            crate::api::parse_ts(t).map(|ts| (i, (ts.timestamp() - now.timestamp()).abs()))
-        })
-        .min_by_key(|(_, distance)| *distance)
-        .map(|(i, _)| i)
-        .or(Some(0))
-}
 /// Project and fill all rings of a polygon in one Cairo path; holes rely on the
 /// caller having set the EvenOdd fill rule. Skips painting when offscreen.
 fn draw_rings(
@@ -872,14 +857,6 @@ fn push_wind_trail(particle: &mut WindParticle) {
     }
 }
 
-fn wind_bounds(grid: &WindGrid, view: (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
-    let north = view.0.min(grid.north);
-    let south = view.1.max(grid.south);
-    let west = view.2.max(grid.west);
-    let east = view.3.min(grid.east);
-    (north > south && east > west).then_some((north, south, west, east))
-}
-
 /// Advance the particle set by one frame; respawn expired or out-of-view
 /// particles so density stays even across pans and zooms.
 pub(super) fn step_wind_particles(
@@ -890,7 +867,7 @@ pub(super) fn step_wind_particles(
     dt: f32,
     rng: &mut WindRng,
 ) {
-    let Some(bounds) = wind_bounds(grid, view) else {
+    let Some(bounds) = grid.overlap_bounds(view.0, view.1, view.2, view.3) else {
         particles.clear();
         return;
     };
