@@ -840,7 +840,7 @@ fn rounded_filename(ts: DateTime<Utc>) -> String {
 }
 
 /// Fetch and render the HymecNG overlay for a radar slot. Future slots (more
-/// than five minutes ahead) have no HymecNG data and yield `Ok(None)`.
+/// than 30 seconds ahead) have no HymecNG data and yield `Ok(None)`.
 pub fn fetch_for_timestamp(
     lat: f64,
     lon: f64,
@@ -886,7 +886,7 @@ pub fn fetch_for_timestamp(
             // Around the current time the newest 5-minute file may not be
             // published yet; fall back to LATEST for past/current slots.
             let age = (now - ts).num_seconds();
-            if (0..=600).contains(&age) {
+            if age <= 600 {
                 let Some(grid) = latest_grid()? else { return Ok(None); };
                 Ok(Some(HymecFrame {
                     image: render_overlay(&grid, lat, lon, radius_m, max_dim),

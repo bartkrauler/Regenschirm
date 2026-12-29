@@ -500,7 +500,7 @@ fun RadarCard(
     var precipLoadingSlot by remember(lat, lon, radarCoverage) { mutableStateOf<String?>(null) }
     val precipSlotTime = currentSlot?.timestamp
     val latestPrecipSlotTime by rememberUpdatedState(precipSlotTime)
-    val latestRadarFrames by rememberUpdatedState(radarFrames)
+    val latestDataVersion by rememberUpdatedState(dataVersion)
     val precipSlotEligible = currentSlot != null && !currentIsModel &&
         isPrecipTypeSlotCurrent(precipSlotTime)
     val precipTypeWanted = showPrecipType && hasPrecipType && precipSlotEligible
@@ -602,7 +602,7 @@ fun RadarCard(
             precipOverlayFallback = false
             return@LaunchedEffect
         }
-        snapshotFlow { latestPrecipSlotTime to latestRadarFrames }.collect { slot ->
+        snapshotFlow { latestPrecipSlotTime to latestDataVersion }.collect { slot ->
             val slotTime = slot.first
             if (slotTime == null) return@collect
             if (precipOverlayKey == slotTime && precipOverlay != null && !precipOverlayFallback) {
