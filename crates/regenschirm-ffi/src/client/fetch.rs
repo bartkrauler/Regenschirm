@@ -373,7 +373,9 @@ impl RegenschirmClient {
     pub fn fetch_report(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
         let state_name = self.with_state(|s| s.report_state.clone());
-        let result = regenschirm_core::provider::report(lat, lon, state_name.as_deref());
+        let result = self.with_client_lang(|| {
+            regenschirm_core::provider::report(lat, lon, state_name.as_deref())
+        });
         self.finish_report(lat, lon, generation, state_name.as_deref(), result)
     }
 }

@@ -242,15 +242,12 @@ where
     if !(settings.notify_warnings && settings.notify_saved_places) {
         return (events, seen, failed, active_ids);
     }
-    let lang = regenschirm_core::i18n::lang();
     let fetched = regenschirm_core::provider::map_ordered(saved, 4, |place| {
-        regenschirm_core::i18n::with_lang(lang, || {
-            if !regenschirm_core::provider::capabilities_for(place.lat, place.lon).warnings {
-                return (place.clone(), Ok(None));
-            }
-            let resp = fetch(cache, place.lat, place.lon, tz);
-            (place.clone(), resp.map(Some))
-        })
+        if !regenschirm_core::provider::capabilities_for(place.lat, place.lon).warnings {
+            return (place.clone(), Ok(None));
+        }
+        let resp = fetch(cache, place.lat, place.lon, tz);
+        (place.clone(), resp.map(Some))
     });
     let now = Utc::now();
     for (place, resp) in fetched {

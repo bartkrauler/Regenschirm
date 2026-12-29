@@ -505,11 +505,8 @@ fn parse_iso_duration_secs(period: &str) -> Option<i64> {
     };
     let mut secs = 0i64;
     if !date_part.is_empty() {
-        let (digits, unit) = date_part.split_at(date_part.len().checked_sub(1)?);
-        if digits.is_empty()
-            || !digits.bytes().all(|b| b.is_ascii_digit())
-            || unit != "D"
-        {
+        let digits = date_part.strip_suffix('D')?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
         let days: i64 = digits.parse().ok()?;
@@ -604,6 +601,10 @@ pub fn parse_layer_time_capabilities(
         };
         let tag_end = tag_start + tag_end_rel;
         let tag = &section[tag_start + "<dimension".len()..tag_end];
+        if tag.trim_end().ends_with('/') {
+            search = tag_end + 1;
+            continue;
+        }
         let name = attr_value(tag, "name");
         let Some(close_rel) = lower[tag_end..].find("</dimension>") else {
             break;
@@ -709,6 +710,29 @@ pub fn fetch_layer_time_capabilities(layer: &MapLayer) -> Option<LayerTimeCapabi
     fetch_layer_time_capabilities_from(&url, &params, layer.layer)
 }
 
+fn store_capabilities_result(
+    key: CapabilitiesKey,
+    caps: Option<LayerTimeCapabilities>,
+    started: StdInstant,
+) -> Option<LayerTimeCapabilities> {
+    let mut cache = capabilities_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if caps.is_none()
+        && let Some(existing) = cache.get(&key)
+        && existing.caps.is_some()
+        && existing.fetched_at >= started
+    {
+        return existing.caps.clone();
+    }
+    cache.insert(
+        key,
+        CachedCapabilities {
+            caps: caps.clone(),
+            fetched_at: StdInstant::now(),
+        },
+    );
+    caps
+}
+
 fn fetch_layer_time_capabilities_from(
     url: &str,
     params: &[(&str, String)],
@@ -723,19 +747,12 @@ fn fetch_layer_time_capabilities_from(
             return entry.caps.clone();
         }
     }
+    let started = StdInstant::now();
     let caps = get_bytes_url_timeout(url, params, CAPABILITIES_BODY_LIMIT, CAPABILITIES_TIMEOUT)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|xml| parse_layer_time_capabilities(&xml, layer_name));
-    let mut cache = capabilities_cache().lock().unwrap_or_else(|e| e.into_inner());
-    cache.insert(
-        key,
-        CachedCapabilities {
-            caps: caps.clone(),
-            fetched_at: StdInstant::now(),
-        },
-    );
-    caps
+    store_capabilities_result(key, caps, started)
 }
 
 fn parsed_utc(timestamp: &str) -> Option<DateTime<Utc>> {
@@ -1648,6 +1665,46 @@ mod tests {
     }
 
     #[test]
+    fn self_closing_dimension_before_time_is_skipped() {
+        let xml = r#"<WMS_Capabilities><Layer><Name>Root</Name>
+            <Layer><Name>SelfClose</Name>
+              <Dimension name="elevation" units="m"/>
+              <Dimension name="time" units="ISO8601">2026-12-27T12:00:00Z, 2026-12-27T13:00:00Z</Dimension>
+            </Layer>
+        </Layer></WMS_Capabilities>"#;
+        let caps = parse_layer_time_capabilities(xml, "SelfClose").unwrap();
+        assert_eq!(
+            caps.times,
+            vec![
+                parse_ts("2026-12-27T12:00:00Z").unwrap().with_timezone(&Utc),
+                parse_ts("2026-12-27T13:00:00Z").unwrap().with_timezone(&Utc),
+            ]
+        );
+    }
+
+    #[test]
+    fn late_failed_capabilities_do_not_overwrite_fresh_success() {
+        let key = capabilities_cache_key("test://late-failure", "LateFailure");
+        let fresh = LayerTimeCapabilities {
+            times: vec![parse_ts("2026-12-27T12:00:00Z").unwrap().with_timezone(&Utc)],
+            reference_time: None,
+        };
+        let started = StdInstant::now();
+        assert_eq!(
+            store_capabilities_result(key.clone(), Some(fresh.clone()), started),
+            Some(fresh.clone())
+        );
+        let earlier = started - StdDuration::from_secs(1);
+        assert_eq!(
+            store_capabilities_result(key.clone(), None, earlier),
+            Some(fresh.clone()),
+            "late failed request returns the newer cached success"
+        );
+        let cache = capabilities_cache().lock().unwrap();
+        assert_eq!(cache.get(&key).and_then(|entry| entry.caps.clone()), Some(fresh));
+    }
+
+    #[test]
     fn capabilities_parse_lists_mixed_intervals_and_reject_malformed_input() {
         let xml = r#"<WMS_Capabilities><Layer><Name>Root</Name>
             <Layer><Name>wms:Combo</Name>
@@ -1670,7 +1727,13 @@ mod tests {
         // Malformed, missing-layer, empty and zero-period inputs yield None.
         assert!(parse_layer_time_capabilities("", "Combo").is_none());
         assert!(parse_layer_time_capabilities(xml, "Missing").is_none());
-        for content in ["", "not a timestamp", "2026-12-27T12:00:00Z/2026-12-27T15:00:00Z/PT0H"] {
+        for content in [
+            "",
+            "not a timestamp",
+            "2026-12-27T12:00:00Z/2026-12-27T15:00:00Z/PT0H",
+            "2026-12-27T12:00:00Z/2026-12-27T15:00:00Z/P1ä",
+            "2026-12-27T12:00:00Z/2026-12-27T15:00:00Z/P€",
+        ] {
             let bad = format!(
                 "<WMS_Capabilities><Layer><Name>Bad</Name><Dimension name=\"time\">{content}</Dimension></Layer></WMS_Capabilities>"
             );

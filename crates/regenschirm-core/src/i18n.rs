@@ -48,6 +48,20 @@ impl Lang {
         }
     }
 
+    pub fn from_u8(value: u8) -> Lang {
+        match value {
+            1 => Lang::De,
+            2 => Lang::Es,
+            3 => Lang::Fr,
+            4 => Lang::Sv,
+            5 => Lang::Nb,
+            6 => Lang::Da,
+            7 => Lang::Fi,
+            8 => Lang::Pl,
+            _ => Lang::En,
+        }
+    }
+
     pub fn code(self) -> &'static str {
         match self {
             Lang::En => "en",
@@ -84,17 +98,7 @@ pub fn set_lang(lang: Lang) {
 }
 
 fn global_lang() -> Lang {
-    match LANG.load(Ordering::Relaxed) {
-        1 => Lang::De,
-        2 => Lang::Es,
-        3 => Lang::Fr,
-        4 => Lang::Sv,
-        5 => Lang::Nb,
-        6 => Lang::Da,
-        7 => Lang::Fi,
-        8 => Lang::Pl,
-        _ => Lang::En,
-    }
+    Lang::from_u8(LANG.load(Ordering::Relaxed))
 }
 
 pub fn lang() -> Lang {

@@ -279,20 +279,6 @@ pub struct RegenschirmClient {
     lang: std::sync::atomic::AtomicU8,
 }
 
-fn lang_from_u8(value: u8) -> Lang {
-    match value {
-        1 => Lang::De,
-        2 => Lang::Es,
-        3 => Lang::Fr,
-        4 => Lang::Sv,
-        5 => Lang::Nb,
-        6 => Lang::Da,
-        7 => Lang::Fi,
-        8 => Lang::Pl,
-        _ => Lang::En,
-    }
-}
-
 impl RegenschirmClient {
     pub(crate) fn with_state<R>(&self, f: impl FnOnce(&mut ClientState) -> R) -> R {
         // Recover from a poisoned mutex: one panic must not brick the client.
@@ -301,7 +287,7 @@ impl RegenschirmClient {
         regenschirm_core::i18n::with_lang(lang, || f(&mut guard))
     }
     pub(crate) fn current_lang(&self) -> Lang {
-        lang_from_u8(self.lang.load(Ordering::Relaxed))
+        Lang::from_u8(self.lang.load(Ordering::Relaxed))
     }
     pub(crate) fn with_client_lang<R>(&self, f: impl FnOnce() -> R) -> R {
         regenschirm_core::i18n::with_lang(self.current_lang(), f)
@@ -453,10 +439,10 @@ impl RegenschirmClient {
         self.clock_12h.store(clock_12h, Ordering::Relaxed);
         let new_units = effective_units(&settings, &system_language, clock_12h);
         let new_lang = resolved_lang(&settings, &system_language);
-        self.lang.store(new_lang as u8, Ordering::Relaxed);
         self.with_state(|s| {
             let lang_changed = s.lang != new_lang;
             s.lang = new_lang;
+            self.lang.store(new_lang as u8, Ordering::Relaxed);
             let horizon_changed = s.settings.horizon_extend != settings.horizon_extend;
             let confidence_changed = s.settings.confidence_band != settings.confidence_band;
             // A language switch changes the localized place name (e.g. München/Munich).
@@ -516,7 +502,9 @@ impl RegenschirmClient {
             )
         });
         // Load disk cache outside the mutex so slow storage never blocks other clients.
-        let bundle = load_bundle(&cache, lat, lon, lang, automatic, extend, confidence);
+        let bundle = self.with_client_lang(|| {
+            load_bundle(&cache, lat, lon, lang, automatic, extend, confidence)
+        });
         self.with_state(|s| {
             // A newer set_location started while this bundle loaded: never apply
             // the superseded place over it.

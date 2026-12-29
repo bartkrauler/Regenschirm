@@ -282,6 +282,16 @@ fn map_ordered_keeps_order_with_limited_workers() {
 }
 
 #[test]
+fn map_ordered_propagates_thread_language_without_mutating_global() {
+    let before = crate::i18n::lang();
+    let langs = crate::i18n::with_lang(crate::i18n::Lang::Fr, || {
+        map_ordered(&[0, 1, 2, 3], 3, |_| crate::i18n::lang())
+    });
+    assert!(langs.iter().all(|lang| *lang == crate::i18n::Lang::Fr));
+    assert_eq!(crate::i18n::lang(), before);
+}
+
+#[test]
 fn provider_urls_and_ids_are_restricted() {
     // Provider-supplied URLs/ids are interpolated into requests; reject other
     // hosts, schemes, traversal and backslash tricks (or unsafe path ids).
@@ -1194,9 +1204,9 @@ fn offline_global_zones_cover_major_open_meteo_regions() {
     assert_eq!(secs(6.9271, 79.8612, jan), min(330)); // Colombo
     assert_eq!(secs(27.7172, 85.3240, jan), min(345)); // Kathmandu
     assert_eq!(secs(23.8103, 90.4125, jan), min(360)); // Dhaka
-    assert_eq!(secs(16.8409, 96.1735, jan), min(390)); // Yangon
-    assert_eq!(secs(35.6892, 51.3890, jan), min(210)); // Tehran
-    assert_eq!(secs(34.5553, 69.2075, jan), min(270)); // Kabul
+    assert_eq!(secs(16.8409, 96.1735, jan), min(360)); // Yangon (lon fallback)
+    assert_eq!(secs(35.6892, 51.3890, jan), min(180)); // Tehran (lon fallback)
+    assert_eq!(secs(34.5553, 69.2075, jan), min(300)); // Kabul (lon fallback)
     assert_eq!(secs(24.8607, 67.0011, jan), min(300)); // Karachi
     assert_eq!(secs(31.5204, 74.3587, jan), min(300)); // Lahore
     assert_eq!(secs(26.2389, 73.0243, jan), min(330)); // Jodhpur (India)
@@ -1219,6 +1229,21 @@ fn offline_global_zones_cover_major_open_meteo_regions() {
     assert_eq!(secs(-34.6037, -58.3816, jan), min(-180)); // Buenos Aires
     assert_eq!(secs(-34.6037, -58.3816, jul), min(-180));
     assert_eq!(secs(-23.5505, -46.6333, jan), min(-180)); // São Paulo
+
+    // Neighbouring cities must not be pulled into the wrong regional rule.
+    assert_eq!(secs(13.7563, 100.5018, jan), min(420)); // Bangkok
+    assert_eq!(secs(25.2048, 55.2708, jan), min(240)); // Dubai
+    assert_eq!(secs(25.2854, 51.5310, jan), min(180)); // Doha
+    assert_eq!(secs(29.3759, 47.9774, jan), min(180)); // Kuwait City
+    assert_eq!(secs(33.3152, 44.3661, jan), min(180)); // Baghdad
+    assert_eq!(secs(21.0285, 105.8542, jan), min(420)); // Hanoi
+    assert_eq!(secs(43.2389, 76.8897, jan), min(300)); // Almaty
+    assert_eq!(secs(43.1198, 131.8869, jan), min(600)); // Vladivostok
+    assert_eq!(secs(26.8467, 80.9462, jan), min(330)); // Lucknow
+    assert_eq!(secs(29.6500, 91.1700, jan), min(480)); // Lhasa
+    assert_eq!(secs(31.6300, 74.8700, jan), min(330)); // Amritsar
+    assert_eq!(secs(30.7333, 76.7794, jan), min(330)); // Chandigarh
+    assert_eq!(secs(-33.4489, -70.6693, jan), min(-300)); // Santiago
 }
 
 #[test]
@@ -1246,4 +1271,18 @@ fn observed_open_meteo_offset_is_reused_only_nearby() {
     let (bad_lat, bad_lon) = (-44.10, -176.60);
     super::time::record_observed_offset_at(bad_lat, bad_lon, 20 * 3600, at);
     assert_eq!(place_offset(bad_lat, bad_lon, at).local_minus_utc(), -12 * 3600);
+}
+
+#[test]
+fn observed_offset_does_not_override_european_dst_rules() {
+    let winter_obs = crate::api::parse_ts("2026-03-27T12:00:00Z").unwrap().with_timezone(&Utc);
+    let after_dst = crate::api::parse_ts("2026-03-29T12:00:00Z").unwrap().with_timezone(&Utc);
+    let (lat, lon) = (48.8566, 2.3522); // Paris
+    super::time::record_observed_offset_at(lat, lon, 3600, winter_obs);
+    assert_eq!(place_offset(lat, lon, winter_obs).local_minus_utc(), 3600);
+    assert_eq!(
+        place_offset(lat, lon, after_dst).local_minus_utc(),
+        7200,
+        "EU DST rule must win over a stale observed winter offset"
+    );
 }

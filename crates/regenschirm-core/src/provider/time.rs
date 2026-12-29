@@ -54,9 +54,6 @@ pub fn place_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
     match id {
         ProviderId::Dwd => zone_minutes(60, is_eu_dst(utc)),
         ProviderId::OpenMeteo => {
-            if let Some(offset) = observed_offset(lat, lon, utc) {
-                return offset;
-            }
             if let Some(iso) = geo::country_code(lat, lon) {
                 if meteoalarm::feed_slug(iso).is_some() {
                     return meteoalarm::country_offset(iso, lon, utc);
@@ -65,6 +62,9 @@ pub fn place_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
                     return FixedOffset::east_opt(minutes * 60)
                         .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"));
                 }
+            }
+            if let Some(offset) = observed_offset(lat, lon, utc) {
+                return offset;
             }
             if let Some(offset) = offline_global_offset(lat, lon, utc) {
                 return offset;
@@ -258,36 +258,31 @@ fn in_region(lat: f64, lon: f64, min_lat: f64, max_lat: f64, min_lon: f64, max_l
 /// Offline timezone rules for major non-European Open-Meteo regions where
 /// rounded longitude is off by a half/full hour or ignores DST.
 fn offline_global_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> Option<FixedOffset> {
-    if in_region(lat, lon, 26.3, 30.5, 80.0, 88.2) {
+    if in_region(lat, lon, 27.3, 30.2, 81.2, 88.2) {
         return Some(zone_minutes(345, false)); // Nepal
     }
-    if in_region(lat, lon, 20.7, 26.6, 88.5, 92.7) {
-        return Some(zone_minutes(360, false)); // Bangladesh
-    }
-    if in_region(lat, lon, 9.5, 28.5, 92.2, 101.2) {
-        return Some(zone_minutes(390, false)); // Myanmar
-    }
-    if in_region(lat, lon, 25.0, 40.0, 44.0, 63.3) {
-        return Some(zone_minutes(210, false)); // Iran
-    }
-    if in_region(lat, lon, 31.0, 38.5, 60.5, 71.0) {
-        return Some(zone_minutes(270, false)); // Afghanistan
-    }
-    if in_region(lat, lon, 23.5, 37.0, 60.8, 70.5)
-        || in_region(lat, lon, 29.0, 37.0, 70.5, 74.5)
+    if in_region(lat, lon, 5.9, 26.5, 68.1, 88.4)
+        || in_region(lat, lon, 26.5, 30.5, 73.5, 84.5)
+        || in_region(lat, lon, 30.5, 32.5, 74.6, 80.0)
     {
-        return Some(zone_minutes(300, false)); // Pakistan
-    }
-    if in_region(lat, lon, 5.9, 35.5, 68.1, 97.4) {
         return Some(zone_minutes(330, false)); // India and Sri Lanka
+    }
+    if in_region(lat, lon, 23.5, 30.5, 61.5, 68.0) {
+        return Some(zone_minutes(300, false)); // Southern Pakistan
     }
     if in_region(lat, lon, 33.0, 38.6, 124.5, 130.5) {
         return Some(zone_minutes(540, false)); // South Korea
     }
-    if in_region(lat, lon, 18.0, 53.5, 73.5, 135.0) {
+    if in_region(lat, lon, 22.5, 42.5, 100.0, 124.5)
+        || in_region(lat, lon, 42.5, 50.0, 118.0, 130.5)
+        || in_region(lat, lon, 28.5, 44.5, 79.0, 100.0)
+    {
         return Some(zone_minutes(480, false)); // China
     }
-    if in_region(lat, lon, 35.8, 42.2, 26.0, 43.5) {
+    if in_region(lat, lon, 42.5, 50.0, 131.2, 140.0) {
+        return Some(zone_minutes(600, false)); // Primorsky Krai / Vladivostok
+    }
+    if in_region(lat, lon, 36.0, 42.0, 26.0, 43.5) {
         return Some(zone_minutes(180, false)); // Turkey
     }
     if in_region(lat, lon, -35.5, -13.5, 112.5, 129.0) {
@@ -308,10 +303,10 @@ fn offline_global_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> Option<Fixed
     if in_region(lat, lon, -47.5, -34.0, 166.0, 179.0) {
         return Some(zone_minutes(720, is_nz_dst(utc))); // New Zealand
     }
-    if in_region(lat, lon, -55.2, -21.8, -73.6, -53.6) {
-        return Some(zone_minutes(-180, false)); // Argentina
+    if in_region(lat, lon, -55.2, -22.5, -70.0, -53.6) {
+        return Some(zone_minutes(-180, false)); // Argentina / Uruguay / Paraguay
     }
-    if in_region(lat, lon, -33.8, 5.3, -53.6, -34.5) {
+    if in_region(lat, lon, -33.8, 0.0, -53.6, -34.5) {
         return Some(zone_minutes(-180, false)); // Eastern Brazil
     }
     None
