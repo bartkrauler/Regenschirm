@@ -1714,15 +1714,19 @@ impl MapSection {
                         if this.playing.get() { this.set_playing(false); }
                         return glib::ControlFlow::Break;
                     }
-                    let current_model = this
+                    let current_slot = this
                         .timeline
                         .borrow()
                         .get(this.slider.value() as usize)
-                        .map(|slot| slot.is_model)
-                        .unwrap_or(false);
-                    if current_model && this.map_layer_loading.get() {
-                        // Wait for the visible forecast image instead of
-                        // skipping over unloaded model slots.
+                        .cloned();
+                    let current_model = current_slot.as_ref().is_some_and(|slot| slot.is_model);
+                    let precip_waiting = current_slot.as_ref().is_some_and(precip_slot_eligible)
+                        && this.precip_toggle.is_active()
+                        && this.precip_available.get()
+                        && this.precip_loading.get();
+                    if (current_model && this.map_layer_loading.get()) || precip_waiting {
+                        // Wait for the visible forecast/precipitation image instead
+                        // of skipping over unloaded slots.
                         return glib::ControlFlow::Continue;
                     }
                     let next = (this.slider.value() as usize + 1) % n;

@@ -496,11 +496,13 @@ fun RadarCard(
     val precipCache = remember(lat, lon, radarCoverage) { BoundedLruCache<String, RadarFrameImage>(16) }
     var precipOverlay by remember(lat, lon, radarCoverage) { mutableStateOf<RadarFrameImage?>(null) }
     var precipOverlayKey by remember(lat, lon, radarCoverage) { mutableStateOf<String?>(null) }
+    var precipLoadingSlot by remember(lat, lon, radarCoverage) { mutableStateOf<String?>(null) }
     val precipSlotTime = currentSlot?.timestamp
     val latestPrecipSlotTime by rememberUpdatedState(precipSlotTime)
     val precipSlotEligible = currentSlot != null && !currentIsModel &&
         isPrecipTypeSlotCurrent(precipSlotTime)
     val precipTypeWanted = showPrecipType && hasPrecipType && precipSlotEligible
+    val latestPrecipTypeWanted by rememberUpdatedState(precipTypeWanted)
     // Keep the previous frame visible while the next timestamp renders,
     // otherwise every step flashes back to the normal radar palette.
     val precipOverlayShown = precipTypeWanted && precipOverlay != null
@@ -592,6 +594,7 @@ fun RadarCard(
     }
     LaunchedEffect(precipTypeWanted, hasPrecipType, lat, lon, radarCoverage) {
         if (!precipTypeWanted) {
+            precipLoadingSlot = null
             precipOverlay = null
             precipOverlayKey = null
             return@LaunchedEffect
@@ -606,19 +609,25 @@ fun RadarCard(
                 return@collect
             }
             snapshotFlow { mapVisibility.visible }.first { it }
-            val loaded = withContext(Dispatchers.IO) {
-                val overlay = viewModel.renderPrecipTypeFrame(slotTime, 512)
-                    ?: return@withContext null
-                val bitmap = rgbaToBitmap(
-                    overlay.rgba,
-                    overlay.width.toInt(),
-                    overlay.height.toInt(),
-                ) ?: return@withContext null
-                RadarFrameImage(
-                    bitmap = bitmap,
-                    north = overlay.north, east = overlay.east,
-                    south = overlay.south, west = overlay.west,
-                )
+            if (slotTime != latestPrecipSlotTime) return@collect
+            precipLoadingSlot = slotTime
+            val loaded = try {
+                withContext(Dispatchers.IO) {
+                    val overlay = viewModel.renderPrecipTypeFrame(slotTime, 512)
+                        ?: return@withContext null
+                    val bitmap = rgbaToBitmap(
+                        overlay.rgba,
+                        overlay.width.toInt(),
+                        overlay.height.toInt(),
+                    ) ?: return@withContext null
+                    RadarFrameImage(
+                        bitmap = bitmap,
+                        north = overlay.north, east = overlay.east,
+                        south = overlay.south, west = overlay.west,
+                    )
+                }
+            } finally {
+                if (precipLoadingSlot == slotTime) precipLoadingSlot = null
             }
             if (loaded != null) {
                 precipCache.put(slotTime, loaded)
@@ -712,6 +721,7 @@ fun RadarCard(
             val model = slot?.isModel == true
             delay(if (model) 700 else 400)
             if (model && (overlayLoading || mapOverlayKey != overlayKey)) continue
+            if (latestPrecipTypeWanted && precipLoadingSlot != null) continue
             if (currentIndex !in slots.indices) continue
             val next = (currentIndex + 1) % slots.size
             selectedTimestamp = slots[next].timestamp
@@ -1282,13 +1292,25 @@ private fun ModelLayerLegend(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            labels.forEach { label ->
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
+                            legend.stops.filter { it.label.isNotBlank() }.forEach { stop ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val color = runCatching {
+                                        Color(android.graphics.Color.parseColor(stop.colorHex))
+                                    }.getOrElse { Color.Gray }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(color),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = stop.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     } else {
