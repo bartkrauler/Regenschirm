@@ -1,0 +1,169 @@
+use super::*;
+use super::map::station_detail_time;
+    use regenschirm_core::cache::MAX_AGE_SECS;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-client-{name}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed),
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn expired_storm_data_is_dropped_after_failed_refresh() {
+        let dir = scratch("storms");
+        let (lat, lon) = (52.52, 13.405);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let generation = client.with_state(|s| s.generation);
+        client.with_state(|s| {
+            s.storms = Some(StormData::default());
+            s.storms_saved = Some(now_epoch() - 21 * 60);
+        });
+        client.mark_storms_failed(lat, lon, generation);
+        assert!(client.with_state(|s| s.storms.is_none()));
+
+        client.with_state(|s| {
+            s.storms = Some(StormData::default());
+            s.storms_saved = Some(now_epoch() - 5 * 60);
+        });
+        client.mark_storms_failed(lat, lon, generation);
+        assert!(client.with_state(|s| s.storms.is_some()));
+        assert!(client.with_state(|s| s.fetched.contains_key("storms")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finish_cached_saves_and_reloads_negative_result() {
+        let dir = scratch("negative");
+        let (lat, lon) = (52.52, 13.405);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let generation = client.with_state(|s| s.generation);
+        let cache = client.with_state(|s| s.cache.clone());
+        client.finish_cached(
+            lat, lon, generation, |_| true, "flood", ttl::FLOOD_TTL_SECS,
+            Ok(None::<FloodReport>),
+            |s, resp| s.flood = Some(resp.clone()),
+            |resp| cache.save("flood", lat, lon, resp),
+        ).unwrap();
+        assert!(client.with_state(|s| matches!(s.flood, Some(None))));
+        assert!(!client.stale_sources().flood);
+
+        let reloaded = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        reloaded.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        assert!(reloaded.with_state(|s| matches!(s.flood, Some(None))));
+        assert!(!reloaded.stale_sources().flood);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn report_region_refetch_only_uses_dwd_region_table() {
+        let dir = scratch("non-dwd-alerts");
+        let (lat, lon) = (49.61, 6.13);
+        let cache = Cache::new(dir.clone());
+        cache.save("report", lat, lon, &Some(DwdReport {
+            region: "LU".into(),
+            area_name: "Luxembourg".into(),
+            office: "MeteoLux".into(),
+            issued: "2026-12-23T08:00:00+01:00".into(),
+            headline: "Luxembourg report".into(),
+            synoptic: String::new(),
+            warn_short: String::new(),
+            warn_medium: String::new(),
+            forecasts: Vec::new(),
+        }));
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Luxemburg".into(), false, "Europe/Luxembourg".into());
+        assert!(client.with_state(|s| s.report.as_ref().and_then(|o| o.as_ref()).is_some()));
+        assert!(!client.with_state(|s| s.report_region_refetch(lat, lon, None)));
+        assert!(!client.with_state(|s| s.report_region_refetch(lat, lon, Some("Saarland"))));
+
+        // DWD places still refetch when alerts resolve a different report region.
+        let (de_lat, de_lon) = (52.40, 13.40);
+        client.set_location(de_lat, de_lon, "Berlin".into(), false, "Europe/Berlin".into());
+        assert!(client.with_state(|s| s.report_region_refetch(de_lat, de_lon, Some("Brandenburg"))));
+        assert!(!client.with_state(|s| s.report_region_refetch(de_lat, de_lon, Some("Berlin"))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn out_of_order_report_completion_is_rejected() {
+        let dir = scratch("report-race");
+        let (lat, lon) = (52.40, 13.40);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let generation = client.with_state(|s| s.generation);
+        let cache = client.with_state(|s| s.cache.clone());
+        // While the Berlin report request is in flight, alerts resolve Brandenburg.
+        client.with_state(|s| s.report_state = Some("Brandenburg".into()));
+        let report = DwdReport {
+            region: "Berlin".into(),
+            area_name: "Berlin".into(),
+            office: "DWD".into(),
+            issued: "2026-12-23T08:00:00+01:00".into(),
+            headline: "Berlin report".into(),
+            synoptic: String::new(),
+            warn_short: String::new(),
+            warn_medium: String::new(),
+            forecasts: Vec::new(),
+        };
+        client.finish_report(lat, lon, generation, None, Ok(Some(report))).unwrap();
+        assert!(client.with_state(|s| s.report.is_none()));
+        assert!(cache.load::<Option<DwdReport>>("report", lat, lon, MAX_AGE_SECS).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn map_layers_export_verified_legends_and_stable_timelines() {
+        let dir = scratch("map-legends");
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(52.52, 13.405, "Berlin".into(), false, "Europe/Berlin".into());
+        let dwd = client.list_map_layers();
+        assert_eq!(dwd.len(), 4);
+        let temp = dwd.iter().find(|l| l.id == "model-temp").unwrap();
+        assert_eq!(temp.kind, FfiMapLayerKind::Temperature);
+        assert_eq!(temp.legend.style, FfiMapLayerLegendStyle::ColorScale);
+        assert_eq!(temp.legend.unit, "°C");
+        assert!(!temp.legend.period.is_empty() && !temp.legend.description.is_empty());
+        assert!(temp.legend.stops.len() >= 10);
+        let wind = dwd.iter().find(|l| l.id == "model-wind").unwrap();
+        assert_eq!(wind.kind, FfiMapLayerKind::Wind);
+        assert_eq!(wind.legend.style, FfiMapLayerLegendStyle::WindBarbs);
+        assert_eq!(wind.legend.unit, "kt");
+        assert!(wind.legend.stops.is_empty());
+        let precip = dwd.iter().find(|l| l.id == "model-precip").unwrap();
+        assert_eq!(precip.legend.unit, "mm / 3 h");
+        assert!(precip.legend.stops.iter().any(|s| s.label == "0.1" || s.label == "0,1"));
+
+        let timeline = client.map_layer_timeline("model-temp".into(), Vec::new());
+        assert!(timeline.iter().any(|s| s.is_model));
+        assert!(timeline.windows(2).all(|w| !w[0].is_model || w[1].is_model));
+
+        client.set_location(43.65, -79.38, "Toronto".into(), false, "America/Toronto".into());
+        let eccc = client.list_map_layers();
+        assert_eq!(eccc.len(), 3);
+        let eccc_wind = eccc.iter().find(|l| l.id == "model-wind").unwrap();
+        assert_eq!(eccc_wind.legend.style, FfiMapLayerLegendStyle::WindArrows);
+        assert!(!eccc_wind.legend.stops.is_empty());
+        assert_eq!(eccc.iter().find(|l| l.id == "model-precip").unwrap().legend.unit, "mm");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn station_detail_uses_the_stations_own_timezone() {
+        let now = DateTime::parse_from_rfc3339("2026-12-28T00:30:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let (date, last, tz, local) = station_detail_time(40.7128, -74.006, now);
+        assert_eq!(tz, "-05:00");
+        assert_eq!(date, "2026-12-27T00:00:00-05:00");
+        assert_eq!(last, "2027-01-06T00:00:00-05:00");
+        assert_eq!(local.date_naive().to_string(), "2026-12-27");
+    }
