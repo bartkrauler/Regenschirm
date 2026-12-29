@@ -45,7 +45,11 @@ jobs:
             body="$RUNNER_TEMP/healthcheck-failure.md"
             {
               printf 'Provider healthcheck failed.\n\nRun: %s\n\n```text\n' "$RUN_URL"
-              tail -n 40 "$log"
+              if grep -q '^\[FAIL\]' "$log"; then
+                grep -E '^(\[FAIL\]|Summary:)' "$log"
+              else
+                tail -n 40 "$log"
+              fi
               printf '\n```\n'
             } > "$body"
             if [ -n "$issue" ]; then

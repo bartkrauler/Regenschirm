@@ -276,10 +276,8 @@ fn radar_helpers_handle_degenerate_dimensions_and_non_finite_coordinates() {
         (f64::INFINITY, 0.5),
         (0.5, f64::NEG_INFINITY),
     ] {
-        let _ = radar::overlay_is_wet(&img, lat, lon);
-        if let Some(out) = radar::crop_overlay_around(&img, lat, lon, 1000.0, 4) {
-            assert_eq!(out.rgba.len(), out.width as usize * out.height as usize * 4);
-        }
+        assert!(radar::overlay_is_wet(&img, lat, lon).is_none());
+        assert!(radar::crop_overlay_around(&img, lat, lon, 1000.0, 4).is_none());
     }
 
     let empty = test_overlay(0, 0);

@@ -1662,11 +1662,16 @@ fn overlay_mercator_bounds(img: &RadarOverlayImage) -> (f64, f64, f64, f64) {
 /// edge pixels count as dry below half opacity. Pixel rows are Web-Mercator
 /// spaced, so latitude is mapped through Mercator instead of linearly.
 pub fn overlay_is_wet(img: &RadarOverlayImage, lat: f64, lon: f64) -> Option<bool> {
-    if img.width == 0 || img.height == 0 {
+    if img.width == 0 || img.height == 0 || !lat.is_finite() || !lon.is_finite() {
         return None;
     }
     let (mx, my) = mercator_xy(lat, lon);
     let (xmin, ymin, xmax, ymax) = overlay_mercator_bounds(img);
+    if xmax.partial_cmp(&xmin) != Some(Ordering::Greater)
+        || ymax.partial_cmp(&ymin) != Some(Ordering::Greater)
+    {
+        return None;
+    }
     if mx < xmin || mx > xmax || my < ymin || my > ymax {
         return None;
     }
@@ -1693,11 +1698,21 @@ pub fn crop_overlay_around(
     radius_m: f64,
     max_dim: u32,
 ) -> Option<RadarOverlayImage> {
-    if img.width == 0 || img.height == 0 || radius_m.partial_cmp(&0.0) != Some(Ordering::Greater) {
+    if img.width == 0
+        || img.height == 0
+        || !lat.is_finite()
+        || !lon.is_finite()
+        || radius_m.partial_cmp(&0.0) != Some(Ordering::Greater)
+    {
         return None;
     }
     let (mx, my) = mercator_xy(lat, lon);
     let (xmin, ymin, xmax, ymax) = overlay_mercator_bounds(img);
+    if xmax.partial_cmp(&xmin) != Some(Ordering::Greater)
+        || ymax.partial_cmp(&ymin) != Some(Ordering::Greater)
+    {
+        return None;
+    }
     if mx < xmin || mx > xmax || my < ymin || my > ymax {
         return None;
     }
