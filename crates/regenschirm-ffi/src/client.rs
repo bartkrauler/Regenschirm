@@ -119,6 +119,7 @@ fn report_region_matches(state: Option<&str>, lat: f64, lon: f64, region: &str) 
 
 fn translated_legend_to_ffi(
     legend: &regenschirm_core::map_layers::MapLayerLegend,
+    decimal_comma: bool,
 ) -> FfiMapLayerLegend {
     FfiMapLayerLegend {
         style: legend.style.into(),
@@ -130,7 +131,10 @@ fn translated_legend_to_ffi(
             .iter()
             .map(|stop| FfiLegendStop {
                 color_hex: stop.color_hex.to_string(),
-                label: tr(stop.label),
+                label: tr(&regenschirm_core::map_layers::legend_label(
+                    stop.label,
+                    decimal_comma,
+                )),
             })
             .collect(),
     }
@@ -1439,24 +1443,7 @@ impl RegenschirmClient {
                 supports_time: l.supports_time,
                 step_hours: l.step_hours,
                 max_hours: l.max_hours,
-                legend: FfiMapLayerLegend {
-                    style: l.legend.style.into(),
-                    unit: l.legend.unit.to_string(),
-                    period: tr(l.legend.period_key),
-                    description: tr(l.legend.description_key),
-                    stops: l
-                        .legend
-                        .stops
-                        .iter()
-                        .map(|stop| FfiLegendStop {
-                            color_hex: stop.color_hex.to_string(),
-                            label: regenschirm_core::map_layers::legend_label(
-                                stop.label,
-                                decimal_comma,
-                            ),
-                        })
-                        .collect(),
-                },
+                legend: translated_legend_to_ffi(&l.legend, decimal_comma),
             })
             .collect()
     }
@@ -1668,7 +1655,8 @@ impl RegenschirmClient {
 
     /// Localized legend for the DWD HymecNG precipitation-type overlay.
     pub fn precip_type_legend(&self) -> FfiMapLayerLegend {
-        translated_legend_to_ffi(&regenschirm_core::hymecng::legend())
+        let decimal_comma = self.with_state(|s| s.units.comma);
+        translated_legend_to_ffi(&regenschirm_core::hymecng::legend(), decimal_comma)
     }
 
     /// Render the HymecNG precipitation-type overlay for a radar slot. Future

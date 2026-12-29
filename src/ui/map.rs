@@ -1797,8 +1797,7 @@ impl MapSection {
     ) {
         self.precip_available.set(precip_type_radar);
         self.layer_btn.set_visible(
-            radar || warnings || storms || map_layers || precip_type_radar
-                || self.stations_toggle.is_visible(),
+            radar || warnings || storms || map_layers || precip_type_radar,
         );
         self.radar_available.set(radar);
         self.layer_list_box
@@ -1998,6 +1997,9 @@ impl MapSection {
             self.radar_area.queue_draw();
             self.storm_bucket.set(None);
             self.storm_area.queue_draw();
+            self.update_precip_for_slot(None);
+            self.update_radar_areas();
+            self.update_model_legend();
             self.section.show();
             return;
         }
