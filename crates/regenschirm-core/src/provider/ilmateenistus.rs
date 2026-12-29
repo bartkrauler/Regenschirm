@@ -107,12 +107,12 @@ fn fetch_observations() -> ApiResult<(Option<DateTime<Utc>>, Vec<ObsStation>)> {
 }
 
 /// Nearest station satisfying `keep`, capped at 150 km.
-fn nearest_where<'a>(
-    stations: &'a [ObsStation],
+fn nearest_where(
+    stations: &[ObsStation],
     lat: f64,
     lon: f64,
     keep: impl Fn(&ObsStation) -> bool,
-) -> Option<(f64, &'a ObsStation)> {
+) -> Option<(f64, &ObsStation)> {
     stations
         .iter()
         .filter(|s| keep(s))
@@ -751,11 +751,10 @@ fn combine_alerts(
         Ok(bytes) => {
             let xml = String::from_utf8_lossy(&bytes);
             merge_hoiatus(&mut resp.alerts, meteoalarm_count, &xml, lat, lon, Utc::now());
-            if let Some(meteo) = meteo_err {
-                if resp.alerts.is_empty() {
+            if let Some(meteo) = meteo_err
+                && resp.alerts.is_empty() {
                     return Err(format!("{meteo}; hoiatus had no warnings"));
                 }
-            }
         }
         Err(error) => {
             if let Some(meteo) = meteo_err {
@@ -850,7 +849,7 @@ fn recolor_ee_png(
 ) -> Option<RadarOverlayImage> {
     let (width, height, rgba) = decode_png_rgba(bytes).ok()?;
     let mut out = vec![0u8; rgba.len()];
-    for (src, dst) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+    for (src, dst) in rgba.as_chunks::<4>().0.iter().zip(out.as_chunks_mut::<4>().0) {
         if let Some(value) = ee_value(src[0], src[1], src[2], src[3]) {
             dst.copy_from_slice(&color_rgba_for(value));
         }
@@ -1238,9 +1237,9 @@ mod tests {
         let bytes = include_bytes!("../../../../tests/fixtures/ee_radar_frame.png");
         let img = recolor_ee_png(bytes, 59.9, 59.0, 24.0, 25.5).expect("frame");
         assert_eq!((img.width, img.height), (512, 512));
-        assert!(img.rgba.chunks_exact(4).any(|p| p == color_rgba_for(10).as_slice()));
-        assert!(img.rgba.chunks_exact(4).any(|p| p == color_rgba_for(25).as_slice()));
-        assert!(img.rgba.chunks_exact(4).all(|p| p != [192, 192, 192, 76]), "no nodata grey");
+        assert!(img.rgba.as_chunks::<4>().0.iter().any(|p| *p == color_rgba_for(10)));
+        assert!(img.rgba.as_chunks::<4>().0.iter().any(|p| *p == color_rgba_for(25)));
+        assert!(img.rgba.as_chunks::<4>().0.iter().all(|p| *p != [192, 192, 192, 76]), "no nodata grey");
         assert_eq!(img.north, 59.9);
     }
 

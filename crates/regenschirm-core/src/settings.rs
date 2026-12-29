@@ -121,7 +121,6 @@ impl AppSettings {
             self.pinned_tiles.retain(|k| k != key);
         } else if self.hidden_tiles.iter().any(|k| k == key) {
             // A hidden tile cannot occupy a pin slot.
-            return;
         } else {
             self.pinned_tiles.push(key.to_string());
             while self.pinned_tiles.len() > MAX_PINNED_TILES {

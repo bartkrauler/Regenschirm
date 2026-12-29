@@ -167,14 +167,13 @@ fn revalidating_get_inner(
     let cell = state_cell();
     let (cached_body, last_modified, flight, leader) = {
         let mut state = cell.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = state.cache.get(url) {
-            if entry.expires_at > Instant::now() {
+        if let Some(entry) = state.cache.get(url)
+            && entry.expires_at > Instant::now() {
                 return Ok(FetchedBody {
                     body: entry.body.clone(),
                     fetched_at: entry.fetched_at,
                 });
             }
-        }
         if let Some(flight) = state.flights.get(url) {
             (None, None, Arc::clone(flight), false)
         } else {

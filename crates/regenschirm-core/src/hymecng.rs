@@ -253,7 +253,7 @@ fn parse_snod(
     let entries = bytes
         .get(entries_start..entries_end)
         .ok_or("HDF5 symbol table node truncated")?;
-    for entry in entries.chunks_exact(40) {
+    for entry in entries.as_chunks::<40>().0 {
         let name_off = read_u64(entry, 0)?;
         let oh_addr = read_u64(entry, 8)?;
         let cache_type = read_u32(entry, 16)?;
@@ -1038,6 +1038,7 @@ mod tests {
             self.align8();
         }
 
+        #[allow(clippy::too_many_arguments)]
         fn write_data(
             &mut self,
             width: usize,
@@ -1185,6 +1186,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_hdf5(
         width: usize,
         height: usize,
@@ -1318,7 +1320,7 @@ mod tests {
         };
         let image = render_overlay(&grid, 52.52, 13.405, 100_000.0, 32);
         assert_eq!((image.width, image.height), (32, 32));
-        assert!(image.rgba.chunks_exact(4).any(|px| px == [0x25, 0x63, 0xEB, 215]));
+        assert!(image.rgba.as_chunks::<4>().0.contains(&[0x25, 0x63, 0xEB, 215]));
 
         let future = (Utc::now() + Duration::hours(2)).to_rfc3339();
         assert!(fetch_for_timestamp(52.52, 13.405, 100_000.0, Some(&future), 32)

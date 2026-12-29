@@ -124,8 +124,8 @@ pub fn fetch(lat: f64, lon: f64) -> ApiResult<Analysis> {
         let row = idx / GRID_SIZE;
         let col = idx % GRID_SIZE;
         grid[row][col] = response.current.and_then(|c| c.pressure_msl);
-        if idx == GRID_SIZE * GRID_SIZE / 2 {
-            if let Some(hourly) = response.hourly {
+        if idx == GRID_SIZE * GRID_SIZE / 2
+            && let Some(hourly) = response.hourly {
                 center_hourly = hourly
                     .time
                     .into_iter()
@@ -133,7 +133,6 @@ pub fn fetch(lat: f64, lon: f64) -> ApiResult<Analysis> {
                     .filter_map(|(t, p)| p.map(|p| (t, p)))
                     .collect();
             }
-        }
     }
 
     let now = chrono::Utc::now().timestamp();
@@ -251,8 +250,8 @@ fn analyse(grid: &Grid, hourly: &[(i64, f64)], now: i64) -> Analysis {
 fn smooth(grid: &Grid) -> Grid {
     const WEIGHTS: [[f64; 3]; 3] = [[1.0, 2.0, 1.0], [2.0, 4.0, 2.0], [1.0, 2.0, 1.0]];
     let mut out = [[None; GRID_SIZE]; GRID_SIZE];
-    for row in 0..GRID_SIZE {
-        for col in 0..GRID_SIZE {
+    for (row, out_row) in out.iter_mut().enumerate() {
+        for (col, cell) in out_row.iter_mut().enumerate() {
             let mut sum = 0.0;
             let mut weight_sum = 0.0;
             for dr in -1..=1 {
@@ -270,7 +269,7 @@ fn smooth(grid: &Grid) -> Grid {
                 }
             }
             if weight_sum > 0.0 {
-                out[row][col] = Some(sum / weight_sum);
+                *cell = Some(sum / weight_sum);
             }
         }
     }
@@ -279,7 +278,7 @@ fn smooth(grid: &Grid) -> Grid {
 
 fn median(sorted: &[f64]) -> f64 {
     let mid = sorted.len() / 2;
-    if sorted.len() % 2 == 0 {
+    if sorted.len().is_multiple_of(2) {
         (sorted[mid - 1] + sorted[mid]) / 2.0
     } else {
         sorted[mid]
@@ -324,9 +323,9 @@ mod tests {
 
     fn grid_with(mut f: impl FnMut(i32, i32) -> f64) -> Grid {
         let mut grid = [[None; GRID_SIZE]; GRID_SIZE];
-        for row in 0..GRID_SIZE {
-            for col in 0..GRID_SIZE {
-                grid[row][col] = Some(f(row as i32, col as i32));
+        for (row, row_cells) in grid.iter_mut().enumerate() {
+            for (col, cell) in row_cells.iter_mut().enumerate() {
+                *cell = Some(f(row as i32, col as i32));
             }
         }
         grid
@@ -420,6 +419,6 @@ mod tests {
     fn offsets_wrap_across_the_dateline() {
         let (lat, lon) = offset_km(0.0, 179.9, 300.0, 0.0);
         assert!(lat.abs() < 0.1);
-        assert!(lon < 0.0 && lon >= -180.0);
+        assert!((-180.0..0.0).contains(&lon));
     }
 }

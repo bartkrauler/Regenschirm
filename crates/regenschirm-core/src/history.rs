@@ -134,11 +134,10 @@ fn fetch_date(cache: &Cache, lat: f64, lon: f64, tz: &str, date: NaiveDate) -> R
             // Only real days are cached. A 404, an empty answer or an Open-Meteo
             // fallback must not freeze the day for a year: fallback happens when
             // the provider is briefly down and should be replaced once it recovers.
-            if should_cache_day(&response, date) {
-                if let Some(response) = &response {
+            if should_cache_day(&response, date)
+                && let Some(response) = &response {
                     cache.save(&key, lat, lon, response);
                 }
-            }
             response
         }
     };

@@ -32,7 +32,8 @@ const FRAMES: i64 = 6;
 
 static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
 static QUOTA: Mutex<Option<RadarQuota>> = Mutex::new(None);
-static CACHE: Mutex<Option<HashMap<String, (Instant, Vec<u8>)>>> = Mutex::new(None);
+type RadarCache = Option<HashMap<String, (Instant, Vec<u8>)>>;
+static CACHE: Mutex<RadarCache> = Mutex::new(None);
 
 pub fn current_weather(lat: f64, lon: f64) -> ApiResult<crate::api::CurrentResponse> {
     crate::provider::open_meteo::current_weather(lat, lon)
@@ -50,7 +51,7 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
 
 /// Last quota KNMI reported to this process, if any.
 pub fn known_quota() -> Option<RadarQuota> {
-    QUOTA.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    *QUOTA.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn set_quota(quota: Option<RadarQuota>) {
@@ -226,7 +227,7 @@ fn knmi_value(r: u8, g: u8, b: u8, alpha: u8) -> Option<i16> {
 fn recolor(bytes: &[u8], north: f64, south: f64, west: f64, east: f64) -> Option<RadarOverlayImage> {
     let (width, height, rgba) = decode_png_rgba(bytes).ok()?;
     let mut out = vec![0u8; rgba.len()];
-    for (src, dst) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+    for (src, dst) in rgba.as_chunks::<4>().0.iter().zip(out.as_chunks_mut::<4>().0) {
         if let Some(v) = knmi_value(src[0], src[1], src[2], src[3]) {
             dst.copy_from_slice(&color_rgba_for(v));
         }
@@ -530,7 +531,7 @@ mod tests {
         let bytes = include_bytes!("../../../../tests/fixtures/knmi_radar_frame.png");
         let img = recolor(bytes, 53.5, 50.5, 3.0, 7.0).expect("frame");
         assert_eq!((img.width, img.height), (512, 512));
-        assert!(img.rgba.chunks_exact(4).any(|p| p[3] == 191), "some recoloured rain");
+        assert!(img.rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 191), "some recoloured rain");
         assert_eq!(img.north, 53.5);
     }
 

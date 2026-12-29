@@ -162,7 +162,7 @@ pub fn http_agent() -> &'static ureq::Agent {
 }
 
 thread_local! {
-    static HTTP_DEADLINE: Cell<Option<Instant>> = Cell::new(None);
+    static HTTP_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// Run `work` with every HTTP request it starts bounded by `timeout` from now.
@@ -347,6 +347,7 @@ pub(crate) fn brightsky_current_weather(lat: f64, lon: f64, tz: &str) -> ApiResu
     brightsky_json("/current_weather", &loc_params(lat, lon, tz))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn weather(
     cache: &crate::cache::Cache,
     lat: f64,
@@ -767,10 +768,9 @@ mod tests {
             });
             get_body_timeout(&format!("http://{addr}/{path}"), &[], 1024, Some(Duration::from_secs(2)))
                 .map(|_| ())
-                .map_err(|e| e)
         };
         // 404 must not trip the breaker.
-        let _ = call("missing", 404).map_err(|e| { assert!(!should_trip_breaker(&e)); e });
+        let _ = call("missing", 404).inspect_err(|e| { assert!(!should_trip_breaker(e)); });
         reset_brightsky_backoff();
         // 502 trips the breaker.
         let err = call("down", 502).unwrap_err();

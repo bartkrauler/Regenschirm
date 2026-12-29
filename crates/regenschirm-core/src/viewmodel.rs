@@ -25,7 +25,9 @@ use crate::uv::DwdUvReport;
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Timelike, Utc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Default)]
 pub enum MetricKind {
+    #[default]
     Wind,
     Pressure,
     Visibility,
@@ -412,9 +414,6 @@ pub struct MetricDetailModel {
     pub source: String,
 }
 
-impl Default for MetricKind {
-    fn default() -> Self { MetricKind::Wind }
-}
 
 
 #[derive(Debug, Clone, PartialEq)]
@@ -433,8 +432,11 @@ pub struct DailyRowModel {
     pub sunshine_min: Option<f64>,
     /// (temp_max, precip_sum, precip_known, precip_kind label, icon) per
     /// morning/afternoon/evening.
-    pub periods: Vec<(Option<f64>, f64, bool, Option<String>, Option<String>)>,
+    pub periods: Vec<DailyPeriod>,
 }
+
+/// (temp_max, precip_sum, precip_known, precip_kind label, icon) per period.
+pub type DailyPeriod = (Option<f64>, f64, bool, Option<String>, Option<String>);
 
 impl DailyRowModel {
     pub fn from_day(day: &Day) -> Self {
@@ -718,17 +720,14 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
         }
     } else {
         m.current_rows.push((tr("Current value"), input.value.clone()));
-        if kind == MetricKind::Wind {
-            if let Some(g) = input.gusts { m.current_rows.push((tr("Gusts"), units.wind(g))); }
-        }
-        if kind == MetricKind::Humidity {
-            if let Some(dp) = input.dew_point { m.current_rows.push((tr("Dew point"), units.temperature(dp))); }
-        }
-        if kind == MetricKind::Sunshine {
-            if let Some(w) = input.solar_wm2 { m.current_rows.push((tr("Mean global solar irradiance (1 h)"), format!("{} W/m²", units.number(w, 0)))); }
-        }
-        if kind == MetricKind::Pressure {
-            if let Some(p) = input.pressure {
+        if kind == MetricKind::Wind
+            && let Some(g) = input.gusts { m.current_rows.push((tr("Gusts"), units.wind(g))); }
+        if kind == MetricKind::Humidity
+            && let Some(dp) = input.dew_point { m.current_rows.push((tr("Dew point"), units.temperature(dp))); }
+        if kind == MetricKind::Sunshine
+            && let Some(w) = input.solar_wm2 { m.current_rows.push((tr("Mean global solar irradiance (1 h)"), format!("{} W/m²", units.number(w, 0)))); }
+        if kind == MetricKind::Pressure
+            && let Some(p) = input.pressure {
                 let trend = match p.trend {
                     crate::pressure::Trend::Rising => tr("Rising"),
                     crate::pressure::Trend::Falling => tr("Falling"),
@@ -738,31 +737,28 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                 m.current_rows.push((tr("Trend"), trend));
                 if let Some(d) = p.trend_delta { m.current_rows.push((tr("Change"), units.pressure_magnitude(d))); }
             }
-        }
     }
-    if kind == MetricKind::AirQuality {
-        if let Some(air) = input.air {
+    if kind == MetricKind::AirQuality
+        && let Some(air) = input.air {
             for (label, v) in [("PM2.5", air.pm2_5), ("PM10", air.pm10), ("Ozone", air.ozone), ("Nitrogen dioxide", air.nitrogen_dioxide)] {
                 if let Some(v) = v { m.pollutants.push((tr(label), units.concentration(v))); }
             }
         }
-    }
     if kind == MetricKind::UvIndex {
-        if let Some(uv) = input.dwd_uv {
-            if let Some((t, tm, da)) = uv.for_date(today) {
+        if let Some(uv) = input.dwd_uv
+            && let Some((t, tm, da)) = uv.for_date(today) {
                 m.dwd_uv_days.push((weekday_short(today.weekday()), t.to_string()));
                 let tomorrow = today + chrono::Duration::days(1);
                 let dayafter = today + chrono::Duration::days(2);
                 if let Some(v) = tm { m.dwd_uv_days.push((weekday_short(tomorrow.weekday()), v.to_string())); }
                 if let Some(v) = da { m.dwd_uv_days.push((weekday_short(dayafter.weekday()), v.to_string())); }
             }
-        }
         if let Some(peak) = input.uv_peak_time {
             m.current_rows.push((tr("Peak today"), crate::units::format_hhmm(peak, units.clock_12h)));
         }
     }
-    if kind == MetricKind::Pollen {
-        if let Some(report) = input.pollen {
+    if kind == MetricKind::Pollen
+        && let Some(report) = input.pollen {
             m.pollen_kinds = report.series.iter().map(|(k, _)| k.as_key().to_string()).collect();
             let selected = PollenKind::from_keys(&settings.pollen_filter);
             for (kind, series) in &report.series {
@@ -772,9 +768,8 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                 }
             }
         }
-    }
-    if kind == MetricKind::Biowetter {
-        if let Some(report) = input.biowetter {
+    if kind == MetricKind::Biowetter
+        && let Some(report) = input.biowetter {
             if let Some(period) = report.period_for(today, hour) {
                 m.biowetter_today = period.effects.iter()
                     .filter(|e| e.level >= crate::biowetter::BioLevel::Low)
@@ -789,9 +784,8 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                     .map(|e| format!("{}: {}", p.display_label(today), crate::biowetter::short_effect_name(&e.name))))
                 .collect();
         }
-    }
-    if kind == MetricKind::FireDanger {
-        if let Some(report) = input.fire_danger {
+    if kind == MetricKind::FireDanger
+        && let Some(report) = input.fire_danger {
             let mut rows: Vec<(String, String)> = report.days.iter().filter(|d| d.level >= 3)
                 .map(|d| (d.date.clone(), crate::fire_danger::level_label(d.level))).collect();
             if let Some(grass) = &report.grassland {
@@ -802,18 +796,16 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
             }
             m.fire_danger_days = rows;
         }
-    }
-    if kind == MetricKind::Flood {
-        if let Some(report) = input.flood {
+    if kind == MetricKind::Flood
+        && let Some(report) = input.flood {
             m.current_rows = vec![
                 (tr("Station"), format!("{} · {}", report.station, report.water)),
                 (tr("Level"), report.format_level(units)),
                 (tr("Updated"), report.updated.clone()),
             ];
         }
-    }
-    if kind == MetricKind::Aurora {
-        if let Some(report) = input.aurora {
+    if kind == MetricKind::Aurora
+        && let Some(report) = input.aurora {
             let dash = || "–".to_string();
             m.current_rows = vec![
                 (tr("Aurora score"), units.percent(report.score as f64)),
@@ -844,7 +836,6 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                 m.current_rows.push((tr("Kp forecast"), parts.join(" · ")));
             }
         }
-    }
     m
 }
 
@@ -1273,7 +1264,8 @@ pub fn precip_chart(
     let mut raw: Vec<RawPoint> = Vec::new();
     let mut now_x;
     let mut probability_cutoff: Option<i64> = None;
-    let hourly_x: Box<dyn Fn(&DateTime<FixedOffset>) -> f64>;
+    type HourlyX = Box<dyn Fn(&DateTime<FixedOffset>) -> f64>;
+    let hourly_x: HourlyX;
     let build_hourly = |x_for: &dyn Fn(&DateTime<FixedOffset>) -> Option<f64>| -> Vec<RawPoint> {
         hourly.iter().filter_map(|r| {
             let mm_per_hour = r.precipitation?;

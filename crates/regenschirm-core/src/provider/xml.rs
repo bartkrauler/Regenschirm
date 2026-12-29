@@ -92,7 +92,7 @@ fn open_tag(block: &str, tag: &str) -> Option<(usize, usize)> {
 /// Read one text value starting at `after`: either a `<![CDATA[...]]>` section
 /// (literal, no entity decoding) or plain text up to the next `<` (trimmed
 /// and unescaped). Returns the decoded text and the remaining input.
-fn read_value<'a>(after: &'a str) -> Option<(String, &'a str)> {
+fn read_value(after: &str) -> Option<(String, &str)> {
     let trimmed = after.trim_start();
     if let Some(cdata) = trimmed.strip_prefix("<![CDATA[") {
         let end = cdata.find("]]>")?;

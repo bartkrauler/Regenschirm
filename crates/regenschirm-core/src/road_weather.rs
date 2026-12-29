@@ -183,10 +183,10 @@ pub struct ForecastSnapshot {
     pub hours: HashMap<String, Vec<RoadHour>>,
 }
 
-static CATALOG_CACHE: LazyLock<Mutex<Option<(Instant, Arc<Vec<RoadStation>>)>>> =
-    LazyLock::new(|| Mutex::new(None));
-static FORECAST_CACHE: LazyLock<Mutex<Option<(Instant, Arc<ForecastSnapshot>)>>> =
-    LazyLock::new(|| Mutex::new(None));
+type CatalogCache = Option<(Instant, Arc<Vec<RoadStation>>)>;
+type ForecastCache = Option<(Instant, Arc<ForecastSnapshot>)>;
+static CATALOG_CACHE: LazyLock<Mutex<CatalogCache>> = LazyLock::new(|| Mutex::new(None));
+static FORECAST_CACHE: LazyLock<Mutex<ForecastCache>> = LazyLock::new(|| Mutex::new(None));
 
 /// True when the viewport overlaps the German SWSMOS coverage box.
 pub fn available_in_bbox(north: f64, south: f64, west: f64, east: f64) -> bool {
@@ -397,11 +397,10 @@ fn load_catalog() -> ApiResult<Arc<Vec<RoadStation>>> {
     let mut guard = CATALOG_CACHE
         .lock()
         .map_err(|_| "catalog cache poisoned".to_string())?;
-    if let Some((at, stations)) = guard.as_ref() {
-        if at.elapsed() < CATALOG_TTL {
+    if let Some((at, stations)) = guard.as_ref()
+        && at.elapsed() < CATALOG_TTL {
             return Ok(Arc::clone(stations));
         }
-    }
     // Hold the lock across the download so concurrent callers wait for this
     // parse instead of each fetching and decoding the catalog.
     let bytes = get_bytes_url(CATALOG_URL, &[], CATALOG_BODY_LIMIT)?;
@@ -420,11 +419,10 @@ fn load_forecast(now: DateTime<Utc>) -> ApiResult<Arc<ForecastSnapshot>> {
     let mut guard = FORECAST_CACHE
         .lock()
         .map_err(|_| "forecast cache poisoned".to_string())?;
-    if let Some((at, snapshot)) = guard.as_ref() {
-        if at.elapsed() < FORECAST_TTL {
+    if let Some((at, snapshot)) = guard.as_ref()
+        && at.elapsed() < FORECAST_TTL {
             return Ok(Arc::clone(snapshot));
         }
-    }
     // Hold the lock across the download so concurrent callers wait for this
     // parse instead of each fetching and decoding the whole feed.
     let index = get_bytes_url(BASE_URL, &[], INDEX_BODY_LIMIT)?;
@@ -439,7 +437,7 @@ fn load_forecast(now: DateTime<Utc>) -> ApiResult<Arc<ForecastSnapshot>> {
     Ok(snapshot)
 }
 
-fn hour_for_now<'a>(hours: &'a [RoadHour], now: DateTime<Utc>) -> Option<&'a RoadHour> {
+fn hour_for_now(hours: &[RoadHour], now: DateTime<Utc>) -> Option<&RoadHour> {
     let stamp = rfc3339_utc(now);
     hours
         .iter()

@@ -127,7 +127,7 @@ impl<'a> Cursor<'a> {
     fn skip_attrs(&mut self) -> ApiResult<()> {
         let _tag = self.i32()?;
         let count = self.i32()?;
-        if count < 0 || count > 4096 {
+        if !(0..=4096).contains(&count) {
             return Err("NetCDF attribute count out of range".to_string());
         }
         for _ in 0..count {

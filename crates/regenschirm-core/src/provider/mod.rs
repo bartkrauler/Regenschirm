@@ -91,6 +91,7 @@ pub(crate) use time::{
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -247,7 +248,7 @@ pub(crate) fn sea_level_pressure(pressure: f64, elevation: f64, temp_c: Option<f
 /// `None` unless humidity is above zero and the result is finite.
 pub(crate) fn dew_point_c(temp: Option<f64>, humidity: Option<f64>) -> Option<f64> {
     let (t, r) = (temp?, humidity?);
-    if !(r > 0.0) {
+    if r.partial_cmp(&0.0) != Some(Ordering::Greater) {
         return None;
     }
     let a = (r / 100.0).ln() + 17.27 * t / (237.7 + t);

@@ -97,7 +97,9 @@ fn encode_section(out: &mut Vec<u8>, regions: &[Region]) -> Result<(), String> {
     Ok(())
 }
 
-fn ring_chunks(ring: &[(f64, f64)]) -> Result<Vec<((i32, i32), Vec<(i16, i16)>)>, String> {
+type RingChunk = ((i32, i32), Vec<(i16, i16)>);
+
+fn ring_chunks(ring: &[(f64, f64)]) -> Result<Vec<RingChunk>, String> {
     let mut chunks = Vec::new();
     let mut origin = (fixed(ring[0].0), fixed(ring[0].1));
     let mut prev = origin;

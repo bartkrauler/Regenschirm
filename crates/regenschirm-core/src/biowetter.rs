@@ -294,7 +294,7 @@ fn convert_period(raw: RawPeriod, half: DayHalf) -> BioPeriod {
     let recomms = raw
         .recomms
         .into_iter()
-        .filter(|r| !r.value.trim().is_empty() && r.value.trim().to_ascii_lowercase() != "keine")
+        .filter(|r| !r.value.trim().is_empty() && !r.value.trim().eq_ignore_ascii_case("keine"))
         .map(|r| (r.name, r.value))
         .collect();
     BioPeriod {

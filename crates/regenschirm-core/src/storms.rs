@@ -715,11 +715,10 @@ fn extract_motion(p: &CellProps) -> (Option<f64>, Option<f64>) {
         (p.velocity_arsw, p.direction_arsw),
     ];
     for (vel, dir) in candidates {
-        if let (Some(v), Some(d)) = (vel, dir) {
-            if v.is_finite() && v > 0.0 && d.is_finite() && (0.0..=360.0).contains(&d) {
+        if let (Some(v), Some(d)) = (vel, dir)
+            && v.is_finite() && v > 0.0 && d.is_finite() && (0.0..=360.0).contains(&d) {
                 return (Some(v), Some((d + 180.0).rem_euclid(360.0)));
             }
-        }
     }
     (None, None)
 }

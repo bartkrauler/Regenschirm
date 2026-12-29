@@ -291,8 +291,8 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     resp.hourly_open_meteo = true;
     let (code, _name, _area) = nearest_office(lat, lon);
     let url = format!("{BOSAI}/forecast/data/forecast/{code}.json");
-    if let Ok(bytes) = cached_get_bytes(&url, &[], 1024 * 1024, StdDuration::from_secs(1800)) {
-        if let Ok(blocks) = serde_json::from_slice::<Vec<JmaForecastBlock>>(&bytes) {
+    if let Ok(bytes) = cached_get_bytes(&url, &[], 1024 * 1024, StdDuration::from_secs(1800))
+        && let Ok(blocks) = serde_json::from_slice::<Vec<JmaForecastBlock>>(&bytes) {
             let daily = parse_jma_daily(&blocks);
             if !daily.is_empty() {
                 resp.daily = crate::provider::ensure_today_daily(
@@ -304,7 +304,6 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
                 );
             }
         }
-    }
     Ok(resp)
 }
 
@@ -908,7 +907,7 @@ mod tests {
         let bytes = include_bytes!("../../../../tests/fixtures/jma_tile_z8_4bit.png");
         let (w, h, rgba) = decode_png_rgba(bytes).expect("4-bit palette tile");
         assert_eq!((w, h), (256, 256));
-        assert!(rgba.chunks_exact(4).any(|p| p[3] == 255), "some opaque rain pixels");
+        assert!(rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 255), "some opaque rain pixels");
         let img = overlay_from_tiles(35.68, 139.69, 8, &[
             Tile::Wet((w, h, rgba.clone())),
             Tile::Dry,

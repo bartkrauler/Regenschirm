@@ -367,11 +367,7 @@ impl Tone {
                     Some(Tone::Blue(n))
                 } else if let Some(n) = class.strip_prefix("tint-gold-").and_then(|s| s.parse().ok()) {
                     Some(Tone::Gold(n))
-                } else if let Some(n) = class.strip_prefix("cloud-cover-").and_then(|s| s.parse().ok()) {
-                    Some(Tone::CloudGray(n))
-                } else {
-                    None
-                }
+                } else { class.strip_prefix("cloud-cover-").and_then(|s| s.parse().ok()).map(Tone::CloudGray) }
             }
         }
     }

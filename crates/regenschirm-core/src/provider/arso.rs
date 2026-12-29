@@ -14,6 +14,7 @@ use crate::provider::{ProviderId, cached_get_bytes, projection, to_local_dt, to_
 use crate::radar::{RadarFrameData, RadarFrames, RadarOverlayImage, color_rgba_for};
 use crate::report::{DwdReport, ReportForecast};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Utc};
+use std::cmp::Ordering;
 use std::time::Duration as StdDuration;
 
 const OBS_URL: &str = "https://meteo.arso.gov.si/uploads/probase/www/observ/surface/text/sl/observation_si_latest.xml";
@@ -381,8 +382,8 @@ fn parse_region_report(xml: &str, region_key: &str, region_name: &str) -> Option
         if !long_title.trim().is_empty() {
             area_name = long_title.clone();
         }
-        if issued.is_empty() {
-            if let Some(raw) = text(block, "tsUpdated_UTC").or_else(|| text(block, "tsValid_issued_UTC")) {
+        if issued.is_empty()
+            && let Some(raw) = text(block, "tsUpdated_UTC").or_else(|| text(block, "tsValid_issued_UTC")) {
                 issued = parse_utc_stamp(&raw)
                     .map(|utc| {
                         let offset = crate::provider::local_offset(ProviderId::Arso, 46.0, 14.5, utc);
@@ -390,12 +391,10 @@ fn parse_region_report(xml: &str, region_key: &str, region_name: &str) -> Option
                     })
                     .unwrap_or(raw);
             }
-        }
-        if headline.is_empty() {
-            if let Some(h) = text(block, "nn_shortText").filter(|s| !s.trim().is_empty()) {
+        if headline.is_empty()
+            && let Some(h) = text(block, "nn_shortText").filter(|s| !s.trim().is_empty()) {
                 headline = format!("{long_title}: {}", h.trim());
             }
-        }
         let date = text(block, "valid_UTC")
             .and_then(|s| parse_utc_stamp(&s))
             .map(|t| t.date_naive())
@@ -507,13 +506,12 @@ fn parse_srd(bytes: &[u8]) -> ApiResult<(SrdHeader, Vec<u8>)> {
             "nodata" => nodata = parts.next().and_then(|v| v.parse().ok()).unwrap_or(126),
             "time" => {
                 let vals: Vec<i32> = parts.filter_map(|v| v.parse().ok()).collect();
-                if vals.len() >= 5 {
-                    if let Some(naive) = NaiveDate::from_ymd_opt(vals[0], vals[1] as u32, vals[2] as u32)
+                if vals.len() >= 5
+                    && let Some(naive) = NaiveDate::from_ymd_opt(vals[0], vals[1] as u32, vals[2] as u32)
                         .and_then(|d| d.and_hms_opt(vals[3] as u32, vals[4] as u32, 0))
                     {
                         time_utc = naive.and_utc();
                     }
-                }
             }
             _ => {}
         }
@@ -574,7 +572,9 @@ fn srd_overlay(header: &SrdHeader, values: &[u8]) -> Option<RadarOverlayImage> {
     let y_north = crate::radar::mercator_xy(RADAR_NORTH, 0.0).1;
     let y_south = crate::radar::mercator_xy(RADAR_SOUTH, 0.0).1;
     let y_span = y_south - y_north;
-    if !(x_span > 0.0) || !(y_span > 0.0) {
+    if x_span.partial_cmp(&0.0) != Some(Ordering::Greater)
+        || y_span.partial_cmp(&0.0) != Some(Ordering::Greater)
+    {
         return None;
     }
     let height = ((width as f64 * y_span / x_span).round() as u32).clamp(1, max_dim);
@@ -688,7 +688,7 @@ mod tests {
         assert_eq!(srd_grid_value(&header, 126), 0);
         assert!(srd_grid_value(&header, 65) > 0);
         let overlay = srd_overlay(&header, &values).unwrap();
-        assert!(overlay.rgba.chunks_exact(4).any(|p| p[3] > 0));
+        assert!(overlay.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
     }
 
     #[test]

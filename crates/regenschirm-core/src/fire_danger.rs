@@ -122,11 +122,10 @@ fn load_stations_for(
     url: &str,
     label: &str,
 ) -> ApiResult<Vec<WbiStation>> {
-    if let Some((cached, _)) = cache.load::<Vec<WbiStation>>(cache_key, 0.0, 0.0, MAX_AGE_SECS) {
-        if !cached.is_empty() {
+    if let Some((cached, _)) = cache.load::<Vec<WbiStation>>(cache_key, 0.0, 0.0, MAX_AGE_SECS)
+        && !cached.is_empty() {
             return Ok(cached);
         }
-    }
     let bytes = get_bytes_url(url, &[], MAX_BYTES as u64)?;
     let stations = parse_stations(&bytes);
     if stations.is_empty() {
@@ -210,6 +209,7 @@ pub fn parse_forecast_csv(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fetch_index(
     cache: &Cache,
     lat: f64,
