@@ -606,7 +606,7 @@ impl Ctx {
         // feed delivered polygons; an empty basemap would not be honest.
         let warn_only = caps.warning_map && !caps.radar && !caps.lightning_map && !caps.station;
         self.map.section.root.set_visible(caps.has_map() && !warn_only);
-        self.map.set_layers_available(caps.radar, caps.warning_map, caps.storms, caps.map_layers, caps.road_weather);
+        self.map.set_layers_available(caps.radar, caps.warning_map, caps.storms, caps.map_layers, caps.road_weather, caps.precip_type_radar);
         self.map.set_quota_note(None);
         self.history_btn.set_sensitive(caps.history);
         self.map.set_location(lat, lon);

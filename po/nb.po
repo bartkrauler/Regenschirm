@@ -1960,3 +1960,21 @@ msgstr "Tordenvakt"
 
 msgid "Storm monitor ({count})"
 msgstr "Tordenvakt ({count})"
+
+msgid "Precipitation type"
+msgstr "Nedbørstype"
+
+msgid "Drizzle / Rain"
+msgstr "Yr / Regn"
+
+msgid "Freezing rain"
+msgstr "Underkjølt regn"
+
+msgid "Graupel"
+msgstr "Kornsnø"
+
+msgid "Precipitation type from DWD HymecNG (past and current radar only)"
+msgstr "Nedbørstype fra DWD HymecNG (bare tidligere og nåværende radar)"
+
+msgid "Precipitation type is available for past & current radar only"
+msgstr "Nedbørstype er bare tilgjengelig for tidligere og nåværende radar"

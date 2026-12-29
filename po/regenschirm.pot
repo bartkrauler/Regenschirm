@@ -1953,4 +1953,21 @@ msgid "Storm monitor"
 msgstr ""
 
 msgid "Storm monitor ({count})"
+
+msgid "Precipitation type"
+msgstr ""
+
+msgid "Drizzle / Rain"
+msgstr ""
+
+msgid "Freezing rain"
+msgstr ""
+
+msgid "Graupel"
+msgstr ""
+
+msgid "Precipitation type from DWD HymecNG (past and current radar only)"
+msgstr ""
+
+msgid "Precipitation type is available for past & current radar only"
 msgstr ""

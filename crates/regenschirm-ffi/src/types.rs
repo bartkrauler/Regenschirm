@@ -375,6 +375,8 @@ pub struct FfiCapabilities {
     pub flood: bool,
     /// DWD SWSMOS road-weather points are available around this location.
     pub road_weather: bool,
+    /// DWD HymecNG precipitation-type overlay is available for past/current radar.
+    pub precip_type_radar: bool,
     /// The outlook can be extended to 10 days from Open-Meteo where the national
     /// provider stops short (e.g. GeoSphere, DMI, ARSO; enabled by default).
     pub horizon_extend: bool,
@@ -392,6 +394,7 @@ impl From<regenschirm_core::provider::Capabilities> for FfiCapabilities {
             report: c.report, pollen: c.pollen, biowetter: c.biowetter,
             fire_danger: c.fire_danger, map_layers: c.map_layers, flood: c.flood,
             road_weather: c.road_weather,
+            precip_type_radar: c.precip_type_radar,
             horizon_extend: c.horizon_extend,
         }
     }
@@ -518,6 +521,12 @@ pub struct FfiStormMonitorEntry {
     pub lightning_text: Option<String>,
     pub hail_text: Option<String>,
     pub detail_line: String,
+}
+
+#[derive(uniffi::Record, Debug, Clone)]
+pub struct FfiPrecipTypeFrame {
+    pub image: FfiRadarOverlayImage,
+    pub fallback: bool,
 }
 
 #[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]

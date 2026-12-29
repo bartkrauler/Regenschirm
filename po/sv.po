@@ -1960,3 +1960,21 @@ msgstr "Åskmonitor"
 
 msgid "Storm monitor ({count})"
 msgstr "Åskmonitor ({count})"
+
+msgid "Precipitation type"
+msgstr "Nederbördstyp"
+
+msgid "Drizzle / Rain"
+msgstr "Duggregn / Regn"
+
+msgid "Freezing rain"
+msgstr "Underkylt regn"
+
+msgid "Graupel"
+msgstr "Kornsnö"
+
+msgid "Precipitation type from DWD HymecNG (past and current radar only)"
+msgstr "Nederbördstyp från DWD HymecNG (endast tidigare och aktuell radar)"
+
+msgid "Precipitation type is available for past & current radar only"
+msgstr "Nederbördstyp finns endast för tidigare och aktuell radar"

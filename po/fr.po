@@ -1960,3 +1960,21 @@ msgstr "Moniteur d'orages"
 
 msgid "Storm monitor ({count})"
 msgstr "Moniteur d'orages ({count})"
+
+msgid "Precipitation type"
+msgstr "Type de précipitations"
+
+msgid "Drizzle / Rain"
+msgstr "Bruine / Pluie"
+
+msgid "Freezing rain"
+msgstr "Pluie verglaçante"
+
+msgid "Graupel"
+msgstr "Neige roulée"
+
+msgid "Precipitation type from DWD HymecNG (past and current radar only)"
+msgstr "Type de précipitations de DWD HymecNG (radar passé et actuel uniquement)"
+
+msgid "Precipitation type is available for past & current radar only"
+msgstr "Le type de précipitations n'est disponible que pour le radar passé et actuel"

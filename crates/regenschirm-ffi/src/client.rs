@@ -120,6 +120,29 @@ fn report_region_matches(state: Option<&str>, lat: f64, lon: f64, region: &str) 
     report::region_for(state, lat, lon).is_none_or(|expected| expected == region)
 }
 
+fn translated_legend_to_ffi(
+    legend: &regenschirm_core::map_layers::MapLayerLegend,
+    decimal_comma: bool,
+) -> FfiMapLayerLegend {
+    FfiMapLayerLegend {
+        style: legend.style.into(),
+        unit: legend.unit.to_string(),
+        period: tr(legend.period_key),
+        description: tr(legend.description_key),
+        stops: legend
+            .stops
+            .iter()
+            .map(|stop| FfiLegendStop {
+                color_hex: stop.color_hex.to_string(),
+                label: tr(&regenschirm_core::map_layers::legend_label(
+                    stop.label,
+                    decimal_comma,
+                )),
+            })
+            .collect(),
+    }
+}
+
 impl ClientState {
     fn report_region_refetch(&self, lat: f64, lon: f64, next_state: Option<&str>) -> bool {
         if regenschirm_core::provider::resolve(lat, lon)
@@ -1460,24 +1483,7 @@ impl RegenschirmClient {
                 supports_time: l.supports_time,
                 step_hours: l.step_hours,
                 max_hours: l.max_hours,
-                legend: FfiMapLayerLegend {
-                    style: l.legend.style.into(),
-                    unit: l.legend.unit.to_string(),
-                    period: tr(l.legend.period_key),
-                    description: tr(l.legend.description_key),
-                    stops: l
-                        .legend
-                        .stops
-                        .iter()
-                        .map(|stop| FfiLegendStop {
-                            color_hex: stop.color_hex.to_string(),
-                            label: regenschirm_core::map_layers::legend_label(
-                                stop.label,
-                                decimal_comma,
-                            ),
-                        })
-                        .collect(),
-                },
+                legend: translated_legend_to_ffi(&l.legend, decimal_comma),
             })
             .collect()
     }
@@ -1735,6 +1741,54 @@ impl RegenschirmClient {
             hourly,
             daily,
         })
+    }
+
+    /// Localized legend for the DWD HymecNG precipitation-type overlay.
+    pub fn precip_type_legend(&self) -> FfiMapLayerLegend {
+        let decimal_comma = self.with_state(|s| s.units.comma);
+        translated_legend_to_ffi(&regenschirm_core::hymecng::legend(), decimal_comma)
+    }
+
+    /// Render the HymecNG precipitation-type overlay for a radar slot. Future
+    /// timestamps and non-DWD places return `Ok(None)`.
+    pub fn render_precip_type_frame(
+        &self,
+        time_iso: Option<String>,
+        max_dim: u32,
+    ) -> Result<Option<FfiPrecipTypeFrame>, FfiError> {
+        let (lat, lon, _) = self.loc()?;
+        if max_dim == 0 {
+            return Ok(None);
+        }
+        if !regenschirm_core::provider::capabilities_for(lat, lon).precip_type_radar {
+            return Ok(None);
+        }
+        let radius = self.with_state(|s| {
+            regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64
+        });
+        let frame = regenschirm_core::hymecng::fetch_for_timestamp(
+            lat,
+            lon,
+            radius,
+            time_iso.as_deref(),
+            max_dim.min(1024),
+        )
+        .map_err(err)?;
+        Ok(frame.map(|frame| {
+            let img = frame.image;
+            FfiPrecipTypeFrame {
+                image: FfiRadarOverlayImage {
+                    width: img.width,
+                    height: img.height,
+                    north: img.north,
+                    south: img.south,
+                    west: img.west,
+                    east: img.east,
+                    rgba: img.rgba,
+                },
+                fallback: frame.fallback,
+            }
+        }))
     }
 
     /// Fetch one raster layer as a PNG plus its geographic bounds. The

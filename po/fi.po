@@ -1960,3 +1960,21 @@ msgstr "Ukkosvahti"
 
 msgid "Storm monitor ({count})"
 msgstr "Ukkosvahti ({count})"
+
+msgid "Precipitation type"
+msgstr "Sademuoto"
+
+msgid "Drizzle / Rain"
+msgstr "Tihkusade / Sade"
+
+msgid "Freezing rain"
+msgstr "Jäätyvä sade"
+
+msgid "Graupel"
+msgstr "Lumirae"
+
+msgid "Precipitation type from DWD HymecNG (past and current radar only)"
+msgstr "Sademuoto DWD HymecNG:stä (vain mennyt ja nykyinen tutka)"
+
+msgid "Precipitation type is available for past & current radar only"
+msgstr "Sademuoto on saatavilla vain menneelle ja nykyiselle tutkalle"
