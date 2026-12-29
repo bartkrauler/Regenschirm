@@ -17,6 +17,12 @@ jobs:
         uses: actions/checkout@v4
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy platform-free core
+        run: cargo clippy -p regenschirm-core --all-targets -- -D warnings
+      - name: Clippy UniFFI crate
+        run: cargo clippy --manifest-path crates/regenschirm-ffi/Cargo.toml --all-targets -- -D warnings
       - name: Test platform-free core
         run: cargo test -p regenschirm-core
       - name: Test UniFFI crate

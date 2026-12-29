@@ -161,7 +161,8 @@ fn is_day_at(ts: &str, lon: f64) -> bool {
 
 // ---- Citypage (cached per rounded coordinate) ----
 
-static CITYPAGE_CACHE: OnceLock<Mutex<HashMap<(i64, i64), (Instant, Value)>>> = OnceLock::new();
+type CitypageCache = HashMap<(i64, i64), (Instant, Value)>;
+static CITYPAGE_CACHE: OnceLock<Mutex<CitypageCache>> = OnceLock::new();
 const MAX_CITYPAGE_CACHE: usize = 32;
 
 /// Citypage feature nearest to `lat`/`lon` (cached for 10 minutes per 0.01°
@@ -169,11 +170,10 @@ const MAX_CITYPAGE_CACHE: usize = 32;
 fn citypage(lat: f64, lon: f64) -> ApiResult<Value> {
     let key = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
     let cell = CITYPAGE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some((at, v)) = cell.lock().unwrap().get(&key) {
-        if at.elapsed().as_secs() < 600 {
+    if let Some((at, v)) = cell.lock().unwrap().get(&key)
+        && at.elapsed().as_secs() < 600 {
             return Ok(v.clone());
         }
-    }
     // shortcut: ECCC ignores distance ordering and the site network is sparse,
     // so ask for a small box with a high limit and widen once; upgrade to a
     // nearest-site endpoint if the collection ever gains one.
@@ -385,7 +385,7 @@ fn uv_from_feature(feature: &Value, lat: f64, lon: f64) -> Option<OfficialUvRepo
     let local_ts = |h: &Value| s_at(h, &["timestamp"])
         .map(|ts| crate::provider::to_local_rfc3339(&ts, ProviderId::Eccc, lat, lon));
     let today_str = hours.first()
-        .and_then(|h| local_ts(h))
+        .and_then(&local_ts)
         .and_then(|t| t.get(..10).map(|s| s.to_string()));
     // ECCC has no daily UV product here: take the max hourly index per local
     // calendar date for today, tomorrow and the day after.
@@ -777,8 +777,8 @@ fn nowcast_from_frames(
     }
 }
 
-static SWOB_STATIONS: OnceLock<Mutex<Option<(Instant, Vec<crate::stations::StationMarker>)>>> =
-    OnceLock::new();
+type SwobStationsCache = Option<(Instant, Vec<crate::stations::StationMarker>)>;
+static SWOB_STATIONS: OnceLock<Mutex<SwobStationsCache>> = OnceLock::new();
 
 fn parse_swob_stations(resp: &Value) -> Vec<crate::stations::StationMarker> {
     resp.get("features")
@@ -817,11 +817,10 @@ fn parse_swob_stations(resp: &Value) -> Vec<crate::stations::StationMarker> {
 /// SWOB station network markers, cached in-process for 24 h.
 pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
     let cell = SWOB_STATIONS.get_or_init(|| Mutex::new(None));
-    if let Some((at, stations)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if at.elapsed().as_secs() < 24 * 3600 {
+    if let Some((at, stations)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed().as_secs() < 24 * 3600 {
             return Ok(stations.clone());
         }
-    }
     let resp: Value = get_json_url_limited(
         &format!("{BASE}/collections/swob-stations/items"),
         &[("f", "json".to_string()), ("limit", "10000".to_string())],
@@ -916,7 +915,7 @@ mod tests {
         let pick = nearest_feature(&[near_without.clone(), far_with_temp, near_with_temp.clone()], 43.653, -79.384).unwrap();
         assert_eq!(pick, near_with_temp);
         // With no observed site at all the nearest one is still used.
-        assert_eq!(nearest_feature(&[near_without.clone()], 43.653, -79.384).unwrap(), near_without);
+        assert_eq!(nearest_feature(std::slice::from_ref(&near_without), 43.653, -79.384).unwrap(), near_without);
         assert!(nearest_feature(&[], 43.653, -79.384).is_none());
     }
 

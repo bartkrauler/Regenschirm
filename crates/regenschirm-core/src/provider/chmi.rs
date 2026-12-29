@@ -70,7 +70,8 @@ struct Table {
 }
 
 /// Process-local cache for the filtered Czech temperature-station list.
-static METADATA: OnceLock<Mutex<Option<(Instant, Vec<Station>)>>> = OnceLock::new();
+type MetadataCache = Option<(Instant, Vec<Station>)>;
+static METADATA: OnceLock<Mutex<MetadataCache>> = OnceLock::new();
 
 fn num(v: &Value) -> Option<f64> {
     match v {
@@ -136,11 +137,10 @@ fn parse_temperature_wsis(table: &Table) -> HashSet<String> {
     for row in &table.values {
         let obs_type = row.first().and_then(text);
         let element = row.get(2).and_then(text);
-        if obs_type.as_deref() == Some("10M") && element.as_deref() == Some("T") {
-            if let Some(wsi) = row.get(1).and_then(text) {
+        if obs_type.as_deref() == Some("10M") && element.as_deref() == Some("T")
+            && let Some(wsi) = row.get(1).and_then(text) {
                 wsis.insert(wsi);
             }
-        }
     }
     wsis
 }
@@ -162,11 +162,10 @@ fn fetch_temperature_wsis_for(day: NaiveDate) -> ApiResult<Option<HashSet<String
 
 fn load_stations() -> ApiResult<Vec<Station>> {
     let cell = METADATA.get_or_init(|| Mutex::new(None));
-    if let Some((at, list)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if at.elapsed() < META_TTL {
+    if let Some((at, list)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed() < META_TTL {
             return Ok(list.clone());
         }
-    }
     // Metadata files are stamped with today's UTC date; before the daily
     // publication lands, yesterday's file is still the latest one available.
     let today = Utc::now().date_naive();
@@ -584,7 +583,7 @@ fn color_value(r: u8, g: u8, b: u8) -> Option<i16> {
 fn radar_overlay_from_png(bytes: &[u8]) -> Option<RadarOverlayImage> {
     let (width, height, mut rgba) = decode_png_rgba(bytes).ok()?;
     // Map colours in place: a second full-size buffer doubles peak memory.
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let mapped = if pixel[3] == 0 { None } else { color_value(pixel[0], pixel[1], pixel[2]) };
         match mapped {
             Some(value) => pixel.copy_from_slice(&color_rgba_for(value)),
@@ -673,7 +672,7 @@ fn parse_tar_frames(bytes: &[u8]) -> Vec<(DateTime<Utc>, Vec<u8>)> {
                 frames.push((stamp.and_utc(), bytes[data_start..data_end].to_vec()));
             }
         }
-        pos = data_start + ((size + 511) / 512) * 512;
+        pos = data_start + size.div_ceil(512) * 512;
     }
     frames.sort_by_key(|(ts, _)| *ts);
     frames
@@ -1037,7 +1036,7 @@ mod tests {
             .unwrap().with_timezone(&Utc);
         let late = DateTime::parse_from_rfc3339("2026-10-25T01:30:00Z")
             .unwrap().with_timezone(&Utc);
-        let mut jobs = vec![RadarJob::Past(late), RadarJob::Past(early)];
+        let mut jobs = [RadarJob::Past(late), RadarJob::Past(early)];
         jobs.sort_by_key(RadarJob::time);
         assert_eq!(jobs[0].time(), early);
         assert_eq!(jobs[1].time(), late);

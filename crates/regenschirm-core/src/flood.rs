@@ -301,7 +301,7 @@ fn uk_has_active_flood(floods: &EaFloods) -> bool {
     floods
         .items
         .iter()
-        .any(|item| matches!(item.severity_level, Some(1 | 2 | 3)))
+        .any(|item| matches!(item.severity_level, Some(1..=3)))
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -589,12 +589,11 @@ struct VigiGeometry {
 /// branches of a MultiLineString into one long line.
 fn collect_polylines(value: &Value, out: &mut Vec<Vec<(f64, f64)>>) {
     let Value::Array(items) = value else { return };
-    if items.len() >= 2 {
-        if let (Some(lon), Some(lat)) = (items[0].as_f64(), items[1].as_f64()) {
+    if items.len() >= 2
+        && let (Some(lon), Some(lat)) = (items[0].as_f64(), items[1].as_f64()) {
             out.push(vec![(lat, lon)]);
             return;
         }
-    }
     let points: Option<Vec<(f64, f64)>> = items
         .iter()
         .map(|item| {
@@ -603,12 +602,11 @@ fn collect_polylines(value: &Value, out: &mut Vec<Vec<(f64, f64)>>) {
             Some((pair[1].as_f64()?, pair[0].as_f64()?))
         })
         .collect();
-    if let Some(line) = points {
-        if !line.is_empty() {
+    if let Some(line) = points
+        && !line.is_empty() {
             out.push(line);
             return;
         }
-    }
     for item in items {
         collect_polylines(item, out);
     }

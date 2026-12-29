@@ -205,11 +205,10 @@ pub(crate) fn choose_notification_alerts(
     cached: Option<(AlertsResponse, std::time::SystemTime)>,
     live: impl FnOnce() -> regenschirm_core::api::ApiResult<AlertsResponse>,
 ) -> regenschirm_core::api::ApiResult<AlertsResponse> {
-    if let Some((resp, _)) = &cached {
-        if !resp.civil_failed {
+    if let Some((resp, _)) = &cached
+        && !resp.civil_failed {
             return Ok(resp.clone());
         }
-    }
     match live() {
         Ok(resp) => Ok(resp),
         Err(error) => match cached {

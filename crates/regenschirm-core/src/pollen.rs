@@ -358,14 +358,13 @@ fn parse_open_meteo_pollen(resp: OmPollenResponse) -> Option<PollenReport> {
     let h = resp.hourly?;
     let mut dates: Vec<String> = Vec::new();
     for ts in &h.time {
-        if let Some(d) = ts.get(..10) {
-            if dates.last().is_none_or(|last| last != d) && !dates.iter().any(|x| x == d) {
+        if let Some(d) = ts.get(..10)
+            && dates.last().is_none_or(|last| last != d) && !dates.iter().any(|x| x == d) {
                 dates.push(d.to_string());
                 if dates.len() == 3 {
                     break;
                 }
             }
-        }
     }
     if dates.is_empty() {
         return None;
@@ -385,11 +384,10 @@ fn parse_open_meteo_pollen(resp: OmPollenResponse) -> Option<PollenReport> {
             let target = dates.get(idx)?;
             let mut max_val: Option<f64> = None;
             for (ts, v) in h.time.iter().zip(vals.iter()) {
-                if ts.get(..10) == Some(target.as_str()) {
-                    if let Some(x) = (*v).filter(|x| x.is_finite() && *x >= 0.0) {
+                if ts.get(..10) == Some(target.as_str())
+                    && let Some(x) = (*v).filter(|x| x.is_finite() && *x >= 0.0) {
                         max_val = Some(max_val.map_or(x, |m| m.max(x)));
                     }
-                }
             }
             max_val.map(|v| {
                 any_data = true;

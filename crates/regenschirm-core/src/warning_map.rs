@@ -116,7 +116,7 @@ impl WarningMap {
                 let codes = &emma_cache.as_ref().expect("filled").1;
                 area.hit_emma_ids
                     .iter()
-                    .any(|id| codes.iter().any(|code| *code == id.as_str()))
+                    .any(|id| codes.contains(&id.as_str()))
             } else {
                 point_in_polys(lat, lon, &area.polygons)
             }
@@ -446,11 +446,10 @@ fn build(
     let mut areas: Vec<WarningArea> = Vec::new();
 
     for f in fc.features {
-        if let Some(exp) = f.properties.expires.as_deref().and_then(parse_ts) {
-            if exp.with_timezone(&Utc) <= now {
+        if let Some(exp) = f.properties.expires.as_deref().and_then(parse_ts)
+            && exp.with_timezone(&Utc) <= now {
                 continue;
             }
-        }
         let Some(geom) = f.geometry else { continue };
         let mut polys = Vec::new();
         match geom.kind.as_str() {
@@ -761,11 +760,10 @@ pub fn to_geojson_at(map: &WarningMap, now: DateTime<Utc>) -> String {
             let rings: Vec<Vec<[f64; 2]>> = poly.rings.iter()
                 .map(|ring| {
                     let mut coords: Vec<[f64; 2]> = ring.iter().map(|&(lat, lon)| [lon, lat]).collect();
-                    if let (Some(&first), Some(&last)) = (coords.first(), coords.last()) {
-                        if first != last {
+                    if let (Some(&first), Some(&last)) = (coords.first(), coords.last())
+                        && first != last {
                             coords.push(first);
                         }
-                    }
                     coords
                 }).collect();
             features.push(serde_json::json!({

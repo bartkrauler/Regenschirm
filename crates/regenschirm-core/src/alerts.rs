@@ -344,11 +344,10 @@ pub fn grouped_visible_alerts(resp: &AlertsResponse, now: DateTime<Utc>, units: 
             // Neighbouring river catchments etc.: union of the areas.
             let mut areas: Vec<String> = Vec::new();
             for a in &cluster {
-                if let Some(area) = a.area_desc.as_deref().filter(|s| !s.trim().is_empty()) {
-                    if !areas.iter().any(|existing| existing == area) {
+                if let Some(area) = a.area_desc.as_deref().filter(|s| !s.trim().is_empty())
+                    && !areas.iter().any(|existing| existing == area) {
                         areas.push(area.to_string());
                     }
-                }
             }
             if !areas.is_empty() {
                 merged.area_desc = Some(areas.join(" · "));

@@ -120,19 +120,19 @@ fn parse_stations(bytes: &[u8]) -> Vec<Station> {
     out
 }
 
-static SMN_STATIONS: OnceLock<Mutex<Option<(Instant, Vec<Station>)>>> = OnceLock::new();
-static POLLEN_STATIONS: OnceLock<Mutex<Option<(Instant, Vec<Station>)>>> = OnceLock::new();
+type StationsCache = Option<(Instant, Vec<Station>)>;
+static SMN_STATIONS: OnceLock<Mutex<StationsCache>> = OnceLock::new();
+static POLLEN_STATIONS: OnceLock<Mutex<StationsCache>> = OnceLock::new();
 
 fn cached_stations(
-    slot: &'static OnceLock<Mutex<Option<(Instant, Vec<Station>)>>>,
+    slot: &'static OnceLock<Mutex<StationsCache>>,
     url: &str,
 ) -> ApiResult<Vec<Station>> {
     let cell = slot.get_or_init(|| Mutex::new(None));
-    if let Some((at, list)) = cell.lock().unwrap().as_ref() {
-        if at.elapsed() < META_TTL {
+    if let Some((at, list)) = cell.lock().unwrap().as_ref()
+        && at.elapsed() < META_TTL {
             return Ok(list.clone());
         }
-    }
     let bytes = get_bytes_url(url, &[], BODY_LIMIT)?;
     let stations = parse_stations(&bytes);
     if stations.is_empty() {
@@ -193,11 +193,10 @@ fn parse_points(bytes: &[u8]) -> Vec<Point> {
 /// Forecast point metadata is stable; keep the parsed list in the disk cache
 /// for a week instead of re-downloading the CSV.
 fn forecast_points(cache: &Cache) -> ApiResult<Vec<Point>> {
-    if let Some((points, _)) = cache.load::<Vec<Point>>("history_ch-lf-points", 0.0, 0.0, 7 * 24 * 3600) {
-        if !points.is_empty() {
+    if let Some((points, _)) = cache.load::<Vec<Point>>("history_ch-lf-points", 0.0, 0.0, 7 * 24 * 3600)
+        && !points.is_empty() {
             return Ok(points);
         }
-    }
     let bytes = get_bytes_url(
         &format!("{LF_BASE}/ogd-local-forecasting_meta_point.csv"),
         &[],
@@ -310,11 +309,10 @@ fn parse_param_csv(text: &str, pid: u32, ptype: u8) -> BTreeMap<String, f64> {
             continue;
         }
         let Some(date) = iso_date(date.trim()) else { continue };
-        if let Ok(v) = value.trim().parse::<f64>() {
-            if v.is_finite() {
+        if let Ok(v) = value.trim().parse::<f64>()
+            && v.is_finite() {
                 out.insert(date, v);
             }
-        }
     }
     out
 }
@@ -546,7 +544,7 @@ fn parse_current(
         let Some(ts) = f.get(i_ts).and_then(|t| parse_date_time(t)) else { continue };
         if best_ts.is_none_or(|cur| ts >= cur) {
             best_ts = Some(ts);
-            last = Some(f.into_iter().map(|s| s).collect());
+            last = Some(f.into_iter().collect());
         }
     }
     let last = last?;
@@ -733,7 +731,7 @@ fn parse_pollen_daily(text: &str, station: &str, today: NaiveDate) -> Option<Pol
             continue;
         };
         if newest.as_ref().is_none_or(|(cur, _)| date >= *cur) {
-            newest = Some((date, f.into_iter().map(|s| s).collect()));
+            newest = Some((date, f.into_iter().collect()));
         }
     }
     let (date, row) = newest?;

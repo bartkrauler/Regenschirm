@@ -271,11 +271,10 @@ fn entry_emma_ids(entry: &str) -> Vec<String> {
         let content = &block[..end];
         let is_emma = crate::provider::xml::text(content, "valueName")
             .is_some_and(|name| name.trim().eq_ignore_ascii_case("EMMA_ID"));
-        if is_emma {
-            if let Some(code) = crate::provider::xml::text(content, "value") {
+        if is_emma
+            && let Some(code) = crate::provider::xml::text(content, "value") {
                 push_unique(&mut out, &code);
             }
-        }
         rest = &block[end + "</cap:geocode>".len()..];
     }
     let mut rest = entry;
@@ -384,11 +383,10 @@ fn groups_from_feed(xml: &str, iso: &str) -> Vec<Group> {
         group.onset = earlier(group.onset.take(), entry.onset);
         group.expires = later(group.expires.take(), entry.expires);
         let area = entry.area.or_else(|| entry.emma_ids.first().cloned());
-        if let Some(area) = area {
-            if !group.areas.contains(&area) {
+        if let Some(area) = area
+            && !group.areas.contains(&area) {
                 group.areas.push(area);
             }
-        }
         if !entry.polygons.is_empty() {
             group.inline_polygons.extend(entry.polygons);
         }

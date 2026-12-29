@@ -226,17 +226,16 @@ fn clean_station_name(title: &str) -> String {
 
 const STATION_TIMEOUT: Duration = Duration::from_secs(10);
 
-static STATION_CACHE: OnceLock<Mutex<Option<(Instant, ApiResult<Vec<MetobsStation>>)>>> =
-    OnceLock::new();
+type StationListCache = Option<(Instant, ApiResult<Vec<MetobsStation>>)>;
+static STATION_CACHE: OnceLock<Mutex<StationListCache>> = OnceLock::new();
 
 fn metobs_stations() -> ApiResult<Vec<MetobsStation>> {
     let fetch_started = Instant::now();
     let cell = STATION_CACHE.get_or_init(|| Mutex::new(None));
-    if let Some((at, cached)) = cell.lock().unwrap().as_ref() {
-        if crate::provider::station_cache_fresh(cached.is_ok(), at.elapsed()) {
+    if let Some((at, cached)) = cell.lock().unwrap().as_ref()
+        && crate::provider::station_cache_fresh(cached.is_ok(), at.elapsed()) {
             return cached.clone();
         }
-    }
     let fetched = (|| -> ApiResult<Vec<MetobsStation>> {
         let body = crate::api::get_bytes_url_timeout(
             &format!("{METOBS}/parameter/1.json"),
@@ -668,16 +667,16 @@ fn normalize_name(s: &str) -> String {
         .collect()
 }
 
-static COUNTY_CACHE: OnceLock<Mutex<HashMap<(i64, i64), (Instant, String)>>> = OnceLock::new();
+type CountyCache = HashMap<(i64, i64), (Instant, String)>;
+static COUNTY_CACHE: OnceLock<Mutex<CountyCache>> = OnceLock::new();
 
 fn county_of(lat: f64, lon: f64) -> ApiResult<String> {
     let key = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
     let cache = COUNTY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some((at, county)) = cache.lock().unwrap().get(&key) {
-        if at.elapsed() < Duration::from_secs(24 * 3600) {
+    if let Some((at, county)) = cache.lock().unwrap().get(&key)
+        && at.elapsed() < Duration::from_secs(24 * 3600) {
             return Ok(county.clone());
         }
-    }
     // Nominatim at state zoom (5 = state/county level for Sweden); the
     // result is cached for a day so widget clients do not re-ask.
     let resp: serde_json::Value = crate::api::get_json_url_limited(
@@ -727,7 +726,7 @@ fn parse_sr_feed(body: &str, lat: f64, lon: f64) -> ApiResult<Vec<crate::api::Al
         let sv = infos.iter().find(|i| i.language.as_deref().is_some_and(|l| l.starts_with("sv")));
         let en = infos.iter().find(|i| i.language.as_deref().is_some_and(|l| l.starts_with("en")));
         let pick = |i: Option<&SrInfo>, f: &dyn Fn(&SrInfo) -> Option<String>| {
-            i.and_then(|x| f(x))
+            i.and_then(f)
         };
         seq += 1;
         let event_en = pick(en, &|i| i.event.clone())
@@ -1304,7 +1303,7 @@ mod tests {
     #[test]
     fn extracts_png_links_even_when_h5_is_listed_first() {
         let day: RadarDay = serde_json::from_str(include_str!("../../../../tests/fixtures/smhi_radar_day.json")).unwrap();
-        let links = png_links_from_days(&[day.clone()], 24);
+        let links = png_links_from_days(std::slice::from_ref(&day), 24);
         assert_eq!(links.len(), 3);
         assert!(links.iter().all(|(_, link)| link.ends_with(".png")));
         assert!(links.windows(2).all(|w| w[0].0 <= w[1].0));

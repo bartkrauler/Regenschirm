@@ -53,8 +53,8 @@ fn parse_bswfs(xml: &str) -> Vec<ObsElement> {
             xmlscan::text(block, "ParameterName"),
         ) {
             let mut parts = pos.split_whitespace();
-            if let (Some(lat), Some(lon)) = (parts.next(), parts.next()) {
-                if let (Ok(lat), Ok(lon)) = (lat.parse(), lon.parse()) {
+            if let (Some(lat), Some(lon)) = (parts.next(), parts.next())
+                && let (Ok(lat), Ok(lon)) = (lat.parse(), lon.parse()) {
                     out.push(ObsElement {
                         lat,
                         lon,
@@ -63,7 +63,6 @@ fn parse_bswfs(xml: &str) -> Vec<ObsElement> {
                         value: xmlscan::f64(block, "ParameterValue"),
                     });
                 }
-            }
         }
         rest = after;
     }
@@ -255,12 +254,12 @@ fn same_station(a: (f64, f64), b: (f64, f64)) -> bool {
 
 /// Pick the nearest station (optionally requiring a temperature) and return
 /// its latest timestamped group at the same coordinates.
-fn nearest_group<'a>(
-    groups: &'a [(f64, f64, String, ObsGroup)],
+fn nearest_group(
+    groups: &[(f64, f64, String, ObsGroup)],
     lat: f64,
     lon: f64,
     need_temp: bool,
-) -> Option<&'a (f64, f64, String, ObsGroup)> {
+) -> Option<&(f64, f64, String, ObsGroup)> {
     groups.iter()
         .filter(|(_, _, _, m)| !need_temp || m.contains_key("temperature"))
         .min_by_key(|(slat, slon, _, _)| (distance_km(lat, lon, *slat, *slon) * 1000.0) as i64)
@@ -281,8 +280,8 @@ struct FmiStation {
 
 const STATION_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 
-static STATION_NAME_CACHE: OnceLock<Mutex<Option<(Instant, Option<Vec<FmiStation>>)>>> =
-    OnceLock::new();
+type StationNameCache = Option<(Instant, Option<Vec<FmiStation>>)>;
+static STATION_NAME_CACHE: OnceLock<Mutex<StationNameCache>> = OnceLock::new();
 
 /// Extract names/coordinates from the FMI AWS metadata GML. Names live in a
 /// `gml:name` with `codeSpace` ending in `locationcode/name`; positions are
@@ -312,11 +311,10 @@ fn parse_station_list(xml: &str) -> Vec<FmiStation> {
 fn station_list() -> Option<Vec<FmiStation>> {
     let fetch_started = Instant::now();
     let cell = STATION_NAME_CACHE.get_or_init(|| Mutex::new(None));
-    if let Some((at, cached)) = cell.lock().unwrap().as_ref() {
-        if crate::provider::station_cache_fresh(cached.is_some(), at.elapsed()) {
+    if let Some((at, cached)) = cell.lock().unwrap().as_ref()
+        && crate::provider::station_cache_fresh(cached.is_some(), at.elapsed()) {
             return cached.clone();
         }
-    }
     let stations = crate::api::get_bytes_url_timeout(
         WFS,
         &[
@@ -619,7 +617,7 @@ fn parse_cap_feed(xml: &str) -> Vec<(String, bool, Vec<CapInfo>)> {
 }
 
 /// Pick one CAP `<info>` block, preferring English or the first entry.
-fn pick_info<'a>(infos: &'a [CapInfo], prefer_en: bool) -> Option<&'a CapInfo> {
+fn pick_info(infos: &[CapInfo], prefer_en: bool) -> Option<&CapInfo> {
     let en = infos.iter().find(|i| i.language.to_ascii_lowercase().starts_with("en"));
     let first = infos.first();
     if prefer_en { en.or(first) } else { first.or(en) }

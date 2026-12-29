@@ -45,10 +45,11 @@ fn parse_po(text: &str) -> Vec<(String, String)> {
     let mut msgid: Option<String> = None;
     let mut msgstr: Option<String> = None;
     let mut finish = |msgid: &mut Option<String>, msgstr: &mut Option<String>| {
-        if let (Some(id), Some(s)) = (msgid.take(), msgstr.take()) {
-            if !id.is_empty() && !s.is_empty() {
-                entries.push((id, s));
-            }
+        if let (Some(id), Some(s)) = (msgid.take(), msgstr.take())
+            && !id.is_empty()
+            && !s.is_empty()
+        {
+            entries.push((id, s));
         }
     };
     for line in text.lines() {
@@ -59,8 +60,8 @@ fn parse_po(text: &str) -> Vec<(String, String)> {
         } else if t.starts_with("msgstr ") {
             msgstr = Some(literal(t));
         } else if t.starts_with('"') {
-            if msgstr.is_some() {
-                msgstr.as_mut().unwrap().push_str(&literal(t));
+            if let Some(s) = msgstr.as_mut() {
+                s.push_str(&literal(t));
             } else if let Some(id) = msgid.as_mut() {
                 id.push_str(&literal(t));
             }

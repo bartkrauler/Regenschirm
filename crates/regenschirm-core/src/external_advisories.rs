@@ -94,9 +94,9 @@ pub fn advisories_for(lat: f64, lon: f64, now: DateTime<Utc>) -> Vec<ExternalAdv
             url,
         ));
     }
-    if avalanche_season(now) {
-        if let Some(service) = crate::advisory_data::avalanche_service(lat, lon) {
-            if let Some((provider, url)) = avalanche_advisory(service) {
+    if avalanche_season(now)
+        && let Some(service) = crate::advisory_data::avalanche_service(lat, lon)
+            && let Some((provider, url)) = avalanche_advisory(service) {
                 out.push(advisory(
                     AdvisoryKind::Avalanche,
                     "Official avalanche bulletin",
@@ -104,8 +104,6 @@ pub fn advisories_for(lat: f64, lon: f64, now: DateTime<Utc>) -> Vec<ExternalAdv
                     url,
                 ));
             }
-        }
-    }
     out
 }
 

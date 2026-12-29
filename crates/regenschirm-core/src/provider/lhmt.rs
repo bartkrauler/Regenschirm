@@ -43,8 +43,10 @@ struct Station {
     coordinates: Coordinates,
 }
 
-static PLACES: OnceLock<Mutex<Option<(Instant, Vec<Place>)>>> = OnceLock::new();
-static STATIONS: OnceLock<Mutex<Option<(Instant, Vec<Station>)>>> = OnceLock::new();
+type PlacesCache = Option<(Instant, Vec<Place>)>;
+type StationsCache = Option<(Instant, Vec<Station>)>;
+static PLACES: OnceLock<Mutex<PlacesCache>> = OnceLock::new();
+static STATIONS: OnceLock<Mutex<StationsCache>> = OnceLock::new();
 
 /// Codes are interpolated into `/places/{code}/...` and `/stations/{code}/...`
 /// URLs; restrict them to path-safe characters.
@@ -57,11 +59,10 @@ fn valid_code(code: &str) -> bool {
 
 fn cached_places() -> ApiResult<Vec<Place>> {
     let cell = PLACES.get_or_init(|| Mutex::new(None));
-    if let Some((at, list)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if at.elapsed() < META_TTL {
+    if let Some((at, list)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed() < META_TTL {
             return Ok(list.clone());
         }
-    }
     let all: Vec<Place> = get_json_url_limited(&format!("{BASE}/places"), &[], BODY_LIMIT)?;
     // The Meteo.lt place list also covers neighbouring countries; keep Lithuania.
     let list: Vec<Place> = all
@@ -77,11 +78,10 @@ fn cached_places() -> ApiResult<Vec<Place>> {
 
 fn cached_stations() -> ApiResult<Vec<Station>> {
     let cell = STATIONS.get_or_init(|| Mutex::new(None));
-    if let Some((at, list)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if at.elapsed() < META_TTL {
+    if let Some((at, list)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed() < META_TTL {
             return Ok(list.clone());
         }
-    }
     let all: Vec<Station> = get_json_url_limited(&format!("{BASE}/stations"), &[], BODY_LIMIT)?;
     let list: Vec<Station> = all
         .into_iter()
@@ -278,11 +278,11 @@ fn observation_record(obs: &RawObservation, lat: f64, lon: f64) -> Option<Weathe
     })
 }
 
-fn latest_observation<'a>(
-    obs: &'a [RawObservation],
+fn latest_observation(
+    obs: &[RawObservation],
     lat: f64,
     lon: f64,
-) -> Option<(&'a RawObservation, WeatherRecord)> {
+) -> Option<(&RawObservation, WeatherRecord)> {
     obs.iter()
         .filter_map(|o| {
             let record = observation_record(o, lat, lon)?;

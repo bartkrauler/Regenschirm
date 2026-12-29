@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: provider-healthcheck
@@ -24,4 +25,40 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Check live provider endpoints
-        run: cargo run --locked -p regenschirm-core --example healthcheck
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/healthcheck.log"
+          set +e
+          cargo run --locked -p regenschirm-core --example healthcheck 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+
+          issue=$(gh issue list --state open --label bug --limit 100 \
+            --search '"Provider healthcheck failed" in:title' \
+            --json number,title \
+            --jq '[.[] | select(.title == "Provider healthcheck failed")][0].number // empty')
+
+          if [ "$status" -ne 0 ]; then
+            body="$RUNNER_TEMP/healthcheck-failure.md"
+            {
+              printf 'Provider healthcheck failed.\n\nRun: %s\n\n```text\n' "$RUN_URL"
+              tail -n 40 "$log"
+              printf '\n```\n'
+            } > "$body"
+            if [ -n "$issue" ]; then
+              gh issue comment "$issue" --body-file "$body"
+            else
+              gh issue create --title "Provider healthcheck failed" --label bug --body-file "$body"
+            fi
+            exit "$status"
+          fi
+
+          if [ -n "$issue" ]; then
+            printf 'Provider healthcheck recovered.\n\nRun: %s\n' "$RUN_URL" \
+              > "$RUNNER_TEMP/healthcheck-recovery.md"
+            gh issue comment "$issue" --body-file "$RUNNER_TEMP/healthcheck-recovery.md"
+            gh issue close "$issue"
+          fi

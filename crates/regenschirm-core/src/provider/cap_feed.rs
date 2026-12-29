@@ -406,14 +406,13 @@ fn attr_value(tag: &str, name: &str) -> Option<String> {
             let rest = &tag[at + name.len()..];
             if let Some(after_eq) = rest.trim_start().strip_prefix('=') {
                 let after_eq = after_eq.trim_start();
-                if let Some(quote) = after_eq.chars().next() {
-                    if quote == '"' || quote == '\'' {
+                if let Some(quote) = after_eq.chars().next()
+                    && (quote == '"' || quote == '\'') {
                         let value = &after_eq[1..];
                         if let Some(end) = value.find(quote) {
                             return Some(value[..end].to_string());
                         }
                     }
-                }
             }
         }
         search = at + name.len();
@@ -674,7 +673,7 @@ fn parse_cap_doc(body: &str, link: &str) -> Option<CapAlert> {
     })
 }
 
-fn pick_info_for<'a>(infos: &'a [CapInfo], ui_lang: Lang) -> Option<&'a CapInfo> {
+fn pick_info_for(infos: &[CapInfo], ui_lang: Lang) -> Option<&CapInfo> {
     if infos.is_empty() {
         return None;
     }
@@ -732,7 +731,7 @@ fn is_public_actual(alert: &CapAlert) -> bool {
         && (alert.scope.is_empty() || alert.scope.eq_ignore_ascii_case("public"))
 }
 
-fn active_alerts<'a>(alerts: &'a [CapAlert], now: DateTime<Utc>) -> Vec<&'a CapAlert> {
+fn active_alerts(alerts: &[CapAlert], now: DateTime<Utc>) -> Vec<&CapAlert> {
     let mut cancelled: HashSet<&str> = HashSet::new();
     let mut superseded: HashSet<&str> = HashSet::new();
     for alert in alerts {
@@ -1152,8 +1151,8 @@ pub(crate) fn cached_alerts(
 ) -> Option<(AlertsResponse, SystemTime)> {
     let (iso, _) = feed_for_point(lat, lon)?;
     let now = Utc::now();
-    if let Some(mem) = mem_get(iso) {
-        if SystemTime::now()
+    if let Some(mem) = mem_get(iso)
+        && SystemTime::now()
             .duration_since(mem.fetched_at)
             .ok()
             .is_some_and(|age| age.as_secs() as i64 <= max_age_secs)
@@ -1168,7 +1167,6 @@ pub(crate) fn cached_alerts(
                 mem.fetched_at,
             ));
         }
-    }
     let (feed, saved) =
         cache.load_named::<CachedFeed>(&format!("{CACHE_PREFIX}{iso}"), max_age_secs)?;
     remember(iso, &feed, saved);

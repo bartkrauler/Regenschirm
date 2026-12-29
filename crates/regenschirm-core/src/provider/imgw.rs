@@ -260,11 +260,10 @@ fn teryt_regions(teryt: &[String]) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for code in teryt {
         let prefix = code.get(..2).unwrap_or("");
-        if let Some(region) = divisions.iter().find(|region| region.code == prefix) {
-            if !out.contains(&region.name.as_str()) {
+        if let Some(region) = divisions.iter().find(|region| region.code == prefix)
+            && !out.contains(&region.name.as_str()) {
                 out.push(region.name.as_str());
             }
-        }
     }
     out
 }
@@ -289,11 +288,10 @@ fn alerts_from_json(raw: &str, lat: f64, lon: f64, now: DateTime<Utc>) -> ApiRes
                 return None;
             }
             let expiry = field(&w, "obowiazuje_do").and_then(|t| parse_local_time(&t, lat, lon));
-            if let Some(exp) = expiry.as_deref().and_then(crate::api::parse_ts) {
-                if exp.with_timezone(&Utc) < now {
+            if let Some(exp) = expiry.as_deref().and_then(crate::api::parse_ts)
+                && exp.with_timezone(&Utc) < now {
                     return None;
                 }
-            }
             let stopien = field(&w, "stopien").unwrap_or_default();
             let event = field(&w, "nazwa_zdarzenia").unwrap_or_default();
             let probability = field(&w, "prawdopodobienstwo");
@@ -358,15 +356,15 @@ struct HydroStation {
 }
 
 /// Process-local cache of the hydrology gauge list (id + coordinates) for 24 h.
-static HYDRO_STATIONS: OnceLock<Mutex<Option<(Instant, Vec<HydroStation>)>>> = OnceLock::new();
+type HydroStationsCache = Option<(Instant, Vec<HydroStation>)>;
+static HYDRO_STATIONS: OnceLock<Mutex<HydroStationsCache>> = OnceLock::new();
 
 fn hydro_stations() -> ApiResult<Vec<HydroStation>> {
     let cell = HYDRO_STATIONS.get_or_init(|| Mutex::new(None));
-    if let Some((at, list)) = cell.lock().unwrap().as_ref() {
-        if at.elapsed() < META_TTL {
+    if let Some((at, list)) = cell.lock().unwrap().as_ref()
+        && at.elapsed() < META_TTL {
             return Ok(list.iter().map(|s| HydroStation { id: s.id.clone(), lat: s.lat, lon: s.lon }).collect());
         }
-    }
     // The full list is roughly twice the size of the other IMGW payloads.
     let raw = crate::api::get_json_url_limited::<Value>(HYDRO_URL, &[], BODY_LIMIT * 2)?;
     let list: Vec<HydroStation> = raw
