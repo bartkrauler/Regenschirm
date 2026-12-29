@@ -1,9 +1,8 @@
 //! Internal helpers shared by the FFI client and its modules.
 //!
 //! None of these take the client state mutex. `load_bundle` reads the disk
-//! cache before the caller locks `ClientState`; `apply_lang` writes the
-//! process-global core language, so callers accept that a concurrent snapshot or
-//! notification check can briefly observe the new language.
+//! cache before the caller locks `ClientState`; language selection is stored
+//! per client and scoped to the active thread via `i18n::with_lang`.
 
 use crate::client::ClientState;
 use crate::types::FfiError;
@@ -14,7 +13,7 @@ use regenschirm_core::biowetter::BiowetterReport;
 use regenschirm_core::cache::{Cache, MAX_AGE_SECS};
 use regenschirm_core::fire_danger::FireDangerReport;
 use regenschirm_core::flood::FloodReport;
-use regenschirm_core::i18n::{Lang, set_lang};
+use regenschirm_core::i18n::Lang;
 use regenschirm_core::location::{self, SavedLocation};
 use regenschirm_core::notifications::{self, NotificationEvent};
 use regenschirm_core::pollen::PollenReport;
@@ -123,15 +122,6 @@ pub(crate) fn effective_units(s: &AppSettings, system_language: &str, clock_12h:
     let comma = resolved_lang(s, system_language).uses_decimal_comma();
     Units::from_keys(&s.unit_temperature, &s.unit_wind, &s.unit_pressure,
         &s.unit_precipitation, &s.unit_visibility, comma, clock_12h)
-}
-
-pub(crate) fn apply_lang(s: &AppSettings, system_language: &str) -> Lang {
-    // shortcut: the language is process-global, so a worker check can flip it
-    // while a snapshot renders; upgrade to passing Lang through core if mixed
-    // output during a language switch ever shows up.
-    let lang = resolved_lang(s, system_language);
-    set_lang(lang);
-    lang
 }
 
 /// Round a local timestamp down to the 5-minute DWD radar grid.
@@ -252,12 +242,15 @@ where
     if !(settings.notify_warnings && settings.notify_saved_places) {
         return (events, seen, failed, active_ids);
     }
+    let lang = regenschirm_core::i18n::lang();
     let fetched = regenschirm_core::provider::map_ordered(saved, 4, |place| {
-        if !regenschirm_core::provider::capabilities_for(place.lat, place.lon).warnings {
-            return (place.clone(), Ok(None));
-        }
-        let resp = fetch(cache, place.lat, place.lon, tz);
-        (place.clone(), resp.map(Some))
+        regenschirm_core::i18n::with_lang(lang, || {
+            if !regenschirm_core::provider::capabilities_for(place.lat, place.lon).warnings {
+                return (place.clone(), Ok(None));
+            }
+            let resp = fetch(cache, place.lat, place.lon, tz);
+            (place.clone(), resp.map(Some))
+        })
     });
     let now = Utc::now();
     for (place, resp) in fetched {

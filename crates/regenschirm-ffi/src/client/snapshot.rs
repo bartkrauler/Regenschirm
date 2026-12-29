@@ -610,7 +610,8 @@ where
     F: Fn(&Cache, f64, f64, &str) -> regenschirm_core::api::ApiResult<AlertsResponse> + Copy + Sync,
 {
         let settings: AppSettings = settings.into();
-        apply_lang(&settings, &system_language);
+        let lang = resolved_lang(&settings, &system_language);
+        regenschirm_core::i18n::with_lang(lang, || {
         let units = effective_units(&settings, &system_language, clock_12h);
         let now = chrono::Local::now();
         let today = now.date_naive().to_string();
@@ -768,6 +769,7 @@ where
             should_retry,
             active_alert_ids,
         }
+        })
 }
 
 #[uniffi::export]
@@ -855,7 +857,7 @@ impl RegenschirmClient {
 
     pub fn search_city(&self, query: String) -> Result<Vec<FfiPlace>, FfiError> {
         let query: String = query.chars().take(200).collect();
-        let lang = regenschirm_core::i18n::lang().code();
+        let lang = self.current_lang().code();
         location::search_city(&query, lang).map(|places| {
             places.into_iter().map(|p: Place| FfiPlace { name: p.name, lat: p.lat, lon: p.lon }).collect()
         }).map_err(err)
@@ -871,6 +873,7 @@ impl RegenschirmClient {
     /// missing entries from the network. State is cloned out first, then each
     /// place loads/fetches in parallel scoped threads without holding the mutex.
     pub fn saved_places_preview(&self, fetch_stale: bool) -> Vec<FfiSavedPlacePreview> {
+        let lang = self.current_lang();
         let (saved_json, cache, units, tz) = self.with_state(|s| {
             (
                 s.settings.saved_locations.clone(),
@@ -884,7 +887,7 @@ impl RegenschirmClient {
             let handles: Vec<_> = saved.into_iter().map(|place| {
                 let cache = &cache;
                 let tz = &tz;
-                scope.spawn(move || {
+                scope.spawn(move || regenschirm_core::i18n::with_lang(lang, || {
                     let mut cur = cache.load::<CurrentResponse>("current", place.lat, place.lon, ttl::CURRENT_TTL_SECS as i64).map(|(v, _)| v);
                     let mut al = regenschirm_core::provider::cached_alerts(
                         cache, place.lat, place.lon, ttl::ALERTS_TTL_SECS as i64,
@@ -919,7 +922,7 @@ impl RegenschirmClient {
                             .into_iter()
                             .collect(),
                     }
-                })
+                }))
             }).collect();
             handles.into_iter().map(|handle| {
                 handle.join().unwrap_or_else(|_| FfiSavedPlacePreview {
@@ -943,6 +946,7 @@ impl RegenschirmClient {
             )
         });
         let places = location::parse_saved(&saved_json);
+        self.with_client_lang(|| {
         regenschirm_core::compare::compare_places(
             &cache, &places, &tz, fetch_stale, extend, confidence, Utc::now(),
         )
@@ -965,10 +969,12 @@ impl RegenschirmClient {
                 }).collect(),
             })
             .collect()
+        })
     }
 
     /// `year <= 0` means the last five occurrences; otherwise that single year.
     pub fn fetch_history(&self, month: u32, day: u32, year: i32) -> Result<FfiHistoryModel, FfiError> {
+        self.with_client_lang(|| {
         let (lat, lon, tz) = self.loc()?;
         let cache = self.with_state(|s| s.cache.clone());
         let units = self.with_state(|s| s.units);
@@ -1008,6 +1014,7 @@ impl RegenschirmClient {
             avg_sunshine_h: model.avg_sunshine_h,
             avg_sunshine_text: model.avg_sunshine_h.map(|h| format!("{} h", units.number(h, 1))),
         })
+        })
     }
 
     /// One-shot notification check for Android WorkManager (blocking).
@@ -1015,7 +1022,8 @@ impl RegenschirmClient {
     /// worker uses a fresh client; only enabled channels due by cooldown/window
     /// are fetched. Returns new events plus updated `notified_alerts`/cooldown
     /// fields to persist, and `should_retry` when any enabled feed failed. The
-    /// state mutex is only used to clone the cache; language is applied globally.
+    /// state mutex is only used to clone the cache; language is scoped to this
+    /// call's thread.
     pub fn check_notifications(&self, lat: f64, lon: f64, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool) -> FfiNotificationCheckResult {
         check_notifications_inner(
             self, lat, lon, tz, settings, system_language, clock_12h,
@@ -1029,7 +1037,8 @@ impl RegenschirmClient {
     /// other channels keep their bookkeeping unchanged.
     pub fn check_saved_place_notifications(&self, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool) -> FfiNotificationCheckResult {
         let settings: AppSettings = settings.into();
-        apply_lang(&settings, &system_language);
+        let lang = resolved_lang(&settings, &system_language);
+        regenschirm_core::i18n::with_lang(lang, || {
         let units = effective_units(&settings, &system_language, clock_12h);
         let cache = self.with_state(|s| s.cache.clone());
         let saved = location::parse_saved(&settings.saved_locations);
@@ -1047,6 +1056,7 @@ impl RegenschirmClient {
             // Only saved places were checked; the active place's warnings are unknown.
             active_alert_ids: None,
         }
+        })
     }
 
     pub fn report(&self) -> Option<FfiReport> {
@@ -1078,6 +1088,7 @@ impl RegenschirmClient {
     #[allow(clippy::too_many_arguments)]
     pub fn widget_snapshot(&self, lat: f64, lon: f64, place: String, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool, include_radar_image: bool) -> FfiWidgetSnapshot {
         self.update_settings(settings, system_language, clock_12h);
+        self.with_client_lang(|| {
         let automatic = place.is_empty();
         self.set_location(lat, lon, place.clone(), automatic, tz.clone());
         // Widgets and watch faces refresh far more often than the sources
@@ -1337,11 +1348,12 @@ impl RegenschirmClient {
             // (fresh fetch or cached answer), untouched by retry backoff stamps.
             current_saved_at: self.with_state(|s| s.current_saved.unwrap_or(0)),
         }
+        })
     }
 
-    /// Translate `msgid` using the process-global core language.
+    /// Translate `msgid` using this client's language.
     pub fn tr(&self, msgid: String) -> String {
-        tr(&msgid)
+        tr_lang(self.current_lang(), &msgid)
     }
 
     /// Format an RFC3339 timestamp in the selected 12/24-hour clock. Reads the

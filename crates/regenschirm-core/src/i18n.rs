@@ -2,11 +2,13 @@
 //! English is the source language (the msgid); each other language is a
 //! lookup table. Missing entries fall back to English.
 //!
-//! The active language is a process-wide atomic (`LANG`). UI code translates
-//! through `tr`/`tr_fmt` at render time; cached reports store msgids or
-//! semantic values, so switching language takes effect without refetching.
-//! In English the app's own name is remapped to "Umbrella".
+//! The default active language is a process-wide atomic (`LANG`), overridable
+//! per thread with `with_lang` so background workers cannot flip the UI's
+//! language. UI code translates through `tr`/`tr_fmt` at render time; cached
+//! reports store msgids or semantic values, so switching language takes effect
+//! without refetching. In English the app's own name is remapped to "Umbrella".
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,11 +75,15 @@ impl Lang {
 /// Active language as `Lang` discriminant; 0 is English.
 static LANG: AtomicU8 = AtomicU8::new(0);
 
+thread_local! {
+    static THREAD_LANG: Cell<Option<Lang>> = const { Cell::new(None) };
+}
+
 pub fn set_lang(lang: Lang) {
     LANG.store(lang as u8, Ordering::Relaxed);
 }
 
-pub fn lang() -> Lang {
+fn global_lang() -> Lang {
     match LANG.load(Ordering::Relaxed) {
         1 => Lang::De,
         2 => Lang::Es,
@@ -89,6 +95,24 @@ pub fn lang() -> Lang {
         8 => Lang::Pl,
         _ => Lang::En,
     }
+}
+
+pub fn lang() -> Lang {
+    THREAD_LANG.with(Cell::get).unwrap_or_else(global_lang)
+}
+
+/// Run `f` with `lang` active on this thread, restoring the previous override
+/// on normal return and on panic.
+pub fn with_lang<R>(lang: Lang, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Lang>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            THREAD_LANG.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = THREAD_LANG.with(|cell| cell.replace(Some(lang)));
+    let _guard = Restore(previous);
+    f()
 }
 
 include!(concat!(env!("OUT_DIR"), "/translations_de.rs"));
@@ -140,7 +164,7 @@ pub fn tr(msgid: &str) -> String {
     tr_lang(lang(), msgid)
 }
 
-fn tr_fmt_lang(lang: Lang, msgid: &str, args: &[(&str, &str)]) -> String {
+pub fn tr_fmt_lang(lang: Lang, msgid: &str, args: &[(&str, &str)]) -> String {
     let mut s = tr_lang(lang, msgid);
     for (k, v) in args {
         s = s.replace(&format!("{{{}}}", k), v);
@@ -284,6 +308,59 @@ mod tests {
             ),
             "Umbrella checks every 15 minutes while it runs in the background. Warnings, radar, thunderstorms, aurora and pollen depend on the national service covering your location."
         );
+    }
+
+    #[test]
+    fn with_lang_scopes_nests_and_restores_on_panic() {
+        let global = lang();
+        assert_eq!(lang(), global);
+        with_lang(Lang::De, || {
+            assert_eq!(lang(), Lang::De);
+            assert_eq!(tr("Cloud cover"), tr_lang(Lang::De, "Cloud cover"));
+            with_lang(Lang::Fr, || {
+                assert_eq!(lang(), Lang::Fr);
+                assert_eq!(tr("Cloud cover"), tr_lang(Lang::Fr, "Cloud cover"));
+            });
+            assert_eq!(lang(), Lang::De);
+        });
+        assert_eq!(lang(), global);
+
+        let panicked = std::panic::catch_unwind(|| {
+            with_lang(Lang::Pl, || {
+                assert_eq!(lang(), Lang::Pl);
+                panic!("unwind through with_lang");
+            });
+        });
+        assert!(panicked.is_err());
+        assert_eq!(lang(), global);
+    }
+
+    #[test]
+    fn concurrent_with_lang_does_not_leak_between_threads() {
+        let global = lang();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let german = tr_lang(Lang::De, "Cloud cover");
+        let french = tr_lang(Lang::Fr, "Cloud cover");
+        let run = |language, expected: String, barrier: std::sync::Arc<std::sync::Barrier>| {
+            std::thread::spawn(move || {
+                barrier.wait();
+                for _ in 0..250 {
+                    with_lang(language, || {
+                        assert_eq!(tr("Cloud cover"), expected);
+                        assert_eq!(
+                            tr_fmt("Station {name}", &[("name", "X")]),
+                            tr_fmt_lang(language, "Station {name}", &[("name", "X")])
+                        );
+                    });
+                    assert_eq!(lang(), global, "override leaked outside with_lang");
+                }
+            })
+        };
+        let de = run(Lang::De, german, barrier.clone());
+        let fr = run(Lang::Fr, french, barrier);
+        de.join().unwrap();
+        fr.join().unwrap();
+        assert_eq!(lang(), global);
     }
 
     #[test]

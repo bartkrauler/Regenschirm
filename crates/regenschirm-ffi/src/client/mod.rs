@@ -5,13 +5,14 @@
 //! methods read what they need under `with_state`, run the blocking request
 //! unlocked, then re-acquire the lock and apply the result only if the location
 //! generation (and for forecasts the settings generation) still matches.
-//! Language selection is process-global in core; settings updates apply it via
-//! `apply_lang`.
+//! Language selection is per client and applied to the current thread through
+//! core's scoped `with_lang`, so concurrent workers cannot change each other's
+//! output.
 
 use crate::helpers::{
-    CachedBundle, alerts_for_notification_check, apply_lang, check_saved_places,
+    CachedBundle, alerts_for_notification_check, check_saved_places,
     check_saved_places_with, combine_active_alert_ids, effective_units, epoch_of, err, floor5,
-    load_bundle, next48_records, now_epoch, tone_hex,
+    load_bundle, next48_records, now_epoch, resolved_lang, tone_hex,
 };
 use crate::settings::FfiAppSettings;
 use crate::types::*;
@@ -24,7 +25,7 @@ use regenschirm_core::daily;
 use regenschirm_core::fire_danger::{self, FireDangerReport};
 use regenschirm_core::flood::FloodReport;
 use regenschirm_core::history::{self, YearChoice};
-use regenschirm_core::i18n::{tr, tr_fmt};
+use regenschirm_core::i18n::{Lang, tr, tr_lang, tr_fmt};
 use regenschirm_core::location::{self, Place, SavedLocation};
 use regenschirm_core::notifications;
 use regenschirm_core::pollen::{PollenKind, PollenReport};
@@ -52,6 +53,7 @@ use std::time::UNIX_EPOCH;
 /// in-flight requests from applying to a newer location or forecast mode.
 pub(crate) struct ClientState {
     pub(crate) cache: Cache,
+    pub(crate) lang: Lang,
     pub(crate) settings: AppSettings,
     pub(crate) units: Units,
     pub(crate) lat: Option<f64>,
@@ -180,7 +182,7 @@ impl ClientState {
     }
 
     fn lang_code(&self) -> &'static str {
-        regenschirm_core::i18n::lang().code()
+        self.lang.code()
     }
 
     /// Fill slots not yet populated in memory from the disk bundle and stamp them
@@ -274,12 +276,35 @@ impl ClientState {
 pub struct RegenschirmClient {
     pub(crate) state: Mutex<ClientState>,
     clock_12h: AtomicBool,
+    lang: std::sync::atomic::AtomicU8,
+}
+
+fn lang_from_u8(value: u8) -> Lang {
+    match value {
+        1 => Lang::De,
+        2 => Lang::Es,
+        3 => Lang::Fr,
+        4 => Lang::Sv,
+        5 => Lang::Nb,
+        6 => Lang::Da,
+        7 => Lang::Fi,
+        8 => Lang::Pl,
+        _ => Lang::En,
+    }
 }
 
 impl RegenschirmClient {
     pub(crate) fn with_state<R>(&self, f: impl FnOnce(&mut ClientState) -> R) -> R {
         // Recover from a poisoned mutex: one panic must not brick the client.
-        f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()))
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let lang = guard.lang;
+        regenschirm_core::i18n::with_lang(lang, || f(&mut guard))
+    }
+    pub(crate) fn current_lang(&self) -> Lang {
+        lang_from_u8(self.lang.load(Ordering::Relaxed))
+    }
+    pub(crate) fn with_client_lang<R>(&self, f: impl FnOnce() -> R) -> R {
+        regenschirm_core::i18n::with_lang(self.current_lang(), f)
     }
     pub(crate) fn loc(&self) -> Result<(f64, f64, String), FfiError> {
         self.with_state(|s| s.loc())
@@ -392,6 +417,7 @@ impl RegenschirmClient {
         Arc::new(Self {
             state: Mutex::new(ClientState {
                 cache,
+                lang: Lang::En,
                 settings: AppSettings::default(),
                 units: effective_units(&AppSettings::default(), "en", false),
                 lat: None, lon: None, place: String::new(),
@@ -412,12 +438,13 @@ impl RegenschirmClient {
                 settings_generation: 0,
             }),
             clock_12h: AtomicBool::new(false),
+            lang: std::sync::atomic::AtomicU8::new(Lang::En as u8),
         })
     }
 
     /// Replace in-memory settings and derived units (Android DataStore owns
-    /// persistence). Also updates the process-global core language. A language
-    /// or decimal-separator change invalidates an automatic place name;
+    /// persistence). Also updates this client's language. A language or
+    /// decimal-separator change invalidates an automatic place name;
     /// horizon/confidence changes bump `settings_generation` and clear the
     /// `weather` fetch stamp (marking it stale while keeping `s.weather` visible
     /// until refreshed).
@@ -425,9 +452,11 @@ impl RegenschirmClient {
         let settings: AppSettings = settings.into();
         self.clock_12h.store(clock_12h, Ordering::Relaxed);
         let new_units = effective_units(&settings, &system_language, clock_12h);
+        let new_lang = resolved_lang(&settings, &system_language);
+        self.lang.store(new_lang as u8, Ordering::Relaxed);
         self.with_state(|s| {
-            let previous_lang = regenschirm_core::i18n::lang();
-            let lang_changed = apply_lang(&settings, &system_language) != previous_lang;
+            let lang_changed = s.lang != new_lang;
+            s.lang = new_lang;
             let horizon_changed = s.settings.horizon_extend != settings.horizon_extend;
             let confidence_changed = s.settings.confidence_band != settings.confidence_band;
             // A language switch changes the localized place name (e.g. München/Munich).

@@ -11,10 +11,12 @@
 //! - FMI (`openwms.fmi.fi`) only exposes radar layers in GetCapabilities, and
 //!   KNMI shares an anonymous rate-limited quota endpoint, so neither is enabled here.
 
-use crate::api::{get_bytes_url, parse_ts, ApiResult};
+use crate::api::{get_bytes_url, get_bytes_url_timeout, parse_ts, ApiResult};
 use crate::provider::ProviderId;
 use chrono::{DateTime, Duration, FixedOffset, Timelike, Utc};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration as StdDuration, Instant as StdInstant};
 
 /// What a raster map layer displays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +101,11 @@ pub struct MapLayer {
 const DWD_BASE: &str = "https://maps.dwd.de/geoserver/dwd/wms";
 const ECCC_BASE: &str = "https://geo.weather.gc.ca/geomet";
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
+const MAX_CAPABILITIES_SLOTS: usize = 512;
+const CAPABILITIES_TTL: StdDuration = StdDuration::from_secs(15 * 60);
+const CAPABILITIES_ERROR_TTL: StdDuration = StdDuration::from_secs(60);
+const CAPABILITIES_TIMEOUT: StdDuration = StdDuration::from_secs(6);
+const CAPABILITIES_BODY_LIMIT: u64 = 512 * 1024;
 
 // DWD ICON T2M style `icon_reg025_fd_sl_t2m_wmc_isoarea` (GeoServer
 // GetLegendGraphic JSON, 5 °C intervals).
@@ -392,9 +399,343 @@ pub struct TimelineSlot {
     pub is_model: bool,
 }
 
+/// Forecast timestamps and optional model run time parsed from a WMS layer's
+/// `GetCapabilities` response.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerTimeCapabilities {
+    pub times: Vec<DateTime<Utc>>,
+    pub reference_time: Option<DateTime<Utc>>,
+}
+
 /// Index of the first forecast/model slot in a unified timeline.
 pub fn first_model_index(slots: &[TimelineSlot]) -> Option<usize> {
     slots.iter().position(|slot| slot.is_model)
+}
+
+fn tag_boundary(byte: Option<&u8>) -> bool {
+    matches!(byte, Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r'))
+}
+
+fn layer_section_end(xml: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = open;
+    while let Some(rel) = xml[i..].find('<') {
+        let pos = i + rel;
+        let rest = &xml[pos..];
+        let bytes = rest.as_bytes();
+        if rest.starts_with("<Layer") && tag_boundary(bytes.get(6)) {
+            let tag_end = rest.find('>')?;
+            if !rest[..tag_end].trim_end().ends_with('/') {
+                depth += 1;
+            }
+            i = pos + tag_end + 1;
+        } else if rest.starts_with("</Layer") && tag_boundary(bytes.get(7)) {
+            let tag_end = rest.find('>')?;
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return Some(pos + tag_end + 1);
+            }
+            i = pos + tag_end + 1;
+        } else {
+            i = pos + 1;
+        }
+    }
+    None
+}
+
+fn find_layer_section<'a>(xml: &'a str, layer_name: &str) -> Option<&'a str> {
+    let exact = format!(">{layer_name}</Name>");
+    let namespaced = format!(":{layer_name}</Name>");
+    let mut offset = 0;
+    while offset < xml.len() {
+        let rest = &xml[offset..];
+        let next = [rest.find(&exact), rest.find(&namespaced)]
+            .into_iter()
+            .flatten()
+            .min()?;
+        let pos = offset + next;
+        if let Some(open) = xml[..pos].rfind("<Layer")
+            && tag_boundary(xml.as_bytes().get(open + 6))
+            && let Some(end) = layer_section_end(xml, open)
+            && pos < end
+        {
+            return Some(&xml[open..end]);
+        }
+        offset = pos + 1;
+    }
+    None
+}
+
+fn attr_value(tag: &str, attr: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let needle = attr.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i + needle.len() <= bytes.len() {
+        let rel = lower[i..].find(&needle)?;
+        let start = i + rel;
+        let before_ok = start == 0 || bytes[start - 1].is_ascii_whitespace();
+        let mut j = start + needle.len();
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if before_ok && j < bytes.len() && bytes[j] == b'=' {
+            j += 1;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && (bytes[j] == b'"' || bytes[j] == b'\'') {
+                let quote = bytes[j] as char;
+                let value_start = j + 1;
+                if let Some(end_rel) = tag[value_start..].find(quote) {
+                    return Some(tag[value_start..value_start + end_rel].to_string());
+                }
+            }
+        }
+        i = start + needle.len().max(1);
+    }
+    None
+}
+
+fn parse_iso_duration_secs(period: &str) -> Option<i64> {
+    let rest = period.trim().strip_prefix('P')?;
+    let (date_part, time_part) = match rest.split_once('T') {
+        Some((date, time)) => (date, Some(time)),
+        None => (rest, None),
+    };
+    let mut secs = 0i64;
+    if !date_part.is_empty() {
+        let (digits, unit) = date_part.split_at(date_part.len().checked_sub(1)?);
+        if digits.is_empty()
+            || !digits.bytes().all(|b| b.is_ascii_digit())
+            || unit != "D"
+        {
+            return None;
+        }
+        let days: i64 = digits.parse().ok()?;
+        secs = secs.checked_add(days.checked_mul(86_400)?)?;
+    }
+    if let Some(time) = time_part {
+        if time.is_empty() {
+            return None;
+        }
+        let bytes = time.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i == start || i >= bytes.len() {
+                return None;
+            }
+            let value: i64 = time[start..i].parse().ok()?;
+            let unit = bytes[i] as char;
+            i += 1;
+            let factor = match unit {
+                'H' => 3600,
+                'M' => 60,
+                'S' => 1,
+                _ => return None,
+            };
+            secs = secs.checked_add(value.checked_mul(factor)?)?;
+        }
+    }
+    (secs > 0).then_some(secs)
+}
+
+fn parse_time_values(content: &str, times: &mut Vec<DateTime<Utc>>) {
+    for entry in content.split(',') {
+        if times.len() >= MAX_CAPABILITIES_SLOTS {
+            break;
+        }
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some(dt) = parse_ts(entry) {
+            times.push(dt.with_timezone(&Utc));
+            continue;
+        }
+        let parts: Vec<&str> = entry.split('/').map(str::trim).collect();
+        if parts.len() != 3 {
+            continue;
+        }
+        let (Some(start), Some(end)) = (parse_ts(parts[0]), parse_ts(parts[1])) else {
+            continue;
+        };
+        let Some(step) = parse_iso_duration_secs(parts[2]) else {
+            continue;
+        };
+        let start = start.with_timezone(&Utc);
+        let end = end.with_timezone(&Utc);
+        if end < start {
+            continue;
+        }
+        let mut current = start;
+        while current <= end && times.len() < MAX_CAPABILITIES_SLOTS {
+            times.push(current);
+            match current.checked_add_signed(Duration::seconds(step)) {
+                Some(next) => current = next,
+                None => break,
+            }
+        }
+    }
+}
+
+/// Parse the forecast `time` values and model `reference_time` for one layer
+/// from a WMS `GetCapabilities` XML response.
+pub fn parse_layer_time_capabilities(
+    xml: &str,
+    layer_name: &str,
+) -> Option<LayerTimeCapabilities> {
+    let section = find_layer_section(xml, layer_name)?;
+    let lower = section.to_ascii_lowercase();
+    let mut times = Vec::new();
+    let mut reference_time = None;
+    let mut search = 0;
+    while search < lower.len() {
+        let Some(rel) = lower[search..].find("<dimension") else {
+            break;
+        };
+        let tag_start = search + rel;
+        let Some(tag_end_rel) = section[tag_start..].find('>') else {
+            break;
+        };
+        let tag_end = tag_start + tag_end_rel;
+        let tag = &section[tag_start + "<dimension".len()..tag_end];
+        let name = attr_value(tag, "name");
+        let Some(close_rel) = lower[tag_end..].find("</dimension>") else {
+            break;
+        };
+        let content_start = tag_end + 1;
+        let content_end = tag_end + close_rel;
+        if let Some(name) = name.as_deref() {
+            if name.eq_ignore_ascii_case("time") {
+                parse_time_values(&section[content_start..content_end], &mut times);
+            } else if name.eq_ignore_ascii_case("reference_time")
+                && let Some(default) = attr_value(tag, "default")
+                && let Some(parsed) = parse_ts(default.trim())
+            {
+                reference_time = Some(parsed.with_timezone(&Utc));
+            }
+        }
+        search = content_end + "</dimension>".len();
+    }
+    if times.is_empty() {
+        return None;
+    }
+    times.sort();
+    times.dedup();
+    Some(LayerTimeCapabilities { times, reference_time })
+}
+
+#[derive(Clone)]
+struct CachedCapabilities {
+    caps: Option<LayerTimeCapabilities>,
+    fetched_at: StdInstant,
+}
+
+type CapabilitiesKey = (String, String);
+static CAPABILITIES_CACHE: OnceLock<Mutex<HashMap<CapabilitiesKey, CachedCapabilities>>> =
+    OnceLock::new();
+
+fn capabilities_cache() -> &'static Mutex<HashMap<CapabilitiesKey, CachedCapabilities>> {
+    CAPABILITIES_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn capabilities_cache_key(url: &str, layer_name: &str) -> CapabilitiesKey {
+    (url.to_string(), layer_name.to_string())
+}
+
+fn capabilities_fresh(entry: &CachedCapabilities) -> bool {
+    let ttl = if entry.caps.is_some() {
+        CAPABILITIES_TTL
+    } else {
+        CAPABILITIES_ERROR_TTL
+    };
+    entry.fetched_at.elapsed() < ttl
+}
+
+fn capabilities_request(layer: &MapLayer) -> Option<(String, Vec<(&'static str, String)>)> {
+    if !layer.supports_time {
+        return None;
+    }
+    let params = vec![
+        ("service", "WMS".to_string()),
+        ("version", "1.3.0".to_string()),
+        ("request", "GetCapabilities".to_string()),
+    ];
+    if layer.endpoint == ECCC_BASE {
+        let mut params = params;
+        params.push(("layer", layer.layer.to_string()));
+        return Some((layer.endpoint.to_string(), params));
+    }
+    let base = layer.endpoint.strip_suffix("/wms")?;
+    Some((format!("{base}/{}/wms", layer.layer), params))
+}
+
+/// Fresh cached capabilities for a layer, if any; never hits the network.
+pub fn cached_layer_time_capabilities(layer: &MapLayer) -> Option<LayerTimeCapabilities> {
+    let (url, _) = capabilities_request(layer)?;
+    let cache = capabilities_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let entry = cache.get(&capabilities_cache_key(&url, layer.layer))?;
+    if capabilities_fresh(entry) {
+        entry.caps.clone()
+    } else {
+        None
+    }
+}
+
+/// Pre-populate the capabilities cache for a layer (used by offline tests).
+pub fn cache_layer_time_capabilities(layer: &MapLayer, caps: LayerTimeCapabilities) {
+    let Some((url, _)) = capabilities_request(layer) else {
+        return;
+    };
+    let mut cache = capabilities_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.insert(
+        capabilities_cache_key(&url, layer.layer),
+        CachedCapabilities {
+            caps: Some(caps),
+            fetched_at: StdInstant::now(),
+        },
+    );
+}
+
+/// Fetch and parse a layer's `GetCapabilities` time metadata, reusing fresh
+/// results and short negative-cache entries for failed requests.
+pub fn fetch_layer_time_capabilities(layer: &MapLayer) -> Option<LayerTimeCapabilities> {
+    let (url, params) = capabilities_request(layer)?;
+    fetch_layer_time_capabilities_from(&url, &params, layer.layer)
+}
+
+fn fetch_layer_time_capabilities_from(
+    url: &str,
+    params: &[(&str, String)],
+    layer_name: &str,
+) -> Option<LayerTimeCapabilities> {
+    let key = capabilities_cache_key(url, layer_name);
+    {
+        let cache = capabilities_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.get(&key)
+            && capabilities_fresh(entry)
+        {
+            return entry.caps.clone();
+        }
+    }
+    let caps = get_bytes_url_timeout(url, params, CAPABILITIES_BODY_LIMIT, CAPABILITIES_TIMEOUT)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|xml| parse_layer_time_capabilities(&xml, layer_name));
+    let mut cache = capabilities_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.insert(
+        key,
+        CachedCapabilities {
+            caps: caps.clone(),
+            fetched_at: StdInstant::now(),
+        },
+    );
+    caps
 }
 
 fn format_timestamp(ts: DateTime<Utc>, offset: FixedOffset) -> String {
@@ -416,6 +757,20 @@ pub fn unified_timeline(
     lat: f64,
     lon: f64,
     now: DateTime<Utc>,
+) -> Vec<TimelineSlot> {
+    unified_timeline_with_capabilities(radar_timestamps, layer, lat, lon, now, None)
+}
+
+/// Like [`unified_timeline`], but uses parsed WMS capabilities when provided
+/// and falls back to the static horizon heuristic when they have no future
+/// slots.
+pub fn unified_timeline_with_capabilities(
+    radar_timestamps: &[String],
+    layer: &MapLayer,
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    caps: Option<&LayerTimeCapabilities>,
 ) -> Vec<TimelineSlot> {
     let mut parsed: Vec<DateTime<FixedOffset>> = radar_timestamps
         .iter()
@@ -447,6 +802,47 @@ pub fn unified_timeline(
         .unwrap_or(now);
     let cutoff = last_radar.max(now);
 
+    if let Some(caps) = caps {
+        let mut future: Vec<DateTime<Utc>> = caps
+            .times
+            .iter()
+            .copied()
+            .filter(|ts| *ts > cutoff)
+            .collect();
+        if layer.endpoint == DWD_BASE
+            && let Some(ref_time) = caps.reference_time
+        {
+            let run_hours = match ref_time.hour() {
+                0 | 12 => 180,
+                _ => 120,
+            };
+            let run_end = ref_time + Duration::hours(run_hours);
+            future.retain(|ts| *ts <= run_end);
+            if layer.coarse_step_hours > layer.step_hours {
+                let coarse_from = ref_time + Duration::hours(78);
+                let coarse_secs = i64::from(layer.coarse_step_hours) * 3600;
+                future.retain(|ts| {
+                    *ts <= coarse_from
+                        || (ts.timestamp() - ref_time.timestamp()) % coarse_secs == 0
+                });
+            }
+        }
+        future.sort();
+        future.dedup();
+        if !future.is_empty() {
+            for ts in future {
+                if seen.insert(ts.timestamp()) {
+                    let offset = crate::provider::place_offset(lat, lon, ts);
+                    slots.push(TimelineSlot {
+                        timestamp: format_timestamp(ts, offset),
+                        is_model: true,
+                    });
+                }
+            }
+            return slots;
+        }
+    }
+
     let step = layer.step_hours as i64;
     let base_hour = now
         .with_minute(0)
@@ -454,8 +850,6 @@ pub fn unified_timeline(
         .and_then(|t| t.with_nanosecond(0))
         .unwrap_or(now);
     let end = base_hour + Duration::hours(layer.max_hours as i64);
-    // shortcut: static run-lag margin and step coarsening instead of parsing GetCapabilities;
-    // switch to cached Capabilities TIME parsing when the timeline UI exposes full 00Z/12Z +180 h runs.
     let coarse_from = (layer.coarse_after_hours > 0 && layer.coarse_step_hours > layer.step_hours)
         .then(|| base_hour + Duration::hours(layer.coarse_after_hours as i64));
 
@@ -483,6 +877,18 @@ pub fn unified_timeline(
         cursor += Duration::hours(active_step);
     }
     slots
+}
+
+/// Live timeline that fetches and caches the layer's WMS capabilities first.
+pub fn unified_timeline_live(
+    radar_timestamps: &[String],
+    layer: &MapLayer,
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Vec<TimelineSlot> {
+    let caps = fetch_layer_time_capabilities(layer);
+    unified_timeline_with_capabilities(radar_timestamps, layer, lat, lon, now, caps.as_ref())
 }
 
 /// A fetched WMS image and its WGS84 bounds in degrees.
@@ -799,5 +1205,233 @@ mod tests {
         assert_eq!(image.height, 96);
         assert_eq!(image.north, 53.8);
         assert_eq!(image.rgba[3], 255, "satellite keeps its opaque alpha");
+    }
+
+    fn dwd_icon_xml(layer: &str, time_content: &str, reference_time: &str) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<WMS_Capabilities version="1.3.0">
+  <Capability><Layer><Name>root</Name>
+    <Layer>
+      <Name>{layer}</Name>
+      <Dimension name="time" default="current" units="ISO8601">{time_content}</Dimension>
+      <Dimension name="REFERENCE_TIME" default="{reference_time}" units="ISO8601">{reference_time}</Dimension>
+    </Layer>
+  </Layer></Capability>
+</WMS_Capabilities>"#
+        )
+    }
+
+    #[test]
+    fn dwd_capabilities_limit_runs_and_coarsen_after_78_hours() {
+        let now_18z = parse_ts("2026-12-29T17:00:00Z").unwrap().with_timezone(&Utc);
+        let xml_18z = dwd_icon_xml(
+            "Icon_reg025_fd_sl_T2M",
+            "2026-12-29T18:00:00.000Z/2027-01-06T00:00:00.000Z/PT1H",
+            "2026-12-29T18:00:00.000Z",
+        );
+        let caps = parse_layer_time_capabilities(&xml_18z, "Icon_reg025_fd_sl_T2M").unwrap();
+        assert_eq!(
+            caps.reference_time,
+            Some(parse_ts("2026-12-29T18:00:00Z").unwrap().with_timezone(&Utc))
+        );
+        assert!(!caps.times.is_empty());
+        let slots = unified_timeline_with_capabilities(
+            &[], &DWD_TEMP, 52.52, 13.405, now_18z, Some(&caps),
+        );
+        assert_eq!(slots[0].timestamp, "2026-12-29T19:00:00+01:00");
+        assert_eq!(slots.last().unwrap().timestamp, "2027-01-03T19:00:00+01:00");
+        assert!(!slots.iter().any(|s| s.timestamp == "2027-01-03T20:00:00+01:00"));
+        // 18Z run stops at +120 h and uses 3 h steps after +78 h.
+        assert!(slots.iter().any(|s| s.timestamp == "2027-01-02T01:00:00+01:00"));
+        assert!(!slots.iter().any(|s| s.timestamp == "2027-01-02T02:00:00+01:00"));
+        assert!(slots.iter().any(|s| s.timestamp == "2027-01-02T04:00:00+01:00"));
+
+        let now_12z = parse_ts("2026-12-29T11:00:00Z").unwrap().with_timezone(&Utc);
+        let xml_12z = dwd_icon_xml(
+            "Icon_reg025_fd_sl_T2M",
+            "2026-12-29T12:00:00.000Z/2027-01-06T00:00:00.000Z/PT1H",
+            "2026-12-29T12:00:00.000Z",
+        );
+        let caps_12z = parse_layer_time_capabilities(&xml_12z, "Icon_reg025_fd_sl_T2M").unwrap();
+        let slots_12z = unified_timeline_with_capabilities(
+            &[], &DWD_TEMP, 52.52, 13.405, now_12z, Some(&caps_12z),
+        );
+        assert_eq!(slots_12z.last().unwrap().timestamp, "2027-01-06T01:00:00+01:00");
+        assert!(!slots_12z.iter().any(|s| s.timestamp == "2027-01-06T02:00:00+01:00"));
+        assert!(slots_12z.iter().any(|s| s.timestamp == "2027-01-01T19:00:00+01:00"));
+        assert!(!slots_12z.iter().any(|s| s.timestamp == "2027-01-01T20:00:00+01:00"));
+        assert!(slots_12z.iter().any(|s| s.timestamp == "2027-01-01T22:00:00+01:00"));
+
+        // 3-hour DWD precipitation layer keeps its PT3H interval.
+        let xml_precip = dwd_icon_xml(
+            "Icon_reg025_fd_sl_TOTPREC03H",
+            "2026-12-29T12:00:00.000Z/2026-12-30T12:00:00.000Z/PT3H",
+            "2026-12-29T12:00:00.000Z",
+        );
+        let precip = parse_layer_time_capabilities(&xml_precip, "Icon_reg025_fd_sl_TOTPREC03H")
+            .unwrap();
+        assert_eq!(precip.times.len(), 9);
+        assert_eq!(
+            (precip.times[1] - precip.times[0]).num_hours(),
+            3,
+            "PT3H interval steps by three hours"
+        );
+    }
+
+    #[test]
+    fn eccc_capabilities_stop_at_the_published_end() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<WMS_Capabilities version="1.3.0">
+  <Capability><Layer><Name>root</Name>
+    <Layer>
+      <Name>HRDPS.CONTINENTAL_TT</Name>
+      <Dimension name="time" units="ISO8601" default="2026-12-29T18:00:00Z" nearestValue="0">2026-12-29T18:00:00Z/2026-12-30T12:00:00Z/PT1H</Dimension>
+      <Dimension name="reference_time" units="ISO8601" default="2026-12-29T18:00:00Z">2026-12-29T18:00:00Z</Dimension>
+    </Layer>
+  </Layer></Capability>
+</WMS_Capabilities>"#;
+        let caps = parse_layer_time_capabilities(xml, "HRDPS.CONTINENTAL_TT").unwrap();
+        assert_eq!(caps.times.len(), 19);
+        assert_eq!(
+            caps.reference_time,
+            Some(parse_ts("2026-12-29T18:00:00Z").unwrap().with_timezone(&Utc))
+        );
+        let now = parse_ts("2026-12-29T17:00:00Z").unwrap().with_timezone(&Utc);
+        let slots = unified_timeline_with_capabilities(
+            &[], &ECCC_TEMP, 43.65, -79.38, now, Some(&caps),
+        );
+        assert_eq!(slots[0].timestamp, "2026-12-29T13:00:00-05:00");
+        assert_eq!(slots.last().unwrap().timestamp, "2026-12-30T07:00:00-05:00");
+        assert!(!slots.iter().any(|s| s.timestamp == "2026-12-30T08:00:00-05:00"));
+    }
+
+    #[test]
+    fn capabilities_parse_lists_mixed_intervals_and_reject_malformed_input() {
+        let xml = r#"<WMS_Capabilities><Layer><Name>Root</Name>
+            <Layer><Name>wms:Combo</Name>
+              <Dimension units="ISO8601" name='time'>2026-12-27T12:00:00Z, 2026-12-27T13:00:00Z/2026-12-27T15:00:00Z/PT1H</Dimension>
+            </Layer>
+        </Layer></WMS_Capabilities>"#;
+        let caps = parse_layer_time_capabilities(xml, "Combo").unwrap();
+        let expected: Vec<DateTime<Utc>> = [
+            "2026-12-27T12:00:00Z",
+            "2026-12-27T13:00:00Z",
+            "2026-12-27T14:00:00Z",
+            "2026-12-27T15:00:00Z",
+        ]
+        .iter()
+        .map(|ts| parse_ts(ts).unwrap().with_timezone(&Utc))
+        .collect();
+        assert_eq!(caps.times, expected);
+        assert_eq!(caps.reference_time, None);
+
+        // Malformed, missing-layer, empty and zero-period inputs yield None.
+        assert!(parse_layer_time_capabilities("", "Combo").is_none());
+        assert!(parse_layer_time_capabilities(xml, "Missing").is_none());
+        for content in ["", "not a timestamp", "2026-12-27T12:00:00Z/2026-12-27T15:00:00Z/PT0H"] {
+            let bad = format!(
+                "<WMS_Capabilities><Layer><Name>Bad</Name><Dimension name=\"time\">{content}</Dimension></Layer></WMS_Capabilities>"
+            );
+            assert!(parse_layer_time_capabilities(&bad, "Bad").is_none(), "{content}");
+        }
+        let huge = r#"<Layer><Name>Huge</Name><Dimension name="time">2000-01-01T00:00:00Z/2100-01-01T00:00:00Z/PT1H</Dimension></Layer>"#;
+        assert_eq!(
+            parse_layer_time_capabilities(huge, "Huge").unwrap().times.len(),
+            MAX_CAPABILITIES_SLOTS
+        );
+
+        // Empty or stale capabilities fall back to the deterministic heuristic.
+        let now = parse_ts("2026-12-27T10:15:00Z").unwrap().with_timezone(&Utc);
+        let static_slots = unified_timeline(&[], &DWD_TEMP, 52.52, 13.405, now);
+        let stale = LayerTimeCapabilities {
+            times: vec![parse_ts("2026-12-20T00:00:00Z").unwrap().with_timezone(&Utc)],
+            reference_time: None,
+        };
+        assert_eq!(
+            unified_timeline_with_capabilities(
+                &[], &DWD_TEMP, 52.52, 13.405, now, Some(&stale),
+            ),
+            static_slots
+        );
+    }
+
+    fn test_capability_layer(endpoint: &'static str, layer: &'static str) -> MapLayer {
+        MapLayer {
+            id: "test",
+            title_key: "Test",
+            attribution: "Test",
+            kind: MapLayerKind::Temperature,
+            legend: DWD_TEMP_LEGEND,
+            endpoint,
+            layer,
+            style: "",
+            mercator_bbox: false,
+            supports_time: true,
+            step_hours: 1,
+            max_hours: 110,
+            coarse_after_hours: 0,
+            coarse_step_hours: 0,
+        }
+    }
+
+    #[test]
+    fn capabilities_http_fetch_is_cached_and_errors_are_negative_cached() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server_hits = hits.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            server_hits.fetch_add(1, Ordering::Relaxed);
+            let mut head = [0u8; 1024];
+            let _ = stream.read(&mut head);
+            let xml = b"<WMS_Capabilities><Layer><Name>CacheTest</Name><Dimension name=\"time\">2026-12-29T18:00:00Z/2026-12-29T20:00:00Z/PT1H</Dimension></Layer></WMS_Capabilities>";
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                xml.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+            stream.write_all(xml).unwrap();
+        });
+        let endpoint: &'static str =
+            Box::leak(format!("http://{addr}/geoserver/dwd/wms").into_boxed_str());
+        let layer = test_capability_layer(endpoint, "CacheTest");
+        let first = fetch_layer_time_capabilities(&layer).expect("remote caps");
+        let second = fetch_layer_time_capabilities(&layer).expect("cached caps");
+        assert_eq!(first, second);
+        assert_eq!(first.times.len(), 3);
+        assert_eq!(hits.load(Ordering::Relaxed), 1, "second call must use the cache");
+        server.join().unwrap();
+
+        let err_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let err_addr = err_listener.local_addr().unwrap();
+        let err_hits = Arc::new(AtomicUsize::new(0));
+        let server_hits = err_hits.clone();
+        let err_server = std::thread::spawn(move || {
+            let (mut stream, _) = err_listener.accept().unwrap();
+            server_hits.fetch_add(1, Ordering::Relaxed);
+            let mut head = [0u8; 1024];
+            let _ = stream.read(&mut head);
+            stream
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+        });
+        let err_endpoint: &'static str =
+            Box::leak(format!("http://{err_addr}/geoserver/dwd/wms").into_boxed_str());
+        let err_layer = test_capability_layer(err_endpoint, "ErrorTest");
+        assert!(fetch_layer_time_capabilities(&err_layer).is_none());
+        assert!(fetch_layer_time_capabilities(&err_layer).is_none());
+        assert_eq!(
+            err_hits.load(Ordering::Relaxed),
+            1,
+            "negative cache avoids hammering a failing server"
+        );
+        err_server.join().unwrap();
     }
 }

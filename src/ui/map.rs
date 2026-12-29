@@ -1633,6 +1633,35 @@ impl MapSection {
                 self.fetch_map_layer_at(layer.id, None);
             }
         }
+        if layer.supports_time
+            && layer.max_hours > 0
+            && let Some((lat, lon)) = self.location.get()
+            && regenschirm_core::map_layers::cached_layer_time_capabilities(&layer).is_none()
+        {
+            let panel = self.clone();
+            let layer_id = layer.id.to_string();
+            glib::MainContext::default().spawn_local(async move {
+                let loaded = gio::spawn_blocking(move || {
+                    regenschirm_core::map_layers::fetch_layer_time_capabilities(&layer)
+                })
+                .await;
+                if !matches!(loaded, Ok(Some(_))) {
+                    return;
+                }
+                if panel.location.get() != Some((lat, lon))
+                    || panel.selected_layer.borrow().as_deref() != Some(layer_id.as_str())
+                {
+                    return;
+                }
+                let current_ts = panel
+                    .timeline
+                    .borrow()
+                    .get(panel.slider.value() as usize)
+                    .map(|slot| slot.timestamp.clone());
+                panel.rebuild_timeline();
+                panel.apply_timeline(current_ts.as_deref(), current_ts.is_none());
+            });
+        }
         self.update_model_legend();
     }
 
@@ -1676,8 +1705,9 @@ impl MapSection {
         let slots = match selected.as_deref().and_then(|id| self.current_layer(id)) {
             Some(layer) if layer.supports_time && layer.max_hours > 0 => {
                 let (lat, lon) = location.unwrap_or((0.0, 0.0));
-                regenschirm_core::map_layers::unified_timeline(
-                    &radar, &layer, lat, lon, chrono::Utc::now(),
+                let caps = regenschirm_core::map_layers::cached_layer_time_capabilities(&layer);
+                regenschirm_core::map_layers::unified_timeline_with_capabilities(
+                    &radar, &layer, lat, lon, chrono::Utc::now(), caps.as_ref(),
                 )
             }
             _ => radar

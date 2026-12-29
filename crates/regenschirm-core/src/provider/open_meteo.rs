@@ -14,7 +14,7 @@ use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     get_json_url_limited,
 };
-use chrono::{DateTime, FixedOffset, NaiveDateTime};
+use chrono::{DateTime, FixedOffset, NaiveDateTime, Utc};
 use serde::Deserialize;
 
 const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
@@ -46,7 +46,7 @@ pub fn wmo_to_condition_icon(code: i64, is_day: bool) -> (&'static str, &'static
 struct ForecastResponse {
     /// Location's UTC offset in seconds; used to rebuild RFC 3339 stamps.
     #[serde(default)]
-    utc_offset_seconds: i64,
+    utc_offset_seconds: Option<i64>,
     #[serde(default)]
     current: Option<FcCurrent>,
     #[serde(default)]
@@ -143,7 +143,7 @@ fn hourly_records(resp: &ForecastResponse) -> Vec<WeatherRecord> {
         let is_day = h.is_day.get(i).copied().flatten().unwrap_or(1) == 1;
         let (condition, icon) = wmo_to_condition_icon(code, is_day);
         WeatherRecord {
-            timestamp: stamp(t, resp.utc_offset_seconds),
+            timestamp: stamp(t, resp.utc_offset_seconds.unwrap_or(0)),
             temperature: get(&h.temperature_2m, i),
             precipitation: get(&h.precipitation, i),
             precipitation_probability: get(&h.precipitation_probability, i),
@@ -157,6 +157,28 @@ fn hourly_records(resp: &ForecastResponse) -> Vec<WeatherRecord> {
             wind_gust_speed: get(&h.wind_gusts_10m, i),
         }
     }).collect()
+}
+
+/// Reuse Open-Meteo's exact offset+DST for nearby local date lookups when the
+/// response contains real forecast data.
+fn record_observed_offset(lat: f64, lon: f64, resp: &ForecastResponse) {
+    let Some(secs) = resp.utc_offset_seconds else { return };
+    let has_data = resp.current.is_some()
+        || resp.hourly.as_ref().is_some_and(|h| !h.time.is_empty());
+    if !has_data {
+        return;
+    }
+    let first_time = resp
+        .hourly
+        .as_ref()
+        .and_then(|h| h.time.first())
+        .or_else(|| resp.current.as_ref().and_then(|c| c.time.as_ref()));
+    let observed_at = first_time
+        .map(|t| stamp(t, secs))
+        .and_then(|s| crate::api::parse_ts(&s))
+        .map(|t| t.with_timezone(&Utc))
+        .unwrap_or_else(Utc::now);
+    super::time::record_observed_offset_at(lat, lon, secs, observed_at);
 }
 
 /// Default 10-day hourly forecast request parameters.
@@ -190,6 +212,8 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
         ("timezone", "auto".to_string()),
     ];
     let resp: ForecastResponse = get_json_url_limited(FORECAST_URL, &params, BODY_LIMIT)?;
+    record_observed_offset(lat, lon, &resp);
+    let offset_secs = resp.utc_offset_seconds.unwrap_or(0);
     let c = resp.current.unwrap_or(FcCurrent {
         time: None, temperature_2m: None, relative_humidity_2m: None,
         dew_point_2m: None, weather_code: None, cloud_cover: None,
@@ -199,7 +223,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     });
     let is_day = c.is_day.unwrap_or(1) == 1;
     let (condition, icon) = wmo_to_condition_icon(c.weather_code.unwrap_or(3), is_day);
-    let ts = c.time.as_deref().map(|t| stamp(t, resp.utc_offset_seconds))
+    let ts = c.time.as_deref().map(|t| stamp(t, offset_secs))
         .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
     Ok(CurrentResponse {
         weather: CurrentWeather {
@@ -229,6 +253,7 @@ pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
 /// facade and as the horizon/hours source for other providers.
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let resp: ForecastResponse = get_json_url_limited(FORECAST_URL, &forecast_params(lat, lon), BODY_LIMIT)?;
+    record_observed_offset(lat, lon, &resp);
     Ok(WeatherResponse { weather: hourly_records(&resp), fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
 }
 
@@ -239,6 +264,7 @@ pub fn weather_with_model(lat: f64, lon: f64, model: &str, days: u8) -> ApiResul
     let resp: ForecastResponse = get_json_url_limited(
         FORECAST_URL, &forecast_params_for(lat, lon, Some(model), days), BODY_LIMIT,
     )?;
+    record_observed_offset(lat, lon, &resp);
     Ok(WeatherResponse {
         weather: hourly_records(&resp), fallback: false, days4_10_open_meteo: false,
         daily: Vec::new(), hourly_open_meteo: true, confidence: Vec::new(), confidence_open_meteo: false,

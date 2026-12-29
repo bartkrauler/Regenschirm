@@ -8,12 +8,15 @@
 //! `place_offset` still computes their wall-clock offset for local-date and
 //! sun-time calculations.
 //!
-//! Shortcuts are marked `shortcut:` where a longitude band approximates a
-//! real timezone; upgrade to bundled tz data if exact regional zones matter.
+//! Offline regional rules cover the major non-European Open-Meteo zones;
+//! observed Open-Meteo offsets are reused for nearby dates so provider-exact
+//! DST wins where available.
 
 use super::registry::TzRule;
 use super::{cap_feed, geo, meteoalarm, resolve, ProviderId};
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Timelike, Utc, Weekday};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 /// German places use German local time regardless of the device time zone:
 /// Bright Sky timestamps and daily grouping depend on it.
@@ -51,6 +54,9 @@ pub fn place_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
     match id {
         ProviderId::Dwd => zone_minutes(60, is_eu_dst(utc)),
         ProviderId::OpenMeteo => {
+            if let Some(offset) = observed_offset(lat, lon, utc) {
+                return offset;
+            }
             if let Some(iso) = geo::country_code(lat, lon) {
                 if meteoalarm::feed_slug(iso).is_some() {
                     return meteoalarm::country_offset(iso, lon, utc);
@@ -60,14 +66,74 @@ pub fn place_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
                         .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"));
                 }
             }
-            // shortcut: non-European Open-Meteo places use rounded longitude
-            // (up to ±0.5 h standard time, DST misses 1 h). upgrade if tz data
-            // is bundled.
+            if let Some(offset) = offline_global_offset(lat, lon, utc) {
+                return offset;
+            }
             let hours = (lon / 15.0).round().clamp(-12.0, 14.0) as i32;
             FixedOffset::east_opt(hours * 3600)
                 .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"))
         }
         _ => local_offset(id, lat, lon, utc),
+    }
+}
+
+const MAX_OBSERVED_OFFSETS: usize = 256;
+
+#[derive(Clone, Copy)]
+struct ObservedOffset {
+    offset_secs: i32,
+    observed_at: DateTime<Utc>,
+}
+
+static OBSERVED_OFFSETS: OnceLock<Mutex<HashMap<(i32, i32), ObservedOffset>>> = OnceLock::new();
+
+fn offset_key(lat: f64, lon: f64) -> (i32, i32) {
+    ((lat * 100.0).round() as i32, (lon * 100.0).round() as i32)
+}
+
+fn observed_offsets() -> &'static Mutex<HashMap<(i32, i32), ObservedOffset>> {
+    OBSERVED_OFFSETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Remember an Open-Meteo `utc_offset_seconds` for this rounded place at the
+/// instant its data describes.
+pub(crate) fn record_observed_offset_at(
+    lat: f64,
+    lon: f64,
+    utc_offset_seconds: i64,
+    observed_at: DateTime<Utc>,
+) {
+    if !lat.is_finite() || !lon.is_finite() {
+        return;
+    }
+    if !(-12 * 3600..=14 * 3600).contains(&utc_offset_seconds) {
+        return;
+    }
+    let Ok(offset_secs) = i32::try_from(utc_offset_seconds) else { return };
+    let mut map = observed_offsets().lock().unwrap_or_else(|e| e.into_inner());
+    let key = offset_key(lat, lon);
+    if map.len() >= MAX_OBSERVED_OFFSETS
+        && !map.contains_key(&key)
+        && let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, entry)| entry.observed_at)
+            .map(|(key, _)| *key)
+    {
+        map.remove(&oldest);
+    }
+    map.insert(key, ObservedOffset { offset_secs, observed_at });
+}
+
+fn observed_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> Option<FixedOffset> {
+    if !lat.is_finite() || !lon.is_finite() {
+        return None;
+    }
+    let map = observed_offsets().lock().unwrap_or_else(|e| e.into_inner());
+    let entry = map.get(&offset_key(lat, lon))?;
+    if (utc - entry.observed_at).num_days().abs() <= 15 {
+        FixedOffset::east_opt(entry.offset_secs)
+    } else {
+        None
     }
 }
 
@@ -155,10 +221,104 @@ fn zone_minutes(base_minutes: i32, dst: bool) -> FixedOffset {
         .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC"))
 }
 
-// shortcut: the Azores/mainland split is approximated at 25°W;
-// both follow EU DST. upgrade if other Portuguese islands are added.
+/// Australian summer time: 1st Sunday in October 02:00 to 1st Sunday in
+/// April 02:00 local standard time.
+fn is_au_dst(utc: DateTime<Utc>, std_minutes: i32) -> bool {
+    let year = utc.year();
+    let start = nth_weekday_of_month(year, 10, Weekday::Sun, 1)
+        .and_hms_opt(2, 0, 0)
+        .expect("02:00")
+        - Duration::minutes(std_minutes as i64);
+    let end = nth_weekday_of_month(year, 4, Weekday::Sun, 1)
+        .and_hms_opt(2, 0, 0)
+        .expect("02:00")
+        - Duration::minutes(std_minutes as i64);
+    utc >= start.and_utc() || utc < end.and_utc()
+}
+
+/// New Zealand summer time: last Sunday in September 02:00 to 1st Sunday in
+/// April 02:00 NZST (UTC+12).
+fn is_nz_dst(utc: DateTime<Utc>) -> bool {
+    let year = utc.year();
+    let start = last_weekday_of_month(year, 9, Weekday::Sun)
+        .and_hms_opt(2, 0, 0)
+        .expect("02:00")
+        - Duration::hours(12);
+    let end = nth_weekday_of_month(year, 4, Weekday::Sun, 1)
+        .and_hms_opt(2, 0, 0)
+        .expect("02:00")
+        - Duration::hours(12);
+    utc >= start.and_utc() || utc < end.and_utc()
+}
+
+fn in_region(lat: f64, lon: f64, min_lat: f64, max_lat: f64, min_lon: f64, max_lon: f64) -> bool {
+    (min_lat..=max_lat).contains(&lat) && (min_lon..=max_lon).contains(&lon)
+}
+
+/// Offline timezone rules for major non-European Open-Meteo regions where
+/// rounded longitude is off by a half/full hour or ignores DST.
+fn offline_global_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> Option<FixedOffset> {
+    if in_region(lat, lon, 26.3, 30.5, 80.0, 88.2) {
+        return Some(zone_minutes(345, false)); // Nepal
+    }
+    if in_region(lat, lon, 20.7, 26.6, 88.5, 92.7) {
+        return Some(zone_minutes(360, false)); // Bangladesh
+    }
+    if in_region(lat, lon, 9.5, 28.5, 92.2, 101.2) {
+        return Some(zone_minutes(390, false)); // Myanmar
+    }
+    if in_region(lat, lon, 25.0, 40.0, 44.0, 63.3) {
+        return Some(zone_minutes(210, false)); // Iran
+    }
+    if in_region(lat, lon, 31.0, 38.5, 60.5, 71.0) {
+        return Some(zone_minutes(270, false)); // Afghanistan
+    }
+    if in_region(lat, lon, 23.5, 37.0, 60.8, 70.5)
+        || in_region(lat, lon, 29.0, 37.0, 70.5, 74.5)
+    {
+        return Some(zone_minutes(300, false)); // Pakistan
+    }
+    if in_region(lat, lon, 5.9, 35.5, 68.1, 97.4) {
+        return Some(zone_minutes(330, false)); // India and Sri Lanka
+    }
+    if in_region(lat, lon, 33.0, 38.6, 124.5, 130.5) {
+        return Some(zone_minutes(540, false)); // South Korea
+    }
+    if in_region(lat, lon, 18.0, 53.5, 73.5, 135.0) {
+        return Some(zone_minutes(480, false)); // China
+    }
+    if in_region(lat, lon, 35.8, 42.2, 26.0, 43.5) {
+        return Some(zone_minutes(180, false)); // Turkey
+    }
+    if in_region(lat, lon, -35.5, -13.5, 112.5, 129.0) {
+        return Some(zone_minutes(480, false)); // Western Australia
+    }
+    if in_region(lat, lon, -26.0, -11.0, 129.0, 138.0) {
+        return Some(zone_minutes(570, false)); // Northern Territory
+    }
+    if in_region(lat, lon, -38.5, -26.0, 129.0, 141.0) {
+        return Some(zone_minutes(570, is_au_dst(utc, 570))); // South Australia
+    }
+    if in_region(lat, lon, -29.0, -10.0, 138.0, 154.0) {
+        return Some(zone_minutes(600, false)); // Queensland
+    }
+    if in_region(lat, lon, -44.0, -29.0, 141.0, 154.0) {
+        return Some(zone_minutes(600, is_au_dst(utc, 600))); // NSW/ACT/VIC/TAS
+    }
+    if in_region(lat, lon, -47.5, -34.0, 166.0, 179.0) {
+        return Some(zone_minutes(720, is_nz_dst(utc))); // New Zealand
+    }
+    if in_region(lat, lon, -55.2, -21.8, -73.6, -53.6) {
+        return Some(zone_minutes(-180, false)); // Argentina
+    }
+    if in_region(lat, lon, -33.8, 5.3, -53.6, -34.5) {
+        return Some(zone_minutes(-180, false)); // Eastern Brazil
+    }
+    None
+}
+
 pub(super) fn ipma_offset(_lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
-    if lon < -25.0 {
+    if lon < -24.5 {
         zone_minutes(-60, is_eu_dst(utc))
     } else {
         zone_minutes(0, is_eu_dst(utc))
@@ -172,23 +332,26 @@ pub(super) fn bmkg_offset(_lat: f64, lon: f64, _utc: DateTime<Utc>) -> FixedOffs
     )
 }
 
-// shortcut: Greenland (Nuuk) stays at UTC-2 all year; east/north
-// Greenland uses other zones. upgrade to tz data if needed.
 pub(super) fn dmi_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
     if lon > -10.0 && lon < -5.0 && lat > 60.0 {
-        zone_minutes(0, is_eu_dst(utc))
+        zone_minutes(0, is_eu_dst(utc)) // Faroe Islands
+    } else if lat >= 74.0 && (-25.0..=-10.0).contains(&lon) {
+        zone_minutes(0, false) // Danmarkshavn (UTC+0 year-round)
+    } else if lat >= 75.5 && lon <= -60.0 {
+        zone_minutes(-240, is_na_dst(utc, -240)) // Thule / Pituffik
     } else if lon <= -10.0 {
-        zone_minutes(-120, false)
+        zone_minutes(-120, is_eu_dst(utc)) // Nuuk / Scoresbysund (EU DST)
     } else {
         zone_minutes(60, is_eu_dst(utc))
     }
 }
 
-// shortcut: Canadian/US zones are approximated by longitude bands (e.g.
-// Saskatchewan has no DST, Arizona switches later); upgrade to tz data if
-// exact provincial borders ever matter.
-pub(super) fn eccc_offset(_lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
-    if lon > -60.0 {
+pub(super) fn eccc_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset {
+    if in_region(lat, lon, 49.0, 60.0, -110.0, -101.36) {
+        zone_minutes(-360, false) // Saskatchewan (CST year-round)
+    } else if lat >= 60.0 && (-141.0..=-124.0).contains(&lon) {
+        zone_minutes(-420, false) // Yukon (MST year-round)
+    } else if lon > -60.0 {
         // Newfoundland: UTC-3:30, DST UTC-2:30.
         zone_minutes(-210, is_na_dst(utc, -210))
     } else if lon > -68.0 {
@@ -222,6 +385,12 @@ pub(super) fn nws_offset(lat: f64, lon: f64, utc: DateTime<Utc>) -> FixedOffset 
             zone_minutes(-600, is_na_dst(utc, -600))
         } else {
             zone_minutes(-540, is_na_dst(utc, -540))
+        }
+    } else if in_region(lat, lon, 31.3, 37.0, -114.82, -109.04) {
+        if lat >= 35.4 && lon >= -111.4 {
+            zone_minutes(-420, is_na_dst(utc, -420)) // Navajo Nation
+        } else {
+            zone_minutes(-420, false) // Arizona (MST year-round)
         }
     } else if lon > -85.0 {
         zone_minutes(-300, is_na_dst(utc, -300))

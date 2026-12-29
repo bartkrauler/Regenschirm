@@ -878,9 +878,9 @@ fn local_offsets_follow_winter_and_summer() {
     assert_eq!(offset(ProviderId::Fmi, 60.2, 24.9, summer), 3);
     assert_eq!(offset(ProviderId::Dmi, 55.7, 12.6, winter), 1);
     assert_eq!(offset(ProviderId::Dmi, 55.7, 12.6, summer), 2);
-    // Greenland and Hawaii have no DST; Alaska follows US DST rules.
+    // Greenland follows EU/NA DST (Nuuk -2/-1); Hawaii has no DST; Alaska does.
     assert_eq!(offset(ProviderId::Dmi, 64.2, -51.7, winter), -2);
-    assert_eq!(offset(ProviderId::Dmi, 64.2, -51.7, summer), -2);
+    assert_eq!(offset(ProviderId::Dmi, 64.2, -51.7, summer), -1);
     assert_eq!(offset(ProviderId::Eccc, 43.7, -79.4, winter), -5);
     assert_eq!(offset(ProviderId::Eccc, 43.7, -79.4, summer), -4);
     assert_eq!(offset(ProviderId::Eccc, 49.3, -123.1, winter), -8);
@@ -1134,4 +1134,116 @@ fn wind_particles_capability_is_dwd_only() {
         assert!(!capabilities(id).wind_particles, "{id:?}");
     }
     assert!(!capabilities_for(48.8566, 2.3522).wind_particles);
+}
+
+#[test]
+fn national_timezone_rules_cover_arizona_saskatchewan_yukon_greenland_and_azores() {
+    let winter = crate::api::parse_ts("2026-01-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    let summer = crate::api::parse_ts("2026-07-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    let hours = |id, lat, lon, at| local_offset(id, lat, lon, at).local_minus_utc() / 3600;
+
+    // Arizona stays on MST; the Navajo Nation corner observes MDT.
+    assert_eq!(hours(ProviderId::Nws, 33.4484, -112.0740, winter), -7);
+    assert_eq!(hours(ProviderId::Nws, 33.4484, -112.0740, summer), -7);
+    assert_eq!(hours(ProviderId::Nws, 32.2226, -110.9747, summer), -7);
+    assert_eq!(hours(ProviderId::Nws, 35.6806, -109.0526, winter), -7);
+    assert_eq!(hours(ProviderId::Nws, 35.6806, -109.0526, summer), -6);
+
+    // Saskatchewan and Yukon have no DST.
+    for (lat, lon) in [(50.4452, -104.6189), (52.1332, -106.6700)] {
+        assert_eq!(hours(ProviderId::Eccc, lat, lon, winter), -6);
+        assert_eq!(hours(ProviderId::Eccc, lat, lon, summer), -6);
+    }
+    assert_eq!(hours(ProviderId::Eccc, 60.7212, -135.0568, winter), -7);
+    assert_eq!(hours(ProviderId::Eccc, 60.7212, -135.0568, summer), -7);
+
+    // Greenland: Nuuk/Scoresbysund EU DST, Danmarkshavn UTC+0, Thule NA DST.
+    for (lat, lon) in [(64.1814, -51.6941), (70.4850, -21.9700)] {
+        assert_eq!(hours(ProviderId::Dmi, lat, lon, winter), -2);
+        assert_eq!(hours(ProviderId::Dmi, lat, lon, summer), -1);
+    }
+    assert_eq!(hours(ProviderId::Dmi, 76.7710, -18.6690, winter), 0);
+    assert_eq!(hours(ProviderId::Dmi, 76.7710, -18.6690, summer), 0);
+    assert_eq!(hours(ProviderId::Dmi, 76.5310, -68.7030, winter), -4);
+    assert_eq!(hours(ProviderId::Dmi, 76.5310, -68.7030, summer), -3);
+    assert_eq!(hours(ProviderId::Dmi, 62.0079, -6.7900, winter), 0);
+    assert_eq!(hours(ProviderId::Dmi, 62.0079, -6.7900, summer), 1);
+
+    // Azores (including Santa Maria at 25.09°W) UTC-1/UTC+0; Madeira and Lisbon WET/WEST.
+    for (lat, lon) in [(37.7412, -25.6756), (36.9740, -25.0960)] {
+        assert_eq!(hours(ProviderId::Ipma, lat, lon, winter), -1);
+        assert_eq!(hours(ProviderId::Ipma, lat, lon, summer), 0);
+    }
+    assert_eq!(hours(ProviderId::Ipma, 32.6505, -16.9082, winter), 0);
+    assert_eq!(hours(ProviderId::Ipma, 32.6505, -16.9082, summer), 1);
+    assert_eq!(hours(ProviderId::Ipma, 38.7223, -9.1393, winter), 0);
+    assert_eq!(hours(ProviderId::Ipma, 38.7223, -9.1393, summer), 1);
+}
+
+#[test]
+fn offline_global_zones_cover_major_open_meteo_regions() {
+    let jan = crate::api::parse_ts("2026-01-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    let jul = crate::api::parse_ts("2026-07-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    let secs = |lat, lon, at| place_offset(lat, lon, at).local_minus_utc();
+    let min = |m| m * 60;
+
+    assert_eq!(secs(28.6139, 77.2090, jan), min(330)); // New Delhi
+    assert_eq!(secs(19.0760, 72.8777, jan), min(330)); // Mumbai
+    assert_eq!(secs(12.9716, 77.5946, jan), min(330)); // Bengaluru
+    assert_eq!(secs(22.5726, 88.3639, jan), min(330)); // Kolkata
+    assert_eq!(secs(6.9271, 79.8612, jan), min(330)); // Colombo
+    assert_eq!(secs(27.7172, 85.3240, jan), min(345)); // Kathmandu
+    assert_eq!(secs(23.8103, 90.4125, jan), min(360)); // Dhaka
+    assert_eq!(secs(16.8409, 96.1735, jan), min(390)); // Yangon
+    assert_eq!(secs(35.6892, 51.3890, jan), min(210)); // Tehran
+    assert_eq!(secs(34.5553, 69.2075, jan), min(270)); // Kabul
+    assert_eq!(secs(24.8607, 67.0011, jan), min(300)); // Karachi
+    assert_eq!(secs(31.5204, 74.3587, jan), min(300)); // Lahore
+    assert_eq!(secs(26.2389, 73.0243, jan), min(330)); // Jodhpur (India)
+    assert_eq!(secs(31.5497, 74.3436, jan), min(300)); // Lahore
+    assert_eq!(secs(43.8256, 87.6168, jul), min(480)); // Urumqi
+    assert_eq!(secs(39.9042, 116.4074, jul), min(480)); // Beijing
+    assert_eq!(secs(37.5665, 126.9780, jul), min(540)); // Seoul
+    assert_eq!(secs(41.0082, 28.9784, jan), min(180)); // Istanbul
+    assert_eq!(secs(39.9334, 32.8597, jul), min(180)); // Ankara
+    assert_eq!(secs(-33.8688, 151.2093, jan), min(660)); // Sydney summer
+    assert_eq!(secs(-33.8688, 151.2093, jul), min(600)); // Sydney winter
+    assert_eq!(secs(-34.9285, 138.6007, jan), min(630)); // Adelaide summer
+    assert_eq!(secs(-34.9285, 138.6007, jul), min(570)); // Adelaide winter
+    assert_eq!(secs(-27.4698, 153.0251, jan), min(600)); // Brisbane
+    assert_eq!(secs(-27.4698, 153.0251, jul), min(600));
+    assert_eq!(secs(-12.4634, 130.8456, jul), min(570)); // Darwin
+    assert_eq!(secs(-31.9523, 115.8613, jul), min(480)); // Perth
+    assert_eq!(secs(-36.8485, 174.7633, jan), min(780)); // Auckland summer
+    assert_eq!(secs(-36.8485, 174.7633, jul), min(720)); // Auckland winter
+    assert_eq!(secs(-34.6037, -58.3816, jan), min(-180)); // Buenos Aires
+    assert_eq!(secs(-34.6037, -58.3816, jul), min(-180));
+    assert_eq!(secs(-23.5505, -46.6333, jan), min(-180)); // São Paulo
+}
+
+#[test]
+fn observed_open_meteo_offset_is_reused_only_nearby() {
+    let at = crate::api::parse_ts("2026-01-15T12:00:00Z").unwrap().with_timezone(&Utc);
+    // Chatham Islands: +12:45, outside the offline region table.
+    let (lat, lon) = (-43.95, -176.55);
+    assert_eq!(place_offset(lat, lon, at).local_minus_utc(), -12 * 3600);
+    super::time::record_observed_offset_at(lat, lon, 12 * 3600 + 45 * 60, at);
+    assert_eq!(place_offset(lat, lon, at).local_minus_utc(), 12 * 3600 + 45 * 60);
+    let near = at + chrono::Duration::days(14);
+    assert_eq!(
+        place_offset(lat, lon, near).local_minus_utc(),
+        12 * 3600 + 45 * 60,
+        "within ±15 days the observed offset wins"
+    );
+    let far = at + chrono::Duration::days(16);
+    assert_eq!(
+        place_offset(lat, lon, far).local_minus_utc(),
+        -12 * 3600,
+        "outside ±15 days another season's DST must not leak"
+    );
+
+    // Out-of-range offsets are ignored.
+    let (bad_lat, bad_lon) = (-44.10, -176.60);
+    super::time::record_observed_offset_at(bad_lat, bad_lon, 20 * 3600, at);
+    assert_eq!(place_offset(bad_lat, bad_lon, at).local_minus_utc(), -12 * 3600);
 }

@@ -29,19 +29,21 @@ impl RegenschirmClient {
     pub fn list_map_layers(&self) -> Vec<FfiMapLayerInfo> {
         let Ok((lat, lon, _)) = self.loc() else { return Vec::new(); };
         let decimal_comma = self.with_state(|s| s.units.comma);
-        regenschirm_core::map_layers::layers(lat, lon)
-            .iter()
-            .map(|l| FfiMapLayerInfo {
-                id: l.id.to_string(),
-                title: tr(l.title_key),
-                attribution: l.attribution.to_string(),
-                kind: l.kind.into(),
-                supports_time: l.supports_time,
-                step_hours: l.step_hours,
-                max_hours: l.max_hours,
-                legend: translated_legend_to_ffi(&l.legend, decimal_comma),
-            })
-            .collect()
+        self.with_client_lang(|| {
+            regenschirm_core::map_layers::layers(lat, lon)
+                .iter()
+                .map(|l| FfiMapLayerInfo {
+                    id: l.id.to_string(),
+                    title: tr(l.title_key),
+                    attribution: l.attribution.to_string(),
+                    kind: l.kind.into(),
+                    supports_time: l.supports_time,
+                    step_hours: l.step_hours,
+                    max_hours: l.max_hours,
+                    legend: translated_legend_to_ffi(&l.legend, decimal_comma),
+                })
+                .collect()
+        })
     }
 
     /// Unified past (radar) -> future (WMS forecast model) timeline for one layer.
@@ -53,7 +55,7 @@ impl RegenschirmClient {
         else {
             return Vec::new();
         };
-        regenschirm_core::map_layers::unified_timeline(&radar_timestamps, layer, lat, lon, Utc::now())
+        regenschirm_core::map_layers::unified_timeline_live(&radar_timestamps, layer, lat, lon, Utc::now())
             .into_iter()
             .map(|s| FfiTimelineSlot { timestamp: s.timestamp, is_model: s.is_model })
             .collect()
@@ -101,33 +103,35 @@ impl RegenschirmClient {
         id: String,
     ) -> Result<Option<FfiRoadStationDetail>, FfiError> {
         let units = self.with_state(|s| s.units);
-        let detail = regenschirm_core::road_weather::station_detail(&id, Utc::now())
-            .map_err(err)?;
-        Ok(detail.map(|detail| FfiRoadStationDetail {
-            name: detail.station.name.clone(),
-            road_type_label: detail.station.road_type.map(|t| t.label()),
-            surface_label: detail.station.surface.map(|s| s.label()),
-            elevation_m: detail.station.elevation_m,
-            current_condition: detail.current_condition.label(),
-            current_risk: detail.current_risk.into(),
-            hours: detail
-                .hours
-                .iter()
-                .map(|hour| {
-                    let text = regenschirm_core::road_weather::format_hour(hour, &units);
-                    FfiRoadHour {
-                        time_text: text.time_text,
-                        road_temp_text: text.road_temp_text,
-                        air_temp_text: text.air_temp_text,
-                        dew_point_text: text.dew_point_text,
-                        condition_label: text.condition_label,
-                        risk: text.risk.into(),
-                        precip_text: text.precip_text,
-                    }
-                })
-                .collect(),
-            attribution: regenschirm_core::road_weather::ATTRIBUTION.to_string(),
-        }))
+        self.with_client_lang(|| {
+            let detail = regenschirm_core::road_weather::station_detail(&id, Utc::now())
+                .map_err(err)?;
+            Ok(detail.map(|detail| FfiRoadStationDetail {
+                name: detail.station.name.clone(),
+                road_type_label: detail.station.road_type.map(|t| t.label()),
+                surface_label: detail.station.surface.map(|s| s.label()),
+                elevation_m: detail.station.elevation_m,
+                current_condition: detail.current_condition.label(),
+                current_risk: detail.current_risk.into(),
+                hours: detail
+                    .hours
+                    .iter()
+                    .map(|hour| {
+                        let text = regenschirm_core::road_weather::format_hour(hour, &units);
+                        FfiRoadHour {
+                            time_text: text.time_text,
+                            road_temp_text: text.road_temp_text,
+                            air_temp_text: text.air_temp_text,
+                            dew_point_text: text.dew_point_text,
+                            condition_label: text.condition_label,
+                            risk: text.risk.into(),
+                            precip_text: text.precip_text,
+                        }
+                    })
+                    .collect(),
+                attribution: regenschirm_core::road_weather::ATTRIBUTION.to_string(),
+            }))
+        })
     }
     /// Fetch and cluster weather-station markers inside a viewport bounding box.
     pub fn fetch_station_clusters(
@@ -173,6 +177,7 @@ impl RegenschirmClient {
     /// Current observation and forecast at a station's coordinates without
     /// changing the active location (used by the map station detail view).
     pub fn fetch_station_detail(&self, lat: f64, lon: f64) -> Result<FfiStationDetail, FfiError> {
+        self.with_client_lang(|| {
         let (cache, u, settings) = self.with_state(|s| {
             (s.cache.clone(), s.units, s.settings.clone())
         });
@@ -297,12 +302,15 @@ impl RegenschirmClient {
             hourly,
             daily,
         })
+        })
     }
 
     /// Localized legend for the DWD HymecNG precipitation-type overlay.
     pub fn precip_type_legend(&self) -> FfiMapLayerLegend {
         let decimal_comma = self.with_state(|s| s.units.comma);
-        translated_legend_to_ffi(&regenschirm_core::hymecng::legend(), decimal_comma)
+        self.with_client_lang(|| {
+            translated_legend_to_ffi(&regenschirm_core::hymecng::legend(), decimal_comma)
+        })
     }
 
     /// Render the HymecNG precipitation-type overlay for a radar slot. Future
@@ -350,8 +358,10 @@ impl RegenschirmClient {
     /// Localized wind-speed color scale using the active wind unit.
     pub fn wind_particles_legend(&self) -> FfiMapLayerLegend {
         let (units, comma) = self.with_state(|s| (s.units, s.units.comma));
-        let legend = regenschirm_core::wind_field::wind_flow_legend(&units);
-        translated_legend_to_ffi(&legend, comma)
+        self.with_client_lang(|| {
+            let legend = regenschirm_core::wind_field::wind_flow_legend(&units);
+            translated_legend_to_ffi(&legend, comma)
+        })
     }
 
     /// Wind particle speed bands (upper km/h limit and color), matching the legend.

@@ -525,8 +525,6 @@ mod tests {
     #[test]
     fn storm_monitor_and_cluster_tracks_expose_parsed_features() {
         let _guard = lock();
-        let prev_lang = regenschirm_core::i18n::lang();
-        regenschirm_core::i18n::set_lang(regenschirm_core::i18n::Lang::En);
         let client = test_client();
         let now = Utc::now();
         let stamp = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
@@ -561,7 +559,6 @@ mod tests {
         let geo = client.storms_geojson(0);
         assert!(geo.tracks.contains("\"type\":\"LineString\""), "{}", geo.tracks);
         assert!(geo.tracks.contains("\"color_hex\":\"#8E24AA\""), "{}", geo.tracks);
-        regenschirm_core::i18n::set_lang(prev_lang);
     }
 
     #[test]
