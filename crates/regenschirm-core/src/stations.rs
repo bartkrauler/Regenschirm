@@ -48,6 +48,14 @@ const STATION_PROVIDER_BACKOFF: Duration = Duration::from_secs(60);
 static PROVIDER_FAILURES: LazyLock<Mutex<HashMap<ProviderId, (Instant, String)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GeoBounds {
+    pub north: f64,
+    pub south: f64,
+    pub west: f64,
+    pub east: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StationMarker {
     pub id: String,
@@ -368,8 +376,70 @@ fn filter_brightsky_sources(mut sources: Vec<BrightSkySource>) -> Vec<StationMar
     out
 }
 
-fn normalize_lon(lon: f64) -> f64 {
+pub fn normalize_lon(lon: f64) -> f64 {
     (lon + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// Viewport bounds covering `points`, wrapped around the antimeridian relative
+/// to `centre_lon` and clamped to the valid world view.
+pub fn viewport_bounds_from_points(
+    points: &[(f64, f64)],
+    centre_lon: f64,
+    pad: f64,
+) -> Option<GeoBounds> {
+    if points.is_empty()
+        || !centre_lon.is_finite()
+        || !pad.is_finite()
+        || pad < 0.0
+    {
+        return None;
+    }
+    let mut north = f64::NEG_INFINITY;
+    let mut south = f64::INFINITY;
+    let mut raw_west = f64::INFINITY;
+    let mut raw_east = f64::NEG_INFINITY;
+    for &(lat, lon) in points {
+        if !lat.is_finite() || !lon.is_finite() {
+            continue;
+        }
+        north = north.max(lat);
+        south = south.min(lat);
+        raw_west = raw_west.min(lon);
+        raw_east = raw_east.max(lon);
+    }
+    if !north.is_finite()
+        || !south.is_finite()
+        || !raw_west.is_finite()
+        || !raw_east.is_finite()
+    {
+        return None;
+    }
+    let (west, east) = if raw_east - raw_west >= 359.999 {
+        (-180.0, 180.0)
+    } else {
+        let (mut min_delta, mut max_delta) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &(lat, lon) in points {
+            if !lat.is_finite() || !lon.is_finite() {
+                continue;
+            }
+            let delta = normalize_lon(lon - centre_lon);
+            min_delta = min_delta.min(delta);
+            max_delta = max_delta.max(delta);
+        }
+        let min_lon = centre_lon + min_delta;
+        let max_lon = centre_lon + max_delta;
+        if max_lon - min_lon + 2.0 * pad >= 360.0 {
+            (-180.0, 180.0)
+        } else {
+            (normalize_lon(min_lon - pad), normalize_lon(max_lon + pad))
+        }
+    };
+    Some(GeoBounds {
+        north: (north + pad).min(90.0),
+        south: (south - pad).max(-90.0),
+        west,
+        east,
+    })
 }
 
 /// Centre of a bbox, resolving the provider from the viewport itself (not
@@ -901,6 +971,86 @@ mod tests {
         assert!(out.len() <= 20);
         assert_eq!(out.iter().map(|c| c.count).sum::<usize>(), stations.len());
         assert!(out.iter().any(|c| c.lat > 52.0), "northern stations dropped");
+    }
+
+    #[test]
+    fn viewport_bounds_wrap_antimeridian_and_clamp_world_view() {
+        let points = [
+            (10.0, 170.0),
+            (20.0, 175.0),
+            (10.0, -175.0),
+            (20.0, -170.0),
+            (15.0, 177.5),
+        ];
+        let bounds = viewport_bounds_from_points(&points, 177.5, 0.05).unwrap();
+        assert!((bounds.north - 20.05).abs() < 1e-9);
+        assert!((bounds.south - 9.95).abs() < 1e-9);
+        assert!(bounds.west > bounds.east, "dateline viewport must wrap: {bounds:?}");
+        assert!((bounds.west - 169.95).abs() < 1e-9, "{}", bounds.west);
+        assert!((bounds.east + 169.95).abs() < 1e-9, "{}", bounds.east);
+
+        let narrow = [
+            (10.0, 179.8),
+            (20.0, -179.8),
+            (10.0, -179.8),
+            (20.0, 179.8),
+            (15.0, 180.0),
+        ];
+        let bounds = viewport_bounds_from_points(&narrow, 180.0, 0.05).unwrap();
+        assert!(bounds.west > bounds.east, "narrow dateline view must wrap: {bounds:?}");
+        assert!((bounds.west - 179.75).abs() < 1e-9, "{}", bounds.west);
+        assert!((bounds.east + 179.75).abs() < 1e-9, "{}", bounds.east);
+    }
+
+    #[test]
+    fn viewport_bounds_use_full_world_for_wide_spans_and_clamp_latitude() {
+        let world = [
+            (-80.0, -180.0),
+            (80.0, 180.0),
+            (-80.0, 180.0),
+            (80.0, -180.0),
+            (0.0, 0.0),
+        ];
+        let bounds = viewport_bounds_from_points(&world, 0.0, 0.05).unwrap();
+        assert_eq!((bounds.west, bounds.east), (-180.0, 180.0));
+
+        // Span plus padding reaches 360 even though the raw span does not.
+        let padded = [(-10.0, -170.0), (10.0, 170.0)];
+        let bounds = viewport_bounds_from_points(&padded, 0.0, 10.0).unwrap();
+        assert_eq!((bounds.west, bounds.east), (-180.0, 180.0));
+
+        let polar = [(-89.9, 10.0), (89.9, 11.0)];
+        let bounds = viewport_bounds_from_points(&polar, 10.5, 5.0).unwrap();
+        assert_eq!(bounds.north, 90.0);
+        assert_eq!(bounds.south, -90.0);
+    }
+
+    #[test]
+    fn viewport_bounds_reject_invalid_inputs_and_skip_non_finite_points() {
+        let point = [(10.0, 20.0)];
+        assert_eq!(viewport_bounds_from_points(&[], 0.0, 0.05), None);
+        assert_eq!(viewport_bounds_from_points(&point, f64::NAN, 0.05), None);
+        assert_eq!(viewport_bounds_from_points(&point, f64::INFINITY, 0.05), None);
+        assert_eq!(viewport_bounds_from_points(&point, 0.0, f64::NAN), None);
+        assert_eq!(viewport_bounds_from_points(&point, 0.0, f64::INFINITY), None);
+        assert_eq!(viewport_bounds_from_points(&point, 0.0, -0.1), None);
+        assert_eq!(
+            viewport_bounds_from_points(&[(f64::NAN, 10.0), (10.0, f64::NAN)], 0.0, 0.05),
+            None,
+        );
+
+        let mixed = [
+            (f64::NAN, 10.0),
+            (10.0, f64::INFINITY),
+            (20.0, 30.0),
+        ];
+        let bounds = viewport_bounds_from_points(&mixed, 30.0, 1.0).unwrap();
+        assert_eq!(
+            bounds,
+            GeoBounds { north: 21.0, south: 19.0, west: 29.0, east: 31.0 },
+        );
+        assert_eq!(normalize_lon(190.0), -170.0);
+        assert_eq!(normalize_lon(-190.0), 170.0);
     }
 
     #[test]

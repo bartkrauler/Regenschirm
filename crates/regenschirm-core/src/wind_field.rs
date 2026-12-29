@@ -83,6 +83,31 @@ impl WindGrid {
         };
         Some((interp(&self.u), interp(&self.v)))
     }
+
+    /// Overlap of an axis-aligned view box with this grid, or `None` when the
+    /// boxes are disjoint or any bound is non-finite.
+    pub fn overlap_bounds(
+        &self,
+        north: f64,
+        south: f64,
+        west: f64,
+        east: f64,
+    ) -> Option<(f64, f64, f64, f64)> {
+        let bounds = [
+            north, south, west, east,
+            self.north, self.south, self.west, self.east,
+        ];
+        if !bounds.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        let overlap_north = north.min(self.north);
+        let overlap_south = south.max(self.south);
+        let overlap_west = west.max(self.west);
+        let overlap_east = east.min(self.east);
+        (overlap_north.partial_cmp(&overlap_south) == Some(Ordering::Greater)
+            && overlap_east.partial_cmp(&overlap_west) == Some(Ordering::Greater))
+            .then_some((overlap_north, overlap_south, overlap_west, overlap_east))
+    }
 }
 
 struct Tiff<'a> {
@@ -1155,6 +1180,33 @@ mod tests {
         assert_eq!(grid.sample(50.1, 10.0), None);
         assert_eq!(grid.sample(50.0, 9.9), None);
         assert_eq!(grid.sample(f64::NAN, 10.0), None);
+    }
+
+    #[test]
+    fn overlap_bounds_returns_intersection_and_rejects_invalid_bounds() {
+        let grid = parse_geotiff(&build_tiff(&fixture(ByteOrder::Big, true))).unwrap();
+        assert_eq!(
+            grid.overlap_bounds(50.25, 49.6, 10.1, 11.0),
+            Some((50.0, 49.6, 10.1, 10.75)),
+        );
+        assert_eq!(
+            grid.overlap_bounds(60.0, 49.8, 10.1, 10.7),
+            Some((50.0, 49.8, 10.1, 10.7)),
+        );
+        // Disjoint on latitude or longitude.
+        assert_eq!(grid.overlap_bounds(49.0, 48.0, 10.0, 10.5), None);
+        assert_eq!(grid.overlap_bounds(50.0, 49.5, 12.0, 13.0), None);
+        // Touching edges do not count as overlap.
+        assert_eq!(grid.overlap_bounds(49.5, 49.0, 10.0, 10.5), None);
+        // NaN or infinite view/grid bounds are rejected.
+        assert_eq!(grid.overlap_bounds(f64::NAN, 49.6, 10.1, 10.6), None);
+        assert_eq!(grid.overlap_bounds(50.0, 49.6, 10.1, f64::INFINITY), None);
+        let mut broken = grid.clone();
+        broken.north = f64::NAN;
+        assert_eq!(broken.overlap_bounds(50.0, 49.6, 10.1, 10.6), None);
+        broken.north = 50.0;
+        broken.west = f64::NEG_INFINITY;
+        assert_eq!(broken.overlap_bounds(50.0, 49.6, 10.1, 10.6), None);
     }
 
     #[test]
