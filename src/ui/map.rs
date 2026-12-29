@@ -82,6 +82,7 @@ pub struct MapSection {
     wind_rng: Rc<RefCell<WindRng>>,
     wind_timer: Rc<RefCell<Option<glib::SourceId>>>,
     wind_gen: Rc<Cell<u64>>,
+    wind_pending: Rc<RefCell<Option<String>>>,
     legend_storm: gtk::Widget,
     legend_area: gtk::Widget,
     legend_warn: gtk::Widget,
@@ -389,6 +390,7 @@ impl MapSection {
         let wind_rng: Rc<RefCell<WindRng>> = Rc::new(RefCell::new(WindRng::new(0x9E37_79B9_7F4A_7C15)));
         let wind_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
         let wind_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+        let wind_pending: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let wind_available: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let wind_area = gtk::DrawingArea::new();
         wind_area.set_hexpand(true);
@@ -892,6 +894,7 @@ impl MapSection {
                 wind_rng: wind_rng.clone(),
                 wind_timer: wind_timer.clone(),
                 wind_gen: wind_gen.clone(),
+                wind_pending: wind_pending.clone(),
                 legend_storm: legend_storm.clone(), legend_area: legend_area.clone(),
                 legend_warn: legend_warn.clone(), coverage_note: coverage_note.clone(), quota_note: quota_note.clone(),
                 storms: storms.clone(), warnings: warnings.clone(),
@@ -989,7 +992,7 @@ impl MapSection {
             playbar: playbar_wrap.clone().upcast(),
             legend_intensity, legend_model, legend_wind,
             wind_area, wind_toggle, wind_available, wind_grid, wind_particles, wind_rng,
-            wind_timer, wind_gen,
+            wind_timer, wind_gen, wind_pending,
             legend_storm, legend_area,
             legend_warn, coverage_note, quota_note,
             storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
@@ -1053,6 +1056,7 @@ impl MapSection {
         self.map_layer_loading.set(false);
         self.map_layer_cache.borrow_mut().clear();
         self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
+        self.wind_pending.borrow_mut().take();
         if let Some(id) = self.wind_timer.borrow_mut().take() {
             id.remove();
         }
@@ -1165,6 +1169,7 @@ impl MapSection {
         self.map_layer_area.set_visible(false);
         self.map_layer_credit.set_visible(false);
         self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
+        self.wind_pending.borrow_mut().take();
         self.clear_wind_grid();
         let layers = regenschirm_core::map_layers::layers(lat, lon);
         let mut has_content = false;
@@ -1800,6 +1805,7 @@ impl MapSection {
         if !on {
             self.stop_wind_timer();
             self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
+            self.wind_pending.borrow_mut().take();
             self.wind_area.set_visible(false);
             self.wind_particles.borrow_mut().clear();
             self.update_model_legend();
@@ -1815,6 +1821,17 @@ impl MapSection {
         self.update_model_legend();
     }
 
+    fn wind_request_key(&self, time_iso: Option<&str>) -> Option<String> {
+        let (lat, lon) = self.location.get()?;
+        let radius = regenschirm_core::settings::radar_radius_m(
+            &self.settings.string("radar-coverage"),
+        ) as f64;
+        Some(format!(
+            "{}|{lat:.4}|{lon:.4}|{radius:.0}",
+            wind_field::hour_key(time_iso)
+        ))
+    }
+
     fn fetch_wind_for_slot(&self, time_iso: Option<&str>) {
         if !self.wind_toggle.is_active() || !self.wind_available.get() {
             return;
@@ -1823,6 +1840,11 @@ impl MapSection {
         let radius = regenschirm_core::settings::radar_radius_m(
             &self.settings.string("radar-coverage"),
         ) as f64;
+        let Some(key) = self.wind_request_key(time_iso) else { return; };
+        if self.wind_pending.borrow().is_some() {
+            return;
+        }
+        *self.wind_pending.borrow_mut() = Some(key.clone());
         let generation = self.wind_gen.get().wrapping_add(1);
         self.wind_gen.set(generation);
         let time = time_iso.map(str::to_string);
@@ -1835,6 +1857,7 @@ impl MapSection {
             if this.wind_gen.get() != generation {
                 return;
             }
+            this.wind_pending.borrow_mut().take();
             match result {
                 Ok(Ok(grid)) => {
                     *this.wind_grid.borrow_mut() = Some(grid);
@@ -1848,6 +1871,16 @@ impl MapSection {
                 Err(_) => {
                     eprintln!("regenschirm: wind flow task failed");
                     this.clear_wind_grid();
+                }
+            }
+            if this.wind_toggle.is_active() && this.wind_available.get() {
+                let slot = this
+                    .timeline
+                    .borrow()
+                    .get(this.slider.value() as usize)
+                    .map(|slot| slot.timestamp.clone());
+                if this.wind_request_key(slot.as_deref()).as_deref() != Some(key.as_str()) {
+                    this.fetch_wind_for_slot(slot.as_deref());
                 }
             }
         });

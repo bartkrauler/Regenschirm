@@ -593,6 +593,19 @@ impl Drop for FlightGuard<'_> {
     }
 }
 
+/// Hour key used for the WCS request and grid cache for a slot timestamp.
+pub fn hour_key(time_iso: Option<&str>) -> String {
+    let requested = time_iso.and_then(parse_ts).map(|ts| ts.with_timezone(&Utc));
+    requested
+        .unwrap_or_else(Utc::now)
+        .with_minute(0)
+        .and_then(|ts| ts.with_second(0))
+        .and_then(|ts| ts.with_nanosecond(0))
+        .unwrap_or_else(Utc::now)
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
+}
+
 /// Fetch and decode the ICON wind grid around a coordinate. The request adds
 /// a one-degree margin on every side so particles keep flowing while panning.
 pub fn fetch(
@@ -627,14 +640,7 @@ where
     if !(north > south) || !(east > west) {
         return Err("empty wind grid request box".into());
     }
-    let requested = time_iso.and_then(parse_ts).map(|ts| ts.with_timezone(&Utc));
-    let hour = requested
-        .unwrap_or_else(Utc::now)
-        .with_minute(0)
-        .and_then(|ts| ts.with_second(0))
-        .and_then(|ts| ts.with_nanosecond(0))
-        .unwrap_or_else(Utc::now);
-    let timestamp = hour.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let timestamp = hour_key(time_iso);
     let key = format!(
         "{timestamp}|{south:.4}|{north:.4}|{west:.4}|{east:.4}"
     );
@@ -926,7 +932,6 @@ mod tests {
             cursor += block.len();
         }
         let mut extra: Vec<u8> = Vec::new();
-        let extra_base = cursor;
         let mut push_extra = |bytes: &[u8], cursor: &mut usize| -> u32 {
             *cursor = (*cursor + 7) & !7;
             while data_section.len() + extra.len() < *cursor - (ifd_offset as usize + ifd_size) {
@@ -968,7 +973,6 @@ mod tests {
             let bytes: Vec<u8> = values.iter().flat_map(|&v| order.f64(v)).collect();
             push_extra(&bytes, &mut cursor)
         });
-        let _ = extra_base;
 
         struct Tag {
             tag: u16,
@@ -1035,7 +1039,6 @@ mod tests {
         out.extend_from_slice(&order.u32(0));
         out.extend_from_slice(&data_section);
         out.extend_from_slice(&extra);
-        let _ = (cursor, ifd_size);
         out
     }
 
