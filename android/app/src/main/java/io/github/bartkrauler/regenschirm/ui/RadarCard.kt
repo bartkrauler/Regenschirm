@@ -587,7 +587,7 @@ fun RadarCard(
             }
         }
     }
-    LaunchedEffect(showWindFlow, hasWindFlow, currentSlot?.timestamp, lat, lon) {
+    LaunchedEffect(showWindFlow, hasWindFlow, currentSlot?.timestamp, lat, lon, dataVersion) {
         if (!showWindFlow || !hasWindFlow) return@LaunchedEffect
         snapshotFlow { mapVisibility.visible }.first { it }
         val timeIso = currentSlot?.timestamp

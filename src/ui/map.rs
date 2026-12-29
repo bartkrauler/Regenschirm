@@ -1167,6 +1167,7 @@ impl MapSection {
         self.wind_gen.set(self.wind_gen.get().wrapping_add(1));
         self.wind_grid.borrow_mut().take();
         self.wind_particles.borrow_mut().clear();
+        self.stop_wind_timer();
         self.wind_area.queue_draw();
         let layers = regenschirm_core::map_layers::layers(lat, lon);
         let mut has_content = false;
@@ -1720,6 +1721,9 @@ impl MapSection {
         layer.add_marker(&marker);
         self.map.add_layer(&layer);
         *self.marker_layer.borrow_mut() = Some(layer);
+        if self.wind_toggle.is_active() && self.wind_available.get() {
+            self.fetch_wind_for_slot(None);
+        }
     }
 
     /// Show only the map layers the provider supplies. The playbar (radar

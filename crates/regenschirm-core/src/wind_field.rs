@@ -501,6 +501,8 @@ struct CacheEntry {
 struct WindFlight {
     done: Mutex<Option<ApiResult<WindGrid>>>,
     cv: Condvar,
+    #[cfg(test)]
+    waiters: std::sync::atomic::AtomicUsize,
 }
 
 struct WindState {
@@ -650,12 +652,16 @@ where
             let flight = Arc::new(WindFlight {
                 done: Mutex::new(None),
                 cv: Condvar::new(),
+                #[cfg(test)]
+                waiters: std::sync::atomic::AtomicUsize::new(0),
             });
             state.flights.insert(key.clone(), Arc::clone(&flight));
             (flight, true)
         }
     };
     if !leader {
+        #[cfg(test)]
+        flight.waiters.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut done = flight.done.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if let Some(result) = done.as_ref() {
@@ -1254,26 +1260,56 @@ mod tests {
         let (lat, lon, radius) = (52.52, 13.405, 100_000.0);
         let slot = Some("2031-03-01T00:00:00Z");
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let barrier = Arc::new(std::sync::Barrier::new(2));
         let bytes = Arc::new(build_tiff(&fixture(ByteOrder::Big, true)));
-        let mut threads = Vec::new();
-        for _ in 0..2 {
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let leader = {
             let calls = Arc::clone(&calls);
-            let barrier = Arc::clone(&barrier);
             let bytes = Arc::clone(&bytes);
-            threads.push(std::thread::spawn(move || {
-                barrier.wait();
+            std::thread::spawn(move || {
+                fetch_with(lat, lon, radius, slot, |_| {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok(bytes.as_ref().clone())
+                })
+                .unwrap()
+                .width
+            })
+        };
+        // Hold the leader inside the download until the second call has joined
+        // the in-flight request, so a cache hit cannot mask missing sharing.
+        started_rx.recv().unwrap();
+        let waiter = {
+            let calls = Arc::clone(&calls);
+            let bytes = Arc::clone(&bytes);
+            std::thread::spawn(move || {
                 fetch_with(lat, lon, radius, slot, |_| {
                     calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     Ok(bytes.as_ref().clone())
                 })
                 .unwrap()
                 .width
-            }));
+            })
+        };
+        let mut joined = false;
+        for _ in 0..1000 {
+            let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            if state
+                .flights
+                .values()
+                .any(|f| f.waiters.load(std::sync::atomic::Ordering::SeqCst) > 0)
+            {
+                joined = true;
+                break;
+            }
+            drop(state);
+            std::thread::sleep(Duration::from_millis(1));
         }
-        for thread in threads {
-            assert_eq!(thread.join().unwrap(), 3);
-        }
+        let _ = release_tx.send(());
+        assert!(joined, "second call did not wait on the in-flight request");
+        assert_eq!(leader.join().unwrap(), 3);
+        assert_eq!(waiter.join().unwrap(), 3);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
