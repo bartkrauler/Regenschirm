@@ -421,7 +421,8 @@ pub fn viewport_bounds_from_points(
     {
         return None;
     }
-    let (west, east) = if raw_east - raw_west >= 359.999 && max_abs_delta >= 90.0 {
+    let raw_span = raw_east - raw_west;
+    let (west, east) = if raw_span >= 360.0 || (raw_span >= 359.999 && max_abs_delta >= 90.0) {
         (-180.0, 180.0)
     } else {
         let min_lon = centre_lon + min_delta;
@@ -1012,6 +1013,18 @@ mod tests {
         assert!(bounds.west > bounds.east, "dateline view must wrap: {bounds:?}");
         assert!((bounds.west - 179.9496).abs() < 1e-9, "{}", bounds.west);
         assert!((bounds.east + 179.9496).abs() < 1e-9, "{}", bounds.east);
+    }
+
+    #[test]
+    fn viewport_bounds_use_full_world_for_full_raw_span() {
+        let corners = [(-10.0, -180.0), (10.0, 180.0), (-10.0, 180.0), (10.0, -180.0)];
+        for centre in [-123.1, 180.0] {
+            let bounds = viewport_bounds_from_points(&corners, centre, 0.05).unwrap();
+            assert_eq!((bounds.west, bounds.east), (-180.0, 180.0), "centre {centre}");
+        }
+        let unwrapped = [(-10.0, -280.0), (10.0, 280.0), (-10.0, 280.0), (10.0, -280.0)];
+        let bounds = viewport_bounds_from_points(&unwrapped, 0.0, 0.05).unwrap();
+        assert_eq!((bounds.west, bounds.east), (-180.0, 180.0));
     }
 
     #[test]
