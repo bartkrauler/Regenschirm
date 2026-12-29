@@ -91,6 +91,11 @@
   </supports>
 
   <releases>
+    <release version="1.11.0" date="2026-12-29">
+      <description>
+        <p>Add interactive WMS forecast model layers (DWD ICON and ECCC HRDPS) with legends and a unified radar-to-model timeline, DWD HymecNG precipitation-type radar, animated ICON 10 m wind-flow particles, clustered weather station markers and DWD SWSMOS road-weather stations with 24-hour surface forecasts. Expand warnings and hazard tools with thunderstorm cell motion arrows, cluster tracks and an interactive Storm monitor, DWD coastal and inland-lake warnings, official storm-surge and avalanche advisory links, DWD grassland fire danger (GLFI), per-saved-place warning notification filters, and dynamic Android daily forecast columns.</p>
+      </description>
+    </release>
     <release version="1.10.0" date="2026-12-26">
       <description>
         <p>Bring back the precipitation tab to the next-48-hours chart with radar lead-in, hourly forecast and hourly rain probability in one scrollable timeline, and clarify the next days columns with localized Rain, Min and Max headings and daily temperatures shown in the configured unit.</p>
