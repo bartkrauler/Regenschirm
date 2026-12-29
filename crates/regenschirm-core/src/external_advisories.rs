@@ -179,15 +179,71 @@ const LIECHTENSTEIN: &[(f64, f64)] = &[
 ];
 
 const CLIVIO_EXCLUSION: &[(f64, f64)] = &[
-    (45.858, 8.925),
-    (45.858, 8.965),
-    (45.878, 8.965),
-    (45.878, 8.925),
+    (45.8448, 8.9041),
+    (45.8420, 8.9041),
+    (45.8418, 8.9083),
+    (45.8446, 8.9126),
+    (45.8434, 8.9153),
+    (45.8610, 8.9325),
+    (45.8670, 8.9453),
+    (45.8703, 8.9421),
+    (45.8673, 8.9370),
+    (45.8703, 8.9338),
+    (45.8658, 8.9312),
+    (45.8657, 8.9251),
+    (45.8634, 8.9185),
+    (45.8587, 8.9186),
+    (45.8593, 8.9151),
+    (45.8577, 8.9139),
+    (45.8530, 8.9170),
+    (45.8526, 8.9116),
+    (45.8468, 8.9075),
 ];
 
 const TICINO_BORDER_PATCHES: &[&[(f64, f64)]] = &[
-    &[(45.82, 8.92), (45.82, 9.05), (45.855, 9.05), (45.855, 8.92)],
-    &[(46.095, 8.745), (46.095, 8.775), (46.115, 8.775), (46.115, 8.745)],
+    &[
+        (45.8416, 8.9562),
+        (45.8390, 8.9620),
+        (45.8364, 8.9615),
+        (45.8324, 8.9700),
+        (45.8330, 8.9742),
+        (45.8366, 8.9762),
+        (45.8357, 8.9817),
+        (45.8385, 8.9867),
+        (45.8346, 8.9925),
+        (45.8348, 9.0012),
+        (45.8431, 9.0043),
+        (45.8439, 8.9992),
+        (45.8501, 8.9850),
+        (45.8482, 8.9835),
+        (45.8469, 8.9845),
+        (45.8467, 8.9818),
+        (45.8510, 8.9771),
+        (45.8529, 8.9718),
+        (45.8549, 8.9703),
+        (45.8558, 8.9716),
+        (45.8576, 8.9690),
+        (45.8512, 8.9617),
+        (45.8468, 8.9629),
+        (45.8446, 8.9584),
+        (45.8417, 8.9563),
+    ],
+    &[
+        (46.101, 8.748),
+        (46.101, 8.770),
+        (46.110, 8.770),
+        (46.110, 8.748),
+    ],
+];
+
+const GERMAN_ISLANDS: &[(f64, f64, f64, f64)] = &[
+    (53.54, 53.62, 6.62, 6.77),   // Borkum
+    (53.62, 53.72, 6.88, 7.16),   // Juist
+    (53.76, 53.81, 7.84, 7.96),   // Wangerooge
+    (54.15, 54.21, 7.83, 7.95),   // Helgoland
+    (54.47, 54.55, 8.59, 8.71),   // Pellworm
+    (54.53, 54.59, 8.51, 8.59),   // Hooge
+    (54.22, 54.28, 13.87, 13.96), // Greifswalder Oie
 ];
 
 // Alpine part of Austria; the province comes from the packed EMMA district
@@ -263,6 +319,14 @@ fn ticino_border_patch(lat: f64, lon: f64) -> bool {
         .any(|ring| point_in_ring(lat, lon, ring))
 }
 
+fn german_island(lat: f64, lon: f64) -> bool {
+    GERMAN_ISLANDS
+        .iter()
+        .any(|&(min_lat, max_lat, min_lon, max_lon)| {
+            (min_lat..=max_lat).contains(&lat) && (min_lon..=max_lon).contains(&lon)
+        })
+}
+
 fn austrian_alps(lat: f64, lon: f64) -> bool {
     point_in_ring(lat, lon, AUSTRIAN_ALPS)
 }
@@ -280,6 +344,9 @@ fn advisory_country(lat: f64, lon: f64) -> Option<&'static str> {
     }
     if liechtenstein(lat, lon) || ticino_border_patch(lat, lon) {
         return Some("CH");
+    }
+    if german_island(lat, lon) {
+        return Some("DE");
     }
     let country = crate::provider::geo::country_code(lat, lon);
     match crate::provider::resolve(lat, lon) {
@@ -300,15 +367,6 @@ fn advisory_country(lat: f64, lon: f64) -> Option<&'static str> {
                 && (german_north_sea(lat, lon)
                     || german_baltic_sea(lat, lon)
                     || bavarian_alps(lat, lon)) =>
-        {
-            Some("DE")
-        }
-        crate::provider::ProviderId::OpenMeteo
-        | crate::provider::ProviderId::Knmi
-        | crate::provider::ProviderId::Dmi
-            if (german_north_sea(lat, lon) || german_baltic_sea(lat, lon))
-                && crate::provider::emma::exact_codes_for_point("NL", lat, lon).is_empty()
-                && crate::provider::emma::exact_codes_for_point("DK", lat, lon).is_empty() =>
         {
             Some("DE")
         }
@@ -443,6 +501,7 @@ mod tests {
             ("Karnin", 53.8440, 13.8590, BSH_BALTIC_SEA_URL),
             ("Ueckermünde", 53.7500, 14.0670, BSH_BALTIC_SEA_URL),
             ("Grambin", 53.7530, 14.0240, BSH_BALTIC_SEA_URL),
+            ("Greifswalder Oie", 54.2500, 13.9200, BSH_BALTIC_SEA_URL),
         ] {
             let list = single(lat, lon, winter());
             let surge: Vec<_> = list
@@ -538,6 +597,9 @@ mod tests {
             ("Schellenberg", 47.2312, 9.5468),
             ("Pauzella", 45.83328, 8.9710),
             ("Dirinella", 46.10421, 8.75752),
+            ("Arzo", 45.8750, 8.9450),
+            ("Besazio", 45.8732, 8.9531),
+            ("Colombera", 45.8600, 8.9500),
         ] {
             let list = single(lat, lon, winter());
             assert_eq!(list.len(), 1, "{name}");
@@ -646,6 +708,13 @@ mod tests {
             ("Lucelle (FR, inside Swiss Jura)", 47.4228, 7.2476),
             ("Les Ébourbettes (FR, inside Swiss Jura)", 47.44039, 7.22945),
             ("Clivio (IT, inside Swiss Alps)", 45.86809, 8.94395),
+            ("Ronago (IT, inside Ticino patch)", 45.83228, 8.98364),
+            ("Uggiate con Ronago (IT, inside Ticino patch)", 45.82697, 8.97173),
+            ("Bizzarone (IT, inside Ticino patch)", 45.83587, 8.94386),
+            ("Zenna (IT, inside Ticino patch)", 46.1000, 8.7500),
+            ("Bassano (IT, inside Ticino patch)", 46.0950, 8.7500),
+            ("Chorzelin (PL, inside Baltic coast)", 53.9500, 14.3000),
+            ("Biała Góra (PL, inside Baltic coast)", 53.9500, 14.4500),
             ("Delfzijl (NL, inside North Sea coast)", 53.3311, 6.9246),
         ] {
             assert!(
