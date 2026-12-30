@@ -112,9 +112,12 @@ suspend fun updatePlacedWidgets(context: Context) {
     }
     placed.forEach { (widget, appWidgetIds) ->
         appWidgetIds.forEach { appWidgetId ->
-            runCatching {
+            try {
                 val glanceId = manager.getGlanceIdBy(appWidgetId)
                 widget.update(context, glanceId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
         }
     }
