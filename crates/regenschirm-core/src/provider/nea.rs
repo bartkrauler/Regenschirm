@@ -16,7 +16,7 @@ use crate::provider::{
 };
 use crate::radar::{
     Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_FALLBACK_5MIN,
-    WIDGET_RADAR_FRAMES, color_rgba_for, decode_png_rgba,
+    WidgetRadarRequest, color_rgba_for, decode_png_rgba,
 };
 use crate::uv::OfficialUvReport;
 use chrono::{DateTime, Duration, Utc};
@@ -687,8 +687,9 @@ pub(crate) fn widget_radar_frames(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
+    request: WidgetRadarRequest,
 ) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
+    radar_frames_limited(lat, lon, coverage, now, Some(request))
 }
 
 fn radar_frames_limited(
@@ -696,7 +697,7 @@ fn radar_frames_limited(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
-    max_frames: Option<usize>,
+    widget: Option<WidgetRadarRequest>,
 ) -> ApiResult<RadarFrames> {
     let area = radar_area(coverage);
     let date = sgt_date(now);
@@ -715,9 +716,9 @@ fn radar_frames_limited(
     if records.is_empty() {
         return Err("NEA radar manifest had no usable images".to_string());
     }
-    if max_frames.is_some() {
+    if widget.is_some() {
         let timestamps: Vec<String> = records.iter().map(|(ts, _)| ts.clone()).collect();
-        records = limit_radar_frames(records, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
+        records = limit_radar_frames(records, &timestamps, now, widget, WIDGET_FALLBACK_5MIN);
     }
     let frames: Vec<(String, RadarFrameData)> = map_ordered(&records, 6, |(ts, image_url)| {
         let bytes = cached_get_bytes(image_url, &[], 4 * 1024 * 1024, MANIFEST_TTL).ok()?;

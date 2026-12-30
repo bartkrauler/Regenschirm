@@ -26,6 +26,7 @@ import io.github.bartkrauler.regenschirm.Forecast24hWidget
 import io.github.bartkrauler.regenschirm.ForecastFullWidget
 import io.github.bartkrauler.regenschirm.ForecastWeekWidget
 import io.github.bartkrauler.regenschirm.RadarWidget
+import io.github.bartkrauler.regenschirm.RadarWidgetConfigStore
 import io.github.bartkrauler.regenschirm.RegenschirmWidget
 import io.github.bartkrauler.regenschirm.widget.WidgetDataCache
 import java.util.concurrent.TimeUnit
@@ -68,9 +69,25 @@ suspend fun updatePlacedWidgets(context: Context) {
     }.filterValues { it.isNotEmpty() }
     if (placed.isEmpty()) return
     // Load before the updates: a widget whose Glance session is still open only
-    // recomposes and would not fetch anything itself. One snapshot serves all
-    // widgets; it carries the radar image when the radar widget needs it.
-    WidgetDataCache.get(context, includeRadarImage = placed.keys.any { it is RadarWidget })
+    // recomposes and would not fetch anything itself. Distinct radar configs
+    // fetch their own frame windows; animated ones run before static ones so
+    // static widgets can reuse the fresh snapshot without a second call.
+    val radarEntry = placed.entries.firstOrNull { it.key is RadarWidget }
+    if (radarEntry != null) {
+        val requests = radarEntry.value
+            .map { glanceId ->
+                val appWidgetId = runCatching { manager.getAppWidgetId(glanceId) }
+                    .getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
+                RadarWidgetConfigStore.get(context, appWidgetId).toFfiRequest()
+            }
+            .distinct()
+            .sortedByDescending { it.maxFrames }
+        for (req in requests) {
+            WidgetDataCache.getForRequest(context, radarRequest = req)
+        }
+    } else {
+        WidgetDataCache.get(context, includeRadarImage = false)
+    }
     placed.forEach { (widget, ids) ->
         ids.forEach { id -> runCatching { widget.update(context, id) } }
     }

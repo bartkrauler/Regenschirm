@@ -16,7 +16,7 @@ use crate::api::{
 };
 use crate::provider::{ProviderId, limit_radar_frames, trusted_provider_url, valid_path_id};
 use crate::radar::{
-    RadarFrameData, RadarFrames, WIDGET_FALLBACK_6_10MIN, WIDGET_RADAR_FRAMES,
+    RadarFrameData, RadarFrames, WIDGET_FALLBACK_6_10MIN, WidgetRadarRequest,
 };
 use crate::report::TextReport;
 use crate::warning_map::{WarningArea, WarningMap};
@@ -796,8 +796,9 @@ pub(crate) fn widget_radar_frames(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
+    request: WidgetRadarRequest,
 ) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
+    radar_frames_limited(lat, lon, coverage, now, Some(request))
 }
 
 fn radar_frames_limited(
@@ -805,7 +806,7 @@ fn radar_frames_limited(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
-    max_frames: Option<usize>,
+    widget: Option<WidgetRadarRequest>,
 ) -> ApiResult<RadarFrames> {
     let radius = crate::settings::radar_radius_m(coverage) as f64;
     let (min_x, min_y, max_x, max_y, north, south, west, east) =
@@ -817,11 +818,11 @@ fn radar_frames_limited(
     // RIDGE2 composites update every 10 minutes; 12 frames cover the last 2 h.
     let floor10 = now - Duration::minutes(now.minute() as i64 % 10) - Duration::seconds(now.second() as i64);
     let times: Vec<DateTime<Utc>> = (0..12).map(|i| floor10 - Duration::minutes(10 * i)).collect::<Vec<_>>().into_iter().rev().collect();
-    let times = if max_frames.is_some() {
+    let times = if widget.is_some() {
         let timestamps: Vec<String> = times.iter()
             .map(|t| crate::provider::to_local_rfc3339(&t.to_rfc3339(), ProviderId::Nws, lat, lon))
             .collect();
-        limit_radar_frames(times, &timestamps, now, max_frames, WIDGET_FALLBACK_6_10MIN)
+        limit_radar_frames(times, &timestamps, now, widget, WIDGET_FALLBACK_6_10MIN)
     } else {
         times
     };

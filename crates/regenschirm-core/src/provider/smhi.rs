@@ -19,7 +19,7 @@ use crate::fire_danger::{FireDangerDay, FireDangerReport};
 use crate::pollen::distance_km;
 use crate::provider::{ProviderId, finite_f64, limit_radar_frames, trusted_provider_url};
 use crate::radar::{
-    RadarFrameData, RadarFrames, WIDGET_FALLBACK_5MIN, WIDGET_RADAR_FRAMES, decode_png_rgba,
+    RadarFrameData, RadarFrames, WIDGET_FALLBACK_5MIN, WidgetRadarRequest, decode_png_rgba,
     smhi_tm_to_mercator,
 };
 use crate::warning_map::{WarningArea, WarningMap};
@@ -926,15 +926,16 @@ pub(crate) fn widget_radar_frames(
     lat: f64,
     lon: f64,
     now: DateTime<Utc>,
+    request: WidgetRadarRequest,
 ) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, now, Some(WIDGET_RADAR_FRAMES))
+    radar_frames_limited(lat, lon, now, Some(request))
 }
 
 fn radar_frames_limited(
     lat: f64,
     lon: f64,
     now: DateTime<Utc>,
-    max_frames: Option<usize>,
+    widget: Option<WidgetRadarRequest>,
 ) -> ApiResult<RadarFrames> {
     let mut days: Vec<RadarDay> = Vec::new();
     if let Some(today) = fetch_radar_day(now, 0) {
@@ -961,9 +962,9 @@ fn radar_frames_limited(
             ProviderId::Smhi, lat, lon,
         )
     };
-    if max_frames.is_some() {
+    if widget.is_some() {
         let timestamps: Vec<String> = links.iter().map(|(valid, _)| link_ts(valid)).collect();
-        links = limit_radar_frames(links, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
+        links = limit_radar_frames(links, &timestamps, now, widget, WIDGET_FALLBACK_5MIN);
     }
     let frames: Vec<(String, RadarFrameData)> = crate::provider::map_ordered(&links, 6, |(valid, link)| {
         let ts = link_ts(valid);

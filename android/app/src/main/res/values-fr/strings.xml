@@ -19,4 +19,17 @@
     <string name="widget_preview_day_3">mer.</string>
     <string name="widget_preview_day_4">jeu.</string>
     <string name="widget_preview_day_5">ven.</string>
+    <string name="widget_radar_config_title">Widget radar</string>
+    <string name="widget_radar_config_close">Fermer</string>
+    <string name="widget_radar_config_save">Enregistrer</string>
+    <string name="widget_radar_config_animate_title">Animer le radar</string>
+    <string name="widget_radar_config_animate_summary">Boucle les images passées et prévues ; désactivé affiche une image fixe.</string>
+    <string name="widget_radar_config_time_range">Plage horaire</string>
+    <string name="widget_radar_config_now">Maintenant</string>
+    <string name="widget_radar_config_hours_short">h</string>
+    <string name="widget_radar_config_minutes_short">min</string>
+    <string name="widget_radar_config_past_fallback_note">Les radars sans prévision animent automatiquement le passé.</string>
+    <string name="widget_radar_config_top_display">Affichage en haut</string>
+    <string name="widget_radar_config_top_north">Nord (N)</string>
+    <string name="widget_radar_config_top_weather">Météo actuelle</string>
 </resources>

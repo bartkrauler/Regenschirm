@@ -33,7 +33,7 @@ use crate::biowetter::BiowetterReport;
 use crate::cache::Cache;
 use crate::fire_danger::FireDangerReport;
 use crate::pollen::PollenReport;
-use crate::radar::{Nowcast, RadarFrames, WIDGET_RADAR_FRAMES};
+use crate::radar::{Nowcast, RadarFrames, WidgetRadarRequest};
 use crate::report::DwdReport;
 use crate::storms::StormData;
 use crate::uv::OfficialUvReport;
@@ -742,10 +742,14 @@ pub fn radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames
 }
 
 /// Radar frames for the home-screen widget: providers fetch only the frames
-/// the widget shows (the current frame, one fallback past frame and up to
-/// five future frames) instead of the whole loop. DWD is served by the FFI
+/// needed for `request` instead of the whole loop. DWD is served by the FFI
 /// client's Bright Sky response and returns an error here.
-pub fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<RadarFrames> {
+pub fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    coverage: &str,
+    request: WidgetRadarRequest,
+) -> ApiResult<RadarFrames> {
     let now = Utc::now();
     let frames = match resolve(lat, lon).spec().radar {
         RadarHandler::DwdBrightSky => {
@@ -753,10 +757,10 @@ pub fn widget_radar_frames(lat: f64, lon: f64, coverage: &str) -> ApiResult<Rada
         }
         RadarHandler::None => Ok(RadarFrames::default()),
         RadarHandler::National { frames, widget } => match widget {
-            Some(widget) => widget(lat, lon, now),
+            Some(widget) => widget(lat, lon, now, request),
             None => frames(lat, lon),
         },
-        RadarHandler::Coverage { widget, .. } => widget(lat, lon, coverage, now),
+        RadarHandler::Coverage { widget, .. } => widget(lat, lon, coverage, now, request),
     }?;
-    Ok(finalize_widget_frames(frames, now, WIDGET_RADAR_FRAMES))
+    Ok(finalize_widget_frames(frames, now, request))
 }

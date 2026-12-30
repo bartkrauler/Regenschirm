@@ -44,6 +44,7 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import io.github.bartkrauler.regenschirm.MainActivity
+import io.github.bartkrauler.regenschirm.core.defaultRadarWidgetRequest
 import io.github.bartkrauler.regenschirm.core.fetchWidgetSnapshot
 import io.github.bartkrauler.regenschirm.core.invalidateWidgetSnapshotCache
 import io.github.bartkrauler.regenschirm.core.snapshotExpired
@@ -55,6 +56,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import uniffi.regenschirm_ffi.FfiWidgetRadarRequest
 import uniffi.regenschirm_ffi.FfiWidgetSnapshot
 import kotlin.math.roundToInt
 
@@ -317,6 +319,8 @@ fun openAppAction(metricKind: String? = null, focusRadar: Boolean = false): Acti
 /**
  * One shared snapshot for all six widgets. A refresh of several widgets in
  * quick succession fetches once, then reuses the answer for 30 seconds.
+ * Radar widgets with distinct time-window requests are cached independently
+ * so multiple configured radar widgets do not overwrite each other.
  */
 object WidgetDataCache {
     private val mutex = Mutex()
@@ -324,16 +328,24 @@ object WidgetDataCache {
     private val generation = java.util.concurrent.atomic.AtomicLong(0)
     private var cached: FfiWidgetSnapshot? = null
     private var cachedAt = 0L
-    private var cachedHasRadar = false
+    private val radarCached = LinkedHashMap<FfiWidgetRadarRequest, Pair<Long, FfiWidgetSnapshot>>()
 
     private val _latest = MutableStateFlow<FfiWidgetSnapshot?>(null)
     private val _latestWithRadar = MutableStateFlow<FfiWidgetSnapshot?>(null)
+    private val _latestByRadar = MutableStateFlow<Map<FfiWidgetRadarRequest, FfiWidgetSnapshot>>(emptyMap())
+    /** Generation at the last radar publish; when it lags [generation] (after
+     *  invalidate()) stale entries are dropped before a new snapshot is added. */
+    private val _latestByRadarGen = java.util.concurrent.atomic.AtomicLong(-1)
 
     /** The last answer of [get]. */
     internal val latest: StateFlow<FfiWidgetSnapshot?> = _latest
 
     /** The last answer of [get] that was fetched with the radar frames. */
     internal val latestWithRadar: StateFlow<FfiWidgetSnapshot?> = _latestWithRadar
+
+    /** The newest snapshot per radar request, mirroring the capped radar cache. */
+    internal val latestByRadar: StateFlow<Map<FfiWidgetRadarRequest, FfiWidgetSnapshot>> =
+        _latestByRadar
 
     /**
      * The newest snapshot as composition state. Glance keeps the session of a
@@ -344,9 +356,39 @@ object WidgetDataCache {
     fun observe(withRadar: Boolean = false): FfiWidgetSnapshot? =
         (if (withRadar) latestWithRadar else latest).collectAsState().value
 
-    private fun publish(snapshot: FfiWidgetSnapshot?, withRadar: Boolean): FfiWidgetSnapshot? {
+    @Composable
+    fun observe(radarRequest: FfiWidgetRadarRequest): FfiWidgetSnapshot? {
+        val byReq = _latestByRadar.collectAsState().value
+        val fallback = _latestWithRadar.collectAsState().value
+        return byReq[radarRequest] ?: fallback
+    }
+
+    private fun publish(
+        snapshot: FfiWidgetSnapshot?,
+        radarRequest: FfiWidgetRadarRequest?,
+    ): FfiWidgetSnapshot? {
         _latest.value = snapshot
-        if (withRadar) _latestWithRadar.value = snapshot
+        if (radarRequest != null) {
+            _latestWithRadar.value = snapshot
+            val byRadar = _latestByRadar.value.toMutableMap()
+            if (_latestByRadarGen.get() != generation.get()) {
+                // invalidate() bumped the generation: drop snapshots from the
+                // previous generation so an old city cannot linger.
+                byRadar.clear()
+                _latestByRadarGen.set(generation.get())
+            }
+            if (snapshot == null) {
+                byRadar.remove(radarRequest)
+            } else {
+                byRadar.remove(radarRequest)
+                byRadar[radarRequest] = snapshot
+                while (byRadar.size > 4) {
+                    val oldest = byRadar.keys.firstOrNull() ?: break
+                    byRadar.remove(oldest)
+                }
+            }
+            _latestByRadar.value = byRadar
+        }
         return snapshot
     }
 
@@ -356,7 +398,7 @@ object WidgetDataCache {
             generation.incrementAndGet()
             cached = null
             cachedAt = 0L
-            cachedHasRadar = false
+            radarCached.clear()
         }
         invalidateWidgetSnapshotCache()
     }
@@ -373,34 +415,76 @@ object WidgetDataCache {
         fetcher: suspend (Boolean) -> FfiWidgetSnapshot? = { withRadar ->
             fetchWidgetSnapshot(context, includeRadarImage = withRadar)
         },
+    ): FfiWidgetSnapshot? = getForRequest(
+        context = context,
+        maxAgeMs = maxAgeMs,
+        radarRequest = if (includeRadarImage) defaultRadarWidgetRequest() else null,
+        nowMs = nowMs,
+        fetcher = { req -> fetcher(req != null) },
+    )
+
+    suspend fun getForRequest(
+        context: Context,
+        maxAgeMs: Long = 30_000L,
+        radarRequest: FfiWidgetRadarRequest? = null,
+        nowMs: () -> Long = SystemClock::elapsedRealtime,
+        fetcher: suspend (FfiWidgetRadarRequest?) -> FfiWidgetSnapshot? = { req ->
+            fetchWidgetSnapshot(context, includeRadarImage = req != null, radarRequest = req)
+        },
     ): FfiWidgetSnapshot? = mutex.withLock {
         // A location/settings change during the fetch must not publish the old
         // city, so retry once against the new generation instead of returning
         // null (which would blank every widget).
         repeat(2) {
             val startGen = synchronized(lock) {
-                val current = cached
-                if (current != null &&
-                    nowMs() - cachedAt <= maxAgeMs &&
-                    (!includeRadarImage || cachedHasRadar)
-                ) {
-                    return@withLock current
+                val now = nowMs()
+                if (radarRequest == null) {
+                    val current = cached
+                    if (current != null && now - cachedAt <= maxAgeMs) {
+                        return@withLock current
+                    }
+                } else {
+                    val exact = radarCached[radarRequest]
+                    if (exact != null && now - exact.first <= maxAgeMs) {
+                        return@withLock exact.second
+                    }
+                    // Static radar widgets only need `radarNow`, which every fresh
+                    // radar snapshot already carries.
+                    if (radarRequest.maxFrames <= 1u) {
+                        val anyFresh = radarCached.values.lastOrNull { now - it.first <= maxAgeMs }
+                        if (anyFresh != null) {
+                            return@withLock publish(anyFresh.second, radarRequest)
+                        }
+                    }
                 }
                 generation.get()
             }
-            val fresh = fetcher(includeRadarImage)
+            val fresh = fetcher(radarRequest)
             synchronized(lock) {
                 if (startGen == generation.get()) {
                     // An offline snapshot older than a day is hidden, not shown
                     // as if it were live — and never cached as if it were fresh.
                     val usableFresh = fresh?.takeUnless { snapshotExpired(it) }
                     if (usableFresh != null) {
+                        val storedAt = nowMs()
                         cached = usableFresh
-                        cachedAt = nowMs()
-                        cachedHasRadar = includeRadarImage
+                        cachedAt = storedAt
+                        if (radarRequest != null) {
+                            radarCached.remove(radarRequest)
+                            radarCached[radarRequest] = storedAt to usableFresh
+                            while (radarCached.size > 4) {
+                                val oldest = radarCached.keys.firstOrNull() ?: break
+                                radarCached.remove(oldest)
+                            }
+                        }
                     }
-                    val usable = usableFresh ?: cached?.takeUnless { snapshotExpired(it) }
-                    return@withLock publish(usable, includeRadarImage)
+                    val fallback = if (radarRequest != null) {
+                        radarCached[radarRequest]?.second ?: cached
+                    } else {
+                        cached
+                    }
+                    val usable = usableFresh ?: fallback?.takeUnless { snapshotExpired(it) }
+                    return@withLock publish(usable, radarRequest)
                 }
             }
         }

@@ -22,11 +22,19 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.regenschirm_ffi.FfiAppSettings
+import uniffi.regenschirm_ffi.FfiWidgetRadarRequest
 import uniffi.regenschirm_ffi.FfiWidgetSnapshot
 import uniffi.regenschirm_ffi.RegenschirmClient
 
+/** Default radar widget fetch window: now to +2 h (mirrors to past on past-only radars). */
+fun defaultRadarWidgetRequest(): FfiWidgetRadarRequest = FfiWidgetRadarRequest(
+    startMin = 0,
+    endMin = 120,
+    maxFrames = 6u,
+)
+
 private data class WidgetSnapshotKey(
-    val includeRadarImage: Boolean,
+    val radarRequest: FfiWidgetRadarRequest?,
     val lat: Double,
     val lon: Double,
     val place: String,
@@ -39,7 +47,8 @@ private data class WidgetSnapshotKey(
 private val snapshotMutex = Mutex()
 private const val CACHE_TTL_MS = 60_000L
 private const val MAX_SNAPSHOT_AGE_MS = 24 * 60 * 60 * 1000L
-@Volatile private var cachedKey: WidgetSnapshotKey? = null
+private const val MAX_CACHED_KEYS = 4
+private val cachedEntries = LinkedHashMap<WidgetSnapshotKey, Pair<Long, FfiWidgetSnapshot>>()
 @Volatile private var cachedAt = 0L
 @Volatile private var cachedSnapshot: FfiWidgetSnapshot? = null
 private val cacheGeneration = java.util.concurrent.atomic.AtomicLong(0)
@@ -139,19 +148,28 @@ suspend fun awaitWidgetSnapshot(
         isFresh = { SystemClock.elapsedRealtime() - cachedAt < CACHE_TTL_MS },
         scope = refreshScope,
         coordinator = refreshCoordinator,
-    ) { fetchWidgetSnapshotResult(appContext, includeRadarImage) }
+    ) {
+        fetchWidgetSnapshotResult(
+            appContext,
+            if (includeRadarImage) defaultRadarWidgetRequest() else null,
+        )
+    }
 }
 
 /**
  * Shared widget/tile/complication snapshot fetch for phone and watch: manual
  * city or the last stored device fix, then the Rust core renders all texts.
  */
-suspend fun fetchWidgetSnapshot(context: Context, includeRadarImage: Boolean = false): FfiWidgetSnapshot? =
-    fetchWidgetSnapshotResult(context, includeRadarImage).first
+suspend fun fetchWidgetSnapshot(
+    context: Context,
+    includeRadarImage: Boolean = false,
+    radarRequest: FfiWidgetRadarRequest? = if (includeRadarImage) defaultRadarWidgetRequest() else null,
+): FfiWidgetSnapshot? =
+    fetchWidgetSnapshotResult(context, radarRequest).first
 
 private suspend fun fetchWidgetSnapshotResult(
     context: Context,
-    includeRadarImage: Boolean,
+    radarRequest: FfiWidgetRadarRequest?,
 ): Pair<FfiWidgetSnapshot?, Boolean> {
     val repo = SettingsRepository(context)
     val settings = runCatching { repo.settings.first() }.getOrNull() ?: return null to false
@@ -160,15 +178,19 @@ private suspend fun fetchWidgetSnapshotResult(
     val language = SystemLocale.systemLanguage(context)
     val clock12h = SystemLocale.isClock12h(context)
     val key = WidgetSnapshotKey(
-        includeRadarImage, coords.first, coords.second, place, settings, language, clock12h,
+        radarRequest, coords.first, coords.second, place, settings, language, clock12h,
     )
     val cacheGen = cacheGeneration.get()
     return snapshotMutex.withLock {
-        val hit = cachedSnapshot
-        if (hit != null && cachedKey == key && cachedGeneration == cacheGen &&
-            SystemClock.elapsedRealtime() - cachedAt < CACHE_TTL_MS && !snapshotExpired(hit)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (cachedGeneration != cacheGen) {
+            cachedEntries.clear()
+        }
+        val hit = cachedEntries[key]
+        if (hit != null &&
+            nowElapsed - hit.first < CACHE_TTL_MS && !snapshotExpired(hit.second)
         ) {
-            return@withLock hit to false
+            return@withLock hit.second to false
         }
         val snapshot = withContext(Dispatchers.IO) {
             runCatching {
@@ -179,16 +201,22 @@ private suspend fun fetchWidgetSnapshotResult(
                         settings,
                         language,
                         clock12h,
-                        includeRadarImage,
+                        radarRequest,
                     )
                 }
             }.getOrNull()
         }
         val usable = snapshot?.takeUnless { snapshotExpired(it) }
         if (usable != null && cacheGeneration.get() == cacheGen) {
-            cachedKey = key
+            val storedAt = SystemClock.elapsedRealtime()
+            cachedEntries.remove(key)
+            cachedEntries[key] = storedAt to usable
+            while (cachedEntries.size > MAX_CACHED_KEYS) {
+                val oldestKey = cachedEntries.keys.firstOrNull() ?: break
+                cachedEntries.remove(oldestKey)
+            }
             cachedGeneration = cacheGen
-            cachedAt = SystemClock.elapsedRealtime()
+            cachedAt = storedAt
             cachedSnapshot = usable
             return@withLock usable to true
         }

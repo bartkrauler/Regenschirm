@@ -19,4 +19,17 @@
     <string name="widget_preview_day_3">śr.</string>
     <string name="widget_preview_day_4">czw.</string>
     <string name="widget_preview_day_5">pt.</string>
+    <string name="widget_radar_config_title">Widget radaru</string>
+    <string name="widget_radar_config_close">Zamknij</string>
+    <string name="widget_radar_config_save">Zapisz</string>
+    <string name="widget_radar_config_animate_title">Animuj radar</string>
+    <string name="widget_radar_config_animate_summary">Odtwarza przeszłe i prognozowane klatki deszczu; wyłączone pokazuje statyczny obraz.</string>
+    <string name="widget_radar_config_time_range">Zakres czasu</string>
+    <string name="widget_radar_config_now">Teraz</string>
+    <string name="widget_radar_config_hours_short">godz.</string>
+    <string name="widget_radar_config_minutes_short">min</string>
+    <string name="widget_radar_config_past_fallback_note">Radary bez prognozy automatycznie animują przeszłość.</string>
+    <string name="widget_radar_config_top_display">Górny element</string>
+    <string name="widget_radar_config_top_north">Północ (N)</string>
+    <string name="widget_radar_config_top_weather">Bieżąca pogoda</string>
 </resources>

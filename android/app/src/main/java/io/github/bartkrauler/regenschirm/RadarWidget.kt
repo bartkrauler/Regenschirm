@@ -10,6 +10,7 @@
 package io.github.bartkrauler.regenschirm
 
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.view.View
@@ -29,6 +30,7 @@ import androidx.glance.action.clickable
 import androidx.glance.appwidget.AndroidRemoteViews
 import androidx.glance.appwidget.ExperimentalGlanceRemoteViewsApi
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
@@ -48,6 +50,7 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.TextAlign
 import androidx.glance.unit.ColorProvider
+import io.github.bartkrauler.regenschirm.core.weatherIconRes
 import io.github.bartkrauler.regenschirm.ui.BaseRegenschirmWidgetReceiver
 import io.github.bartkrauler.regenschirm.widget.ExpressiveWidgetBox
 import io.github.bartkrauler.regenschirm.widget.RegenschirmWidgetTheme
@@ -60,22 +63,28 @@ import io.github.bartkrauler.regenschirm.widget.StaleNote
 import io.github.bartkrauler.regenschirm.widget.WidgetText
 import io.github.bartkrauler.regenschirm.widget.openAppAction
 import io.github.bartkrauler.regenschirm.widget.shortPlace
+import io.github.bartkrauler.regenschirm.widget.shortTemp
 import io.github.bartkrauler.regenschirm.widget.widgetIsDark
 import io.github.bartkrauler.regenschirm.widget.widgetLabelStyle
 import io.github.bartkrauler.regenschirm.widget.widgetSurfacePalette
+import uniffi.regenschirm_ffi.FfiRadarWidgetFrame
 import uniffi.regenschirm_ffi.FfiWidgetSnapshot
 import kotlin.math.roundToInt
 
-/** Widget 5 — radar scope with up to six animated DWD rain frames. */
+/** Widget 5 — configurable radar scope with up to six animated rain frames. */
 class RadarWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        WidgetDataCache.get(context, includeRadarImage = true)
+        val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }
+            .getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
+        val initialConfig = RadarWidgetConfigStore.get(context, appWidgetId)
+        WidgetDataCache.getForRequest(context, radarRequest = initialConfig.toFfiRequest())
         provideContent {
-            val snapshot = WidgetDataCache.observe(withRadar = true)
+            val config = RadarWidgetConfigStore.observe(context, appWidgetId)
+            val snapshot = WidgetDataCache.observe(config.toFfiRequest())
             RegenschirmWidgetTheme {
-                RadarWidgetContent(snapshot)
+                RadarWidgetContent(snapshot, config)
             }
         }
     }
@@ -83,7 +92,26 @@ class RadarWidget : GlanceAppWidget() {
 
 class RadarWidgetReceiver : BaseRegenschirmWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = RadarWidget()
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        RadarWidgetConfigStore.delete(context, appWidgetIds)
+    }
 }
+
+internal fun shouldAnimateRadar(
+    config: RadarWidgetConfig,
+    frames: List<FfiRadarWidgetFrame>,
+): Boolean = config.animate &&
+    frames.size >= 2 &&
+    frames.any { WidgetRadarRenderer.hasVisibleRain(it.image) }
+
+internal fun shouldShowWeatherTopOverlay(
+    config: RadarWidgetConfig,
+    snapshot: FfiWidgetSnapshot?,
+): Boolean = config.topOverlay == RadarTopOverlay.WEATHER &&
+    snapshot != null &&
+    shortTemp(snapshot.tempText) != "–"
 
 internal enum class RadarLayoutMode { CIRCLE, RECTANGULAR, WIDE }
 
@@ -120,7 +148,7 @@ internal fun radarCornerRadiusPx(
 
 @OptIn(ExperimentalGlanceRemoteViewsApi::class)
 @Composable
-private fun RadarWidgetContent(snapshot: FfiWidgetSnapshot?) {
+private fun RadarWidgetContent(snapshot: FfiWidgetSnapshot?, config: RadarWidgetConfig) {
     val civil = snapshot?.hasActiveCivilAlert == true
     val context = LocalContext.current
     val size = LocalSize.current
@@ -149,6 +177,7 @@ private fun RadarWidgetContent(snapshot: FfiWidgetSnapshot?) {
                 Box(modifier = GlanceModifier.size(side)) {
                     RadarOrb(
                         snapshot = snapshot,
+                        config = config,
                         dark = dark,
                         description = description,
                         width = side,
@@ -176,6 +205,7 @@ private fun RadarWidgetContent(snapshot: FfiWidgetSnapshot?) {
             ) {
                 RadarOrb(
                     snapshot = snapshot,
+                    config = config,
                     dark = dark,
                     description = description,
                     width = size.width,
@@ -207,6 +237,7 @@ private fun RadarWidgetContent(snapshot: FfiWidgetSnapshot?) {
             ) {
                 RadarOrb(
                     snapshot = snapshot,
+                    config = config,
                     dark = dark,
                     description = description,
                     width = orbSize,
@@ -296,6 +327,7 @@ private fun RadarPill(
 @Composable
 private fun RadarOrb(
     snapshot: FfiWidgetSnapshot?,
+    config: RadarWidgetConfig,
     dark: Boolean,
     description: String,
     width: Dp,
@@ -306,12 +338,13 @@ private fun RadarOrb(
 ) {
     val context = LocalContext.current
     val frames = snapshot?.radarFrames.orEmpty()
-    // A flipper with a single or fully transparent frame gains nothing over a static image.
-    val animate = frames.size >= 2 && frames.any { WidgetRadarRenderer.hasVisibleRain(it.image) }
+    // A flipper with animation disabled, a single frame, or fully transparent
+    // frames gains nothing over a static image.
+    val animate = shouldAnimateRadar(config, frames)
     if (animate) {
         AndroidRemoteViews(
             remoteViews = radarRemoteViews(
-                context, snapshot!!, dark, width, height, rectangular, cornerRadius,
+                context, snapshot!!, config, dark, width, height, rectangular, cornerRadius,
             ),
             modifier = modifier,
         )
@@ -321,6 +354,8 @@ private fun RadarOrb(
         val radiusPx = radarCornerRadiusPx(
             cornerRadius, width, height, pxW, pxH, density, rectangular,
         )
+        val textColor = ColorProvider(if (dark) Color(0xE6FFFFFF) else Color(0xEB075985))
+        val pillBg = ColorProvider(if (dark) Color(0xCD082F49) else Color(0xE6FFFFFF))
         Box(modifier = modifier, contentAlignment = Alignment.TopCenter) {
             Image(
                 provider = ImageProvider(
@@ -330,13 +365,38 @@ private fun RadarOrb(
                 contentScale = ContentScale.Fit,
                 modifier = GlanceModifier.fillMaxSize(),
             )
-            WidgetText(
-                "N",
-                civilAlert = false,
-                style = widgetLabelStyle(11, FontWeight.Bold),
-                color = ColorProvider(if (dark) Color(0xE6FFFFFF) else Color(0xEB075985)),
-                modifier = GlanceModifier.padding(top = 6.dp),
-            )
+            if (shouldShowWeatherTopOverlay(config, snapshot)) {
+                Box(modifier = GlanceModifier.padding(top = 6.dp)) {
+                    Row(
+                        modifier = GlanceModifier
+                            .cornerRadius(999.dp)
+                            .background(pillBg)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Image(
+                            provider = ImageProvider(weatherIconRes(snapshot!!.icon)),
+                            contentDescription = snapshot.condition,
+                            modifier = GlanceModifier.size(14.dp),
+                        )
+                        Spacer(GlanceModifier.width(3.dp))
+                        WidgetText(
+                            shortTemp(snapshot.tempText),
+                            civilAlert = false,
+                            style = widgetLabelStyle(11, FontWeight.Bold),
+                            color = textColor,
+                        )
+                    }
+                }
+            } else {
+                WidgetText(
+                    "N",
+                    civilAlert = false,
+                    style = widgetLabelStyle(11, FontWeight.Bold),
+                    color = textColor,
+                    modifier = GlanceModifier.padding(top = 6.dp),
+                )
+            }
         }
     }
 }
@@ -345,11 +405,12 @@ private fun RadarOrb(
  * Six PNG icons in a ViewFlipper: the launcher animates the rain frames on its
  * own, between our normal 30-minute widget updates. PNG data keeps the binder
  * payload at a few dozen KB instead of several MB of raw bitmaps; the frame
- * time labels are native TextViews layered over each frame.
+ * time labels and top overlay are native views layered over the scope.
  */
-private fun radarRemoteViews(
+internal fun radarRemoteViews(
     context: Context,
     snapshot: FfiWidgetSnapshot,
+    config: RadarWidgetConfig,
     dark: Boolean,
     width: Dp,
     height: Dp,
@@ -390,7 +451,7 @@ private fun radarRemoteViews(
     if (frames.isNotEmpty()) {
         frameIds.forEachIndexed { slot, id ->
             // Extra slots repeat the newest frame instead of the oldest, so
-            // the loop ends on "now" rather than jumping back in time.
+            // the loop ends on the last frame rather than jumping back in time.
             val frame = frames[if (slot < frames.size) slot else frames.lastIndex]
             views.setImageViewIcon(
                 id,
@@ -412,6 +473,15 @@ private fun radarRemoteViews(
             WidgetRadarRenderer.renderForeground(layerW, layerH),
         ),
     )
+    if (shouldShowWeatherTopOverlay(config, snapshot)) {
+        views.setViewVisibility(R.id.radar_north_label, View.GONE)
+        views.setViewVisibility(R.id.radar_weather_badge, View.VISIBLE)
+        views.setImageViewResource(R.id.radar_weather_icon, weatherIconRes(snapshot.icon))
+        views.setTextViewText(R.id.radar_weather_temp, shortTemp(snapshot.tempText))
+    } else {
+        views.setViewVisibility(R.id.radar_north_label, View.VISIBLE)
+        views.setViewVisibility(R.id.radar_weather_badge, View.GONE)
+    }
     val intent = Intent(context, MainActivity::class.java).apply {
         putExtra(MainActivity.EXTRA_FOCUS_RADAR, true)
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

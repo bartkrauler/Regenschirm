@@ -90,32 +90,79 @@ use chrono::{DateTime, Duration, FixedOffset, Utc};
             .collect();
         let now = DateTime::parse_from_rfc3339("2026-11-22T23:12:00+01:00")
             .unwrap().with_timezone(&Utc);
-        // Current index is 2: three fallback past frames + current + future picks.
-        assert_eq!(
-            widget_fetch_indices(&timestamps, now, 6, WIDGET_FALLBACK_5MIN),
-            vec![0, 1, 2, 5, 8, 11],
-        );
-        assert_eq!(widget_fetch_indices(&timestamps, now, 6, 1), vec![1, 2, 5, 8, 11]);
+        // Current index is 2: fallback past frames + current + evenly spaced future picks.
+        let with_3 = widget_fetch_indices(&timestamps, now, 6, WIDGET_FALLBACK_5MIN);
+        assert!(with_3.starts_with(&[0, 1, 2]));
+        assert_eq!(*with_3.last().unwrap(), 11);
+        let with_1 = widget_fetch_indices(&timestamps, now, 6, 1);
+        assert!(with_1.starts_with(&[1, 2]));
+        assert_eq!(*with_1.last().unwrap(), 11);
         // All future: nothing to fall back to, do not fetch forecast-only data.
         let future = timestamps[3..].to_vec();
         assert!(widget_fetch_indices(&future, now, 6, 3).is_empty());
     }
 
     #[test]
-    fn widget_radar_indices_pick_now_and_fifteen_minute_steps() {
-        let start = DateTime::parse_from_rfc3339("2026-11-22T23:00:00+01:00").unwrap();
-        let timestamps: Vec<String> = (0..27)
+    fn widget_radar_indices_handle_future_past_and_custom_windows() {
+        // 49 frames at 5-minute steps: -2 h .. +2 h around index 24 (23:10).
+        let start = DateTime::parse_from_rfc3339("2026-11-22T21:10:00+01:00").unwrap();
+        let timestamps: Vec<String> = (0..49)
             .map(|i| (start + Duration::minutes(5 * i)).to_rfc3339())
             .collect();
         let now = DateTime::parse_from_rfc3339("2026-11-22T23:12:00+01:00")
             .unwrap().with_timezone(&Utc);
-        let picks = select_widget_radar_indices(&timestamps, now, 6);
-        assert_eq!(picks, vec![2, 5, 8, 11, 14, 17]);
-        // Fewer frames than requested: no duplicates, just stop at the end.
-        let short = select_widget_radar_indices(&timestamps[..5], now, 6);
-        assert_eq!(short, vec![2]);
+
+        // Default window (0..+120): starts at now (24), ends at +120 (48), 6 frames.
+        let future_picks = select_widget_radar_indices(&timestamps, now, 6);
+        assert_eq!(future_picks.len(), 6);
+        assert_eq!(future_picks[0], 24);
+        assert_eq!(*future_picks.last().unwrap(), 48);
+
+        // Custom past-only window (-60..0): starts at 12, ends at 24, 6 frames.
+        let past_req = WidgetRadarRequest::new(-60, 0, 6);
+        let past_picks = select_widget_radar_indices_for(&timestamps, now, past_req);
+        assert_eq!(past_picks.len(), 6);
+        assert_eq!(past_picks[0], 12);
+        assert_eq!(*past_picks.last().unwrap(), 24);
+
+        // Custom symmetric window (-60..+60): includes endpoints and always contains now (24).
+        let both_req = WidgetRadarRequest::new(-60, 60, 6);
+        let both_picks = select_widget_radar_indices_for(&timestamps, now, both_req);
+        assert_eq!(both_picks.len(), 6);
+        assert_eq!(both_picks[0], 12);
+        assert_eq!(*both_picks.last().unwrap(), 36);
+        assert!(both_picks.contains(&24), "must include now: {both_picks:?}");
+
+        // Static request (max_frames = 1): returns only now.
+        let static_picks = select_widget_radar_indices_for(
+            &timestamps, now, WidgetRadarRequest::new(-60, 60, 1),
+        );
+        assert_eq!(static_picks, vec![24]);
+
+        // Past-only radar (like NWS New York, 10-min steps, -110..0):
+        // default future window automatically mirrors into the past and animates!
+        let nws_start = DateTime::parse_from_rfc3339("2026-11-22T21:20:00+01:00").unwrap();
+        let nws_ts: Vec<String> = (0..12)
+            .map(|i| (nws_start + Duration::minutes(10 * i)).to_rfc3339())
+            .collect();
+        let nws_picks = select_widget_radar_indices(&nws_ts, now, 6);
+        assert_eq!(nws_picks.len(), 6);
+        assert_eq!(nws_picks[0], 0);
+        assert_eq!(*nws_picks.last().unwrap(), 11);
+
+        // Past-only radar with shorter future window (0..+60) mirrors to -60..0.
+        let nws_60 = select_widget_radar_indices_for(
+            &nws_ts, now, WidgetRadarRequest::new(0, 60, 6),
+        );
+        assert_eq!(nws_60.len(), 6);
+        assert_eq!(nws_60[0], 5); // 22:10 = -60 min
+        assert_eq!(*nws_60.last().unwrap(), 11); // 23:10 = now
+
+        // Edge cases
         assert!(select_widget_radar_indices(&[], now, 6).is_empty());
         assert!(select_widget_radar_indices(&timestamps, now, 0).is_empty());
+        // Single-frame radar (e.g. ARSO): returns that single frame.
+        assert_eq!(select_widget_radar_indices(&timestamps[24..25], now, 6), vec![0]);
     }
 
     #[test]

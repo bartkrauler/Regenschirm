@@ -18,7 +18,7 @@ use crate::pollen::distance_km;
 use crate::provider::{finite_f64, limit_radar_frames, ProviderId};
 use crate::provider::nws::compass_deg_pub;
 use crate::radar::{
-    Nowcast, RadarFrameData, RadarFrames, WIDGET_FALLBACK_6_10MIN, WIDGET_RADAR_FRAMES,
+    Nowcast, RadarFrameData, RadarFrames, WIDGET_FALLBACK_6_10MIN, WidgetRadarRequest,
 };
 use crate::report::{ReportForecast, TextReport};
 use crate::uv::OfficialUvReport;
@@ -663,8 +663,9 @@ pub(crate) fn widget_radar_frames(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
+    request: WidgetRadarRequest,
 ) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
+    radar_frames_limited(lat, lon, coverage, now, Some(request))
 }
 
 fn radar_frames_limited(
@@ -672,7 +673,7 @@ fn radar_frames_limited(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
-    max_frames: Option<usize>,
+    widget: Option<WidgetRadarRequest>,
 ) -> ApiResult<RadarFrames> {
     // ECCC composites update every 6 minutes; fetch 20 past frames (2 h) and
     // 10 extrapolated frames (1 h) in local timestamps.
@@ -684,11 +685,11 @@ fn radar_frames_limited(
     for i in 1..=10 {
         jobs.push((floor6 + Duration::minutes(6 * i), "Radar_1km_RainPrecipRate-Extrapolation"));
     }
-    if max_frames.is_some() {
+    if widget.is_some() {
         let timestamps: Vec<String> = jobs.iter()
             .map(|(t, _)| crate::provider::to_local_rfc3339(&t.to_rfc3339(), ProviderId::Eccc, lat, lon))
             .collect();
-        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames, WIDGET_FALLBACK_6_10MIN);
+        jobs = limit_radar_frames(jobs, &timestamps, now, widget, WIDGET_FALLBACK_6_10MIN);
     }
     let frames = fetch_frames(lat, lon, coverage, &jobs);
     if frames.is_empty() {
