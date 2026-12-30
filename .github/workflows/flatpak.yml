@@ -47,6 +47,34 @@ jobs:
           cache: true
           upload-artifact: true
 
+      - name: Package Linux release tarball
+        run: |
+          set -euo pipefail
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          ostree refs --repo=public/repo > "$stage/refs.txt"
+          ref=$(grep -m1 '^app/io\.github\.bartkrauler\.Regenschirm/x86_64/' "$stage/refs.txt")
+          test -n "$ref"
+          ostree checkout --repo=public/repo --user-mode "$ref" "$stage/checkout"
+          mv "$stage/checkout/files" "$stage/regenschirm"
+          test -x "$stage/regenschirm/bin/regenschirm"
+          test -n "$(find "$stage/regenschirm" -maxdepth 3 -name 'libshumate-1.0.so*' -print -quit)"
+          test -n "$(find "$stage/regenschirm" -maxdepth 3 -name 'libprotobuf-c.so*' -print -quit)"
+          test -f "$stage/regenschirm/share/glib-2.0/schemas/gschemas.compiled"
+          tarball="Regenschirm-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$tarball" -C "$stage" regenschirm
+          tar -tzf "$tarball" > "$stage/tar.list"
+          grep -qx 'regenschirm/bin/regenschirm' "$stage/tar.list"
+          grep -qx 'regenschirm/share/icons/hicolor/scalable/actions/rain-symbolic.svg' "$stage/tar.list"
+          awk '!/^regenschirm\// { exit 1 }' "$stage/tar.list"
+
+      - name: Upload Linux tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-tarball
+          path: Regenschirm-${{ github.ref_name }}-linux-x86_64.tar.gz
+          if-no-files-found: error
+
       - name: Update repository metadata
         run: |
           flatpak build-update-repo public/repo
@@ -417,6 +445,11 @@ jobs:
         with:
           name: bundle
 
+      - name: Download Linux tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-tarball
+
       - name: Download APKs
         if: needs.android.result == 'success'
         uses: actions/download-artifact@v4
@@ -435,9 +468,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           bundle="Regenschirm-${GITHUB_REF_NAME}-x86_64.flatpak"
+          tarball="Regenschirm-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          test -f "$tarball"
           phone_apk="Regenschirm-${GITHUB_REF_NAME}-android.apk"
           wear_apk="Regenschirm-${GITHUB_REF_NAME}-wear.apk"
-          assets=("$bundle")
+          assets=("$bundle" "$tarball")
           if [ -f "$phone_apk" ]; then
             assets+=("$phone_apk")
           fi
