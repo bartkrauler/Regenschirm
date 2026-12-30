@@ -139,7 +139,6 @@ suspend fun awaitWidgetSnapshot(
     includeRadarImage: Boolean = false,
     timeoutMs: Long = REFRESH_TIMEOUT_MS,
     onTimeout: (() -> Unit)? = null,
-    radarRequest: FfiWidgetRadarRequest? = if (includeRadarImage) defaultRadarWidgetRequest() else null,
 ): FfiWidgetSnapshot? {
     val appContext = context.applicationContext
     return awaitSnapshotValue(
@@ -149,7 +148,12 @@ suspend fun awaitWidgetSnapshot(
         isFresh = { SystemClock.elapsedRealtime() - cachedAt < CACHE_TTL_MS },
         scope = refreshScope,
         coordinator = refreshCoordinator,
-    ) { fetchWidgetSnapshotResult(appContext, radarRequest) }
+    ) {
+        fetchWidgetSnapshotResult(
+            appContext,
+            if (includeRadarImage) defaultRadarWidgetRequest() else null,
+        )
+    }
 }
 
 /**

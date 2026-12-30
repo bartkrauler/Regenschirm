@@ -1211,12 +1211,20 @@ impl RegenschirmClient {
                     return;
                 }
                 let now = chrono::Local::now();
-                let past_min = radar_req.map_or(15i64, |r| i64::from((-r.start_min).max(15)));
+                // Every past-range widget shares one full -2 h window (mirroring
+                // the always-120 future strip) so distinct start offsets never
+                // key the cache with different date/last ranges.
+                let past_window = radar_req.is_some_and(|r| r.start_min < 0);
+                let past_min = if past_window {
+                    i64::from(radar::WidgetRadarRequest::MAX_OFFSET_MIN)
+                } else {
+                    15i64
+                };
                 let future_min = radar_req.map_or(120i64, |r| i64::from(r.end_min.max(120)));
                 // Phone widgets need the 50 km scope image; Wear OS only needs
                 // the cheap 20 km point samples for the rain nowcast.
                 let (cache_name, distance) = match radar_req {
-                    Some(_) if past_min > 15 => ("widget_radar_50km_past", 50_000),
+                    Some(_) if past_window => ("widget_radar_50km_past", 50_000),
                     Some(_) => ("widget_radar_50km", 50_000),
                     None => ("widget_radar_20km", 20_000),
                 };

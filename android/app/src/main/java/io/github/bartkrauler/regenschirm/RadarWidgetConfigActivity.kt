@@ -51,7 +51,8 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -127,6 +128,19 @@ internal fun adjustRadarRange(
     return start to end
 }
 
+/** Survives configuration changes so rotation keeps unsaved edits intact. */
+private val radarConfigSaver = listSaver<RadarWidgetConfig, Any>(
+    save = { listOf(it.animate, it.startOffsetMin, it.endOffsetMin, it.topOverlay.key) },
+    restore = {
+        RadarWidgetConfig(
+            animate = it[0] as Boolean,
+            startOffsetMin = it[1] as Int,
+            endOffsetMin = it[2] as Int,
+            topOverlay = RadarTopOverlay.fromKey(it[3] as String),
+        )
+    },
+)
+
 class RadarWidgetConfigActivity : ComponentActivity() {
     private var saving by mutableStateOf(false)
 
@@ -167,7 +181,6 @@ class RadarWidgetConfigActivity : ComponentActivity() {
         if (saving) return
         saving = true
         val normalized = config.normalized()
-        RadarWidgetConfigStore.save(this, appWidgetId, normalized)
         val appContext = applicationContext
         lifecycleScope.launch {
             try {
@@ -180,6 +193,9 @@ class RadarWidgetConfigActivity : ComponentActivity() {
                     } catch (_: Exception) {
                         // The widget redraw falls back to its cached/offline rendering.
                     }
+                    // Save only after the fetch resolves: cancelling/Back during
+                    // the fetch must not overwrite prefs or orphan keys.
+                    RadarWidgetConfigStore.save(applicationContext, appWidgetId, normalized)
                     try {
                         val glanceId = GlanceAppWidgetManager(appContext).getGlanceIdBy(appWidgetId)
                         RadarWidget().update(appContext, glanceId)
@@ -206,7 +222,9 @@ private fun RadarWidgetConfigScreen(
     onCancel: () -> Unit,
     onSave: (RadarWidgetConfig) -> Unit,
 ) {
-    var config by remember { mutableStateOf(initialConfig.normalized()) }
+    var config by rememberSaveable(stateSaver = radarConfigSaver) {
+        mutableStateOf(initialConfig.normalized())
+    }
     val nowLabel = stringResource(R.string.widget_radar_config_now)
     val hoursShort = stringResource(R.string.widget_radar_config_hours_short)
     val minutesShort = stringResource(R.string.widget_radar_config_minutes_short)

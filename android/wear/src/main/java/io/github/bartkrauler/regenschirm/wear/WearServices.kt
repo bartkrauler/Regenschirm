@@ -33,12 +33,12 @@ class RegenschirmTileService : Material3TileService() {
         requestParams: RequestBuilders.TileRequest,
     ): TileBuilders.Tile {
         val scopeRef = this
-        val snapshot = awaitWidgetSnapshot(applicationContext, onTimeout = {
+        val snapshot = awaitWidgetSnapshot(applicationContext) {
             runCatching {
                 TileService.getUpdater(applicationContext)
                     .requestUpdate(RegenschirmTileService::class.java)
             }
-        })
+        }
         val temp = snapshot?.tempText?.ifBlank { "–" } ?: "–"
         val preview = snapshot?.nextHours?.take(4)?.joinToString("  ") { hour ->
             "${hour.timeText} ${hour.tempText ?: "–"}"
@@ -75,9 +75,9 @@ class TemperatureComplicationService : SuspendingComplicationDataSourceService()
     override suspend fun onComplicationRequest(
         request: ComplicationRequest,
     ): ComplicationData {
-        val snapshot = awaitWidgetSnapshot(applicationContext, onTimeout = {
+        val snapshot = awaitWidgetSnapshot(applicationContext) {
             requestComplicationUpdate(TemperatureComplicationService::class.java)
-        })
+        }
         val temp = snapshot?.tempC
         val tempText = snapshot?.tempText?.ifBlank { "–" } ?: "–"
         val tapIntent = complicationTapIntent()
@@ -119,9 +119,9 @@ class RainComplicationService : SuspendingComplicationDataSourceService() {
     override suspend fun onComplicationRequest(
         request: ComplicationRequest,
     ): ComplicationData {
-        val snapshot = awaitWidgetSnapshot(applicationContext, onTimeout = {
+        val snapshot = awaitWidgetSnapshot(applicationContext) {
             requestComplicationUpdate(RainComplicationService::class.java)
-        })
+        }
         val text = snapshot?.rainNowcastShort ?: snapshot?.stormNowcastShort ?: "–"
         return ShortTextComplicationData.Builder(
             PlainComplicationText.Builder(text).build(),
@@ -145,9 +145,9 @@ class UvAqiPollenComplicationService : SuspendingComplicationDataSourceService()
     override suspend fun onComplicationRequest(
         request: ComplicationRequest,
     ): ComplicationData {
-        val snapshot = awaitWidgetSnapshot(applicationContext, onTimeout = {
+        val snapshot = awaitWidgetSnapshot(applicationContext) {
             requestComplicationUpdate(UvAqiPollenComplicationService::class.java)
-        })
+        }
         val uv = snapshot?.uvIndex
         val aqi = snapshot?.aqi
         val tapIntent = complicationTapIntent()

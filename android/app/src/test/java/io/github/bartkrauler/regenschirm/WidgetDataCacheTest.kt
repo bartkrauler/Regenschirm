@@ -173,6 +173,54 @@ class WidgetDataCacheTest {
     }
 
     @Test
+    fun nullOrExpiredRadarSnapshotClearsRequestEntry() = runBlocking {
+        var clock = 1_000L
+        val req = FfiWidgetRadarRequest(startMin = -120, endMin = 0, maxFrames = 6u)
+        WidgetDataCache.getForRequest(context, 30_000L, req, { clock }) {
+            fakeSnapshot("Berlin", savedAt = System.currentTimeMillis() / 1000L)
+        }
+        assertEquals("Berlin", WidgetDataCache.latestByRadar.value[req]?.place)
+
+        // A null fetch with no cached fallback drops the stale entry.
+        WidgetDataCache.invalidate()
+        assertNull(WidgetDataCache.getForRequest(context, 30_000L, req, { clock }) { null })
+        assertNull(WidgetDataCache.latestByRadar.value[req])
+
+        // Same for a fetch that only returns an over-a-day-old snapshot.
+        WidgetDataCache.invalidate()
+        assertNull(
+            WidgetDataCache.getForRequest(context, 30_000L, req, { clock }) {
+                fakeSnapshot("Old", savedAt = System.currentTimeMillis() / 1000L - 25 * 3600)
+            },
+        )
+        assertNull(WidgetDataCache.latestByRadar.value[req])
+    }
+
+    @Test
+    fun latestByRadarDropsStaleGenerationAndCapsToFour() = runBlocking {
+        var clock = 1_000L
+        val reqs = (0 until 5).map {
+            FfiWidgetRadarRequest(startMin = -it * 15, endMin = 0, maxFrames = 6u)
+        }
+        reqs.forEach { req ->
+            WidgetDataCache.getForRequest(context, 30_000L, req, { clock }) {
+                fakeSnapshot("city-${req.startMin}", savedAt = System.currentTimeMillis() / 1000L)
+            }
+        }
+        assertEquals(4, WidgetDataCache.latestByRadar.value.size)
+        assertNull(WidgetDataCache.latestByRadar.value[reqs[0]])
+
+        // invalidate() + a fresh publish for a new request drops the old city.
+        WidgetDataCache.invalidate()
+        val freshReq = FfiWidgetRadarRequest(startMin = 0, endMin = 120, maxFrames = 6u)
+        WidgetDataCache.getForRequest(context, 30_000L, freshReq, { clock }) {
+            fakeSnapshot("NewCity", savedAt = System.currentTimeMillis() / 1000L)
+        }
+        assertEquals(1, WidgetDataCache.latestByRadar.value.size)
+        assertEquals("NewCity", WidgetDataCache.latestByRadar.value[freshReq]?.place)
+    }
+
+    @Test
     fun retriesOnceWhenInvalidatedMidFetch() = runBlocking {
         var clock = 1_000L
         var calls = 0

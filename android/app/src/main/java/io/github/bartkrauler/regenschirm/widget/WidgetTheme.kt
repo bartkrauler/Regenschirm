@@ -328,18 +328,24 @@ object WidgetDataCache {
     private val generation = java.util.concurrent.atomic.AtomicLong(0)
     private var cached: FfiWidgetSnapshot? = null
     private var cachedAt = 0L
-    private var cachedHasRadar = false
     private val radarCached = LinkedHashMap<FfiWidgetRadarRequest, Pair<Long, FfiWidgetSnapshot>>()
 
     private val _latest = MutableStateFlow<FfiWidgetSnapshot?>(null)
     private val _latestWithRadar = MutableStateFlow<FfiWidgetSnapshot?>(null)
     private val _latestByRadar = MutableStateFlow<Map<FfiWidgetRadarRequest, FfiWidgetSnapshot>>(emptyMap())
+    /** Generation at the last radar publish; when it lags [generation] (after
+     *  invalidate()) stale entries are dropped before a new snapshot is added. */
+    private val _latestByRadarGen = java.util.concurrent.atomic.AtomicLong(-1)
 
     /** The last answer of [get]. */
     internal val latest: StateFlow<FfiWidgetSnapshot?> = _latest
 
     /** The last answer of [get] that was fetched with the radar frames. */
     internal val latestWithRadar: StateFlow<FfiWidgetSnapshot?> = _latestWithRadar
+
+    /** The newest snapshot per radar request, mirroring the capped radar cache. */
+    internal val latestByRadar: StateFlow<Map<FfiWidgetRadarRequest, FfiWidgetSnapshot>> =
+        _latestByRadar
 
     /**
      * The newest snapshot as composition state. Glance keeps the session of a
@@ -364,9 +370,24 @@ object WidgetDataCache {
         _latest.value = snapshot
         if (radarRequest != null) {
             _latestWithRadar.value = snapshot
-            if (snapshot != null) {
-                _latestByRadar.value = _latestByRadar.value + (radarRequest to snapshot)
+            val byRadar = _latestByRadar.value.toMutableMap()
+            if (_latestByRadarGen.get() != generation.get()) {
+                // invalidate() bumped the generation: drop snapshots from the
+                // previous generation so an old city cannot linger.
+                byRadar.clear()
+                _latestByRadarGen.set(generation.get())
             }
+            if (snapshot == null) {
+                byRadar.remove(radarRequest)
+            } else {
+                byRadar.remove(radarRequest)
+                byRadar[radarRequest] = snapshot
+                while (byRadar.size > 4) {
+                    val oldest = byRadar.keys.firstOrNull() ?: break
+                    byRadar.remove(oldest)
+                }
+            }
+            _latestByRadar.value = byRadar
         }
         return snapshot
     }
@@ -377,7 +398,6 @@ object WidgetDataCache {
             generation.incrementAndGet()
             cached = null
             cachedAt = 0L
-            cachedHasRadar = false
             radarCached.clear()
         }
         invalidateWidgetSnapshotCache()
@@ -449,7 +469,6 @@ object WidgetDataCache {
                         val storedAt = nowMs()
                         cached = usableFresh
                         cachedAt = storedAt
-                        cachedHasRadar = radarRequest != null
                         if (radarRequest != null) {
                             radarCached.remove(radarRequest)
                             radarCached[radarRequest] = storedAt to usableFresh

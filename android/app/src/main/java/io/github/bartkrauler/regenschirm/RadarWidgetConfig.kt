@@ -46,11 +46,17 @@ data class RadarWidgetConfig(
 
     fun toFfiRequest(): FfiWidgetRadarRequest {
         val norm = normalized()
-        return FfiWidgetRadarRequest(
-            startMin = norm.startOffsetMin,
-            endMin = norm.endOffsetMin,
-            maxFrames = if (norm.animate) MAX_FRAMES.toUInt() else 1u,
-        )
+        return if (norm.animate) {
+            FfiWidgetRadarRequest(
+                startMin = norm.startOffsetMin,
+                endMin = norm.endOffsetMin,
+                maxFrames = MAX_FRAMES.toUInt(),
+            )
+        } else {
+            // A still widget needs no range: send a static now request while the
+            // stored offsets stay untouched so re-enabling animation restores them.
+            FfiWidgetRadarRequest(startMin = 0, endMin = 0, maxFrames = 1u)
+        }
     }
 
     companion object {

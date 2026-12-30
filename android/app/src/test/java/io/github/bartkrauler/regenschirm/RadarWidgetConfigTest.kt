@@ -131,11 +131,11 @@ class RadarWidgetConfigTest {
 
         val still = RadarWidgetConfig(
             animate = false,
-            startOffsetMin = 0,
+            startOffsetMin = -60,
             endOffsetMin = 120,
         ).toFfiRequest()
         assertEquals(0, still.startMin)
-        assertEquals(120, still.endMin)
+        assertEquals(0, still.endMin)
         assertEquals(1u, still.maxFrames)
 
         val clamped = RadarWidgetConfig(
