@@ -91,6 +91,11 @@
   </supports>
 
   <releases>
+    <release version="1.11.2" date="2026-12-30">
+      <description>
+        <p>Publish a portable Linux x86_64 release tarball built against GNOME 51 alongside the Flatpak bundle to support FlatPark distribution.</p>
+      </description>
+    </release>
     <release version="1.11.1" date="2026-12-30">
       <description>
         <p>Add configurable Android radar widgets with an animation toggle, a custom -2 h to +2 h time range and a north or current-weather badge, plus animated past-only radar playback. Fix minified Android release builds where forecast and air-quality widgets turned into Weather Now after refresh. Make i18n thread-safe, handle DST timezones accurately and cache WMS GetCapabilities.</p>
