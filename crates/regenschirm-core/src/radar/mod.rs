@@ -332,8 +332,13 @@ fn sample_even_by_time(
         let target_ms = first_ms + span_ms * (slot as i64) / ((max_frames - 1) as i64);
         let mut best_pos = min_pos;
         let mut best_dist = (candidates[min_pos].1.timestamp_millis() - target_ms).abs();
-        for pos in (min_pos + 1)..=max_pos {
-            let dist = (candidates[pos].1.timestamp_millis() - target_ms).abs();
+        for (pos, &(_, ts)) in candidates
+            .iter()
+            .enumerate()
+            .take(max_pos + 1)
+            .skip(min_pos + 1)
+        {
+            let dist = (ts.timestamp_millis() - target_ms).abs();
             if dist < best_dist {
                 best_dist = dist;
                 best_pos = pos;
