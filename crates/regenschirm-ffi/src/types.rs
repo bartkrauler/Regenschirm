@@ -831,6 +831,13 @@ pub struct FfiNotificationCheckResult {
     pub active_alert_ids: Option<Vec<String>>,
 }
 
+#[derive(uniffi::Record, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FfiWidgetRadarRequest {
+    pub start_min: i32,
+    pub end_min: i32,
+    pub max_frames: u32,
+}
+
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiRadarWidgetFrame {
     pub label: String,

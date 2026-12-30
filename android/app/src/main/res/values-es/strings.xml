@@ -19,4 +19,17 @@
     <string name="widget_preview_day_3">mié</string>
     <string name="widget_preview_day_4">jue</string>
     <string name="widget_preview_day_5">vie</string>
+    <string name="widget_radar_config_title">Widget de radar</string>
+    <string name="widget_radar_config_close">Cerrar</string>
+    <string name="widget_radar_config_save">Guardar</string>
+    <string name="widget_radar_config_animate_title">Animar radar</string>
+    <string name="widget_radar_config_animate_summary">Reproduce fotogramas pasados y previstos; desactivado muestra una imagen fija.</string>
+    <string name="widget_radar_config_time_range">Intervalo de tiempo</string>
+    <string name="widget_radar_config_now">Ahora</string>
+    <string name="widget_radar_config_hours_short">h</string>
+    <string name="widget_radar_config_minutes_short">min</string>
+    <string name="widget_radar_config_past_fallback_note">Los radares sin pronóstico animan automáticamente el pasado.</string>
+    <string name="widget_radar_config_top_display">Parte superior</string>
+    <string name="widget_radar_config_top_north">Norte (N)</string>
+    <string name="widget_radar_config_top_weather">Tiempo actual</string>
 </resources>

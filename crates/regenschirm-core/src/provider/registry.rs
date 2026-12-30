@@ -103,7 +103,10 @@ pub(crate) enum WarningMapHandler {
     WithNow(fn(f64, f64, DateTime<Utc>) -> ApiResult<WarningMap>),
 }
 
-type WidgetRadarFn = fn(f64, f64, DateTime<Utc>) -> ApiResult<RadarFrames>;
+type WidgetRadarFn =
+    fn(f64, f64, DateTime<Utc>, crate::radar::WidgetRadarRequest) -> ApiResult<RadarFrames>;
+type CoverageWidgetRadarFn =
+    fn(f64, f64, &str, DateTime<Utc>, crate::radar::WidgetRadarRequest) -> ApiResult<RadarFrames>;
 type CoverageRainNowcastFn = fn(f64, f64, DateTime<Utc>, &str) -> ApiResult<Option<Nowcast>>;
 type StormFn = fn(f64, f64, DateTime<Utc>) -> ApiResult<StormData>;
 type OfficialUvFn = fn(f64, f64) -> ApiResult<Option<OfficialUvReport>>;
@@ -124,7 +127,7 @@ pub(crate) enum RadarHandler {
     /// Coverage-sized radar frames.
     Coverage {
         frames: fn(f64, f64, &str) -> ApiResult<RadarFrames>,
-        widget: fn(f64, f64, &str, DateTime<Utc>) -> ApiResult<RadarFrames>,
+        widget: CoverageWidgetRadarFn,
     },
 }
 

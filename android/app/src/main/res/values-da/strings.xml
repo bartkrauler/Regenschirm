@@ -19,4 +19,17 @@
     <string name="widget_preview_day_3">ons.</string>
     <string name="widget_preview_day_4">tor.</string>
     <string name="widget_preview_day_5">fre.</string>
+    <string name="widget_radar_config_title">Radar-widget</string>
+    <string name="widget_radar_config_close">Luk</string>
+    <string name="widget_radar_config_save">Gem</string>
+    <string name="widget_radar_config_animate_title">Animer radar</string>
+    <string name="widget_radar_config_animate_summary">Afspil tidligere og varslede regnbilleder; fra viser et stillbillede.</string>
+    <string name="widget_radar_config_time_range">Tidsrum</string>
+    <string name="widget_radar_config_now">Nu</string>
+    <string name="widget_radar_config_hours_short">t</string>
+    <string name="widget_radar_config_minutes_short">min</string>
+    <string name="widget_radar_config_past_fallback_note">Radarer uden prognose animerer automatisk fortiden.</string>
+    <string name="widget_radar_config_top_display">Skærmens top</string>
+    <string name="widget_radar_config_top_north">Nord (N)</string>
+    <string name="widget_radar_config_top_weather">Aktuelt vejr</string>
 </resources>

@@ -11,7 +11,7 @@ use crate::provider::{
     ProviderId, cached_get_bytes, limit_radar_frames, map_ordered,
 };
 use crate::radar::{
-    RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_FALLBACK_5MIN, WIDGET_RADAR_FRAMES,
+    RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_FALLBACK_5MIN, WidgetRadarRequest,
     color_rgba_for,
 };
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -387,8 +387,9 @@ pub(crate) fn widget_radar_frames(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
+    request: WidgetRadarRequest,
 ) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
+    radar_frames_limited(lat, lon, coverage, now, Some(request))
 }
 
 fn radar_frames_limited(
@@ -396,7 +397,7 @@ fn radar_frames_limited(
     lon: f64,
     _coverage: &str,
     now: DateTime<Utc>,
-    max_frames: Option<usize>,
+    widget: Option<WidgetRadarRequest>,
 ) -> ApiResult<RadarFrames> {
     let bytes = cached_get_bytes(DIR_URL, &[], BODY_LIMIT, TTL)?;
     let html = String::from_utf8_lossy(&bytes);
@@ -407,7 +408,7 @@ fn radar_frames_limited(
     }
     // Listings are newest-first; frame selection expects oldest-first.
     names.reverse();
-    if max_frames.is_some() {
+    if widget.is_some() {
         let timestamps: Vec<String> = names.iter()
             .map(|name| {
                 file_time(name)
@@ -417,7 +418,7 @@ fn radar_frames_limited(
                     .unwrap_or_default()
             })
             .collect();
-        names = limit_radar_frames(names, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
+        names = limit_radar_frames(names, &timestamps, now, widget, WIDGET_FALLBACK_5MIN);
     }
     let jobs: Vec<String> = names;
     let fetched_options: Vec<Option<(DateTime<Utc>, RadarOverlayImage)>> =

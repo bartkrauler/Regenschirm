@@ -13,7 +13,7 @@ use crate::api::{
 use crate::provider::{ProviderId, cached_get_bytes, limit_radar_frames, map_ordered};
 use crate::radar::{
     Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_FALLBACK_5MIN,
-    WIDGET_RADAR_FRAMES, color_rgba_for, decode_png_rgba,
+    WidgetRadarRequest, color_rgba_for, decode_png_rgba,
 };
 use crate::report::{DwdReport, ReportForecast};
 use crate::uv::OfficialUvReport;
@@ -905,8 +905,9 @@ pub(crate) fn widget_radar_frames(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
+    request: WidgetRadarRequest,
 ) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
+    radar_frames_limited(lat, lon, coverage, now, Some(request))
 }
 
 fn radar_frames_limited(
@@ -914,17 +915,17 @@ fn radar_frames_limited(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
-    max_frames: Option<usize>,
+    widget: Option<WidgetRadarRequest>,
 ) -> ApiResult<RadarFrames> {
     let latest = latest_past_slot(now);
     let mut jobs = frame_jobs(latest);
-    if max_frames.is_some() {
+    if widget.is_some() {
         let timestamps: Vec<String> = jobs.iter()
             .map(|(t, _)| crate::provider::to_local_rfc3339(
                 &t.to_rfc3339(), ProviderId::Ilmateenistus, lat, lon,
             ))
             .collect();
-        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
+        jobs = limit_radar_frames(jobs, &timestamps, now, widget, WIDGET_FALLBACK_5MIN);
     }
     let radius = crate::settings::radar_radius_m(coverage) as f64;
     let fetched = fetch_frames(lat, lon, &jobs, radius);

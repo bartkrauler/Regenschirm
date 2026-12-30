@@ -214,6 +214,9 @@ class WidgetRenderingTest {
         assertNotNull(view.findViewById<TextView>(R.id.radar_north_label))
         assertNotNull(view.findViewById<ImageView>(R.id.radar_backdrop))
         assertNotNull(view.findViewById<ImageView>(R.id.radar_foreground))
+        assertNotNull(view.findViewById<android.view.View>(R.id.radar_weather_badge))
+        assertNotNull(view.findViewById<ImageView>(R.id.radar_weather_icon))
+        assertNotNull(view.findViewById<TextView>(R.id.radar_weather_temp))
     }
 
     @Test

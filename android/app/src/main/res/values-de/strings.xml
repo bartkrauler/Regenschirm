@@ -18,4 +18,17 @@
     <string name="widget_preview_day_3">Mi</string>
     <string name="widget_preview_day_4">Do</string>
     <string name="widget_preview_day_5">Fr</string>
+    <string name="widget_radar_config_title">Radar-Widget</string>
+    <string name="widget_radar_config_close">Schließen</string>
+    <string name="widget_radar_config_save">Speichern</string>
+    <string name="widget_radar_config_animate_title">Radar animieren</string>
+    <string name="widget_radar_config_animate_summary">Vergangene und vorhergesagte Radarbilder abspielen; aus zeigt ein Standbild.</string>
+    <string name="widget_radar_config_time_range">Zeitbereich</string>
+    <string name="widget_radar_config_now">Jetzt</string>
+    <string name="widget_radar_config_hours_short">Std.</string>
+    <string name="widget_radar_config_minutes_short">Min.</string>
+    <string name="widget_radar_config_past_fallback_note">Radare ohne Vorhersage animieren automatisch die Vergangenheit.</string>
+    <string name="widget_radar_config_top_display">Obere Anzeige</string>
+    <string name="widget_radar_config_top_north">Nord (N)</string>
+    <string name="widget_radar_config_top_weather">Aktuelles Wetter</string>
 </resources>

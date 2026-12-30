@@ -1083,10 +1083,11 @@ impl RegenschirmClient {
     /// location, then fetches every stale source plus storm/radar nowcast in
     /// parallel scoped threads, reusing cache entries inside TTLs. The state
     /// mutex only guards short reads/writes; HTTP and PNG decode happen unlocked.
-    /// `include_radar_image` adds up to six small frames for phone widgets; watch
-    /// clients pass false to skip radar rendering and only take nowcast samples.
+    /// `radar_request` adds up to six small frames for phone widgets (`None`
+    /// skips radar rendering and only takes nowcast samples, e.g. for watch
+    /// clients and non-radar widgets).
     #[allow(clippy::too_many_arguments)]
-    pub fn widget_snapshot(&self, lat: f64, lon: f64, place: String, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool, include_radar_image: bool) -> FfiWidgetSnapshot {
+    pub fn widget_snapshot(&self, lat: f64, lon: f64, place: String, tz: String, settings: FfiAppSettings, system_language: String, clock_12h: bool, radar_request: Option<FfiWidgetRadarRequest>) -> FfiWidgetSnapshot {
         self.update_settings(settings, system_language, clock_12h);
         self.with_client_lang(|| {
         let automatic = place.is_empty();
@@ -1098,7 +1099,11 @@ impl RegenschirmClient {
         let stale = self.stale_sources();
         let (units, generation) = self.with_state(|s| (s.units, s.generation));
         let need_place = automatic && !self.with_state(|s| s.place_resolved);
-        let radar_frames_slot = Mutex::new(Vec::new());
+        let radar_req = radar_request.map(|req| {
+            radar::WidgetRadarRequest::new(req.start_min, req.end_min, req.max_frames as usize)
+        });
+        let radar_slot: Mutex<(Option<FfiRadarOverlayImage>, Vec<FfiRadarWidgetFrame>)> =
+            Mutex::new((None, Vec::new()));
         std::thread::scope(|scope| {
             if need_place {
                 scope.spawn(|| { let _ = self.resolve_place(); });
@@ -1134,8 +1139,9 @@ impl RegenschirmClient {
                     // map setting would send a much coarser national image.
                     // Providers with a shared quota (KNMI) check the selected
                     // widget frames in their own pre-flight.
-                    let frames = if caps.radar && include_radar_image {
-                        regenschirm_core::provider::widget_radar_frames(lat, lon, "100km").unwrap_or_default()
+                    let frames = if let Some(req) = radar_req.filter(|_| caps.radar) {
+                        regenschirm_core::provider::widget_radar_frames(lat, lon, "100km", req)
+                            .unwrap_or_default()
                     } else {
                         RadarFrames::default()
                     };
@@ -1148,7 +1154,8 @@ impl RegenschirmClient {
                     } else {
                         None
                     };
-                    let widget_frames = if include_radar_image {
+                    let now_utc = Utc::now();
+                    let decoded: Vec<(String, FfiRadarWidgetFrame)> = if radar_req.is_some() {
                         frames.frames.iter().filter_map(|(ts, data)| {
                             // National composites are not centred on the user;
                             // crop 50 km around the place before downscaling.
@@ -1176,19 +1183,21 @@ impl RegenschirmClient {
                             let label = api::parse_ts(ts)
                                 .map(|t| units.clock(&t))
                                 .unwrap_or_else(|| ts.clone());
-                            Some(FfiRadarWidgetFrame {
+                            Some((ts.clone(), FfiRadarWidgetFrame {
                                 label,
                                 image: FfiRadarOverlayImage {
                                     width: img.width, height: img.height,
                                     north: img.north, south: img.south,
                                     west: img.west, east: img.east, rgba: img.rgba,
                                 },
-                            })
+                            }))
                         }).collect()
                     } else {
                         Vec::new()
                     };
-                    *radar_frames_slot.lock().unwrap() = widget_frames;
+                    let radar_now = pick_now_overlay(&decoded, now_utc);
+                    let widget_frames = decoded.into_iter().map(|(_, f)| f).collect();
+                    *radar_slot.lock().unwrap() = (radar_now, widget_frames);
                     let quota = frames.quota;
                     self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
                         // Keep widget-trimmed frames out of the shared radar
@@ -1202,17 +1211,19 @@ impl RegenschirmClient {
                     return;
                 }
                 let now = chrono::Local::now();
+                let past_min = radar_req.map_or(15i64, |r| i64::from((-r.start_min).max(15)));
+                let future_min = radar_req.map_or(120i64, |r| i64::from(r.end_min.max(120)));
                 // Phone widgets need the 50 km scope image; Wear OS only needs
                 // the cheap 20 km point samples for the rain nowcast.
-                let (cache_name, distance) = if include_radar_image {
-                    ("widget_radar_50km", 50_000)
-                } else {
-                    ("widget_radar_20km", 20_000)
+                let (cache_name, distance) = match radar_req {
+                    Some(_) if past_min > 15 => ("widget_radar_50km_past", 50_000),
+                    Some(_) => ("widget_radar_50km", 50_000),
+                    None => ("widget_radar_20km", 20_000),
                 };
                 let round2 = |v: f64| (v * 100.0).round() / 100.0;
                 let (req_lat, req_lon) = (round2(lat), round2(lon));
-                let date = floor5(now - chrono::Duration::minutes(15)).to_rfc3339();
-                let last = floor5(now + chrono::Duration::hours(2)).to_rfc3339();
+                let date = floor5(now - chrono::Duration::minutes(past_min)).to_rfc3339();
+                let last = floor5(now + chrono::Duration::minutes(future_min)).to_rfc3339();
                 let cache = self.with_state(|s| s.cache.clone());
                 let resp = match cache.load::<RadarResponse>(
                     cache_name, req_lat, req_lon, ttl::RADAR_TTL_SECS as i64,
@@ -1230,14 +1241,14 @@ impl RegenschirmClient {
                 };
                 let samples = radar::samples_from_response(&resp, lat, lon, Utc::now());
                 // Only phone widgets render the scope images; Wear OS skips the
-                // Mercator decode/render entirely. Six PNG-sized 200 px frames
-                // keep the Glance RemoteViews binder payload small.
-                let frames = if include_radar_image {
-                    let now = Utc::now();
+                // Mercator decode/render entirely. Up to six PNG-sized 200 px
+                // frames keep the Glance RemoteViews binder payload small.
+                let (radar_now, frames) = if let Some(req) = radar_req {
+                    let now_utc = Utc::now();
                     let timestamps: Vec<String> = resp.radar.iter()
                         .map(|frame| frame.timestamp.clone()).collect();
-                    let candidates = radar::widget_fetch_indices(
-                        &timestamps, now, radar::WIDGET_RADAR_FRAMES, radar::WIDGET_FALLBACK_5MIN,
+                    let candidates = radar::widget_fetch_indices_for(
+                        &timestamps, now_utc, req, radar::WIDGET_FALLBACK_5MIN,
                     );
                     let decoded: Vec<(String, FfiRadarWidgetFrame)> = resp.bbox.as_ref().map(|bbox| {
                         candidates.iter().filter_map(|&index| {
@@ -1258,13 +1269,13 @@ impl RegenschirmClient {
                         }).collect()
                     }).unwrap_or_default();
                     let has_current = decoded.iter().any(|(ts, _)| {
-                        api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now)
+                        api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now_utc)
                     });
                     if has_current {
                         let decoded_ts: Vec<String> =
                             decoded.iter().map(|(ts, _)| ts.clone()).collect();
-                        let keep_indices = radar::select_widget_radar_indices(
-                            &decoded_ts, now, radar::WIDGET_RADAR_FRAMES,
+                        let keep_indices = radar::select_widget_radar_indices_for(
+                            &decoded_ts, now_utc, req,
                         );
                         let mut keep = vec![false; decoded.len()];
                         for index in keep_indices {
@@ -1272,17 +1283,19 @@ impl RegenschirmClient {
                                 *slot = true;
                             }
                         }
-                        decoded.into_iter()
+                        let kept: Vec<(String, FfiRadarWidgetFrame)> = decoded.into_iter()
                             .zip(keep)
-                            .filter_map(|((_, frame), keep)| keep.then_some(frame))
-                            .collect()
+                            .filter_map(|(entry, keep)| keep.then_some(entry))
+                            .collect();
+                        let now_overlay = pick_now_overlay(&kept, now_utc);
+                        (now_overlay, kept.into_iter().map(|(_, frame)| frame).collect())
                     } else {
-                        Vec::new()
+                        (None, Vec::new())
                     }
                 } else {
-                    Vec::new()
+                    (None, Vec::new())
                 };
-                *radar_frames_slot.lock().unwrap() = frames;
+                *radar_slot.lock().unwrap() = (radar_now, frames);
                 self.with_state(|s| if s.still_at_gen(lat, lon, generation) {
                     s.rain_samples = samples;
                     s.mark("radar");
@@ -1290,8 +1303,7 @@ impl RegenschirmClient {
             });
         });
         let snap = self.snapshot();
-        let radar_frames = radar_frames_slot.into_inner().unwrap();
-        let radar_now = radar_frames.first().map(|f| f.image.clone());
+        let (radar_now, radar_frames) = radar_slot.into_inner().unwrap();
         let warning = snap.alerts.iter().find(|a| !a.is_cancel).map(|a| {
             if a.event.is_empty() { a.headline.clone() } else { a.event.clone() }
         });
@@ -1364,4 +1376,19 @@ impl RegenschirmClient {
             .map(|ts| units::format_hhmm(&ts.format("%H:%M").to_string(), clock_12h))
             .unwrap_or(timestamp)
     }
+}
+
+/// Pick the overlay representing "now" from chronologically ordered widget
+/// frames: the latest frame at or before `now_utc`, falling back to the last
+/// frame if timestamps are unparseable.
+pub(crate) fn pick_now_overlay(
+    frames: &[(String, FfiRadarWidgetFrame)],
+    now_utc: chrono::DateTime<Utc>,
+) -> Option<FfiRadarOverlayImage> {
+    frames
+        .iter()
+        .rposition(|(ts, _)| api::parse_ts(ts).is_some_and(|t| t.with_timezone(&Utc) <= now_utc))
+        .and_then(|idx| frames.get(idx))
+        .or_else(|| frames.last())
+        .map(|(_, frame)| frame.image.clone())
 }

@@ -16,7 +16,7 @@ use crate::api::{
 use crate::provider::{cached_get_bytes, finite_f64, limit_radar_frames, map_ordered, ProviderId};
 use crate::radar::{
     Nowcast, RadarFrameData, RadarFrames, RadarOverlayImage, WIDGET_FALLBACK_5MIN,
-    WIDGET_RADAR_FRAMES, color_rgba_for, decode_png_rgba,
+    WidgetRadarRequest, color_rgba_for, decode_png_rgba,
 };
 use crate::report::DwdReport;
 use chrono::{DateTime, FixedOffset, NaiveDateTime, Utc};
@@ -697,8 +697,9 @@ pub(crate) fn widget_radar_frames(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
+    request: WidgetRadarRequest,
 ) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
+    radar_frames_limited(lat, lon, coverage, now, Some(request))
 }
 
 fn radar_frames_limited(
@@ -706,14 +707,14 @@ fn radar_frames_limited(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
-    max_frames: Option<usize>,
+    widget: Option<WidgetRadarRequest>,
 ) -> ApiResult<RadarFrames> {
     let mut slots = load_timeline()?;
-    if max_frames.is_some() {
+    if widget.is_some() {
         let timestamps: Vec<String> = slots.iter()
             .map(|(_, valid)| jst_stamp(valid).unwrap_or_else(|| valid.clone()))
             .collect();
-        slots = limit_radar_frames(slots, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
+        slots = limit_radar_frames(slots, &timestamps, now, widget, WIDGET_FALLBACK_5MIN);
     }
     let z = zoom_for(coverage);
     let jobs = slot_jobs(&slots, lat, lon, z, true);

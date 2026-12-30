@@ -16,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import uniffi.regenschirm_ffi.FfiWidgetRadarRequest
 import uniffi.regenschirm_ffi.FfiWidgetSnapshot
 
 @RunWith(RobolectricTestRunner::class)
@@ -107,6 +108,48 @@ class WidgetDataCacheTest {
         // Past TTL refetches; an offline null falls back to the last snapshot.
         clock += 31_000L
         assertEquals("Berlin-Radar", WidgetDataCache.get(context, 30_000L, false, { clock }) { null }?.place)
+    }
+
+    @Test
+    fun distinctRadarRequestsAreCachedSeparatelyAndStaticReusesFreshAnimated() = runBlocking {
+        var clock = 1_000L
+        val calls = mutableListOf<FfiWidgetRadarRequest?>()
+        val fetch: suspend (FfiWidgetRadarRequest?) -> FfiWidgetSnapshot? = { request ->
+            calls += request
+            fakeSnapshot("${request?.startMin}_${request?.endMin}_${request?.maxFrames}")
+        }
+        val past = FfiWidgetRadarRequest(startMin = -120, endMin = 0, maxFrames = 6u)
+        val future = FfiWidgetRadarRequest(startMin = 0, endMin = 120, maxFrames = 6u)
+        val still = FfiWidgetRadarRequest(startMin = -60, endMin = 60, maxFrames = 1u)
+
+        assertEquals(
+            "-120_0_6",
+            WidgetDataCache.getForRequest(context, 30_000L, past, { clock }, fetch)?.place,
+        )
+        assertEquals(
+            "0_120_6",
+            WidgetDataCache.getForRequest(context, 30_000L, future, { clock }, fetch)?.place,
+        )
+        assertEquals(2, calls.size)
+
+        // Exact requests hit their own cache entry within the TTL.
+        assertEquals(
+            "-120_0_6",
+            WidgetDataCache.getForRequest(context, 30_000L, past, { clock }, fetch)?.place,
+        )
+        assertEquals(
+            "0_120_6",
+            WidgetDataCache.getForRequest(context, 30_000L, future, { clock }, fetch)?.place,
+        )
+        assertEquals(2, calls.size)
+
+        // A static radar widget reuses a fresh animated snapshot without fetching.
+        val staticSnapshot = WidgetDataCache.getForRequest(
+            context, 30_000L, still, { clock }, fetch,
+        )
+        assertEquals(2, calls.size)
+        assertNotNull(staticSnapshot)
+        assertEquals("0_120_6", staticSnapshot?.place)
     }
 
     @Test

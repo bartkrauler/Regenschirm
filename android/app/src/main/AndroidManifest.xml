@@ -26,6 +26,15 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".RadarWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_radar_config_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".RegenschirmWidgetReceiver"
             android:exported="true"

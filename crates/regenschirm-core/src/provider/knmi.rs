@@ -15,7 +15,7 @@ use crate::api::ApiResult;
 use crate::provider::{ProviderId, limit_radar_frames, wms_mercator_box};
 use crate::radar::{
     RadarFrameData, RadarFrames, RadarOverlayImage, RadarQuota, WIDGET_FALLBACK_6_10MIN,
-    WIDGET_RADAR_FRAMES, color_rgba_for, decode_png_rgba,
+    WidgetRadarRequest, color_rgba_for, decode_png_rgba,
 };
 use chrono::{DateTime, Duration, Timelike, Utc};
 use std::collections::HashMap;
@@ -246,10 +246,10 @@ fn select_times(
     lat: f64,
     lon: f64,
     now: DateTime<Utc>,
-    max_frames: Option<usize>,
+    widget: Option<WidgetRadarRequest>,
 ) -> Vec<DateTime<Utc>> {
     let times = candidate_times(latest);
-    if max_frames.is_none() {
+    if widget.is_none() {
         return times;
     }
     let timestamps: Vec<String> = times
@@ -258,7 +258,7 @@ fn select_times(
             &time.to_rfc3339(), ProviderId::Knmi, lat, lon,
         ))
         .collect();
-    limit_radar_frames(times, &timestamps, now, max_frames, WIDGET_FALLBACK_6_10MIN)
+    limit_radar_frames(times, &timestamps, now, widget, WIDGET_FALLBACK_6_10MIN)
 }
 
 /// True when the remaining quota covers the frame requests that are not
@@ -291,18 +291,16 @@ fn radar_frames_limited(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
-    max_frames: Option<usize>,
+    widget: Option<WidgetRadarRequest>,
 ) -> ApiResult<RadarFrames> {
     let radius = crate::settings::radar_radius_m(coverage) as f64;
     let (min_x, min_y, max_x, max_y, north, south, west, east) =
         wms_mercator_box(lat, lon, radius);
     let bbox = (min_x, min_y, max_x, max_y);
-    // Widget mode selects the current slot plus fallback past slots before
-    // fetching; without capabilities we know all slots are in the past.
-    let requested_frames = if max_frames.is_some() {
-        FRAMES.min(1 + WIDGET_FALLBACK_6_10MIN as i64)
-    } else {
-        FRAMES
+    let requested_frames = match widget {
+        Some(req) if req.max_frames <= 1 => FRAMES.min(1 + WIDGET_FALLBACK_6_10MIN as i64),
+        Some(req) => FRAMES.min(req.max_frames as i64),
+        None => FRAMES,
     };
     // Pre-flight: cached capabilities can reveal that every frame is still
     // cached (0 network requests), so only skip when the missing frames
@@ -313,7 +311,7 @@ fn radar_frames_limited(
             Some(xml) => {
                 let xml = String::from_utf8_lossy(xml);
                 let latest = latest_slot(&xml, now);
-                let times = select_times(latest, lat, lon, now, max_frames);
+                let times = select_times(latest, lat, lon, now, widget);
                 if !quota_covers_frames(q, &times, bbox, now.timestamp()) {
                     return Ok(quota_frames(Some(q)));
                 }
@@ -330,7 +328,7 @@ fn radar_frames_limited(
         FetchOutcome::Failed => return Err("KNMI radar capabilities unavailable".to_string()),
     };
     let latest = latest_slot(&xml, now);
-    let times = select_times(latest, lat, lon, now, max_frames);
+    let times = select_times(latest, lat, lon, now, widget);
     // Post-capabilities check with the freshest reported numbers.
     let checked_at = Utc::now();
     if let Some(q) = known_quota().filter(|q| q.reset_epoch > checked_at.timestamp())
@@ -371,8 +369,9 @@ pub(crate) fn widget_radar_frames(
     lon: f64,
     coverage: &str,
     now: DateTime<Utc>,
+    request: WidgetRadarRequest,
 ) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, coverage, now, Some(WIDGET_RADAR_FRAMES))
+    radar_frames_limited(lat, lon, coverage, now, Some(request))
 }
 
 pub(crate) const SPEC: ProviderSpec = ProviderSpec {
@@ -506,7 +505,12 @@ mod tests {
         let all = select_times(latest, 52.37, 4.9, now, None);
         assert_eq!(all.len(), FRAMES as usize);
         assert_eq!(all.last(), Some(&latest));
-        let widget = select_times(latest, 52.37, 4.9, now, Some(WIDGET_RADAR_FRAMES));
+        // Animated widget falls back to past frames so past-only KNMI animates.
+        let animated = select_times(latest, 52.37, 4.9, now, Some(WidgetRadarRequest::default()));
+        assert_eq!(animated, all);
+        // Static widget fetches only the current slot and bounded fallback past slots.
+        let static_req = WidgetRadarRequest::new(0, 0, 1);
+        let widget = select_times(latest, 52.37, 4.9, now, Some(static_req));
         assert_eq!(
             widget,
             vec![
@@ -514,7 +518,7 @@ mod tests {
                 latest - Duration::minutes(10),
                 latest,
             ],
-            "widget fetches only the current slot and bounded fallback past slots",
+            "static widget fetches only the current slot and bounded fallback past slots",
         );
         // Quota is checked for the selected slots, not for all six.
         let bbox = (-10.0, -20.0, 10.0, 20.0);

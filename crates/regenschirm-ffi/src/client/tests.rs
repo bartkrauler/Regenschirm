@@ -176,3 +176,40 @@ use super::map::station_detail_time;
         assert_eq!(last, "2027-01-06T00:00:00-05:00");
         assert_eq!(local.date_naive().to_string(), "2026-12-27");
     }
+
+    #[test]
+    fn pick_now_overlay_selects_latest_frame_at_or_before_now() {
+        let mk = |ts: &str, tag: u8| {
+            (
+                ts.to_string(),
+                FfiRadarWidgetFrame {
+                    label: ts.to_string(),
+                    image: FfiRadarOverlayImage {
+                        width: 1, height: 1, north: 1.0, south: 0.0, west: 0.0, east: 1.0,
+                        rgba: vec![tag, 0, 0, 255],
+                    },
+                },
+            )
+        };
+        let now = DateTime::parse_from_rfc3339("2026-12-28T12:02:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        // Past-only frames (e.g. NWS New York): picks the last frame (now), not the oldest!
+        let past_only = vec![
+            mk("2026-12-28T11:30:00Z", 1),
+            mk("2026-12-28T11:45:00Z", 2),
+            mk("2026-12-28T12:00:00Z", 3),
+        ];
+        assert_eq!(super::snapshot::pick_now_overlay(&past_only, now).unwrap().rgba[0], 3);
+
+        // Past + future frames: picks the middle "now" frame.
+        let mixed = vec![
+            mk("2026-12-28T11:30:00Z", 1),
+            mk("2026-12-28T12:00:00Z", 2),
+            mk("2026-12-28T12:30:00Z", 3),
+        ];
+        assert_eq!(super::snapshot::pick_now_overlay(&mixed, now).unwrap().rgba[0], 2);
+
+        // Empty frames -> None.
+        assert!(super::snapshot::pick_now_overlay(&[], now).is_none());
+    }

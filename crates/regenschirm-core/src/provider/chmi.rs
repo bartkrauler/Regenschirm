@@ -18,7 +18,7 @@ use crate::provider::{
 };
 use crate::radar::{
     Nowcast, RadarFrames, RadarOverlayImage, RadarFrameData, WIDGET_FALLBACK_5MIN,
-    WIDGET_RADAR_FRAMES, color_rgba_for, decode_png_rgba, nowcast_from_samples_with_horizon,
+    WidgetRadarRequest, color_rgba_for, decode_png_rgba, nowcast_from_samples_with_horizon,
 };
 use crate::report::{DwdReport, ReportForecast};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Timelike, Utc};
@@ -746,15 +746,16 @@ pub(crate) fn widget_radar_frames(
     lat: f64,
     lon: f64,
     now: DateTime<Utc>,
+    request: WidgetRadarRequest,
 ) -> ApiResult<RadarFrames> {
-    radar_frames_limited(lat, lon, now, Some(WIDGET_RADAR_FRAMES))
+    radar_frames_limited(lat, lon, now, Some(request))
 }
 
 fn radar_frames_limited(
     lat: f64,
     lon: f64,
     now: DateTime<Utc>,
-    max_frames: Option<usize>,
+    widget: Option<WidgetRadarRequest>,
 ) -> ApiResult<RadarFrames> {
     // 25 past frames at 5-minute steps cover the last two hours.
     let end = floor_five(now);
@@ -771,11 +772,11 @@ fn radar_frames_limited(
     // Sort by UTC instant: local RFC3339 strings break lexical order across
     // the DST fall-back hour.
     jobs.sort_by_key(RadarJob::time);
-    if max_frames.is_some() {
+    if widget.is_some() {
         let timestamps: Vec<String> = jobs.iter()
             .map(|job| local_frame_ts(job.time(), lat, lon))
             .collect();
-        jobs = limit_radar_frames(jobs, &timestamps, now, max_frames, WIDGET_FALLBACK_5MIN);
+        jobs = limit_radar_frames(jobs, &timestamps, now, widget, WIDGET_FALLBACK_5MIN);
     }
     let frames: Vec<(String, RadarFrameData)> = map_ordered(&jobs, 6, |job| {
         let (ts, img) = match job {
