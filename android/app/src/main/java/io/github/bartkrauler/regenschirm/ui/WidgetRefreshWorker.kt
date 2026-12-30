@@ -22,18 +22,33 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import io.github.bartkrauler.regenschirm.AirQualityWidget
+import io.github.bartkrauler.regenschirm.AirQualityWidgetReceiver
 import io.github.bartkrauler.regenschirm.Forecast24hWidget
+import io.github.bartkrauler.regenschirm.Forecast24hWidgetReceiver
 import io.github.bartkrauler.regenschirm.ForecastFullWidget
+import io.github.bartkrauler.regenschirm.ForecastFullWidgetReceiver
 import io.github.bartkrauler.regenschirm.ForecastWeekWidget
+import io.github.bartkrauler.regenschirm.ForecastWeekWidgetReceiver
 import io.github.bartkrauler.regenschirm.RadarWidget
 import io.github.bartkrauler.regenschirm.RadarWidgetConfigStore
+import io.github.bartkrauler.regenschirm.RadarWidgetReceiver
 import io.github.bartkrauler.regenschirm.RegenschirmWidget
+import io.github.bartkrauler.regenschirm.RegenschirmWidgetReceiver
 import io.github.bartkrauler.regenschirm.widget.WidgetDataCache
 import java.util.concurrent.TimeUnit
 
 private const val REFRESH_WORK = "widget-refresh"
 private const val REDRAW_WORK = "widget-redraw"
 private const val KEY_OFFLINE_ONLY = "offline-only"
+
+private val WIDGET_PROVIDERS: List<Pair<Class<out GlanceAppWidgetReceiver>, () -> androidx.glance.appwidget.GlanceAppWidget>> = listOf(
+    RadarWidgetReceiver::class.java to ::RadarWidget,
+    RegenschirmWidgetReceiver::class.java to ::RegenschirmWidget,
+    Forecast24hWidgetReceiver::class.java to ::Forecast24hWidget,
+    ForecastWeekWidgetReceiver::class.java to ::ForecastWeekWidget,
+    ForecastFullWidgetReceiver::class.java to ::ForecastFullWidget,
+    AirQualityWidgetReceiver::class.java to ::AirQualityWidget,
+)
 
 /** Refreshes only the widget types actually placed on a homescreen. */
 class WidgetRefreshWorker(
@@ -55,29 +70,36 @@ class WidgetRefreshWorker(
     }
 }
 
+/**
+ * Resolves placed widget IDs per receiver directly via [AppWidgetManager]
+ * rather than Glance's class-name DataStore, so widgets recover immediately
+ * after upgrades even if an older build stored obfuscated class names.
+ */
+internal fun placedWidgetIds(
+    context: Context,
+    appWidgetManager: AppWidgetManager? = AppWidgetManager.getInstance(context),
+): List<Pair<androidx.glance.appwidget.GlanceAppWidget, List<Int>>> {
+    if (appWidgetManager == null) return emptyList()
+    return WIDGET_PROVIDERS.mapNotNull { (receiver, factory) ->
+        val ids = runCatching {
+            appWidgetManager.getAppWidgetIds(ComponentName(context, receiver)).toList()
+        }.getOrDefault(emptyList())
+        if (ids.isEmpty()) null else factory() to ids
+    }
+}
+
 suspend fun updatePlacedWidgets(context: Context) {
-    val manager = GlanceAppWidgetManager(context)
-    val placed = listOf(
-        RadarWidget(),
-        RegenschirmWidget(),
-        Forecast24hWidget(),
-        ForecastWeekWidget(),
-        ForecastFullWidget(),
-        AirQualityWidget(),
-    ).associateWith { widget ->
-        runCatching { manager.getGlanceIds(widget.javaClass) }.getOrDefault(emptyList())
-    }.filterValues { it.isNotEmpty() }
+    val placed = placedWidgetIds(context)
     if (placed.isEmpty()) return
+    val manager = GlanceAppWidgetManager(context)
     // Load before the updates: a widget whose Glance session is still open only
     // recomposes and would not fetch anything itself. Distinct radar configs
     // fetch their own frame windows; animated ones run before static ones so
     // static widgets can reuse the fresh snapshot without a second call.
-    val radarEntry = placed.entries.firstOrNull { it.key is RadarWidget }
+    val radarEntry = placed.firstOrNull { it.first is RadarWidget }
     if (radarEntry != null) {
-        val requests = radarEntry.value
-            .map { glanceId ->
-                val appWidgetId = runCatching { manager.getAppWidgetId(glanceId) }
-                    .getOrDefault(AppWidgetManager.INVALID_APPWIDGET_ID)
+        val requests = radarEntry.second
+            .map { appWidgetId ->
                 RadarWidgetConfigStore.get(context, appWidgetId).toFfiRequest()
             }
             .distinct()
@@ -88,20 +110,19 @@ suspend fun updatePlacedWidgets(context: Context) {
     } else {
         WidgetDataCache.get(context, includeRadarImage = false)
     }
-    placed.forEach { (widget, ids) ->
-        ids.forEach { id -> runCatching { widget.update(context, id) } }
+    placed.forEach { (widget, appWidgetIds) ->
+        appWidgetIds.forEach { appWidgetId ->
+            runCatching {
+                val glanceId = manager.getGlanceIdBy(appWidgetId)
+                widget.update(context, glanceId)
+            }
+        }
     }
 }
 
 /** All widget receivers: refresh on enable/update, cancel the shared job only when none remain. */
-val ALL_WIDGET_RECEIVERS: List<Class<out GlanceAppWidgetReceiver>> = listOf(
-    io.github.bartkrauler.regenschirm.RegenschirmWidgetReceiver::class.java,
-    io.github.bartkrauler.regenschirm.Forecast24hWidgetReceiver::class.java,
-    io.github.bartkrauler.regenschirm.ForecastWeekWidgetReceiver::class.java,
-    io.github.bartkrauler.regenschirm.ForecastFullWidgetReceiver::class.java,
-    io.github.bartkrauler.regenschirm.AirQualityWidgetReceiver::class.java,
-    io.github.bartkrauler.regenschirm.RadarWidgetReceiver::class.java,
-)
+val ALL_WIDGET_RECEIVERS: List<Class<out GlanceAppWidgetReceiver>> =
+    WIDGET_PROVIDERS.map { it.first }
 
 /**
  * Shared receiver lifecycle: (re)schedule the periodic refresh on enable and
