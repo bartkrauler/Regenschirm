@@ -114,7 +114,7 @@
     <key name="confidence-band" type="b">
       <default>false</default>
       <summary>Show the ensemble confidence band</summary>
-      <description>Opt-in 10–90 % temperature band from the Open-Meteo Ensemble API in the 48-hour chart. Credited separately as an optional source.</description>
+      <description>Opt-in 10–90 % temperature band for the 48-hour chart, using native provider confidence where available, otherwise the Open-Meteo Ensemble API. Credited separately as an optional source.</description>
     </key>
     <key name="horizon-extend" type="b">
       <default>true</default>
