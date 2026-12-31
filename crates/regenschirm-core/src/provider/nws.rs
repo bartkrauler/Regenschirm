@@ -240,6 +240,10 @@ struct ObsProps {
     #[serde(default)]
     #[serde(rename = "barometricPressure")]
     barometric_pressure: Option<ObsValue>,
+    #[serde(default, rename = "precipitationLastHour")]
+    precipitation_last_hour: Option<ObsValue>,
+    #[serde(default, rename = "cloudLayers")]
+    cloud_layers: Option<Vec<CloudLayer>>,
     #[serde(default)]
     visibility: Option<ObsValue>,
     #[serde(default)]
@@ -255,6 +259,12 @@ struct ObsValue {
     unit_code: Option<String>,
     #[serde(default)]
     value: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CloudLayer {
+    #[serde(default)]
+    amount: Option<String>,
 }
 
 /// Convert NWS temperature observations to °C (degF -> °C; missing or other
@@ -278,6 +288,45 @@ fn obs_wind_kmh(v: &ObsValue) -> Option<f64> {
     }
 }
 
+/// Convert precipitation observations to mm based on their `unitCode`.
+fn obs_precip_mm(v: &ObsValue) -> Option<f64> {
+    let x = v.value?;
+    if !x.is_finite() || x < 0.0 {
+        return None;
+    }
+    let unit = v.unit_code.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+    if unit.is_empty() || unit == "mm" || unit.ends_with(":mm") {
+        Some(x)
+    } else if unit == "cm" || unit.ends_with(":cm") {
+        Some(x * 10.0)
+    } else if unit == "m" || unit.ends_with(":m") {
+        Some(x * 1000.0)
+    } else if unit == "in" || unit.ends_with(":in") {
+        Some(x * 25.4)
+    } else {
+        None
+    }
+}
+
+/// Highest recognized METAR sky-cover amount across the observation layers.
+fn obs_cloud_cover(layers: Option<&[CloudLayer]>) -> Option<f64> {
+    let layers = layers?;
+    layers
+        .iter()
+        .filter_map(|layer| {
+            let amount = layer.amount.as_deref()?.trim().to_ascii_uppercase();
+            match amount.as_str() {
+                "SKC" | "CLR" | "NSC" | "NCD" => Some(0.0),
+                "FEW" => Some(20.0),
+                "SCT" => Some(40.0),
+                "BKN" => Some(75.0),
+                "OVC" | "VV" => Some(100.0),
+                _ => None,
+            }
+        })
+        .reduce(f64::max)
+}
+
 fn observation_to_current(p: &ObsProps, lat: f64, lon: f64) -> CurrentResponse {
     let (condition, icon) = match (&p.text_description, &p.icon) {
         (_, Some(url)) => nws_icon(url),
@@ -298,8 +347,8 @@ fn observation_to_current(p: &ObsProps, lat: f64, lon: f64) -> CurrentResponse {
             // NWS reports pressure in pascals; Regenschirm uses hPa.
             pressure_msl: p.barometric_pressure.as_ref().and_then(|v| v.value).map(|pa| pa / 100.0),
             visibility: p.visibility.as_ref().and_then(|v| v.value),
-            cloud_cover: None,
-            precipitation_60: None,
+            cloud_cover: obs_cloud_cover(p.cloud_layers.as_deref()),
+            precipitation_60: p.precipitation_last_hour.as_ref().and_then(obs_precip_mm),
             sunshine_60: None,
             solar_60: None,
             wind_speed_10: p.wind_speed.as_ref().and_then(obs_wind_kmh),
@@ -953,6 +1002,38 @@ mod tests {
         assert!(resp.weather.temperature.is_some());
         assert!(resp.weather.icon.is_some());
         assert!(resp.weather.timestamp.ends_with("-06:00"), "{}", resp.weather.timestamp);
+        assert_eq!(resp.weather.cloud_cover, Some(0.0));
+        assert_eq!(resp.weather.precipitation_60, None);
+    }
+
+    #[test]
+    fn obs_precipitation_converts_units_and_rejects_invalid_values() {
+        let obs = |unit: Option<&str>, value: Option<f64>| ObsValue {
+            unit_code: unit.map(str::to_string),
+            value,
+        };
+        assert_eq!(obs_precip_mm(&obs(Some("wmoUnit:mm"), Some(2.5))), Some(2.5));
+        assert_eq!(obs_precip_mm(&obs(Some("wmoUnit:m"), Some(0.0025))), Some(2.5));
+        assert_eq!(obs_precip_mm(&obs(Some("wmoUnit:cm"), Some(0.25))), Some(2.5));
+        assert_eq!(obs_precip_mm(&obs(Some("wmoUnit:in"), Some(1.0))), Some(25.4));
+        assert_eq!(obs_precip_mm(&obs(None, Some(1.5))), Some(1.5));
+        assert_eq!(obs_precip_mm(&obs(Some("wmoUnit:mm"), Some(-1.0))), None);
+        assert_eq!(obs_precip_mm(&obs(Some("wmoUnit:mm"), Some(f64::NAN))), None);
+        assert_eq!(obs_precip_mm(&obs(Some("wmoUnit:Pa"), Some(1.0))), None);
+    }
+
+    #[test]
+    fn obs_cloud_cover_picks_highest_layer() {
+        let layer = |amount: Option<&str>| CloudLayer { amount: amount.map(str::to_string) };
+        assert_eq!(obs_cloud_cover(Some(&[layer(Some("FEW")), layer(Some("BKN"))])), Some(75.0));
+        assert_eq!(obs_cloud_cover(Some(&[layer(Some("OVC"))])), Some(100.0));
+        assert_eq!(obs_cloud_cover(Some(&[layer(Some("vv"))])), Some(100.0));
+        assert_eq!(obs_cloud_cover(Some(&[layer(Some("CLR"))])), Some(0.0));
+        assert_eq!(obs_cloud_cover(None), None);
+        assert_eq!(obs_cloud_cover(Some(&[])), None);
+        assert_eq!(obs_cloud_cover(Some(&[layer(Some("NOPE"))])), None);
+        let null: ObsResp = serde_json::from_str(r#"{"properties":{"cloudLayers":null}}"#).unwrap();
+        assert!(null.properties.cloud_layers.is_none());
     }
 
     #[test]
