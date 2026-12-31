@@ -84,8 +84,9 @@ pub struct MapLayer {
     endpoint: &'static str,
     layer: &'static str,
     style: &'static str,
-    /// DWD's wind-barb style renders sparsely in EPSG:4326; request Mercator
-    /// tiles for it so the whole grid is populated.
+    /// Request `EPSG:3857` tiles instead of `EPSG:4326` for layers that need
+    /// Mercator alignment (DWD wind barbs and wide-area satellites matching
+    /// Mercator map/radar overlays).
     mercator_bbox: bool,
     /// Whether the layer accepts an ISO-8601 UTC `TIME` parameter.
     pub supports_time: bool,
@@ -346,7 +347,7 @@ pub const ECCC_SATELLITE_EAST: MapLayer = MapLayer {
     endpoint: ECCC_BASE,
     layer: "GOES-East_1km_DayVis-NightIR",
     style: "",
-    mercator_bbox: false,
+    mercator_bbox: true,
     supports_time: false,
     step_hours: 0,
     max_hours: 0,
@@ -355,20 +356,8 @@ pub const ECCC_SATELLITE_EAST: MapLayer = MapLayer {
 };
 
 pub const ECCC_SATELLITE_WEST: MapLayer = MapLayer {
-    id: "satellite",
-    title_key: "Satellite",
-    attribution: "ECCC GeoMet",
-    kind: MapLayerKind::Satellite,
-    legend: ECCC_SATELLITE_LEGEND,
-    endpoint: ECCC_BASE,
     layer: "GOES-West_1km_DayVis-NightIR",
-    style: "",
-    mercator_bbox: false,
-    supports_time: false,
-    step_hours: 0,
-    max_hours: 0,
-    coarse_after_hours: 0,
-    coarse_step_hours: 0,
+    ..ECCC_SATELLITE_EAST
 };
 
 // ECCC HRDPS runs reach +48 h; subtract 10 h (6 h cycle + 4 h publish lag).
@@ -1229,11 +1218,16 @@ mod tests {
         assert_eq!(west_sat.layer, "GOES-West_1km_DayVis-NightIR");
         assert!(!west_sat.supports_time);
 
-        let sat_params = request(&ECCC_SATELLITE_EAST, "43.0,-80.0,44.0,-79.0", Some("2026-12-27T12:00:00Z"));
+        let sat_params = request(&ECCC_SATELLITE_EAST, "-9000000,5300000,-8700000,5600000", Some("2026-12-27T12:00:00Z"));
         let sat_get = |key: &str| sat_params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
-        assert_eq!(sat_get("crs"), Some("EPSG:4326"));
+        assert_eq!(sat_get("crs"), Some("EPSG:3857"));
         assert_eq!(sat_get("layers"), Some("GOES-East_1km_DayVis-NightIR"));
         assert_eq!(sat_get("time"), None);
+
+        let west_sat_params = request(&ECCC_SATELLITE_WEST, "-9000000,5300000,-8700000,5600000", None);
+        let west_sat_get = |key: &str| west_sat_params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(west_sat_get("crs"), Some("EPSG:3857"));
+        assert_eq!(west_sat_get("layers"), Some("GOES-West_1km_DayVis-NightIR"));
 
         assert!(layers(48.2, 16.37).is_empty());
         assert!(layers(40.71, -74.0).is_empty());
