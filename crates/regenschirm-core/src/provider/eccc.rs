@@ -646,6 +646,37 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
 
 // ---- GeoMet-WMS radar (past composite + extrapolation) ----
 
+const RADAR_RAIN_PAST: &str = "RADAR_1KM_RRAI";
+const RADAR_RAIN_EXTRAP: &str = "Radar_1km_RainPrecipRate-Extrapolation";
+const RADAR_SNOW_PAST: &str = "RADAR_1KM_RSNO";
+const RADAR_SNOW_EXTRAP: &str = "Radar_1km_SnowPrecipRate-Extrapolation";
+
+/// Current temperature from a Citypage feature, falling back to the first
+/// hourly forecast when `currentConditions` has no temperature.
+fn feature_temp_c(feature: &Value) -> Option<f64> {
+    let p = props(feature);
+    f_at(p, &["currentConditions", "temperature", "value"]).or_else(|| {
+        at(p, &["hourlyForecastGroup", "hourlyForecasts"])
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|h| f_at(h, &["temperature", "value"]))
+    })
+}
+
+fn radar_layers(temp_c: Option<f64>) -> (&'static str, &'static str) {
+    if temp_c.is_some_and(|t| t < 1.0) {
+        (RADAR_SNOW_PAST, RADAR_SNOW_EXTRAP)
+    } else {
+        (RADAR_RAIN_PAST, RADAR_RAIN_EXTRAP)
+    }
+}
+
+/// Pick snow or rain radar layers from the cached Citypage temperature; a
+/// failed lookup always falls back to rain.
+fn radar_layers_for(lat: f64, lon: f64) -> (&'static str, &'static str) {
+    radar_layers(citypage(lat, lon).ok().as_ref().and_then(feature_temp_c))
+}
+
 fn wms_url(layer: &str, bbox: (f64, f64, f64, f64), time: DateTime<Utc>) -> String {
     format!(
         "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={layer}&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={},{},{},{}&WIDTH=512&HEIGHT=512&TIME={}",
@@ -678,12 +709,13 @@ fn radar_frames_limited(
     // ECCC composites update every 6 minutes; fetch 20 past frames (2 h) and
     // 10 extrapolated frames (1 h) in local timestamps.
     let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
+    let (past_layer, extrap_layer) = radar_layers_for(lat, lon);
     let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
     for i in (0..20).rev() {
-        jobs.push((floor6 - Duration::minutes(6 * i), "RADAR_1KM_RRAI"));
+        jobs.push((floor6 - Duration::minutes(6 * i), past_layer));
     }
     for i in 1..=10 {
-        jobs.push((floor6 + Duration::minutes(6 * i), "Radar_1km_RainPrecipRate-Extrapolation"));
+        jobs.push((floor6 + Duration::minutes(6 * i), extrap_layer));
     }
     if widget.is_some() {
         let timestamps: Vec<String> = jobs.iter()
@@ -713,12 +745,13 @@ pub fn rain_nowcast(
     coverage: &str,
 ) -> ApiResult<Option<Nowcast>> {
     let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
+    let (past_layer, extrap_layer) = radar_layers_for(lat, lon);
     let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
     for i in (0..3).rev() {
-        jobs.push((floor6 - Duration::minutes(6 * i), "RADAR_1KM_RRAI"));
+        jobs.push((floor6 - Duration::minutes(6 * i), past_layer));
     }
     for i in 1..=10 {
-        jobs.push((floor6 + Duration::minutes(6 * i), "Radar_1km_RainPrecipRate-Extrapolation"));
+        jobs.push((floor6 + Duration::minutes(6 * i), extrap_layer));
     }
     let frames = fetch_frames(lat, lon, coverage, &jobs);
     if frames.is_empty() {
@@ -742,6 +775,11 @@ fn fetch_frames(
         let bytes = crate::provider::cached_get_bytes(
             &url, &[], 4 * 1024 * 1024, std::time::Duration::from_secs(300),
         ).ok()?;
+        // GeoMet returns a 200 text/xml ServiceException when a layer is
+        // unavailable; only pass real PNGs on.
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return None;
+        }
         Some((crate::provider::to_local_rfc3339(
             &t.to_rfc3339(), ProviderId::Eccc, lat, lon,
         ), RadarFrameData::Png {
@@ -869,6 +907,38 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radar_layers_choose_snow_below_freezing() {
+        for temp in [Some(-2.5), Some(0.9)] {
+            assert_eq!(
+                radar_layers(temp),
+                (RADAR_SNOW_PAST, RADAR_SNOW_EXTRAP),
+                "{temp:?}"
+            );
+        }
+        for temp in [Some(1.0), Some(12.0), None] {
+            assert_eq!(
+                radar_layers(temp),
+                (RADAR_RAIN_PAST, RADAR_RAIN_EXTRAP),
+                "{temp:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn feature_temp_prefers_current_then_hourly_fallback() {
+        let v: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_citypage.json")).unwrap();
+        let feature = &v["features"][0];
+        assert_eq!(feature_temp_c(feature), Some(10.0));
+
+        let mut no_current = feature.clone();
+        no_current["properties"]["currentConditions"]
+            .as_object_mut()
+            .unwrap()
+            .remove("temperature");
+        assert_eq!(feature_temp_c(&no_current), Some(9.0));
+    }
 
     #[test]
     fn radar_nowcast_reads_wet_pixels_from_the_fixture() {
