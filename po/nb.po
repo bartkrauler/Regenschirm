@@ -1622,8 +1622,8 @@ msgstr "{delta} varmere enn gjennomsnittet 1991–2020"
 msgid "{delta} cooler than the 1991–2020 average"
 msgstr "{delta} kaldere enn gjennomsnittet 1991–2020"
 
-msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
-msgstr "Viser ensemblets temperaturområde 10–90 % i 48-timersdiagrammet (Open-Meteo)"
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart"
+msgstr "Viser ensemblets temperaturområde 10–90 % i 48-timersdiagrammet"
 
 msgid "Confidence band"
 msgstr "Konfidensbånd"

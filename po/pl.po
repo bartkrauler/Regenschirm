@@ -1622,8 +1622,8 @@ msgstr "{delta} cieplej niż średnia 1991–2020"
 msgid "{delta} cooler than the 1991–2020 average"
 msgstr "{delta} chłodniej niż średnia 1991–2020"
 
-msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
-msgstr "Pokazuje zakres temperatur zespołu 10–90 % na wykresie 48 godzin (Open-Meteo)"
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart"
+msgstr "Pokazuje zakres temperatur zespołu 10–90 % na wykresie 48 godzin"
 
 msgid "Confidence band"
 msgstr "Pasmo ufności"

@@ -158,8 +158,9 @@ pub fn current_weather(lat: f64, lon: f64, _tz: &str) -> ApiResult<CurrentRespon
 /// fallback and horizon-extension policy. `extend` is the user's 10-day
 /// opt-in; GeoSphere/DMI merge extra days, ARSO extends its national list,
 /// and an Open-Meteo fallback answer (already 10 days) is returned as-is.
-/// `confidence` optionally attaches the Open-Meteo ensemble band and never
-/// fails the forecast when that optional band fetch fails.
+/// `confidence` keeps native provider confidence points when present, falls
+/// back to the Open-Meteo ensemble band otherwise, and strips both when
+/// disabled; it never fails the forecast when that optional band fetch fails.
 #[allow(clippy::too_many_arguments)]
 pub fn weather(
     cache: &Cache,
@@ -237,7 +238,12 @@ fn with_confidence(
             }
             Ok(response)
         }
-        other => other,
+        Ok(mut response) => {
+            response.confidence.clear();
+            response.confidence_open_meteo = false;
+            Ok(response)
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -788,6 +794,26 @@ mod tests {
         };
         let out = with_confidence(Ok(response), 59.91, 10.75, true).unwrap();
         assert_eq!(out.confidence, native);
+        assert!(!out.confidence_open_meteo);
+    }
+
+    #[test]
+    fn with_confidence_disabled_strips_native_band() {
+        let response = WeatherResponse {
+            weather: Vec::new(),
+            fallback: false,
+            days4_10_open_meteo: false,
+            daily: Vec::new(),
+            hourly_open_meteo: false,
+            confidence: vec![crate::confidence::ConfidencePoint {
+                timestamp: "2026-12-13T14:00:00+01:00".to_string(),
+                p10: -6.1,
+                p90: -4.2,
+            }],
+            confidence_open_meteo: true,
+        };
+        let out = with_confidence(Ok(response), 59.91, 10.75, false).unwrap();
+        assert!(out.confidence.is_empty());
         assert!(!out.confidence_open_meteo);
     }
 }
