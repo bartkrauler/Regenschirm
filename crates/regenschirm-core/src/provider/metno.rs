@@ -588,12 +588,7 @@ fn parse_report(body: &str, lat: f64, lon: f64) -> ApiResult<Option<TextReport>>
     });
     let area = matches[0].area.clone();
     let headline = if matches[0].title.is_empty() { area.clone() } else { matches[0].title.clone() };
-    let issued = if last_change.is_empty() {
-        String::new()
-    } else {
-        crate::provider::to_local_rfc3339(last_change, ProviderId::MetNo, lat, lon)
-    };
-    let synoptic = matches.iter().map(|e| e.text.as_str()).collect::<Vec<_>>().join("\n\n");
+    let issued = crate::provider::to_local_rfc3339(last_change, ProviderId::MetNo, lat, lon);
     let forecasts = matches.into_iter()
         .map(|e| ReportForecast { title: e.title, text: e.text })
         .collect();
@@ -603,7 +598,7 @@ fn parse_report(body: &str, lat: f64, lon: f64) -> ApiResult<Option<TextReport>>
         office: "MET Norway".to_string(),
         issued,
         headline,
-        synoptic,
+        synoptic: String::new(),
         warn_short: String::new(),
         warn_medium: String::new(),
         forecasts,
@@ -767,6 +762,12 @@ mod tests {
                     "geometry": {"type": "Polygon", "coordinates": [[[5.0, 60.0], [6.5, 60.0], [6.5, 61.0], [5.0, 61.0], [5.0, 60.0]]]},
                     "when": {"interval": ["2026-12-31T12:00:00Z", "2027-01-01T00:00:00Z"]},
                     "properties": {"area": "Vestlandet", "title": "Varsel for Vestlandet", "text": "West coast rain."}
+                },
+                {
+                    "type": "Feature",
+                    "geometry": {"type": "Polygon", "coordinates": [[[9.5, 59.5], [11.0, 59.5], [11.0, 61.0], [9.5, 61.0], [9.5, 59.5]]]},
+                    "when": {"interval": ["2026-12-31T12:00:00Z", "2027-01-01T00:00:00Z"]},
+                    "properties": {"area": "Fjellet i Sør-Norge", "title": "Varsel for Fjellet i Sør-Norge", "text": "Mountain wind."}
                 }
             ]
         }"#;
@@ -778,8 +779,7 @@ mod tests {
         assert_eq!(report.forecasts.len(), 2);
         assert_eq!(report.forecasts[0].text, "Earlier rain.");
         assert_eq!(report.forecasts[1].text, "Later snow.");
-        assert!(report.synoptic.contains("Earlier rain."));
-        assert!(report.synoptic.contains("Later snow."));
+        assert!(report.synoptic.is_empty());
         assert!(parse_report(body, 0.0, 0.0).unwrap().is_none());
     }
 
