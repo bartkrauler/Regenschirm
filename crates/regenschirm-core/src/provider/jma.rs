@@ -22,7 +22,8 @@ use crate::report::DwdReport;
 use chrono::{DateTime, FixedOffset, NaiveDateTime, Utc};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::time::Duration as StdDuration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration as StdDuration, Instant};
 
 const BASE: &str = "https://www.jma.go.jp/bosai/jmatile/data/nowc";
 const BOSAI: &str = "https://www.jma.go.jp/bosai";
@@ -31,9 +32,8 @@ const TILE_TTL: StdDuration = StdDuration::from_secs(600);
 /// JMA stamps are UTC; Japan local time is a fixed UTC+9 (no DST).
 const JST: i32 = 9 * 3600;
 
-/// Major JMA forecast offices: office code, display name, foreground area
-/// code (`class10` main area for warnings) and coordinates.
-const OFFICES: &[(&str, &str, &str, f64, f64)] = &[
+/// Offline fallback when the dynamic office index cannot be fetched.
+const FALLBACK_OFFICES: &[(&str, &str, &str, f64, f64)] = &[
     ("016000", "Sapporo", "016010", 43.0621, 141.3544),
     ("040000", "Sendai", "040010", 38.2682, 140.8694),
     ("130000", "Tokyo", "130010", 35.6762, 139.6503),
@@ -51,15 +51,189 @@ const OFFICES: &[(&str, &str, &str, f64, f64)] = &[
     ("471000", "Naha", "471010", 26.2124, 127.6809),
 ];
 
-fn nearest_office(lat: f64, lon: f64) -> (&'static str, &'static str, &'static str) {
-    OFFICES
+#[derive(Clone, Debug, PartialEq)]
+struct JmaOfficeArea {
+    office_code: String,
+    forecast_code: String,
+    name: String,
+    class10: String,
+    lat: f64,
+    lon: f64,
+}
+
+fn forecast_office_code(office_code: &str) -> &str {
+    match office_code {
+        "014030" => "014100",
+        "460040" => "460100",
+        other => other,
+    }
+}
+
+#[derive(Deserialize)]
+struct JmaAreaRoot {
+    #[serde(default)]
+    offices: HashMap<String, JmaOfficeMeta>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JmaOfficeMeta {
+    #[serde(default)]
+    en_name: String,
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct JmaForecastAreaEntry {
+    #[serde(default)]
+    class10: String,
+    #[serde(default)]
+    amedas: Vec<String>,
+}
+
+fn is_ascii_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn amedas_coords(station: &AmedasStation) -> Option<(f64, f64)> {
+    if station.lat.len() != 2 || station.lon.len() != 2 {
+        return None;
+    }
+    let lat = station.lat[0] + station.lat[1] / 60.0;
+    let lon = station.lon[0] + station.lon[1] / 60.0;
+    (lat.is_finite() && lon.is_finite()).then_some((lat, lon))
+}
+
+fn parse_office_areas(
+    area_json: &[u8],
+    forecast_area_json: &[u8],
+    amedas_json: &[u8],
+) -> Option<Vec<JmaOfficeArea>> {
+    let area: JmaAreaRoot = serde_json::from_slice(area_json).ok()?;
+    let forecast_areas: HashMap<String, Vec<JmaForecastAreaEntry>> =
+        serde_json::from_slice(forecast_area_json).ok()?;
+    let stations: HashMap<String, AmedasStation> = serde_json::from_slice(amedas_json).ok()?;
+    let mut out = Vec::new();
+    for (office_code, entries) in forecast_areas {
+        if !is_ascii_digits(&office_code) {
+            continue;
+        }
+        let meta = area.offices.get(&office_code);
+        let name = meta
+            .and_then(|m| {
+                let en = m.en_name.trim();
+                (!en.is_empty()).then(|| en.to_string()).or_else(|| {
+                    let ja = m.name.trim();
+                    (!ja.is_empty()).then(|| ja.to_string())
+                })
+            })
+            .unwrap_or_else(|| office_code.clone());
+        for entry in entries {
+            if !is_ascii_digits(&entry.class10) {
+                continue;
+            }
+            let mut lat_sum = 0.0;
+            let mut lon_sum = 0.0;
+            let mut count = 0usize;
+            for id in &entry.amedas {
+                if let Some(station) = stations.get(id)
+                    && let Some((lat, lon)) = amedas_coords(station) {
+                    lat_sum += lat;
+                    lon_sum += lon;
+                    count += 1;
+                }
+            }
+            if count == 0 {
+                continue;
+            }
+            let lat = lat_sum / count as f64;
+            let lon = lon_sum / count as f64;
+            if !lat.is_finite() || !lon.is_finite() {
+                continue;
+            }
+            out.push(JmaOfficeArea {
+                office_code: office_code.clone(),
+                forecast_code: forecast_office_code(&office_code).to_string(),
+                name: name.clone(),
+                class10: entry.class10,
+                lat,
+                lon,
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        a.office_code.cmp(&b.office_code).then_with(|| a.class10.cmp(&b.class10))
+    });
+    (!out.is_empty()).then_some(out)
+}
+
+type OfficeAreaCache = Option<(Instant, Vec<JmaOfficeArea>)>;
+static OFFICE_AREAS: OnceLock<Mutex<OfficeAreaCache>> = OnceLock::new();
+const OFFICE_CACHE_TTL: StdDuration = StdDuration::from_secs(24 * 3600);
+
+fn fetch_office_areas() -> Option<Vec<JmaOfficeArea>> {
+    let area = cached_get_bytes(
+        &format!("{BOSAI}/common/const/area.json"),
+        &[],
+        1024 * 1024,
+        OFFICE_CACHE_TTL,
+    ).ok()?;
+    let forecast_area = cached_get_bytes(
+        &format!("{BOSAI}/forecast/const/forecast_area.json"),
+        &[],
+        256 * 1024,
+        OFFICE_CACHE_TTL,
+    ).ok()?;
+    let amedas = cached_get_bytes(
+        &format!("{BOSAI}/amedas/const/amedastable.json"),
+        &[],
+        2 * 1024 * 1024,
+        OFFICE_CACHE_TTL,
+    ).ok()?;
+    parse_office_areas(&area, &forecast_area, &amedas)
+}
+
+fn office_areas() -> Option<Vec<JmaOfficeArea>> {
+    let cell = OFFICE_AREAS.get_or_init(|| Mutex::new(None));
+    if let Some((at, areas)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed() < OFFICE_CACHE_TTL {
+            return Some(areas.clone());
+        }
+    let areas = fetch_office_areas()?;
+    *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), areas.clone()));
+    Some(areas)
+}
+
+fn nearest_in(areas: &[JmaOfficeArea], lat: f64, lon: f64) -> Option<JmaOfficeArea> {
+    areas
         .iter()
-        .map(|(code, name, area, la, lo)| {
-            (crate::pollen::distance_km(lat, lon, *la, *lo), *code, *name, *area)
-        })
+        .map(|area| (crate::pollen::distance_km(lat, lon, area.lat, area.lon), area))
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, code, name, area)| (code, name, area))
-        .unwrap_or(("130000", "Tokyo", "130010"))
+        .map(|(_, area)| area.clone())
+}
+
+fn fallback_areas() -> Vec<JmaOfficeArea> {
+    FALLBACK_OFFICES
+        .iter()
+        .map(|&(office_code, name, class10, lat, lon)| JmaOfficeArea {
+            office_code: office_code.to_string(),
+            forecast_code: forecast_office_code(office_code).to_string(),
+            name: name.to_string(),
+            class10: class10.to_string(),
+            lat,
+            lon,
+        })
+        .collect()
+}
+
+fn nearest_office(lat: f64, lon: f64) -> JmaOfficeArea {
+    if let Some(areas) = office_areas()
+        && let Some(office) = nearest_in(&areas, lat, lon) {
+            return office;
+        }
+    let fallback = fallback_areas();
+    nearest_in(&fallback, lat, lon).unwrap_or_else(|| fallback[0].clone())
 }
 
 #[derive(Deserialize)]
@@ -290,8 +464,8 @@ fn parse_jma_daily(blocks: &[JmaForecastBlock]) -> Vec<DailyForecast> {
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
     resp.hourly_open_meteo = true;
-    let (code, _name, _area) = nearest_office(lat, lon);
-    let url = format!("{BOSAI}/forecast/data/forecast/{code}.json");
+    let office = nearest_office(lat, lon);
+    let url = format!("{BOSAI}/forecast/data/forecast/{}.json", office.forecast_code);
     if let Ok(bytes) = cached_get_bytes(&url, &[], 1024 * 1024, StdDuration::from_secs(1800))
         && let Ok(blocks) = serde_json::from_slice::<Vec<JmaForecastBlock>>(&bytes) {
             let daily = parse_jma_daily(&blocks);
@@ -324,9 +498,9 @@ struct JmaOverview {
 }
 
 pub fn report(lat: f64, lon: f64) -> ApiResult<Option<DwdReport>> {
-    let (code, name, _area) = nearest_office(lat, lon);
+    let office = nearest_office(lat, lon);
     let bytes = cached_get_bytes(
-        &format!("{BOSAI}/forecast/data/overview_forecast/{code}.json"),
+        &format!("{BOSAI}/forecast/data/overview_forecast/{}.json", office.forecast_code),
         &[],
         256 * 1024,
         StdDuration::from_secs(1800),
@@ -336,8 +510,8 @@ pub fn report(lat: f64, lon: f64) -> ApiResult<Option<DwdReport>> {
         return Ok(None);
     }
     Ok(Some(DwdReport {
-        region: code.to_string(),
-        area_name: if ov.target_area.is_empty() { name.to_string() } else { ov.target_area },
+        region: office.office_code.clone(),
+        area_name: if ov.target_area.is_empty() { office.name.clone() } else { ov.target_area },
         office: if ov.publishing_office.is_empty() { "JMA".to_string() } else { ov.publishing_office },
         issued: ov.report_datetime,
         headline: ov.headline_text,
@@ -474,16 +648,16 @@ fn parse_jma_warnings(resp: JmaWarningResp, office_name: &str, main_area: &str) 
 }
 
 pub fn alerts(lat: f64, lon: f64) -> ApiResult<AlertsResponse> {
-    let (code, name, area) = nearest_office(lat, lon);
+    let office = nearest_office(lat, lon);
     let bytes = cached_get_bytes(
-        &format!("{BOSAI}/warning/data/warning/{code}.json"),
+        &format!("{BOSAI}/warning/data/warning/{}.json", office.office_code),
         &[],
         512 * 1024,
         StdDuration::from_secs(600),
     )?;
     let resp: JmaWarningResp = serde_json::from_slice(&bytes).map_err(|e| format!("JMA warnings: {e}"))?;
     Ok(AlertsResponse {
-        alerts: parse_jma_warnings(resp, name, area),
+        alerts: parse_jma_warnings(resp, &office.name, &office.class10),
         location: None,
         civil_failed: false,
         civil_fetched_at: None,
@@ -855,6 +1029,97 @@ mod tests {
             139.69,
         );
         assert_eq!(local, "2026-12-22T00:00:00+09:00");
+    }
+
+    #[test]
+    fn dynamic_office_areas_resolve_nearest_class10_and_remaps() {
+        let area = r#"{
+            "offices": {
+                "130000": {"name": " 東京都 ", "enName": " Tokyo "},
+                "200000": {"name": "長野県", "enName": "Nagano"},
+                "230000": {"name": "愛知県", "enName": "Aichi"},
+                "014030": {"name": "十勝地方", "enName": "Tokachi"},
+                "460040": {"name": "奄美地方", "enName": "Amami"},
+                "999999": {"name": " 日本語名 ", "enName": "   "},
+                "13000X": {"name": "Invalid", "enName": "Invalid"}
+            }
+        }"#;
+        let forecast_area = r#"{
+            "130000": [
+                {"class10": "130010", "amedas": ["44132"]},
+                {"class10": "130040", "amedas": ["44301"]},
+                {"class10": "1300X1", "amedas": ["44132"]},
+                {"class10": "130099", "amedas": ["missing"]}
+            ],
+            "200000": [
+                {"class10": "200010", "amedas": ["48156", "48157"]}
+            ],
+            "230000": [
+                {"class10": "230010", "amedas": ["51106"]}
+            ],
+            "014030": [
+                {"class10": "014030", "amedas": ["20432"]}
+            ],
+            "460040": [
+                {"class10": "460040", "amedas": ["88837", "88851"]}
+            ],
+            "999999": [
+                {"class10": "999010", "amedas": ["s9"]}
+            ],
+            "13000X": [
+                {"class10": "130099", "amedas": ["44132"]}
+            ]
+        }"#;
+        let amedas = r#"{
+            "44132": {"enName": "Tokyo", "lat": [35, 41.5], "lon": [139, 45.6]},
+            "44301": {"enName": "Chichijima", "lat": [27, 5.5], "lon": [142, 11.7]},
+            "48156": {"enName": "Nagano A", "lat": [36, 0], "lon": [138, 0]},
+            "48157": {"enName": "Nagano B", "lat": [36, 30], "lon": [139, 0]},
+            "51106": {"enName": "Nagoya", "lat": [35, 10.8], "lon": [136, 58.2]},
+            "20432": {"enName": "Obihiro", "lat": [42, 55], "lon": [143, 12]},
+            "88837": {"enName": "Amami A", "lat": [28, 20], "lon": [129, 25]},
+            "88851": {"enName": "Amami B", "lat": [28, 24], "lon": [129, 33]},
+            "s9": {"enName": "Native", "lat": [43, 0], "lon": [141, 0]}
+        }"#;
+        let areas = parse_office_areas(
+            area.as_bytes(),
+            forecast_area.as_bytes(),
+            amedas.as_bytes(),
+        ).expect("parsed offices");
+        assert_eq!(areas.len(), 7);
+        assert!(areas.windows(2).all(|w| {
+            (&w[0].office_code, &w[0].class10) <= (&w[1].office_code, &w[1].class10)
+        }));
+
+        let tokyo = nearest_in(&areas, 35.68, 139.69).unwrap();
+        assert_eq!(tokyo.office_code, "130000");
+        assert_eq!(tokyo.class10, "130010");
+        assert_eq!(tokyo.name, "Tokyo");
+
+        let ogasawara = nearest_in(&areas, 27.09, 142.19).unwrap();
+        assert_eq!(ogasawara.office_code, "130000");
+        assert_eq!(ogasawara.class10, "130040");
+
+        let nagano = nearest_in(&areas, 36.25, 138.5).unwrap();
+        assert_eq!(nagano.office_code, "200000");
+        assert_eq!(nagano.class10, "200010");
+        assert_eq!(nagano.name, "Nagano");
+        assert!((nagano.lat - 36.25).abs() < 1e-9, "{}", nagano.lat);
+        assert!((nagano.lon - 138.5).abs() < 1e-9, "{}", nagano.lon);
+
+        let tokachi = areas.iter().find(|a| a.office_code == "014030").unwrap();
+        assert_eq!(tokachi.forecast_code, "014100");
+        assert_eq!(tokachi.class10, "014030");
+        let amami = areas.iter().find(|a| a.office_code == "460040").unwrap();
+        assert_eq!(amami.forecast_code, "460100");
+        assert_eq!(amami.class10, "460040");
+        let japanese = areas.iter().find(|a| a.office_code == "999999").unwrap();
+        assert_eq!(japanese.name, "日本語名");
+        assert!(!areas.iter().any(|a| {
+            a.office_code == "13000X" || a.class10 == "1300X1" || a.class10 == "130099"
+        }));
+        assert!(parse_office_areas(b"{}", b"{}", b"{}").is_none());
+        assert!(parse_office_areas(b"not json", b"{}", b"{}").is_none());
     }
 
     #[test]
