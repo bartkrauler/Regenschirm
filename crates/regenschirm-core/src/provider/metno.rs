@@ -77,6 +77,10 @@ struct FcDetails {
     #[serde(default)]
     air_temperature: Option<f64>,
     #[serde(default)]
+    air_temperature_percentile_10: Option<f64>,
+    #[serde(default)]
+    air_temperature_percentile_90: Option<f64>,
+    #[serde(default)]
     dew_point_temperature: Option<f64>,
     #[serde(default)]
     relative_humidity: Option<f64>,
@@ -191,6 +195,22 @@ fn parse_locationforecast(body: &str) -> ApiResult<Vec<FcStep>> {
     Ok(resp.properties.timeseries)
 }
 
+fn confidence_points(steps: &[FcStep], lat: f64, lon: f64) -> Vec<crate::confidence::ConfidencePoint> {
+    steps.iter().filter_map(|step| {
+        let d = step.data.instant.as_ref().map(|i| &i.details)?;
+        let p10 = d.air_temperature_percentile_10?;
+        let p90 = d.air_temperature_percentile_90?;
+        if !p10.is_finite() || !p90.is_finite() {
+            return None;
+        }
+        Some(crate::confidence::ConfidencePoint {
+            timestamp: crate::provider::to_local_rfc3339(&step.time, ProviderId::MetNo, lat, lon),
+            p10: p10.min(p90),
+            p90: p10.max(p90),
+        })
+    }).collect()
+}
+
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let (la, lo) = latlon_parts(lat, lon);
     let body = crate::provider::http_cache::revalidating_get(
@@ -201,7 +221,9 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(WeatherResponse {
         weather: steps.iter().map(|step| step_record(step, lat, lon)).collect(),
         fallback: false,
-        days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false,
+        days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false,
+        confidence: confidence_points(&steps, lat, lon),
+        confidence_open_meteo: false,
     })
 }
 
@@ -564,6 +586,18 @@ mod tests {
         assert_eq!(symbol_to_icon("partlycloudy_night").1, "partly-cloudy-night");
         assert_eq!(symbol_to_icon("heavyrainshowers_day").0, "rain");
         assert_eq!(symbol_to_icon("lightsnowshowers_day").0, "snow");
+    }
+
+    #[test]
+    fn native_confidence_points_from_fixture() {
+        let body = include_str!("../../../../tests/fixtures/metno_locationforecast.json");
+        let steps = parse_locationforecast(body).unwrap();
+        let points = confidence_points(&steps, 59.91, 10.75);
+        assert!(!points.is_empty());
+        assert!(points.iter().all(|p| p.timestamp.ends_with("+01:00") || p.timestamp.ends_with("+02:00")));
+        assert!(points.iter().all(|p| p.p10 <= p.p90));
+        assert_eq!(points[0].p10, -6.1);
+        assert_eq!(points[0].p90, -4.2);
     }
 
     #[test]
