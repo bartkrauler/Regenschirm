@@ -470,6 +470,8 @@ mod tests {
         assert_eq!(history_source_label(48.2082, 16.3738, false), "GeoSphere Austria");
         assert_eq!(history_source_label(49.6116, 6.1319, false), "Open-Meteo");
         assert_eq!(history_source_label(48.8566, 2.3522, false), "Open-Meteo");
+        assert_eq!(history_source_label(59.91, 10.75, false), "Open-Meteo");
+        assert!(crate::provider::capabilities(ProviderId::MetNo).history);
         assert_eq!(history_source_label(52.52, 13.405, true), "Open-Meteo");
     }
 }
