@@ -1793,6 +1793,15 @@ msgstr "Wiatr (HRDPS)"
 msgid "Precipitation (HRDPS)"
 msgstr "Opad (HRDPS)"
 
+msgid "Temperature (NDFD)"
+msgstr "Temperatura (NDFD)"
+
+msgid "Wind (NDFD)"
+msgstr "Wiatr (NDFD)"
+
+msgid "Precipitation (NDFD)"
+msgstr "Opad (NDFD)"
+
 msgid "+{h} h"
 msgstr "+{h} godz."
 
@@ -1813,6 +1822,15 @@ msgstr "Prognoza modelowa"
 
 msgid "3-hourly composite"
 msgstr "Kompozyt 3-godzinny"
+
+msgid "5-minute composite"
+msgstr "Kompozyt 5-minutowy"
+
+msgid "Hourly composite"
+msgstr "Kompozyt godzinowy"
+
+msgid "Infrared clouds (IR) · day and night"
+msgstr "Chmury w podczerwieni (IR) · dzień i noc"
 
 msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
 msgstr "Dzień: widoczne chmury (RGB) · Noc: podczerwień (IR)"
@@ -1838,8 +1856,14 @@ msgstr "Strzałki pokazują kierunek i prędkość wiatru w węzłach (koło = 0
 msgid "3-hour precipitation total"
 msgstr "Suma opadów 3 h"
 
+msgid "6-hour precipitation total"
+msgstr "Suma opadów 6 h"
+
 msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
 msgstr "Prognozowany całkowity opad z poprzednich 3 godzin (skala LAWA)"
+
+msgid "Forecast total precipitation over the preceding 6 hours"
+msgstr "Prognozowany całkowity opad z poprzednich 6 godzin"
 
 msgid "Accumulated since model run start"
 msgstr "Skumulowane od początku przebiegu modelu"

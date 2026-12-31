@@ -1793,6 +1793,15 @@ msgstr "Vind (HRDPS)"
 msgid "Precipitation (HRDPS)"
 msgstr "Nedbør (HRDPS)"
 
+msgid "Temperature (NDFD)"
+msgstr "Temperatur (NDFD)"
+
+msgid "Wind (NDFD)"
+msgstr "Vind (NDFD)"
+
+msgid "Precipitation (NDFD)"
+msgstr "Nedbør (NDFD)"
+
 msgid "+{h} h"
 msgstr "+{h} t"
 
@@ -1813,6 +1822,15 @@ msgstr "Modellprognose"
 
 msgid "3-hourly composite"
 msgstr "3-timers kompositt"
+
+msgid "5-minute composite"
+msgstr "5-minutters kompositt"
+
+msgid "Hourly composite"
+msgstr "Timevis kompositt"
+
+msgid "Infrared clouds (IR) · day and night"
+msgstr "Infrarøde skyer (IR) · dag og natt"
 
 msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
 msgstr "Dag: synlige skyer (RGB) · Natt: infrarødt (IR)"
@@ -1838,8 +1856,14 @@ msgstr "Pilene viser vindretning og styrke i knop (sirkel = 0 kt, 1 knop ≈ 1,8
 msgid "3-hour precipitation total"
 msgstr "3-timers nedbør"
 
+msgid "6-hour precipitation total"
+msgstr "6-timers nedbør"
+
 msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
 msgstr "Prognostisert total nedbør de foregående 3 timene (LAWA-skala)"
+
+msgid "Forecast total precipitation over the preceding 6 hours"
+msgstr "Prognostisert total nedbør de foregående 6 timene"
 
 msgid "Accumulated since model run start"
 msgstr "Akkumulert siden modellkjøringens start"

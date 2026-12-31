@@ -920,6 +920,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     )],
     forecast_days: 7,
     civil_alerts: true,
+    map_layers: true,
     current: CurrentHandler::Native(super::nws::current_weather),
     weather: WeatherHandler::Native(super::nws::weather),
     history: HistoryHandler::OpenMeteoByDesign,

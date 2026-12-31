@@ -1793,6 +1793,15 @@ msgstr "Tuuli (HRDPS)"
 msgid "Precipitation (HRDPS)"
 msgstr "Sade (HRDPS)"
 
+msgid "Temperature (NDFD)"
+msgstr "Lämpötila (NDFD)"
+
+msgid "Wind (NDFD)"
+msgstr "Tuuli (NDFD)"
+
+msgid "Precipitation (NDFD)"
+msgstr "Sade (NDFD)"
+
 msgid "+{h} h"
 msgstr "+{h} h"
 
@@ -1813,6 +1822,15 @@ msgstr "Malliennuste"
 
 msgid "3-hourly composite"
 msgstr "3 tunnin kooste"
+
+msgid "5-minute composite"
+msgstr "5 minuutin kooste"
+
+msgid "Hourly composite"
+msgstr "Tuntikooste"
+
+msgid "Infrared clouds (IR) · day and night"
+msgstr "Infrapunapilvet (IR) · päivä ja yö"
 
 msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
 msgstr "Päivä: näkyvät pilvet (RGB) · Yö: infrapuna (IR)"
@@ -1838,8 +1856,14 @@ msgstr "Nuolet näyttävät tuulen suunnan ja nopeuden solmuina (ympyrä = 0 kt,
 msgid "3-hour precipitation total"
 msgstr "3 tunnin sademäärä"
 
+msgid "6-hour precipitation total"
+msgstr "6 tunnin sademäärä"
+
 msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
 msgstr "Ennustettu kokonaissademäärä edellisiltä 3 tunnilta (LAWA-asteikko)"
+
+msgid "Forecast total precipitation over the preceding 6 hours"
+msgstr "Ennustettu kokonaissademäärä edellisiltä 6 tunnilta"
 
 msgid "Accumulated since model run start"
 msgstr "Kertynyt malliajon alusta"
