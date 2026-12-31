@@ -9,8 +9,10 @@
 //! shortcut: radar is not served (the LCC parameters of the Radar 2.0
 //! images are not published, so overlays could not be georeferenced
 //! correctly); the 2-hour Nowcast API covers the rain-nowcast feature.
+//!
+//! shortcut: history delegates to the Open-Meteo ERA5 archive (`frost.met.no` requires registration / a `client_id`, matching `nws.rs`).
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, RainNowcastHandler, WarningMapHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RainNowcastHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource,
@@ -536,6 +538,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 9,
     current: CurrentHandler::Native(super::metno::current_weather),
     weather: WeatherHandler::Native(super::metno::weather),
+    history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::Native(super::metno::alerts),
     warning_map: Some(WarningMapHandler::Coords(super::metno::warning_map)),
     rain_nowcast: RainNowcastHandler::Simple(super::metno::rain_nowcast),
