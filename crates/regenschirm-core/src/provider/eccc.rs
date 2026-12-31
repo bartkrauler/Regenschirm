@@ -292,6 +292,31 @@ fn period_temp(period: &Value, class: &str) -> Option<f64> {
         .and_then(|t| f_at(t, &["value"]))
 }
 
+fn period_precip_mm(period: &Value) -> Option<f64> {
+    let acc = at(period, &["precipitation", "accumulation"])?;
+    let entries: &[Value] = match acc {
+        Value::Array(a) => a,
+        other => std::slice::from_ref(other),
+    };
+    let mut total = 0.0;
+    let mut found = false;
+    for entry in entries {
+        let Some(v) = f_at(entry, &["amount", "value"]).filter(|v| v.is_finite() && *v >= 0.0) else {
+            continue;
+        };
+        let unit = s_at(entry, &["amount", "units"]).unwrap_or_default().to_lowercase();
+        let mm = match unit.as_str() {
+            "" | "mm" => v,
+            // ECCC reports snow in cm; 10:1 snow-to-liquid gives 1 mm per cm.
+            "cm" => v,
+            _ => continue,
+        };
+        total += mm;
+        found = true;
+    }
+    found.then_some(total)
+}
+
 fn weather_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<WeatherRecord> {
     let p = props(feature);
     let mut records: Vec<WeatherRecord> = Vec::new();
@@ -331,7 +356,7 @@ fn weather_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<WeatherRecor
         });
         let skip = if first_is_night_only { 1 } else { 2 };
         let mut date = base + chrono::Duration::days(1);
-        let synth = |period: &Value, date: NaiveDate, hour: u32, temp: Option<f64>| {
+        let synth = |period: &Value, date: NaiveDate, hour: u32, temp: Option<f64>, precip: Option<f64>| {
             let text = s_at(period, &["abbreviatedForecast", "textSummary"]).unwrap_or_default();
             let (condition, icon) = icon_from_text(&text, hour == 15);
             let wind0 = at(period, &["winds", "periods"])
@@ -341,8 +366,9 @@ fn weather_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<WeatherRecor
             WeatherRecord {
                 timestamp: crate::provider::local_stamp(&date.to_string(), hour, off),
                 temperature: temp,
-                precipitation: None,
-                precipitation_probability: None,
+                precipitation: precip,
+                precipitation_probability: f_at(period, &["abbreviatedForecast", "pop", "value"])
+                    .filter(|v| (0.0..=100.0).contains(v)),
                 relative_humidity: f_at(period, &["relativeHumidity", "value"]),
                 condition: Some(condition),
                 icon: Some(icon),
@@ -356,11 +382,12 @@ fn weather_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<WeatherRecor
         // Each half-day period becomes a synthetic 15:00 high or 23:00 low
         // record; a low ends the day so the next high starts the next date.
         for period in periods.iter().skip(skip) {
+            let mut precip = period_precip_mm(period);
             if period_temp(period, "high").is_some() {
-                records.push(synth(period, date, 15, period_temp(period, "high")));
+                records.push(synth(period, date, 15, period_temp(period, "high"), precip.take()));
             }
             if period_temp(period, "low").is_some() {
-                records.push(synth(period, date, 23, period_temp(period, "low")));
+                records.push(synth(period, date, 23, period_temp(period, "low"), precip.take()));
                 date += chrono::Duration::days(1);
             }
         }
@@ -913,10 +940,72 @@ mod tests {
     }
 
     #[test]
-    fn probability_only_citypage_builds_precip_probability_chart() {
-        // ECCC publishes hourly rain probability (`lop`) but never amounts;
-        // Toronto's chart must still carry all 24 hours as a probability curve.
+    fn period_precip_parses_objects_arrays_and_units() {
+        let single = serde_json::json!({
+            "precipitation": { "accumulation": {
+                "name": { "en": "rain" },
+                "amount": { "units": { "en": "mm" }, "value": { "en": 15 } }
+            } }
+        });
+        assert_eq!(period_precip_mm(&single), Some(15.0));
+
+        let snow = serde_json::json!({
+            "precipitation": { "accumulation": {
+                "name": { "en": "snow" },
+                "amount": { "units": { "en": "cm" }, "value": { "en": 4 } }
+            } }
+        });
+        assert_eq!(period_precip_mm(&snow), Some(4.0));
+
+        let array = serde_json::json!({
+            "precipitation": { "accumulation": [
+                { "amount": { "units": { "en": "mm" }, "value": { "en": 2.5 } } },
+                { "amount": { "units": { "en": "cm" }, "value": { "en": 3 } } },
+            ] }
+        });
+        assert_eq!(period_precip_mm(&array), Some(5.5));
+
+        let missing = serde_json::json!({ "precipitation": {} });
+        assert_eq!(period_precip_mm(&missing), None);
+
+        let negative = serde_json::json!({
+            "precipitation": { "accumulation": {
+                "amount": { "units": { "en": "mm" }, "value": { "en": -1 } }
+            } }
+        });
+        assert_eq!(period_precip_mm(&negative), None);
+
+        let unknown = serde_json::json!({
+            "precipitation": { "accumulation": {
+                "amount": { "units": { "en": "in" }, "value": { "en": 1 } }
+            } }
+        });
+        assert_eq!(period_precip_mm(&unknown), None);
+    }
+
+    #[test]
+    fn citypage_period_accumulation_marks_only_known_days() {
         let v: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_citypage.json")).unwrap();
+        let records = weather_from_feature(&v["features"][0], 43.65, -79.38);
+        let days = crate::daily::aggregate(&records);
+        let monday = days.iter().find(|d| d.date.to_string() == "2026-12-14").expect("Monday");
+        assert!(monday.precip_known);
+        assert!((monday.precip_sum - 15.0).abs() < 1e-6, "{}", monday.precip_sum);
+        let thursday = days.iter().find(|d| d.date.to_string() == "2026-12-17").expect("Thursday");
+        assert!(!thursday.precip_known);
+    }
+
+    #[test]
+    fn probability_only_citypage_builds_precip_probability_chart() {
+        // ECCC publishes hourly rain probability (`lop`) but never hourly
+        // amounts; strip the period accumulation so Toronto's chart stays
+        // probability-only with all 24 hours as a probability curve.
+        let mut v: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_citypage.json")).unwrap();
+        for period in v["features"][0]["properties"]["forecastGroup"]["forecasts"].as_array_mut().unwrap() {
+            if let Some(p) = period.get_mut("precipitation").and_then(|p| p.as_object_mut()) {
+                p.remove("accumulation");
+            }
+        }
         let records = weather_from_feature(&v["features"][0], 43.65, -79.38);
         let now = crate::api::parse_ts("2026-12-13T14:00:00Z").unwrap();
         let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
