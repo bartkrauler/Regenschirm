@@ -6,7 +6,8 @@
 //! - DWD (`maps.dwd.de/geoserver/dwd/wms`): satellite composite + ICON global
 //!   temperature (`Icon_reg025_fd_sl_T2M`), wind barbs (`Icon_reg025_fd_sl_UV10M`),
 //!   and 3-hourly precipitation (`Icon_reg025_fd_sl_TOTPREC03H`).
-//! - ECCC (`geo.weather.gc.ca/geomet`): HRDPS continental temperature, wind, and
+//! - ECCC (`geo.weather.gc.ca/geomet`): GOES-East / GOES-West DayVis-NightIR
+//!   satellite composite alongside HRDPS continental temperature, wind, and
 //!   precipitation (`HRDPS.CONTINENTAL_TT` / `_UU` / `_PR`, +48 h).
 //! - FMI (`openwms.fmi.fi`) only exposes radar layers in GetCapabilities, and
 //!   KNMI shares an anonymous rate-limited quota endpoint, so neither is enabled here.
@@ -256,6 +257,14 @@ const ECCC_PRECIP_LEGEND: MapLayerLegend = MapLayerLegend {
     stops: ECCC_PRECIP_STOPS,
 };
 
+const ECCC_SATELLITE_LEGEND: MapLayerLegend = MapLayerLegend {
+    style: MapLayerLegendStyle::Qualitative,
+    unit: "",
+    period_key: "10-minute composite",
+    description_key: "Day: visible clouds (RGB) · Night: infrared (IR)",
+    stops: &[],
+};
+
 pub const SATELLITE: MapLayer = MapLayer {
     id: "satellite",
     title_key: "Satellite",
@@ -327,6 +336,41 @@ pub const DWD_PRECIP: MapLayer = MapLayer {
     coarse_step_hours: 0,
 };
 
+// ECCC GeoMet composites: GOES-East covers east of 105°W, GOES-West the west.
+pub const ECCC_SATELLITE_EAST: MapLayer = MapLayer {
+    id: "satellite",
+    title_key: "Satellite",
+    attribution: "ECCC GeoMet",
+    kind: MapLayerKind::Satellite,
+    legend: ECCC_SATELLITE_LEGEND,
+    endpoint: ECCC_BASE,
+    layer: "GOES-East_1km_DayVis-NightIR",
+    style: "",
+    mercator_bbox: false,
+    supports_time: false,
+    step_hours: 0,
+    max_hours: 0,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
+pub const ECCC_SATELLITE_WEST: MapLayer = MapLayer {
+    id: "satellite",
+    title_key: "Satellite",
+    attribution: "ECCC GeoMet",
+    kind: MapLayerKind::Satellite,
+    legend: ECCC_SATELLITE_LEGEND,
+    endpoint: ECCC_BASE,
+    layer: "GOES-West_1km_DayVis-NightIR",
+    style: "",
+    mercator_bbox: false,
+    supports_time: false,
+    step_hours: 0,
+    max_hours: 0,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
 // ECCC HRDPS runs reach +48 h; subtract 10 h (6 h cycle + 4 h publish lag).
 pub const ECCC_TEMP: MapLayer = MapLayer {
     id: "model-temp",
@@ -380,13 +424,16 @@ pub const ECCC_PRECIP: MapLayer = MapLayer {
 };
 
 const DWD_LAYERS: [MapLayer; 4] = [SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP];
-const ECCC_LAYERS: [MapLayer; 3] = [ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
+const ECCC_LAYERS_EAST: [MapLayer; 4] = [ECCC_SATELLITE_EAST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
+const ECCC_LAYERS_WEST: [MapLayer; 4] = [ECCC_SATELLITE_WEST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
 
 /// Layers the active provider can serve for this place.
 pub fn layers(lat: f64, lon: f64) -> &'static [MapLayer] {
     match crate::provider::resolve(lat, lon) {
         ProviderId::Dwd => &DWD_LAYERS,
-        ProviderId::Eccc => &ECCC_LAYERS,
+        // Midpoint between GOES-East 75°W and GOES-West 137°W; both cover
+        // Alberta/Saskatchewan.
+        ProviderId::Eccc => if lon < -105.0 { &ECCC_LAYERS_WEST } else { &ECCC_LAYERS_EAST },
         _ => &[],
     }
 }
@@ -1170,9 +1217,23 @@ mod tests {
         assert!(dwd.iter().any(|l| l.id == "model-precip" && l.step_hours == 3 && l.max_hours == 110));
 
         let eccc = layers(43.65, -79.38);
+        let east_sat = eccc.iter().find(|l| l.id == "satellite").expect("GOES-East satellite");
+        assert_eq!(east_sat.layer, "GOES-East_1km_DayVis-NightIR");
+        assert!(!east_sat.supports_time);
         assert!(eccc.iter().any(|l| l.id == "model-temp" && l.max_hours == 38));
         assert!(eccc.iter().any(|l| l.id == "model-wind" && l.max_hours == 38));
         assert!(eccc.iter().any(|l| l.id == "model-precip" && l.max_hours == 38));
+
+        let west = layers(49.28, -123.12);
+        let west_sat = west.iter().find(|l| l.id == "satellite").expect("GOES-West satellite");
+        assert_eq!(west_sat.layer, "GOES-West_1km_DayVis-NightIR");
+        assert!(!west_sat.supports_time);
+
+        let sat_params = request(&ECCC_SATELLITE_EAST, "43.0,-80.0,44.0,-79.0", Some("2026-12-27T12:00:00Z"));
+        let sat_get = |key: &str| sat_params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(sat_get("crs"), Some("EPSG:4326"));
+        assert_eq!(sat_get("layers"), Some("GOES-East_1km_DayVis-NightIR"));
+        assert_eq!(sat_get("time"), None);
 
         assert!(layers(48.2, 16.37).is_empty());
         assert!(layers(40.71, -74.0).is_empty());
@@ -1514,7 +1575,7 @@ mod tests {
                 && color.starts_with('#')
                 && color[1..].chars().all(|c| c.is_ascii_hexdigit())
         }
-        let all = [SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
+        let all = [SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP, ECCC_SATELLITE_EAST, ECCC_SATELLITE_WEST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
         for layer in all {
             assert!(!layer.title_key.is_empty());
             assert!(!layer.legend.unit.is_empty() || layer.kind == MapLayerKind::Satellite);
