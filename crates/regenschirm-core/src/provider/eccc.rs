@@ -27,7 +27,7 @@ use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Timelike, Utc};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration as StdDuration, Instant};
 
 const BASE: &str = "https://api.weather.gc.ca";
 const BODY_LIMIT: u64 = 12 * 1024 * 1024;
@@ -166,15 +166,25 @@ type CitypageCache = HashMap<(i64, i64), (Instant, Value)>;
 static CITYPAGE_CACHE: OnceLock<Mutex<CitypageCache>> = OnceLock::new();
 const MAX_CITYPAGE_CACHE: usize = 32;
 
+fn citypage_key(lat: f64, lon: f64) -> (i64, i64) {
+    ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64)
+}
+
+fn cached_citypage(key: &(i64, i64)) -> Option<Value> {
+    let cell = CITYPAGE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let map = cell.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, v) = map.get(key)?;
+    (at.elapsed().as_secs() < 600).then(|| v.clone())
+}
+
 /// Citypage feature nearest to `lat`/`lon` (cached for 10 minutes per 0.01°
 /// grid cell, at most 32 entries).
 fn citypage(lat: f64, lon: f64) -> ApiResult<Value> {
-    let key = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
+    let key = citypage_key(lat, lon);
+    if let Some(v) = cached_citypage(&key) {
+        return Ok(v);
+    }
     let cell = CITYPAGE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some((at, v)) = cell.lock().unwrap().get(&key)
-        && at.elapsed().as_secs() < 600 {
-            return Ok(v.clone());
-        }
     // shortcut: ECCC ignores distance ordering and the site network is sparse,
     // so ask for a small box with a high limit and widen once; upgrade to a
     // nearest-site endpoint if the collection ever gains one.
@@ -184,7 +194,7 @@ fn citypage(lat: f64, lon: f64) -> ApiResult<Value> {
     }
     let best = nearest_feature(&features, lat, lon).ok_or("no Citypage feature nearby")?;
     {
-        let mut map = cell.lock().unwrap();
+        let mut map = cell.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() >= MAX_CITYPAGE_CACHE {
             map.retain(|_, (at, _)| at.elapsed().as_secs() < 600);
             if map.len() >= MAX_CITYPAGE_CACHE {
@@ -646,6 +656,92 @@ pub fn history_day(lat: f64, lon: f64, date: &str) -> ApiResult<Option<WeatherRe
 
 // ---- GeoMet-WMS radar (past composite + extrapolation) ----
 
+const RADAR_RAIN_PAST: &str = "RADAR_1KM_RRAI";
+const RADAR_RAIN_EXTRAP: &str = "Radar_1km_RainPrecipRate-Extrapolation";
+const RADAR_SNOW_PAST: &str = "RADAR_1KM_RSNO";
+const RADAR_SNOW_EXTRAP: &str = "Radar_1km_SnowPrecipRate-Extrapolation";
+
+/// Current temperature from a Citypage feature, falling back to the first
+/// hourly forecast when `currentConditions` has no temperature.
+fn feature_temp_c(feature: &Value) -> Option<f64> {
+    let p = props(feature);
+    f_at(p, &["currentConditions", "temperature", "value"]).or_else(|| {
+        at(p, &["hourlyForecastGroup", "hourlyForecasts"])
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|h| f_at(h, &["temperature", "value"]))
+    })
+}
+
+fn radar_layers(temp_c: Option<f64>) -> (&'static str, &'static str) {
+    if temp_c.is_some_and(|t| t < 1.0) {
+        (RADAR_SNOW_PAST, RADAR_SNOW_EXTRAP)
+    } else {
+        (RADAR_RAIN_PAST, RADAR_RAIN_EXTRAP)
+    }
+}
+
+type RadarTempFailures = HashMap<(i64, i64), Instant>;
+static RADAR_TEMP_FAILURES: OnceLock<Mutex<RadarTempFailures>> = OnceLock::new();
+const RADAR_TEMP_TIMEOUT: StdDuration = StdDuration::from_secs(4);
+const RADAR_TEMP_FAILURE_BACKOFF: StdDuration = StdDuration::from_secs(60);
+
+fn tight_deadline(now: Instant, outer: Option<Instant>) -> Instant {
+    let cap = now + RADAR_TEMP_TIMEOUT;
+    outer.map_or(cap, |outer| outer.min(cap))
+}
+
+fn radar_layers_with_state(
+    key: (i64, i64),
+    now: Instant,
+    failures: &Mutex<RadarTempFailures>,
+    cached: Option<Value>,
+    fetch: impl FnOnce() -> ApiResult<Value>,
+) -> (&'static str, &'static str) {
+    if let Some(v) = cached {
+        return radar_layers(feature_temp_c(&v));
+    }
+    {
+        let map = failures.lock().unwrap_or_else(|e| e.into_inner());
+        if map.get(&key).is_some_and(|at| {
+            now.saturating_duration_since(*at) < RADAR_TEMP_FAILURE_BACKOFF
+        }) {
+            return radar_layers(None);
+        }
+    }
+    match fetch() {
+        Ok(v) => {
+            failures.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            radar_layers(feature_temp_c(&v))
+        }
+        Err(_) => {
+            let mut map = failures.lock().unwrap_or_else(|e| e.into_inner());
+            if map.len() >= MAX_CITYPAGE_CACHE {
+                map.retain(|_, at| {
+                    now.saturating_duration_since(*at) < RADAR_TEMP_FAILURE_BACKOFF
+                });
+                if map.len() >= MAX_CITYPAGE_CACHE {
+                    map.clear();
+                }
+            }
+            map.insert(key, now);
+            radar_layers(None)
+        }
+    }
+}
+
+/// Pick snow or rain radar layers from the cached Citypage temperature; a
+/// failed lookup always falls back to rain.
+fn radar_layers_for(lat: f64, lon: f64) -> (&'static str, &'static str) {
+    let key = citypage_key(lat, lon);
+    let cached = cached_citypage(&key);
+    let failures = RADAR_TEMP_FAILURES.get_or_init(|| Mutex::new(HashMap::new()));
+    radar_layers_with_state(key, Instant::now(), failures, cached, || {
+        let deadline = tight_deadline(Instant::now(), crate::api::http_deadline());
+        crate::api::with_http_deadline_at(Some(deadline), || citypage(lat, lon))
+    })
+}
+
 fn wms_url(layer: &str, bbox: (f64, f64, f64, f64), time: DateTime<Utc>) -> String {
     format!(
         "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={layer}&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={},{},{},{}&WIDTH=512&HEIGHT=512&TIME={}",
@@ -678,12 +774,13 @@ fn radar_frames_limited(
     // ECCC composites update every 6 minutes; fetch 20 past frames (2 h) and
     // 10 extrapolated frames (1 h) in local timestamps.
     let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
+    let (past_layer, extrap_layer) = radar_layers_for(lat, lon);
     let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
     for i in (0..20).rev() {
-        jobs.push((floor6 - Duration::minutes(6 * i), "RADAR_1KM_RRAI"));
+        jobs.push((floor6 - Duration::minutes(6 * i), past_layer));
     }
     for i in 1..=10 {
-        jobs.push((floor6 + Duration::minutes(6 * i), "Radar_1km_RainPrecipRate-Extrapolation"));
+        jobs.push((floor6 + Duration::minutes(6 * i), extrap_layer));
     }
     if widget.is_some() {
         let timestamps: Vec<String> = jobs.iter()
@@ -713,12 +810,13 @@ pub fn rain_nowcast(
     coverage: &str,
 ) -> ApiResult<Option<Nowcast>> {
     let floor6 = now - Duration::minutes(now.minute() as i64 % 6) - Duration::seconds(now.second() as i64);
+    let (past_layer, extrap_layer) = radar_layers_for(lat, lon);
     let mut jobs: Vec<(DateTime<Utc>, &'static str)> = Vec::new();
     for i in (0..3).rev() {
-        jobs.push((floor6 - Duration::minutes(6 * i), "RADAR_1KM_RRAI"));
+        jobs.push((floor6 - Duration::minutes(6 * i), past_layer));
     }
     for i in 1..=10 {
-        jobs.push((floor6 + Duration::minutes(6 * i), "Radar_1km_RainPrecipRate-Extrapolation"));
+        jobs.push((floor6 + Duration::minutes(6 * i), extrap_layer));
     }
     let frames = fetch_frames(lat, lon, coverage, &jobs);
     if frames.is_empty() {
@@ -739,9 +837,12 @@ fn fetch_frames(
     let bbox = (min_x, min_y, max_x, max_y);
     crate::provider::map_ordered(jobs, 6, |(t, layer)| {
         let url = wms_url(layer, bbox, *t);
-        let bytes = crate::provider::cached_get_bytes(
+        // GeoMet returns a 200 text/xml ServiceException when a layer is
+        // unavailable; only pass and cache real PNGs.
+        let bytes = crate::provider::cached_get_bytes_if(
             &url, &[], 4 * 1024 * 1024, std::time::Duration::from_secs(300),
-        ).ok()?;
+            |b| b.starts_with(b"\x89PNG\r\n\x1a\n"),
+        ).ok()??;
         Some((crate::provider::to_local_rfc3339(
             &t.to_rfc3339(), ProviderId::Eccc, lat, lon,
         ), RadarFrameData::Png {
@@ -869,6 +970,112 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radar_layers_choose_snow_below_freezing() {
+        for temp in [Some(-2.5), Some(0.9)] {
+            assert_eq!(
+                radar_layers(temp),
+                (RADAR_SNOW_PAST, RADAR_SNOW_EXTRAP),
+                "{temp:?}"
+            );
+        }
+        for temp in [Some(1.0), Some(12.0), None] {
+            assert_eq!(
+                radar_layers(temp),
+                (RADAR_RAIN_PAST, RADAR_RAIN_EXTRAP),
+                "{temp:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn feature_temp_prefers_current_then_hourly_fallback() {
+        let v: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_citypage.json")).unwrap();
+        let feature = &v["features"][0];
+        assert_eq!(feature_temp_c(feature), Some(10.0));
+
+        let mut no_current = feature.clone();
+        no_current["properties"]["currentConditions"]
+            .as_object_mut()
+            .unwrap()
+            .remove("temperature");
+        assert_eq!(feature_temp_c(&no_current), Some(9.0));
+    }
+
+    fn cold_feature() -> Value {
+        serde_json::json!({
+            "properties": { "currentConditions": { "temperature": { "value": -5.0 } } }
+        })
+    }
+
+    #[test]
+    fn radar_temp_failure_backs_off_for_60s() {
+        let key = (43, -79);
+        let now = Instant::now();
+        let failures = Mutex::new(RadarTempFailures::new());
+        let calls = std::cell::Cell::new(0);
+        let first = radar_layers_with_state(key, now, &failures, None, || {
+            calls.set(calls.get() + 1);
+            Err("timeout".into())
+        });
+        assert_eq!(first, radar_layers(None));
+        let second = radar_layers_with_state(key, now + StdDuration::from_secs(59), &failures, None, || {
+            calls.set(calls.get() + 1);
+            Ok(cold_feature())
+        });
+        assert_eq!(second, radar_layers(None));
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn radar_temp_cached_citypage_overrides_backoff() {
+        let key = (43, -79);
+        let now = Instant::now();
+        let failures = Mutex::new(RadarTempFailures::new());
+        failures.lock().unwrap().insert(key, now);
+        let layers = radar_layers_with_state(key, now, &failures, Some(cold_feature()), || {
+            panic!("fetch must not run on cache hit")
+        });
+        assert_eq!(layers, (RADAR_SNOW_PAST, RADAR_SNOW_EXTRAP));
+    }
+
+    #[test]
+    fn radar_temp_backoff_expires_after_60s() {
+        let key = (43, -79);
+        let now = Instant::now();
+        let failures = Mutex::new(RadarTempFailures::new());
+        let calls = std::cell::Cell::new(0);
+        let _ = radar_layers_with_state(key, now, &failures, None, || {
+            calls.set(calls.get() + 1);
+            Err("timeout".into())
+        });
+        let layers = radar_layers_with_state(
+            key,
+            now + StdDuration::from_secs(60),
+            &failures,
+            None,
+            || {
+                calls.set(calls.get() + 1);
+                Ok(cold_feature())
+            },
+        );
+        assert_eq!(layers, (RADAR_SNOW_PAST, RADAR_SNOW_EXTRAP));
+        assert_eq!(calls.get(), 2);
+        assert!(failures.lock().unwrap().get(&key).is_none());
+    }
+
+    #[test]
+    fn radar_tight_deadline_never_extends_outer_deadline() {
+        let now = Instant::now();
+        let outer = now + StdDuration::from_secs(1);
+        assert_eq!(tight_deadline(now, Some(outer)), outer);
+        assert_eq!(
+            tight_deadline(now, Some(now + StdDuration::from_secs(60))),
+            now + RADAR_TEMP_TIMEOUT
+        );
+        assert_eq!(tight_deadline(now, None), now + RADAR_TEMP_TIMEOUT);
+    }
 
     #[test]
     fn radar_nowcast_reads_wet_pixels_from_the_fixture() {

@@ -84,7 +84,7 @@ pub use geo::resolve;
 pub use registry::{history_source_label, ProviderId};
 pub use time::{local_date, place_offset};
 pub(crate) use fetch::{current_icon, current_icon_at, wms_mercator_box};
-pub(crate) use http_cache::cached_get_bytes;
+pub(crate) use http_cache::{cached_get_bytes, cached_get_bytes_if};
 pub(crate) use time::{
     is_eu_dst, is_israel_dst, is_solar_day_ts, local_date_offset, local_offset, local_stamp,
     to_local_dt, to_local_rfc3339, DWD_TZ,
