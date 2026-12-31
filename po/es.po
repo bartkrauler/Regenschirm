@@ -1815,6 +1815,12 @@ msgstr "Pronóstico de modelo"
 msgid "3-hourly composite"
 msgstr "Compuesto cada 3 horas"
 
+msgid "10-minute composite"
+msgstr "Compuesto cada 10 minutos"
+
+msgid "Infrared clouds (IR) · day and night"
+msgstr "Nubes infrarrojas (IR) · día y noche"
+
 msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
 msgstr "Día: nubes visibles (RGB) · Noche: infrarrojo (IR)"
 

@@ -820,6 +820,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
         "https://www.jma.go.jp",
     )],
     forecast_days: 8,
+    map_layers: true,
     current: CurrentHandler::Native(super::jma::current_weather),
     weather: WeatherHandler::OpenMeteoHourlyByDesign(super::jma::weather),
     history: HistoryHandler::OpenMeteoByDesign,

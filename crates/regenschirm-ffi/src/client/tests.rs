@@ -162,6 +162,14 @@ use super::map::station_detail_time;
         assert_eq!(eccc_wind.legend.style, FfiMapLayerLegendStyle::WindArrows);
         assert!(!eccc_wind.legend.stops.is_empty());
         assert_eq!(eccc.iter().find(|l| l.id == "model-precip").unwrap().legend.unit, "mm");
+
+        client.set_location(35.68, 139.69, "Tokyo".into(), false, "Asia/Tokyo".into());
+        let jma = client.list_map_layers();
+        assert_eq!(jma.len(), 1);
+        assert_eq!(jma[0].kind, FfiMapLayerKind::Satellite);
+        assert!(!jma[0].supports_time);
+        assert_eq!(jma[0].legend.style, FfiMapLayerLegendStyle::Qualitative);
+        assert_eq!(jma[0].attribution, "JMA Himawari-9 / NASA GIBS");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

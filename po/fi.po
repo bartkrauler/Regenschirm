@@ -1814,6 +1814,12 @@ msgstr "Malliennuste"
 msgid "3-hourly composite"
 msgstr "3 tunnin kooste"
 
+msgid "10-minute composite"
+msgstr "10 minuutin kooste"
+
+msgid "Infrared clouds (IR) · day and night"
+msgstr "Infrapunapilvet (IR) · päivä ja yö"
+
 msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
 msgstr "Päivä: näkyvät pilvet (RGB) · Yö: infrapuna (IR)"
 

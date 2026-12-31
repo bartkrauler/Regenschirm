@@ -1,6 +1,7 @@
-//! Optional raster map layers from a provider WMS (DWD GeoServer, ECCC GeoMet).
-//! Only providers whose WMS serves finished PNGs without an API key are exposed;
-//! the frontends draw the image georeferenced over the map.
+//! Optional raster map layers from a provider WMS (DWD GeoServer, ECCC GeoMet,
+//! NASA GIBS for JMA Himawari-9). Only providers whose WMS serves finished PNGs
+//! without an API key are exposed; the frontends draw the image georeferenced
+//! over the map.
 //!
 //! Verified live GetCapabilities endpoints:
 //! - DWD (`maps.dwd.de/geoserver/dwd/wms`): satellite composite + ICON global
@@ -8,6 +9,8 @@
 //!   and 3-hourly precipitation (`Icon_reg025_fd_sl_TOTPREC03H`).
 //! - ECCC (`geo.weather.gc.ca/geomet`): HRDPS continental temperature, wind, and
 //!   precipitation (`HRDPS.CONTINENTAL_TT` / `_UU` / `_PR`, +48 h).
+//! - JMA Himawari-9 via NASA GIBS (`gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi`):
+//!   Band 13 clean infrared imagery (`Himawari_AHI_Band13_Clean_Infrared`).
 //! - FMI (`openwms.fmi.fi`) only exposes radar layers in GetCapabilities, and
 //!   KNMI shares an anonymous rate-limited quota endpoint, so neither is enabled here.
 
@@ -100,6 +103,7 @@ pub struct MapLayer {
 
 const DWD_BASE: &str = "https://maps.dwd.de/geoserver/dwd/wms";
 const ECCC_BASE: &str = "https://geo.weather.gc.ca/geomet";
+const GIBS_BASE: &str = "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi";
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
 const MAX_CAPABILITIES_SLOTS: usize = 512;
 const CAPABILITIES_TTL: StdDuration = StdDuration::from_secs(15 * 60);
@@ -256,6 +260,14 @@ const ECCC_PRECIP_LEGEND: MapLayerLegend = MapLayerLegend {
     stops: ECCC_PRECIP_STOPS,
 };
 
+const JMA_SATELLITE_LEGEND: MapLayerLegend = MapLayerLegend {
+    style: MapLayerLegendStyle::Qualitative,
+    unit: "",
+    period_key: "10-minute composite",
+    description_key: "Infrared clouds (IR) · day and night",
+    stops: &[],
+};
+
 pub const SATELLITE: MapLayer = MapLayer {
     id: "satellite",
     title_key: "Satellite",
@@ -379,6 +391,25 @@ pub const ECCC_PRECIP: MapLayer = MapLayer {
     coarse_step_hours: 0,
 };
 
+pub const JMA_SATELLITE: MapLayer = MapLayer {
+    id: "satellite",
+    title_key: "Satellite",
+    attribution: "JMA Himawari-9 / NASA GIBS",
+    kind: MapLayerKind::Satellite,
+    legend: JMA_SATELLITE_LEGEND,
+    endpoint: GIBS_BASE,
+    layer: "Himawari_AHI_Band13_Clean_Infrared",
+    style: "",
+    mercator_bbox: false,
+    supports_time: false,
+    step_hours: 0,
+    max_hours: 0,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
+const JMA_LAYERS: [MapLayer; 1] = [JMA_SATELLITE];
+
 const DWD_LAYERS: [MapLayer; 4] = [SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP];
 const ECCC_LAYERS: [MapLayer; 3] = [ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
 
@@ -387,6 +418,7 @@ pub fn layers(lat: f64, lon: f64) -> &'static [MapLayer] {
     match crate::provider::resolve(lat, lon) {
         ProviderId::Dwd => &DWD_LAYERS,
         ProviderId::Eccc => &ECCC_LAYERS,
+        ProviderId::Jma => &JMA_LAYERS,
         _ => &[],
     }
 }
@@ -1174,6 +1206,11 @@ mod tests {
         assert!(eccc.iter().any(|l| l.id == "model-wind" && l.max_hours == 38));
         assert!(eccc.iter().any(|l| l.id == "model-precip" && l.max_hours == 38));
 
+        let jma = layers(35.68, 139.69);
+        assert_eq!(jma, &[JMA_SATELLITE]);
+        assert_eq!(jma[0].layer, "Himawari_AHI_Band13_Clean_Infrared");
+        assert_eq!(jma[0].attribution, "JMA Himawari-9 / NASA GIBS");
+
         assert!(layers(48.2, 16.37).is_empty());
         assert!(layers(40.71, -74.0).is_empty());
     }
@@ -1193,6 +1230,16 @@ mod tests {
         let timed = request(&DWD_TEMP, "51.1,11.2,53.8,15.6", Some("2026-12-27T12:00:00Z"));
         let get_t = |key: &str| timed.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
         assert_eq!(get_t("time"), Some("2026-12-27T12:00:00Z"));
+
+        let himawari = request(
+            &JMA_SATELLITE,
+            "34.0,138.0,37.0,141.0",
+            Some("2026-12-31T12:00:00Z"),
+        );
+        let get_h = |key: &str| himawari.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get_h("crs"), Some("EPSG:4326"));
+        assert_eq!(get_h("layers"), Some("Himawari_AHI_Band13_Clean_Infrared"));
+        assert_eq!(get_h("time"), None);
         assert_eq!(get_t("styles"), Some("icon_reg025_fd_sl_t2m_wmc_isoarea"));
 
         let offset = request(&DWD_TEMP, "51.1,11.2,53.8,15.6", Some("2026-12-27T13:00:00+01:00"));
@@ -1514,7 +1561,7 @@ mod tests {
                 && color.starts_with('#')
                 && color[1..].chars().all(|c| c.is_ascii_hexdigit())
         }
-        let all = [SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
+        let all = [SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP, JMA_SATELLITE];
         for layer in all {
             assert!(!layer.title_key.is_empty());
             assert!(!layer.legend.unit.is_empty() || layer.kind == MapLayerKind::Satellite);
