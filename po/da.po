@@ -1814,6 +1814,9 @@ msgstr "Modelprognose"
 msgid "3-hourly composite"
 msgstr "3-timers komposit"
 
+msgid "10-minute composite"
+msgstr "10-minutters komposit"
+
 msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
 msgstr "Dag: synlige skyer (RGB) · Nat: infrarødt (IR)"
 
