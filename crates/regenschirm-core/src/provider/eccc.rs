@@ -370,10 +370,13 @@ fn daily_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<DailyForecast>
         let high = period_temp(period, "high");
         let low = period_temp(period, "low");
         let precip = period_precip_mm(period);
+        let is_night = period_is_night(period, high, low);
         if high.is_none() && low.is_none() && precip.is_none() {
+            if is_night {
+                date += chrono::Duration::days(1);
+            }
             continue;
         }
-        let is_night = period_is_night(period, high, low);
         let date_str = date.to_string();
         if days.last().is_none_or(|d| d.date != date_str) {
             days.push(DailyForecast {
@@ -395,6 +398,12 @@ fn daily_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<DailyForecast>
         }
         if let Some(t) = low {
             day.tmin = Some(day.tmin.map_or(t, |cur| cur.min(t)));
+        }
+        if let (Some(lo), Some(hi)) = (day.tmin, day.tmax)
+            && lo > hi
+        {
+            day.tmin = Some(hi);
+            day.tmax = Some(lo);
         }
         if !is_night || day.icon.is_none() {
             let (condition, icon) = icon_from_text(&text, !is_night);
@@ -1088,19 +1097,37 @@ mod tests {
                             "temperatures": { "temperature": [
                                 { "class": { "en": "high" }, "value": { "en": 5 } }
                             ] }
+                        },
+                        {
+                            "period": { "value": { "en": "Wednesday night" } }
+                        },
+                        {
+                            "period": { "value": { "en": "Thursday" } },
+                            "temperatures": { "temperature": [
+                                { "class": { "en": "high" }, "value": { "en": -5 } }
+                            ] }
+                        },
+                        {
+                            "period": { "value": { "en": "Thursday night" } },
+                            "temperatures": { "temperature": [
+                                { "class": { "en": "low" }, "value": { "en": -2 } }
+                            ] }
                         }
                     ]
                 }
             }
         });
         let days = daily_from_feature(&feature, 43.65, -79.38);
-        assert_eq!(days.len(), 3, "{days:?}");
+        assert_eq!(days.len(), 4, "{days:?}");
         let monday = days.iter().find(|d| d.date == "2026-12-14").expect("Monday");
         assert_eq!(monday.tmin, Some(-3.0));
         let tuesday = days.iter().find(|d| d.date == "2026-12-15").expect("Tuesday");
         assert_eq!(tuesday.precipitation, Some(4.0));
         let wednesday = days.iter().find(|d| d.date == "2026-12-16").expect("Wednesday");
         assert_eq!(wednesday.tmax, Some(5.0));
+        let thursday = days.iter().find(|d| d.date == "2026-12-17").expect("Thursday");
+        assert_eq!(thursday.tmin, Some(-5.0));
+        assert_eq!(thursday.tmax, Some(-2.0));
     }
 
     #[test]
