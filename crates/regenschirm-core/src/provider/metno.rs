@@ -1,22 +1,23 @@
 //! MET Norway client (api.met.no).
 //!
 //! Supplies Locationforecast 2.0 (complete, hourly + 6-hourly steps), Nowcast
-//! 2.0 (5-minute precipitation rate for 2 h) and MetAlerts 2.0 GeoJSON
-//! warnings with polygons. Strict ToS caching: the `Expires` header is
-//! honoured and stale entries revalidate with `If-Modified-Since`; requests
-//! use coordinates rounded to 4 decimals.
+//! 2.0 (5-minute precipitation rate for 2 h), MetAlerts 2.0 GeoJSON warnings
+//! with polygons and Textforecast 3.0 land overview reports. Strict ToS
+//! caching: the `Expires` header is honoured and stale entries revalidate with
+//! `If-Modified-Since`; requests use coordinates rounded to 4 decimals.
 //!
 //! shortcut: radar is not served (the LCC parameters of the Radar 2.0
 //! images are not published, so overlays could not be georeferenced
 //! correctly); the 2-hour Nowcast API covers the rain-nowcast feature.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, RainNowcastHandler, WarningMapHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, RainNowcastHandler, ReportHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource,
 };
 use crate::radar::{Nowcast, nowcast_from_samples};
 use crate::provider::ProviderId;
+use crate::report::{ReportForecast, TextReport};
 use crate::warning_map::{WarningArea, WarningMap};
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
@@ -529,6 +530,81 @@ pub fn air_quality(lat: f64, lon: f64) -> ApiResult<crate::air::AirResponse> {
     parse_air_quality(&body)
 }
 
+// ---- Textforecast 3.0 land overview ----
+
+pub fn report(lat: f64, lon: f64) -> ApiResult<Option<TextReport>> {
+    let body = crate::provider::http_cache::revalidating_get(
+        &format!("{BASE}/textforecast/3.0/landoverview"),
+        BODY_LIMIT,
+    )?;
+    parse_report(&body, lat, lon)
+}
+
+fn parse_report(body: &str, lat: f64, lon: f64) -> ApiResult<Option<TextReport>> {
+    let resp: serde_json::Value = serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
+    let last_change = resp.get("lastChange").and_then(|v| v.as_str()).unwrap_or_default();
+    let features = resp.get("features").and_then(|v| v.as_array()).map(Vec::as_slice).unwrap_or_default();
+    struct Entry {
+        start_ts: String,
+        area: String,
+        title: String,
+        text: String,
+    }
+    let mut matches: Vec<Entry> = Vec::new();
+    for f in features {
+        let polys = crate::warning_map::geojson_polygons(f);
+        if polys.is_empty() || !crate::warning_map::point_in_polys(lat, lon, &polys) {
+            continue;
+        }
+        let props = f.get("properties").cloned().unwrap_or(serde_json::Value::Null);
+        let get_str = |k: &str| props.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let text = get_str("text");
+        if text.is_empty() {
+            continue;
+        }
+        let start_ts = f.get("when")
+            .and_then(|w| w.get("interval"))
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        matches.push(Entry { start_ts, area: get_str("area"), title: get_str("title"), text });
+    }
+    if matches.is_empty() {
+        return Ok(None);
+    }
+    // Overlapping polygons may match multiple areas; keep one area only.
+    if let Some(first_area) = matches.iter().map(|e| e.area.as_str()).find(|a| !a.is_empty()).map(str::to_string) {
+        matches.retain(|e| e.area == first_area);
+    }
+    matches.sort_by(|a, b| {
+        match (crate::api::parse_ts(&a.start_ts), crate::api::parse_ts(&b.start_ts)) {
+            (Some(x), Some(y)) => x.with_timezone(&Utc).cmp(&y.with_timezone(&Utc)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.start_ts.cmp(&b.start_ts),
+        }
+    });
+    let area = matches[0].area.clone();
+    let headline = if matches[0].title.is_empty() { area.clone() } else { matches[0].title.clone() };
+    let issued = crate::provider::to_local_rfc3339(last_change, ProviderId::MetNo, lat, lon);
+    let forecasts = matches.into_iter()
+        .map(|e| ReportForecast { title: e.title, text: e.text })
+        .collect();
+    Ok(Some(TextReport {
+        region: area.clone(),
+        area_name: area,
+        office: "MET Norway".to_string(),
+        issued,
+        headline,
+        synoptic: String::new(),
+        warn_short: String::new(),
+        warn_medium: String::new(),
+        forecasts,
+    }))
+}
+
 pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["NO"],
     tz: TzRule::EuDst(60),
@@ -540,6 +616,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     warning_map: Some(WarningMapHandler::Coords(super::metno::warning_map)),
     rain_nowcast: RainNowcastHandler::Simple(super::metno::rain_nowcast),
     air_quality: Some(super::metno::air_quality),
+    report: ReportHandler::Simple(super::metno::report),
     ..ProviderSpec::new(super::ProviderId::MetNo, "metno", "MET Norway")
 };
 
@@ -660,6 +737,50 @@ mod tests {
         };
         let features = vec![feature(None), feature(Some(""))];
         assert!(parse_alerts(&features, 59.91, 10.75).is_empty());
+    }
+
+    #[test]
+    fn parses_landoverview_report_for_matching_area() {
+        let body = r#"{
+            "type": "FeatureCollection",
+            "lastChange": "2026-12-31T11:38:09Z",
+            "features": [
+                {
+                    "type": "Feature",
+                    "geometry": {"type": "Polygon", "coordinates": [[[10.0, 59.5], [11.5, 59.5], [11.5, 60.5], [10.0, 60.5], [10.0, 59.5]]]},
+                    "when": {"interval": ["2026-12-31T12:00:00Z", "2027-01-01T00:00:00Z"]},
+                    "properties": {"area": "Østlandet", "title": "Varsel for Østlandet fra torsdag 31. desember 12:00", "text": "Later snow."}
+                },
+                {
+                    "type": "Feature",
+                    "geometry": {"type": "Polygon", "coordinates": [[[10.0, 59.5], [11.5, 59.5], [11.5, 60.5], [10.0, 60.5], [10.0, 59.5]]]},
+                    "when": {"interval": ["2026-12-31T00:00:00Z", "2026-12-31T12:00:00Z"]},
+                    "properties": {"area": "Østlandet", "title": "Varsel for Østlandet fra torsdag 31. desember 00:00", "text": "Earlier rain."}
+                },
+                {
+                    "type": "Feature",
+                    "geometry": {"type": "Polygon", "coordinates": [[[5.0, 60.0], [6.5, 60.0], [6.5, 61.0], [5.0, 61.0], [5.0, 60.0]]]},
+                    "when": {"interval": ["2026-12-31T12:00:00Z", "2027-01-01T00:00:00Z"]},
+                    "properties": {"area": "Vestlandet", "title": "Varsel for Vestlandet", "text": "West coast rain."}
+                },
+                {
+                    "type": "Feature",
+                    "geometry": {"type": "Polygon", "coordinates": [[[9.5, 59.5], [11.0, 59.5], [11.0, 61.0], [9.5, 61.0], [9.5, 59.5]]]},
+                    "when": {"interval": ["2026-12-31T12:00:00Z", "2027-01-01T00:00:00Z"]},
+                    "properties": {"area": "Fjellet i Sør-Norge", "title": "Varsel for Fjellet i Sør-Norge", "text": "Mountain wind."}
+                }
+            ]
+        }"#;
+        let report = parse_report(body, 59.91, 10.75).unwrap().expect("Østlandet report");
+        assert_eq!(report.area_name, "Østlandet");
+        assert_eq!(report.region, "Østlandet");
+        assert_eq!(report.office, "MET Norway");
+        assert!(report.issued.ends_with("+01:00"), "{}", report.issued);
+        assert_eq!(report.forecasts.len(), 2);
+        assert_eq!(report.forecasts[0].text, "Earlier rain.");
+        assert_eq!(report.forecasts[1].text, "Later snow.");
+        assert!(report.synoptic.is_empty());
+        assert!(parse_report(body, 0.0, 0.0).unwrap().is_none());
     }
 
     #[test]
