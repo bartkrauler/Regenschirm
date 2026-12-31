@@ -5,13 +5,10 @@
 //! (past composite + extrapolation nowcast). GeoMet wraps text and numbers in
 //! bilingual `{en, fr}` objects (or flat `_en`/`_fr` fields on alerts) and
 //! follows the UI language. Citypage responses are cached per 0.01° point.
-//!
-//! shortcut: daily periods carry no timestamps, so synthetic records are
-//! placed at 15:00/23:00 local time of the derived calendar date.
 
 use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
-    ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
+    ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
 };
 use crate::pollen::distance_km;
@@ -302,6 +299,31 @@ fn period_temp(period: &Value, class: &str) -> Option<f64> {
         .and_then(|t| f_at(t, &["value"]))
 }
 
+fn period_precip_mm(period: &Value) -> Option<f64> {
+    let acc = at(period, &["precipitation", "accumulation"])?;
+    let entries: &[Value] = match acc {
+        Value::Array(a) => a,
+        other => std::slice::from_ref(other),
+    };
+    let mut total = 0.0;
+    let mut found = false;
+    for entry in entries {
+        let Some(v) = f_at(entry, &["amount", "value"]).filter(|v| v.is_finite() && *v >= 0.0) else {
+            continue;
+        };
+        let unit = s_at(entry, &["amount", "units"]).unwrap_or_default().to_lowercase();
+        let mm = match unit.as_str() {
+            "" | "mm" => v,
+            // ECCC reports snow in cm; 10:1 snow-to-liquid gives 1 mm per cm.
+            "cm" => v,
+            _ => continue,
+        };
+        total += mm;
+        found = true;
+    }
+    found.then_some(total)
+}
+
 fn weather_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<WeatherRecord> {
     let p = props(feature);
     let mut records: Vec<WeatherRecord> = Vec::new();
@@ -326,61 +348,118 @@ fn weather_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<WeatherRecor
             });
         }
     }
-    // Half-day periods beyond today extend the outlook to 7 days. Evening
-    // issuances start with "Tonight" (one period), morning issuances with
-    // "Today" + "Tonight" (two), so the skip cannot be hardcoded.
+    records
+}
+
+fn period_is_night(period: &Value, high: Option<f64>, low: Option<f64>) -> bool {
+    let name = s_at(period, &["period", "value"])
+        .filter(|s| !s.is_empty())
+        .or_else(|| s_at(period, &["period", "textForecastName"]).filter(|s| !s.is_empty()));
+    match name {
+        Some(name) => {
+            let name = name.to_lowercase();
+            name.contains("night") || name.contains("nuit")
+        }
+        None => high.is_none() && low.is_some(),
+    }
+}
+
+fn daily_from_feature(feature: &Value, lat: f64, lon: f64) -> Vec<DailyForecast> {
+    let p = props(feature);
     let fg_ts = s_at(p, &["forecastGroup", "timestamp"]).unwrap_or_default();
     let base_date = crate::api::parse_ts(&fg_ts)
         .map(|t| crate::provider::to_local_dt(t.with_timezone(&Utc), ProviderId::Eccc, lat, lon).date_naive())
         .or_else(|| NaiveDate::parse_from_str(fg_ts.get(..10).unwrap_or(""), "%Y-%m-%d").ok());
-    if let (Some(base), Some(periods)) = (base_date,
-        at(p, &["forecastGroup", "forecasts"]).and_then(|v| v.as_array()))
-    {
-        let first_is_night_only = periods.first().is_some_and(|per| {
-            period_temp(per, "high").is_none() && period_temp(per, "low").is_some()
-        });
-        let skip = if first_is_night_only { 1 } else { 2 };
-        let mut date = base + chrono::Duration::days(1);
-        let synth = |period: &Value, date: NaiveDate, hour: u32, temp: Option<f64>| {
-            let text = s_at(period, &["abbreviatedForecast", "textSummary"]).unwrap_or_default();
-            let (condition, icon) = icon_from_text(&text, hour == 15);
-            let wind0 = at(period, &["winds", "periods"])
-                .and_then(|v| v.as_array())
-                .and_then(|a| a.first());
-            let off = crate::provider::local_date_offset(ProviderId::Eccc, lat, lon, &date.to_string());
-            WeatherRecord {
-                timestamp: crate::provider::local_stamp(&date.to_string(), hour, off),
-                temperature: temp,
-                precipitation: None,
-                precipitation_probability: None,
-                relative_humidity: f_at(period, &["relativeHumidity", "value"]),
-                condition: Some(condition),
-                icon: Some(icon),
-                solar: None,
-                sunshine: None,
-                wind_speed: wind0.and_then(|w| f_at(w, &["speed", "value"])),
-                wind_direction: wind0.and_then(|w| s_at(w, &["direction", "value"])).and_then(|s| compass_deg_pub(&s)),
-                wind_gust_speed: wind0.and_then(|w| f_at(w, &["gust", "value"])),
-            }
-        };
-        // Each half-day period becomes a synthetic 15:00 high or 23:00 low
-        // record; a low ends the day so the next high starts the next date.
-        for period in periods.iter().skip(skip) {
-            if period_temp(period, "high").is_some() {
-                records.push(synth(period, date, 15, period_temp(period, "high")));
-            }
-            if period_temp(period, "low").is_some() {
-                records.push(synth(period, date, 23, period_temp(period, "low")));
+    let (Some(base), Some(periods)) = (base_date,
+        at(p, &["forecastGroup", "forecasts"]).and_then(|v| v.as_array())) else {
+        return Vec::new();
+    };
+    let mut days: Vec<DailyForecast> = Vec::new();
+    let mut date = base;
+    for period in periods {
+        let high = period_temp(period, "high");
+        let low = period_temp(period, "low");
+        let precip = period_precip_mm(period);
+        let is_night = period_is_night(period, high, low);
+        if high.is_none() && low.is_none() && precip.is_none() {
+            if is_night {
                 date += chrono::Duration::days(1);
+            }
+            continue;
+        }
+        let date_str = date.to_string();
+        if days.last().is_none_or(|d| d.date != date_str) {
+            days.push(DailyForecast {
+                date: date_str,
+                tmin: None,
+                tmax: None,
+                precipitation: None,
+                precipitation_q10: None,
+                precipitation_q90: None,
+                sunshine_min: None,
+                icon: None,
+                condition: None,
+            });
+        }
+        let day = days.last_mut().unwrap();
+        let text = s_at(period, &["abbreviatedForecast", "textSummary"]).unwrap_or_default();
+        if let Some(t) = high {
+            day.tmax = Some(day.tmax.map_or(t, |cur| cur.max(t)));
+        }
+        if let Some(t) = low {
+            day.tmin = Some(day.tmin.map_or(t, |cur| cur.min(t)));
+        }
+        if let (Some(lo), Some(hi)) = (day.tmin, day.tmax)
+            && lo > hi
+        {
+            day.tmin = Some(hi);
+            day.tmax = Some(lo);
+        }
+        if !is_night || day.icon.is_none() {
+            let (condition, icon) = icon_from_text(&text, !is_night);
+            day.condition = Some(condition);
+            day.icon = Some(icon);
+        }
+        if let Some(mm) = precip {
+            day.precipitation = Some(day.precipitation.unwrap_or(0.0) + mm);
+        }
+        if is_night {
+            date += chrono::Duration::days(1);
+        }
+    }
+    days
+}
+
+fn weather_response_from_feature(feature: &Value, lat: f64, lon: f64) -> WeatherResponse {
+    let weather = weather_from_feature(feature, lat, lon);
+    let mut daily = daily_from_feature(feature, lat, lon);
+    if let Some(first) = daily.first_mut()
+        && (first.tmax.is_none() || first.tmin.is_none())
+    {
+        let agg = crate::daily::aggregate(&weather);
+        if let Some(d) = agg.iter().find(|d| d.date.to_string() == first.date) {
+            if first.tmax.is_none() {
+                first.tmax = d.tmax.map(|t| first.tmin.map_or(t, |lo| t.max(lo)));
+            }
+            if first.tmin.is_none() {
+                first.tmin = d.tmin.map(|t| first.tmax.map_or(t, |hi| t.min(hi)));
             }
         }
     }
-    records
+    WeatherResponse {
+        weather,
+        fallback: false,
+        days4_10_open_meteo: false,
+        daily,
+        hourly_open_meteo: false,
+        confidence: Vec::new(),
+        confidence_open_meteo: false,
+    }
 }
 
 pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let feature = citypage(lat, lon)?;
-    Ok(WeatherResponse { weather: weather_from_feature(&feature, lat, lon), fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
+    Ok(weather_response_from_feature(&feature, lat, lon))
 }
 
 pub fn official_uv(lat: f64, lon: f64) -> ApiResult<Option<OfficialUvReport>> {
@@ -1110,24 +1189,163 @@ mod tests {
             current.weather.timestamp.ends_with("-05:00") || current.weather.timestamp.ends_with("-04:00"),
             "{}", current.weather.timestamp
         );
-        let records = weather_from_feature(feature, 43.65, -79.38);
-        assert!(records.len() > 24, "records={}", records.len());
-        assert!(records.iter().any(|r| r.temperature.is_some()));
+        let resp = weather_response_from_feature(feature, 43.65, -79.38);
+        assert_eq!(resp.weather.len(), 24);
+        assert!(resp.weather.iter().any(|r| r.temperature.is_some()));
+        assert!(resp.weather.iter().all(|r| r.precipitation.is_none()));
         assert!(
-            records.iter().all(|r| r.timestamp.ends_with("-05:00") || r.timestamp.ends_with("-04:00")),
-            "{}", records[0].timestamp
+            resp.weather.iter().all(|r| r.timestamp.ends_with("-05:00") || r.timestamp.ends_with("-04:00")),
+            "{}", resp.weather[0].timestamp
         );
+        let days = crate::daily::days_for(&resp);
+        assert_eq!(days.len(), 7, "{days:?}");
+        let monday = days.iter().find(|d| d.date.to_string() == "2026-12-14").expect("Monday");
+        assert!(monday.precip_known);
+        assert!((monday.precip_sum - 15.0).abs() < 1e-6, "{}", monday.precip_sum);
+        let thursday = days.iter().find(|d| d.date.to_string() == "2026-12-17").expect("Thursday");
+        assert!(!thursday.precip_known);
+    }
+
+    #[test]
+    fn period_precip_parses_objects_arrays_and_units() {
+        let single = serde_json::json!({
+            "precipitation": { "accumulation": {
+                "name": { "en": "rain" },
+                "amount": { "units": { "en": "mm" }, "value": { "en": 15 } }
+            } }
+        });
+        assert_eq!(period_precip_mm(&single), Some(15.0));
+
+        let snow = serde_json::json!({
+            "precipitation": { "accumulation": {
+                "name": { "en": "snow" },
+                "amount": { "units": { "en": "cm" }, "value": { "en": 4 } }
+            } }
+        });
+        assert_eq!(period_precip_mm(&snow), Some(4.0));
+
+        let array = serde_json::json!({
+            "precipitation": { "accumulation": [
+                { "amount": { "units": { "en": "mm" }, "value": { "en": 2.5 } } },
+                { "amount": { "units": { "en": "cm" }, "value": { "en": 3 } } },
+            ] }
+        });
+        assert_eq!(period_precip_mm(&array), Some(5.5));
+
+        let missing = serde_json::json!({ "precipitation": {} });
+        assert_eq!(period_precip_mm(&missing), None);
+
+        let negative = serde_json::json!({
+            "precipitation": { "accumulation": {
+                "amount": { "units": { "en": "mm" }, "value": { "en": -1 } }
+            } }
+        });
+        assert_eq!(period_precip_mm(&negative), None);
+
+        let unknown = serde_json::json!({
+            "precipitation": { "accumulation": {
+                "amount": { "units": { "en": "in" }, "value": { "en": 1 } }
+            } }
+        });
+        assert_eq!(period_precip_mm(&unknown), None);
+    }
+
+    #[test]
+    fn citypage_period_accumulation_sums_day_and_night() {
+        let mut v: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_citypage.json")).unwrap();
+        let forecasts = v["features"][0]["properties"]["forecastGroup"]["forecasts"]
+            .as_array_mut()
+            .unwrap();
+        forecasts[3]["precipitation"] = serde_json::json!({
+            "accumulation": {
+                "name": { "en": "snow", "fr": "neige" },
+                "amount": { "units": { "en": "cm", "fr": "cm" }, "value": { "en": 2, "fr": 2 } }
+            }
+        });
+        let resp = weather_response_from_feature(&v["features"][0], 43.65, -79.38);
+        let days = crate::daily::days_for(&resp);
+        let monday = days.iter().find(|d| d.date.to_string() == "2026-12-14").expect("Monday");
+        assert!(monday.precip_known);
+        assert!((monday.precip_sum - 17.0).abs() < 1e-6, "{}", monday.precip_sum);
+        let tuesday = days.iter().find(|d| d.date.to_string() == "2026-12-15").expect("Tuesday");
+        assert!(!tuesday.precip_known);
+    }
+
+    #[test]
+    fn night_periods_advance_date_and_day_bounds_merge() {
+        let feature = serde_json::json!({
+            "properties": {
+                "forecastGroup": {
+                    "timestamp": { "en": "2026-12-14T15:00:00Z" },
+                    "forecasts": [
+                        {
+                            "period": { "value": { "en": "Monday" } },
+                            "abbreviatedForecast": { "textSummary": { "en": "Rain" } },
+                            "temperatures": { "temperature": [
+                                { "class": { "en": "low" }, "value": { "en": -3 } }
+                            ] }
+                        },
+                        {
+                            "period": { "value": { "en": "Monday night" } },
+                            "abbreviatedForecast": { "textSummary": { "en": "Cloudy" } },
+                            "temperatures": { "temperature": [
+                                { "class": { "en": "low" }, "value": { "en": 2 } }
+                            ] }
+                        },
+                        {
+                            "period": { "value": { "en": "Tuesday night" } },
+                            "precipitation": { "accumulation": {
+                                "amount": { "units": { "en": "mm" }, "value": { "en": 4 } }
+                            } }
+                        },
+                        {
+                            "period": { "value": { "en": "Wednesday" } },
+                            "abbreviatedForecast": { "textSummary": { "en": "Sunny" } },
+                            "temperatures": { "temperature": [
+                                { "class": { "en": "high" }, "value": { "en": 5 } }
+                            ] }
+                        },
+                        {
+                            "period": { "value": { "en": "Wednesday night" } }
+                        },
+                        {
+                            "period": { "value": { "en": "Thursday" } },
+                            "temperatures": { "temperature": [
+                                { "class": { "en": "high" }, "value": { "en": -5 } }
+                            ] }
+                        },
+                        {
+                            "period": { "value": { "en": "Thursday night" } },
+                            "temperatures": { "temperature": [
+                                { "class": { "en": "low" }, "value": { "en": -2 } }
+                            ] }
+                        }
+                    ]
+                }
+            }
+        });
+        let days = daily_from_feature(&feature, 43.65, -79.38);
+        assert_eq!(days.len(), 4, "{days:?}");
+        let monday = days.iter().find(|d| d.date == "2026-12-14").expect("Monday");
+        assert_eq!(monday.tmin, Some(-3.0));
+        let tuesday = days.iter().find(|d| d.date == "2026-12-15").expect("Tuesday");
+        assert_eq!(tuesday.precipitation, Some(4.0));
+        let wednesday = days.iter().find(|d| d.date == "2026-12-16").expect("Wednesday");
+        assert_eq!(wednesday.tmax, Some(5.0));
+        let thursday = days.iter().find(|d| d.date == "2026-12-17").expect("Thursday");
+        assert_eq!(thursday.tmin, Some(-5.0));
+        assert_eq!(thursday.tmax, Some(-2.0));
     }
 
     #[test]
     fn probability_only_citypage_builds_precip_probability_chart() {
-        // ECCC publishes hourly rain probability (`lop`) but never amounts;
-        // Toronto's chart must still carry all 24 hours as a probability curve.
+        // ECCC publishes hourly rain probability (`lop`) but never hourly
+        // amounts; Toronto's chart must stay probability-only.
         let v: Value = serde_json::from_str(include_str!("../../../../tests/fixtures/eccc_citypage.json")).unwrap();
-        let records = weather_from_feature(&v["features"][0], 43.65, -79.38);
+        let resp = weather_response_from_feature(&v["features"][0], 43.65, -79.38);
         let now = crate::api::parse_ts("2026-12-13T14:00:00Z").unwrap();
         let units = crate::units::Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
-        let chart = crate::viewmodel::precip_chart(&records, None, now, &units);
+        let chart = crate::viewmodel::precip_chart(&resp.weather, None, now, &units);
         assert!(chart.points.is_empty(), "ECCC has no hourly precipitation amounts");
         assert_eq!(chart.probabilities.len(), 24);
         assert_eq!(chart.probabilities[0].probability, 60.0);
@@ -1165,8 +1383,12 @@ mod tests {
         let forecasts = feature["properties"]["forecastGroup"]["forecasts"].as_array_mut().unwrap();
         // Evening issuance: no "Today" pair, the array starts with "Tonight".
         forecasts.remove(0);
-        let records = weather_from_feature(feature, 43.65, -79.38);
-        let days = crate::daily::aggregate(&records);
+        let resp = weather_response_from_feature(feature, 43.65, -79.38);
+        let days = crate::daily::days_for(&resp);
+        assert_eq!(days.len(), 7, "{days:?}");
+        assert!(days[0].tmax.is_some(), "{:?}", days[0]);
+        assert!(days[0].tmin.is_some(), "{:?}", days[0]);
+        assert!(days[0].tmin <= days[0].tmax, "{:?}", days[0]);
         let monday = days.iter().find(|d| d.date.to_string() == "2026-12-14").expect("Monday rows");
         assert!(monday.tmax.is_some(), "{monday:?}");
         assert!(monday.tmin.is_some(), "{monday:?}");
