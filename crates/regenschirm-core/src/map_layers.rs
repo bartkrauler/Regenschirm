@@ -209,11 +209,26 @@ const ECCC_PRECIP_STOPS: &[LegendStop] = &[
     LegendStop { color_hex: "#000000", label: "150" },
 ];
 
-// NDFD official digital.weather.gov metric temperature ramp (°C).
+// NDFD digital.weather.gov metric temperature ramps (season=0, °C).
 const NDFD_TEMP_STOPS: &[LegendStop] = &[
-    LegendStop { color_hex: "#F0C3F0", label: "-30" },
-    LegendStop { color_hex: "#E782E7", label: "" },
-    LegendStop { color_hex: "#B656C4", label: "-20" },
+    LegendStop { color_hex: "#E1BEE1", label: "-20" },
+    LegendStop { color_hex: "#EF8CEF", label: "" },
+    LegendStop { color_hex: "#C55FC8", label: "-10" },
+    LegendStop { color_hex: "#7528B2", label: "" },
+    LegendStop { color_hex: "#2837A0", label: "0" },
+    LegendStop { color_hex: "#05BDE6", label: "" },
+    LegendStop { color_hex: "#01D786", label: "10" },
+    LegendStop { color_hex: "#41C702", label: "" },
+    LegendStop { color_hex: "#F5F003", label: "20" },
+    LegendStop { color_hex: "#FEB400", label: "" },
+    LegendStop { color_hex: "#E63402", label: "30" },
+    LegendStop { color_hex: "#B91202", label: "" },
+    LegendStop { color_hex: "#C55560", label: "40" },
+];
+
+const NDFD_ALASKA_TEMP_STOPS: &[LegendStop] = &[
+    LegendStop { color_hex: "#E782E7", label: "-25" },
+    LegendStop { color_hex: "#B656C4", label: "" },
     LegendStop { color_hex: "#631EAA", label: "" },
     LegendStop { color_hex: "#1E50B4", label: "-10" },
     LegendStop { color_hex: "#00C6F5", label: "" },
@@ -221,9 +236,23 @@ const NDFD_TEMP_STOPS: &[LegendStop] = &[
     LegendStop { color_hex: "#78D003", label: "" },
     LegendStop { color_hex: "#FFFF00", label: "10" },
     LegendStop { color_hex: "#FC8C00", label: "" },
-    LegendStop { color_hex: "#DC2C02", label: "20" },
-    LegendStop { color_hex: "#AF0E02", label: "" },
-    LegendStop { color_hex: "#D67F8D", label: "30" },
+    LegendStop { color_hex: "#DC2C02", label: "" },
+    LegendStop { color_hex: "#AF0E02", label: "25" },
+];
+
+const NDFD_TROPICAL_TEMP_STOPS: &[LegendStop] = &[
+    LegendStop { color_hex: "#FFC8FF", label: "10" },
+    LegendStop { color_hex: "#DD78E1", label: "" },
+    LegendStop { color_hex: "#A448BF", label: "15" },
+    LegendStop { color_hex: "#5014A2", label: "" },
+    LegendStop { color_hex: "#1464C3", label: "20" },
+    LegendStop { color_hex: "#00D2E4", label: "" },
+    LegendStop { color_hex: "#00C832", label: "25" },
+    LegendStop { color_hex: "#78D003", label: "" },
+    LegendStop { color_hex: "#FFFF00", label: "30" },
+    LegendStop { color_hex: "#FC8C00", label: "" },
+    LegendStop { color_hex: "#DC2C02", label: "35" },
+    LegendStop { color_hex: "#A00C02", label: "38" },
 ];
 
 // NDFD official digital.weather.gov metric 6 h QPF ramp (mm).
@@ -256,7 +285,7 @@ const DWD_TEMP_LEGEND: MapLayerLegend = MapLayerLegend {
     stops: DWD_TEMP_STOPS,
 };
 
-const DWD_WIND_LEGEND: MapLayerLegend = MapLayerLegend {
+const WIND_BARBS_LEGEND: MapLayerLegend = MapLayerLegend {
     style: MapLayerLegendStyle::WindBarbs,
     unit: "kt",
     period_key: "10 m mean wind",
@@ -328,12 +357,14 @@ const NDFD_TEMP_LEGEND: MapLayerLegend = MapLayerLegend {
     stops: NDFD_TEMP_STOPS,
 };
 
-const NDFD_WIND_LEGEND: MapLayerLegend = MapLayerLegend {
-    style: MapLayerLegendStyle::WindBarbs,
-    unit: "kt",
-    period_key: "10 m mean wind",
-    description_key: "Wind barbs point into the wind: circle = calm (<3 kt), half barb = 5 kt (~9 km/h), full barb = 10 kt (~19 km/h), pennant = 50 kt (~93 km/h)",
-    stops: &[],
+const NDFD_ALASKA_TEMP_LEGEND: MapLayerLegend = MapLayerLegend {
+    stops: NDFD_ALASKA_TEMP_STOPS,
+    ..NDFD_TEMP_LEGEND
+};
+
+const NDFD_TROPICAL_TEMP_LEGEND: MapLayerLegend = MapLayerLegend {
+    stops: NDFD_TROPICAL_TEMP_STOPS,
+    ..NDFD_TEMP_LEGEND
 };
 
 const NDFD_PRECIP_LEGEND: MapLayerLegend = MapLayerLegend {
@@ -385,7 +416,7 @@ pub const DWD_WIND: MapLayer = MapLayer {
     title_key: "Wind (ICON)",
     attribution: "DWD GeoServer",
     kind: MapLayerKind::Wind,
-    legend: DWD_WIND_LEGEND,
+    legend: WIND_BARBS_LEGEND,
     endpoint: DWD_BASE,
     layer: "Icon_reg025_fd_sl_UV10M",
     style: "icon_reg025_fd_sl_uv10m_wmc_windbarbs",
@@ -498,7 +529,7 @@ pub const NWS_SATELLITE_GOES: MapLayer = MapLayer {
     endpoint: NOWCOAST_SAT_BASE,
     layer: "goes_longwave_imagery",
     style: "",
-    mercator_bbox: false,
+    mercator_bbox: true,
     supports_time: false,
     step_hours: 0,
     max_hours: 0,
@@ -507,35 +538,25 @@ pub const NWS_SATELLITE_GOES: MapLayer = MapLayer {
 };
 
 pub const NWS_SATELLITE_GLOBAL: MapLayer = MapLayer {
-    id: "satellite",
-    title_key: "Satellite",
-    attribution: "NOAA nowCOAST",
-    kind: MapLayerKind::Satellite,
     legend: NOWCOAST_GLOBAL_LEGEND,
-    endpoint: NOWCOAST_SAT_BASE,
     layer: "global_longwave_imagery_mosaic",
-    style: "",
-    mercator_bbox: false,
-    supports_time: false,
-    step_hours: 0,
-    max_hours: 0,
-    coarse_after_hours: 0,
-    coarse_step_hours: 0,
+    ..NWS_SATELLITE_GOES
 };
 
 const fn ndfd_layer(
     layer: &'static str,
     kind: MapLayerKind,
+    legend: MapLayerLegend,
     step_hours: u32,
     max_hours: u32,
     coarse_after_hours: u32,
     coarse_step_hours: u32,
 ) -> MapLayer {
-    let (id, title_key, legend) = match kind {
-        MapLayerKind::Temperature => ("model-temp", "Temperature (NDFD)", NDFD_TEMP_LEGEND),
-        MapLayerKind::Wind => ("model-wind", "Wind (NDFD)", NDFD_WIND_LEGEND),
-        MapLayerKind::Precipitation => ("model-precip", "Precipitation (NDFD)", NDFD_PRECIP_LEGEND),
-        MapLayerKind::Satellite => ("satellite", "Satellite", NOWCOAST_GLOBAL_LEGEND),
+    let (id, title_key) = match kind {
+        MapLayerKind::Temperature => ("model-temp", "Temperature (NDFD)"),
+        MapLayerKind::Wind => ("model-wind", "Wind (NDFD)"),
+        MapLayerKind::Precipitation => ("model-precip", "Precipitation (NDFD)"),
+        MapLayerKind::Satellite => ("satellite", "Satellite"),
     };
     MapLayer {
         id,
@@ -557,36 +578,36 @@ const fn ndfd_layer(
 
 const NWS_CONUS_LAYERS: [MapLayer; 4] = [
     NWS_SATELLITE_GOES,
-    ndfd_layer("ndfd.conus.t", MapLayerKind::Temperature, 1, 54, 24, 3),
-    ndfd_layer("ndfd.conus.windspd.windbarbs", MapLayerKind::Wind, 1, 54, 24, 3),
-    ndfd_layer("ndfd.conus.qpf", MapLayerKind::Precipitation, 6, 48, 0, 0),
+    ndfd_layer("ndfd.conus.t", MapLayerKind::Temperature, NDFD_TEMP_LEGEND, 1, 54, 24, 3),
+    ndfd_layer("ndfd.conus.windspd.windbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 1, 54, 24, 3),
+    ndfd_layer("ndfd.conus.qpf", MapLayerKind::Precipitation, NDFD_PRECIP_LEGEND, 6, 48, 0, 0),
 ];
 
 const NWS_ALASKA_LAYERS: [MapLayer; 4] = [
     NWS_SATELLITE_GLOBAL,
-    ndfd_layer("ndfd.alaska.t", MapLayerKind::Temperature, 3, 54, 0, 0),
-    ndfd_layer("ndfd.alaska.windspd.windbarbs", MapLayerKind::Wind, 3, 54, 0, 0),
-    ndfd_layer("ndfd.alaska.qpf", MapLayerKind::Precipitation, 6, 48, 0, 0),
+    ndfd_layer("ndfd.alaska.t", MapLayerKind::Temperature, NDFD_ALASKA_TEMP_LEGEND, 3, 54, 0, 0),
+    ndfd_layer("ndfd.alaska.windspd.windbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 3, 54, 0, 0),
+    ndfd_layer("ndfd.alaska.qpf", MapLayerKind::Precipitation, NDFD_PRECIP_LEGEND, 6, 48, 0, 0),
 ];
 
 const NWS_HAWAII_LAYERS: [MapLayer; 4] = [
     NWS_SATELLITE_GOES,
-    ndfd_layer("ndfd.hawaii.t", MapLayerKind::Temperature, 3, 54, 0, 0),
-    ndfd_layer("ndfd.hawaii.windspd.windbarbs", MapLayerKind::Wind, 3, 54, 0, 0),
-    ndfd_layer("ndfd.hawaii.qpf", MapLayerKind::Precipitation, 6, 48, 0, 0),
+    ndfd_layer("ndfd.hawaii.t", MapLayerKind::Temperature, NDFD_TEMP_LEGEND, 3, 54, 0, 0),
+    ndfd_layer("ndfd.hawaii.windspd.windbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 3, 54, 0, 0),
+    ndfd_layer("ndfd.hawaii.qpf", MapLayerKind::Precipitation, NDFD_PRECIP_LEGEND, 6, 48, 0, 0),
 ];
 
 const NWS_PUERTO_RICO_LAYERS: [MapLayer; 4] = [
     NWS_SATELLITE_GOES,
-    ndfd_layer("ndfd.puertori.t", MapLayerKind::Temperature, 6, 54, 0, 0),
-    ndfd_layer("ndfd.puertori.windspd.windbarbs", MapLayerKind::Wind, 6, 54, 0, 0),
-    ndfd_layer("ndfd.puertori.qpf", MapLayerKind::Precipitation, 6, 48, 0, 0),
+    ndfd_layer("ndfd.puertori.t", MapLayerKind::Temperature, NDFD_TROPICAL_TEMP_LEGEND, 6, 54, 0, 0),
+    ndfd_layer("ndfd.puertori.windspd.windbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 6, 54, 0, 0),
+    ndfd_layer("ndfd.puertori.qpf", MapLayerKind::Precipitation, NDFD_PRECIP_LEGEND, 6, 48, 0, 0),
 ];
 
 const NWS_GUAM_LAYERS: [MapLayer; 3] = [
     NWS_SATELLITE_GLOBAL,
-    ndfd_layer("ndfd.guam.t", MapLayerKind::Temperature, 3, 54, 0, 0),
-    ndfd_layer("ndfd.guam.windspd.windbarbs", MapLayerKind::Wind, 3, 54, 0, 0),
+    ndfd_layer("ndfd.guam.t", MapLayerKind::Temperature, NDFD_TROPICAL_TEMP_LEGEND, 3, 54, 0, 0),
+    ndfd_layer("ndfd.guam.windspd.windbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 3, 54, 0, 0),
 ];
 
 fn nws_layers(lat: f64, lon: f64) -> &'static [MapLayer] {
@@ -1497,12 +1518,17 @@ mod tests {
 
     #[test]
     fn nws_layers_use_nowcoast_and_ndfd_requests() {
-        let sat = request(&NWS_CONUS_LAYERS[0], "40.0,-75.0,41.0,-74.0", Some("2026-12-31T18:00:00Z"));
+        let sat = request(&NWS_CONUS_LAYERS[0], "-9000000,5300000,-8700000,5600000", Some("2026-12-31T18:00:00Z"));
         let get_sat = |key: &str| sat.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
-        assert_eq!(get_sat("crs"), Some("EPSG:4326"));
+        assert_eq!(get_sat("crs"), Some("EPSG:3857"));
         assert_eq!(get_sat("layers"), Some("goes_longwave_imagery"));
         assert_eq!(get_sat("time"), None);
         assert_eq!(get_sat("vtit"), None);
+
+        let alaska_sat = request(&NWS_ALASKA_LAYERS[0], "-9000000,5300000,-8700000,5600000", Some("2026-12-31T18:00:00Z"));
+        let get_alaska_sat = |key: &str| alaska_sat.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get_alaska_sat("crs"), Some("EPSG:3857"));
+        assert_eq!(get_alaska_sat("layers"), Some("global_longwave_imagery_mosaic"));
 
         let temp = request(
             &NWS_CONUS_LAYERS[1],
@@ -1855,6 +1881,8 @@ mod tests {
             ECCC_SATELLITE_EAST, ECCC_SATELLITE_WEST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP,
             NWS_SATELLITE_GOES, NWS_SATELLITE_GLOBAL,
             NWS_CONUS_LAYERS[1], NWS_CONUS_LAYERS[2], NWS_CONUS_LAYERS[3],
+            NWS_ALASKA_LAYERS[1], NWS_HAWAII_LAYERS[1],
+            NWS_PUERTO_RICO_LAYERS[1], NWS_GUAM_LAYERS[1],
         ];
         for layer in all {
             assert!(!layer.title_key.is_empty());
@@ -1882,6 +1910,16 @@ mod tests {
         assert_eq!(ECCC_WIND.legend.style, MapLayerLegendStyle::WindArrows);
         assert_eq!(ECCC_PRECIP.legend.unit, "mm");
         assert_eq!(SATELLITE.legend.style, MapLayerLegendStyle::Qualitative);
+        for (layer, first, last) in [
+            (&NWS_CONUS_LAYERS[1], "-20", "40"),
+            (&NWS_HAWAII_LAYERS[1], "-20", "40"),
+            (&NWS_ALASKA_LAYERS[1], "-25", "25"),
+            (&NWS_PUERTO_RICO_LAYERS[1], "10", "38"),
+            (&NWS_GUAM_LAYERS[1], "10", "38"),
+        ] {
+            assert_eq!(layer.legend.stops.first().unwrap().label, first);
+            assert_eq!(layer.legend.stops.last().unwrap().label, last);
+        }
         assert_eq!(legend_label("0.1–2.0", true), "0,1–2,0");
         assert_eq!(legend_label("0.1–2.0", false), "0.1–2.0");
     }
