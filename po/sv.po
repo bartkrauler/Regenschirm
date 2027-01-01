@@ -1830,7 +1830,7 @@ msgid "5-minute composite"
 msgstr "5-minuterskomposit"
 
 msgid "Hourly composite"
-msgstr "Timmvis komposit"
+msgstr "Timvis komposit"
 
 msgid "Infrared clouds (IR) · day and night"
 msgstr "Infraröda moln (IR) · dag och natt"

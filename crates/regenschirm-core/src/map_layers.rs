@@ -579,35 +579,35 @@ const fn ndfd_layer(
 const NWS_CONUS_LAYERS: [MapLayer; 4] = [
     NWS_SATELLITE_GOES,
     ndfd_layer("ndfd.conus.t", MapLayerKind::Temperature, NDFD_TEMP_LEGEND, 1, 54, 24, 3),
-    ndfd_layer("ndfd.conus.windspd.windbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 1, 54, 24, 3),
+    ndfd_layer("ndfd.conus.windspd.gridbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 1, 54, 24, 3),
     ndfd_layer("ndfd.conus.qpf", MapLayerKind::Precipitation, NDFD_PRECIP_LEGEND, 6, 48, 0, 0),
 ];
 
 const NWS_ALASKA_LAYERS: [MapLayer; 4] = [
     NWS_SATELLITE_GLOBAL,
     ndfd_layer("ndfd.alaska.t", MapLayerKind::Temperature, NDFD_ALASKA_TEMP_LEGEND, 3, 54, 0, 0),
-    ndfd_layer("ndfd.alaska.windspd.windbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 3, 54, 0, 0),
+    ndfd_layer("ndfd.alaska.windspd.gridbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 3, 54, 0, 0),
     ndfd_layer("ndfd.alaska.qpf", MapLayerKind::Precipitation, NDFD_PRECIP_LEGEND, 6, 48, 0, 0),
 ];
 
 const NWS_HAWAII_LAYERS: [MapLayer; 4] = [
     NWS_SATELLITE_GOES,
     ndfd_layer("ndfd.hawaii.t", MapLayerKind::Temperature, NDFD_TEMP_LEGEND, 3, 54, 0, 0),
-    ndfd_layer("ndfd.hawaii.windspd.windbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 3, 54, 0, 0),
+    ndfd_layer("ndfd.hawaii.windspd.gridbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 3, 54, 0, 0),
     ndfd_layer("ndfd.hawaii.qpf", MapLayerKind::Precipitation, NDFD_PRECIP_LEGEND, 6, 48, 0, 0),
 ];
 
 const NWS_PUERTO_RICO_LAYERS: [MapLayer; 4] = [
     NWS_SATELLITE_GOES,
     ndfd_layer("ndfd.puertori.t", MapLayerKind::Temperature, NDFD_TROPICAL_TEMP_LEGEND, 6, 54, 0, 0),
-    ndfd_layer("ndfd.puertori.windspd.windbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 6, 54, 0, 0),
+    ndfd_layer("ndfd.puertori.windspd.gridbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 6, 54, 0, 0),
     ndfd_layer("ndfd.puertori.qpf", MapLayerKind::Precipitation, NDFD_PRECIP_LEGEND, 6, 48, 0, 0),
 ];
 
 const NWS_GUAM_LAYERS: [MapLayer; 3] = [
     NWS_SATELLITE_GLOBAL,
     ndfd_layer("ndfd.guam.t", MapLayerKind::Temperature, NDFD_TROPICAL_TEMP_LEGEND, 3, 54, 0, 0),
-    ndfd_layer("ndfd.guam.windspd.windbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 3, 54, 0, 0),
+    ndfd_layer("ndfd.guam.windspd.gridbarbs", MapLayerKind::Wind, WIND_BARBS_LEGEND, 3, 54, 0, 0),
 ];
 
 fn nws_layers(lat: f64, lon: f64) -> &'static [MapLayer] {
@@ -1457,35 +1457,35 @@ mod tests {
         assert_eq!(nyc.len(), 4);
         assert_eq!(nyc[0].layer, "goes_longwave_imagery");
         assert_eq!(nyc[1].layer, "ndfd.conus.t");
-        assert_eq!(nyc[2].layer, "ndfd.conus.windspd.windbarbs");
+        assert_eq!(nyc[2].layer, "ndfd.conus.windspd.gridbarbs");
         assert_eq!(nyc[3].layer, "ndfd.conus.qpf");
 
         let anchorage = layers(61.22, -149.90);
         assert_eq!(anchorage.len(), 4);
         assert_eq!(anchorage[0].layer, "global_longwave_imagery_mosaic");
         assert_eq!(anchorage[1].layer, "ndfd.alaska.t");
-        assert_eq!(anchorage[2].layer, "ndfd.alaska.windspd.windbarbs");
+        assert_eq!(anchorage[2].layer, "ndfd.alaska.windspd.gridbarbs");
         assert_eq!(anchorage[3].layer, "ndfd.alaska.qpf");
 
         let honolulu = layers(21.31, -157.86);
         assert_eq!(honolulu.len(), 4);
         assert_eq!(honolulu[0].layer, "goes_longwave_imagery");
         assert_eq!(honolulu[1].layer, "ndfd.hawaii.t");
-        assert_eq!(honolulu[2].layer, "ndfd.hawaii.windspd.windbarbs");
+        assert_eq!(honolulu[2].layer, "ndfd.hawaii.windspd.gridbarbs");
         assert_eq!(honolulu[3].layer, "ndfd.hawaii.qpf");
 
         let san_juan = layers(18.47, -66.11);
         assert_eq!(san_juan.len(), 4);
         assert_eq!(san_juan[0].layer, "goes_longwave_imagery");
         assert_eq!(san_juan[1].layer, "ndfd.puertori.t");
-        assert_eq!(san_juan[2].layer, "ndfd.puertori.windspd.windbarbs");
+        assert_eq!(san_juan[2].layer, "ndfd.puertori.windspd.gridbarbs");
         assert_eq!(san_juan[3].layer, "ndfd.puertori.qpf");
 
         let guam = layers(13.44, 144.79);
         assert_eq!(guam.len(), 3);
         assert_eq!(guam[0].layer, "global_longwave_imagery_mosaic");
         assert_eq!(guam[1].layer, "ndfd.guam.t");
-        assert_eq!(guam[2].layer, "ndfd.guam.windspd.windbarbs");
+        assert_eq!(guam[2].layer, "ndfd.guam.windspd.gridbarbs");
 
         assert!(layers(48.2, 16.37).is_empty());
     }
