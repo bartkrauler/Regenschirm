@@ -161,9 +161,10 @@ fn parse_office_areas(
     (!out.is_empty()).then_some(out)
 }
 
-type OfficeAreaCache = Option<(Instant, Vec<JmaOfficeArea>)>;
+type OfficeAreaCache = Option<(Instant, StdDuration, Vec<JmaOfficeArea>)>;
 static OFFICE_AREAS: OnceLock<Mutex<OfficeAreaCache>> = OnceLock::new();
 const OFFICE_CACHE_TTL: StdDuration = StdDuration::from_secs(24 * 3600);
+const OFFICE_RETRY_TTL: StdDuration = StdDuration::from_secs(600);
 
 fn fetch_office_areas() -> Option<Vec<JmaOfficeArea>> {
     let area = cached_get_bytes(
@@ -182,15 +183,18 @@ fn fetch_office_areas() -> Option<Vec<JmaOfficeArea>> {
     parse_office_areas(&area, &forecast_area, &stations)
 }
 
-fn office_areas() -> Option<Vec<JmaOfficeArea>> {
+fn office_areas() -> Vec<JmaOfficeArea> {
     let cell = OFFICE_AREAS.get_or_init(|| Mutex::new(None));
-    if let Some((at, areas)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
-        && at.elapsed() < OFFICE_CACHE_TTL {
-            return Some(areas.clone());
+    if let Some((at, ttl, areas)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && at.elapsed() < *ttl {
+            return areas.clone();
         }
-    let areas = fetch_office_areas()?;
-    *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), areas.clone()));
-    Some(areas)
+    let (areas, ttl) = match fetch_office_areas() {
+        Some(areas) => (areas, OFFICE_CACHE_TTL),
+        None => (fallback_areas(), OFFICE_RETRY_TTL),
+    };
+    *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), ttl, areas.clone()));
+    areas
 }
 
 fn nearest_in(areas: &[JmaOfficeArea], lat: f64, lon: f64) -> Option<JmaOfficeArea> {
@@ -224,12 +228,10 @@ fn fallback_areas() -> Vec<JmaOfficeArea> {
 }
 
 fn nearest_office(lat: f64, lon: f64) -> JmaOfficeArea {
-    if let Some(areas) = office_areas()
-        && let Some(office) = nearest_in(&areas, lat, lon) {
-            return office;
-        }
-    let fallback = fallback_areas();
-    nearest_in(&fallback, lat, lon).unwrap_or_else(|| fallback[0].clone())
+    nearest_in(&office_areas(), lat, lon).unwrap_or_else(|| {
+        let fallback = fallback_areas();
+        nearest_in(&fallback, lat, lon).unwrap_or_else(|| fallback[0].clone())
+    })
 }
 
 #[derive(Deserialize)]
