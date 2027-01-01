@@ -484,3 +484,15 @@ jobs:
           else
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           fi
+
+  flatpark:
+    if: startsWith(github.ref, 'refs/tags/v') && needs.publish.result == 'success'
+    name: Publish to FlatPark
+    needs: publish
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: flatpark/publish-action@v1
+        with:
+          app-id: io.github.bartkrauler.Regenschirm
+          tag: ${{ github.ref_name }}

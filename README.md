@@ -147,12 +147,21 @@ Tap a pill for the full view, pull down to refresh, and turn the rotary crown to
 | **Accounts & tracking** | None — no API keys, no Google Play Services, no Firebase, no Google Maps |
 | **Providers** | 30 national meteorological services (Germany / DWD as reference) + 25 African national CAP v1.2 warning services + Open-Meteo & MeteoAlarm fallback |
 | **Languages** | 9 UI languages: Deutsch, English, Español, Français, Svenska, Norsk (Bokmål), Dansk, Suomi, Polski |
-| **Distribution** | Flatpak and F-Droid via GitHub Pages (automatic updates); Flatpak bundle and Android & Wear OS APKs on [GitHub Releases](https://github.com/bartkrauler/Regenschirm/releases) |
+| **Distribution** | [FlatPark](https://flatpark.org/apps/io.github.bartkrauler.Regenschirm/), Flatpak and F-Droid via GitHub Pages (automatic updates); Flatpak bundle and Android & Wear OS APKs on [GitHub Releases](https://github.com/bartkrauler/Regenschirm/releases) |
 | **License** | [GPL-3.0-or-later](LICENSE) — independent project, not affiliated with any weather service |
 
 ## Install
 
 No API keys or accounts are required. Prebuilt packages are available on the [Releases](https://github.com/bartkrauler/Regenschirm/releases) page, and Linux users can add the Flatpak repository for automatic updates.
+
+### Linux — FlatPark (signed, automatic updates)
+
+[![Get it on FlatPark](https://flatpark.org/badges/get-it-on-flatpark.svg)](https://flatpark.org/apps/io.github.bartkrauler.Regenschirm/)
+
+```sh
+flatpak remote-add --if-not-exists --user flatpark https://dl.flatpark.org/flatpak.flatpakrepo
+flatpak install --user flatpark io.github.bartkrauler.Regenschirm
+```
 
 ### Linux — GitHub Flatpak repository (automatic updates)
 
