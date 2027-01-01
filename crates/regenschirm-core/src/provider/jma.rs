@@ -108,12 +108,11 @@ fn amedas_coords(station: &AmedasStation) -> Option<(f64, f64)> {
 fn parse_office_areas(
     area_json: &[u8],
     forecast_area_json: &[u8],
-    amedas_json: &[u8],
+    stations: &HashMap<String, AmedasStation>,
 ) -> Option<Vec<JmaOfficeArea>> {
     let area: JmaAreaRoot = serde_json::from_slice(area_json).ok()?;
     let forecast_areas: HashMap<String, Vec<JmaForecastAreaEntry>> =
         serde_json::from_slice(forecast_area_json).ok()?;
-    let stations: HashMap<String, AmedasStation> = serde_json::from_slice(amedas_json).ok()?;
     let mut out = Vec::new();
     for (office_code, entries) in forecast_areas {
         if !is_ascii_digits(&office_code) {
@@ -179,13 +178,8 @@ fn fetch_office_areas() -> Option<Vec<JmaOfficeArea>> {
         256 * 1024,
         OFFICE_CACHE_TTL,
     ).ok()?;
-    let amedas = cached_get_bytes(
-        &format!("{BOSAI}/amedas/const/amedastable.json"),
-        &[],
-        2 * 1024 * 1024,
-        OFFICE_CACHE_TTL,
-    ).ok()?;
-    parse_office_areas(&area, &forecast_area, &amedas)
+    let stations = amedas_stations().ok()?;
+    parse_office_areas(&area, &forecast_area, &stations)
 }
 
 fn office_areas() -> Option<Vec<JmaOfficeArea>> {
@@ -249,6 +243,16 @@ struct AmedasStation {
     lon: Vec<f64>,
 }
 
+fn amedas_stations() -> ApiResult<HashMap<String, AmedasStation>> {
+    let bytes = cached_get_bytes(
+        &format!("{BOSAI}/amedas/const/amedastable.json"),
+        &[],
+        2 * 1024 * 1024,
+        StdDuration::from_secs(24 * 3600),
+    )?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("JMA amedastable: {e}"))
+}
+
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AmedasReading {
@@ -281,14 +285,7 @@ fn amedas_wind_deg(raw: Option<f64>) -> Option<f64> {
 
 pub fn current_weather(lat: f64, lon: f64) -> ApiResult<CurrentResponse> {
     let fetch = || -> ApiResult<CurrentResponse> {
-        let st_bytes = cached_get_bytes(
-            &format!("{BOSAI}/amedas/const/amedastable.json"),
-            &[],
-            2 * 1024 * 1024,
-            StdDuration::from_secs(24 * 3600),
-        )?;
-        let stations: HashMap<String, AmedasStation> =
-            serde_json::from_slice(&st_bytes).map_err(|e| format!("JMA amedastable: {e}"))?;
+        let stations = amedas_stations()?;
         let mut ordered: Vec<(f64, String, String)> = stations
             .into_iter()
             .filter_map(|(id, s)| {
@@ -517,21 +514,11 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     let mut resp = crate::provider::open_meteo::weather(lat, lon)?;
     resp.hourly_open_meteo = true;
     let office = nearest_office(lat, lon);
-    let coords: HashMap<String, (f64, f64)> = cached_get_bytes(
-        &format!("{BOSAI}/amedas/const/amedastable.json"),
-        &[],
-        2 * 1024 * 1024,
-        StdDuration::from_secs(24 * 3600),
-    )
-    .ok()
-    .and_then(|b| serde_json::from_slice::<HashMap<String, AmedasStation>>(&b).ok())
-    .map(|stations| {
-        stations
-            .into_iter()
-            .filter_map(|(id, s)| Some((id, amedas_coords(&s)?)))
-            .collect()
-    })
-    .unwrap_or_default();
+    let coords: HashMap<String, (f64, f64)> = amedas_stations()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(id, s)| Some((id, amedas_coords(&s)?)))
+        .collect();
     let url = format!("{BOSAI}/forecast/data/forecast/{}.json", office.forecast_code);
     if let Ok(bytes) = cached_get_bytes(&url, &[], 1024 * 1024, StdDuration::from_secs(1800))
         && let Ok(blocks) = serde_json::from_slice::<Vec<JmaForecastBlock>>(&bytes) {
@@ -676,7 +663,7 @@ fn parse_jma_warnings(resp: JmaWarningResp, office_name: &str, main_area: &str) 
                     continue;
                 }
                 let (label, severity) = jma_warn_label(code);
-                let id = crate::provider::fnv1a_id(&format!("jma:{office_name}:{code}:{}", resp.report_datetime));
+                let id = crate::provider::fnv1a_id(&format!("jma:{main_area}:{code}:{}", resp.report_datetime));
                 out.push(Alert {
                     id,
                     severity: Some(severity.to_string()),
@@ -697,7 +684,7 @@ fn parse_jma_warnings(resp: JmaWarningResp, office_name: &str, main_area: &str) 
                     source: AlertSource::Dwd,
                     is_civil: Some(false),
                     alert_source_label: Some("JMA".to_string()),
-                    external_id: Some(format!("{office_name}:{code}")),
+                    external_id: Some(format!("{main_area}:{code}")),
                     area_desc: Some(format!("{office_name} ({})", area.code)),
                     sender_name: Some(if resp.publishing_office.is_empty() {
                         "JMA".to_string()
@@ -1023,14 +1010,7 @@ pub fn rain_nowcast(lat: f64, lon: f64, now: DateTime<Utc>) -> ApiResult<Option<
 
 /// AMeDAS stations as map markers (coordinates are degrees/minutes arrays).
 pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
-    let st_bytes = crate::provider::cached_get_bytes(
-        &format!("{BOSAI}/amedas/const/amedastable.json"),
-        &[],
-        2 * 1024 * 1024,
-        StdDuration::from_secs(24 * 3600),
-    )?;
-    let stations: HashMap<String, AmedasStation> =
-        serde_json::from_slice(&st_bytes).map_err(|e| format!("JMA amedastable: {e}"))?;
+    let stations = amedas_stations()?;
     Ok(stations
         .into_iter()
         .filter_map(|(id, s)| {
@@ -1144,10 +1124,11 @@ mod tests {
             "88851": {"enName": "Amami B", "lat": [28, 24], "lon": [129, 33]},
             "s9": {"enName": "Native", "lat": [43, 0], "lon": [141, 0]}
         }"#;
+        let stations: HashMap<String, AmedasStation> = serde_json::from_str(amedas).unwrap();
         let areas = parse_office_areas(
             area.as_bytes(),
             forecast_area.as_bytes(),
-            amedas.as_bytes(),
+            &stations,
         ).expect("parsed offices");
         assert_eq!(areas.len(), 7);
         assert!(areas.windows(2).all(|w| {
@@ -1181,8 +1162,8 @@ mod tests {
         assert!(!areas.iter().any(|a| {
             a.office_code == "13000X" || a.class10 == "1300X1" || a.class10 == "130099"
         }));
-        assert!(parse_office_areas(b"{}", b"{}", b"{}").is_none());
-        assert!(parse_office_areas(b"not json", b"{}", b"{}").is_none());
+        assert!(parse_office_areas(b"{}", b"{}", &HashMap::new()).is_none());
+        assert!(parse_office_areas(b"not json", b"{}", &HashMap::new()).is_none());
     }
 
     #[test]
@@ -1218,6 +1199,14 @@ mod tests {
         let alerts = parse_jma_warnings(w, "Tokyo", "130010");
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].event_en.as_deref(), Some("Strong Wind Advisory"));
+        let w2: JmaWarningResp = serde_json::from_str(
+            r#"{"reportDatetime":"2026-12-21T10:00:00+09:00","publishingOffice":"JMA","headlineText":"Strong winds","areaTypes":[{"areas":[{"code":"130010","warnings":[{"code":"15","status":"発表"},{"code":"03","status":"解除"}]},{"code":"130020","warnings":[{"code":"14","status":"発表"}]}]}]}"#,
+        ).unwrap();
+        let alerts2 = parse_jma_warnings(w2, "Aichi", "130010");
+        assert_eq!(alerts[0].id, alerts2[0].id);
+        assert_eq!(alerts[0].external_id, alerts2[0].external_id);
+        assert!(alerts[0].area_desc.as_deref().unwrap().contains("Tokyo"));
+        assert!(alerts2[0].area_desc.as_deref().unwrap().contains("Aichi"));
     }
 
     #[test]
