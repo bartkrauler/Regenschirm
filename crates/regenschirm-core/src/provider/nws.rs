@@ -1020,6 +1020,15 @@ mod tests {
         assert_eq!(obs_precip_mm(&obs(Some("wmoUnit:mm"), Some(-1.0))), None);
         assert_eq!(obs_precip_mm(&obs(Some("wmoUnit:mm"), Some(f64::NAN))), None);
         assert_eq!(obs_precip_mm(&obs(Some("wmoUnit:Pa"), Some(1.0))), None);
+        let wet: ObsResp = serde_json::from_str(
+            r#"{"properties":{"precipitationLastHour":{"unitCode":"wmoUnit:m","value":0.0025}}}"#,
+        )
+        .unwrap();
+        assert_eq!(observation_to_current(&wet.properties, 39.07, -95.8).weather.precipitation_60, Some(2.5));
+        let dry: ObsResp =
+            serde_json::from_str(r#"{"properties":{"precipitationLastHour":null}}"#).unwrap();
+        assert!(dry.properties.precipitation_last_hour.is_none());
+        assert_eq!(observation_to_current(&dry.properties, 39.07, -95.8).weather.precipitation_60, None);
     }
 
     #[test]
