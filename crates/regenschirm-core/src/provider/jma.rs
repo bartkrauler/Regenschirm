@@ -184,12 +184,18 @@ fn fetch_office_areas() -> Option<Vec<JmaOfficeArea>> {
 }
 
 fn office_areas() -> Vec<JmaOfficeArea> {
-    let cell = OFFICE_AREAS.get_or_init(|| Mutex::new(None));
+    refresh_office_areas(OFFICE_AREAS.get_or_init(|| Mutex::new(None)), fetch_office_areas)
+}
+
+fn refresh_office_areas(
+    cell: &Mutex<OfficeAreaCache>,
+    fetch: impl FnOnce() -> Option<Vec<JmaOfficeArea>>,
+) -> Vec<JmaOfficeArea> {
     if let Some((at, ttl, areas)) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && at.elapsed() < *ttl {
             return areas.clone();
         }
-    let (areas, ttl) = match fetch_office_areas() {
+    let (areas, ttl) = match fetch() {
         Some(areas) => (areas, OFFICE_CACHE_TTL),
         None => {
             let prev = cell
@@ -1078,6 +1084,39 @@ mod tests {
             139.69,
         );
         assert_eq!(local, "2026-12-22T00:00:00+09:00");
+    }
+
+    #[test]
+    fn office_cache_keeps_last_good_list_on_failed_refresh() {
+        let cell = Mutex::new(None);
+        let a = JmaOfficeArea {
+            office_code: "130000".to_string(),
+            forecast_code: "130010".to_string(),
+            name: "Tokyo".to_string(),
+            class10: "130010".to_string(),
+            amedas: vec!["44132".to_string()],
+            points: vec![(35.6762, 139.6503)],
+        };
+
+        // Cold start failure falls back and uses the retry TTL.
+        assert_eq!(refresh_office_areas(&cell, || None), fallback_areas());
+        assert_eq!(cell.lock().unwrap().as_ref().unwrap().1, OFFICE_RETRY_TTL);
+
+        // Expired entry refreshes successfully and uses the full cache TTL.
+        cell.lock().unwrap().as_mut().unwrap().1 = StdDuration::ZERO;
+        assert_eq!(refresh_office_areas(&cell, || Some(vec![a.clone()])), vec![a.clone()]);
+        assert_eq!(cell.lock().unwrap().as_ref().unwrap().1, OFFICE_CACHE_TTL);
+
+        // Expired entry with failed refresh keeps the last good list.
+        cell.lock().unwrap().as_mut().unwrap().1 = StdDuration::ZERO;
+        assert_eq!(refresh_office_areas(&cell, || None), vec![a.clone()]);
+        assert_eq!(cell.lock().unwrap().as_ref().unwrap().1, OFFICE_RETRY_TTL);
+
+        // Fresh entry returns cached list without calling fetch.
+        assert_eq!(
+            refresh_office_areas(&cell, || panic!("must not fetch")),
+            vec![a]
+        );
     }
 
     #[test]
