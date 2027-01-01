@@ -191,7 +191,14 @@ fn office_areas() -> Vec<JmaOfficeArea> {
         }
     let (areas, ttl) = match fetch_office_areas() {
         Some(areas) => (areas, OFFICE_CACHE_TTL),
-        None => (fallback_areas(), OFFICE_RETRY_TTL),
+        None => {
+            let prev = cell
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|(_, _, areas)| areas.clone());
+            (prev.unwrap_or_else(fallback_areas), OFFICE_RETRY_TTL)
+        }
     };
     *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), ttl, areas.clone()));
     areas
