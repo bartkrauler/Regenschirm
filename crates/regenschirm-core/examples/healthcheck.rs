@@ -681,6 +681,11 @@ fn main() {
         }
         report_outcome(provider::jma::report(JP.0, JP.1))
     });
+    run(&mut rows, "NASA GIBS", "WMS Himawari-9 satellite layer (PNG)", || {
+        ok_or_fail(map_layers::fetch("satellite", JP.0, JP.1, 50_000.0), |img| {
+            format!("PNG {} KB", img.png.len().div_ceil(1024))
+        })
+    });
 
     // ---- Hungary: HungaroMet ----
     run(&mut rows, "HungaroMet", "GET Open-Meteo hourly forecast", || {
