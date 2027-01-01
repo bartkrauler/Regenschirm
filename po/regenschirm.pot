@@ -1790,6 +1790,15 @@ msgstr ""
 msgid "Precipitation (HRDPS)"
 msgstr ""
 
+msgid "Temperature (NDFD)"
+msgstr ""
+
+msgid "Wind (NDFD)"
+msgstr ""
+
+msgid "Precipitation (NDFD)"
+msgstr ""
+
 msgid "+{h} h"
 msgstr ""
 
@@ -1812,6 +1821,15 @@ msgid "3-hourly composite"
 msgstr ""
 
 msgid "10-minute composite"
+msgstr ""
+
+msgid "5-minute composite"
+msgstr ""
+
+msgid "Hourly composite"
+msgstr ""
+
+msgid "Infrared clouds (IR) · day and night"
 msgstr ""
 
 msgid "Day: visible clouds (RGB) · Night: infrared (IR)"
@@ -1838,7 +1856,13 @@ msgstr ""
 msgid "3-hour precipitation total"
 msgstr ""
 
+msgid "6-hour precipitation total"
+msgstr ""
+
 msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
+msgstr ""
+
+msgid "Forecast total precipitation over the preceding 6 hours"
 msgstr ""
 
 msgid "Accumulated since model run start"

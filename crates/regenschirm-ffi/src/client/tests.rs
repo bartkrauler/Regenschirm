@@ -165,6 +165,18 @@ use super::map::station_detail_time;
         assert_eq!(eccc_wind.legend.style, FfiMapLayerLegendStyle::WindArrows);
         assert!(!eccc_wind.legend.stops.is_empty());
         assert_eq!(eccc.iter().find(|l| l.id == "model-precip").unwrap().legend.unit, "mm");
+
+        client.set_location(40.71, -74.0, "New York".into(), false, "America/New_York".into());
+        let nws = client.list_map_layers();
+        assert_eq!(nws.len(), 4);
+        let nws_sat = nws.iter().find(|l| l.id == "satellite").unwrap();
+        assert_eq!(nws_sat.kind, FfiMapLayerKind::Satellite);
+        assert!(!nws_sat.supports_time);
+        assert_eq!(nws_sat.attribution, "NOAA nowCOAST");
+        assert_eq!(nws_sat.legend.style, FfiMapLayerLegendStyle::Qualitative);
+        let nws_wind = nws.iter().find(|l| l.id == "model-wind").unwrap();
+        assert_eq!(nws_wind.legend.style, FfiMapLayerLegendStyle::WindBarbs);
+        assert_eq!(nws.iter().find(|l| l.id == "model-precip").unwrap().legend.unit, "mm / 6 h");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
