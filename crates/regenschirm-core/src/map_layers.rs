@@ -204,6 +204,24 @@ const ECCC_PRECIP_STOPS: &[LegendStop] = &[
     LegendStop { color_hex: "#000000", label: "150" },
 ];
 
+// NASA GIBS colormap `Clean_Longwave_Infrared_Window_Band` (v1.3), sampled every 10 °C.
+const JMA_IR_STOPS: &[LegendStop] = &[
+    LegendStop { color_hex: "#8C0D87", label: "" },
+    LegendStop { color_hex: "#E6E6E6", label: "-80" },
+    LegendStop { color_hex: "#1A0000", label: "" },
+    LegendStop { color_hex: "#FF1A00", label: "-60" },
+    LegendStop { color_hex: "#E6FF00", label: "" },
+    LegendStop { color_hex: "#00EA0A", label: "-40" },
+    LegendStop { color_hex: "#00007D", label: "" },
+    LegendStop { color_hex: "#00FFFF", label: "-20" },
+    LegendStop { color_hex: "#AEAEAE", label: "" },
+    LegendStop { color_hex: "#949494", label: "0" },
+    LegendStop { color_hex: "#7A7A7A", label: "" },
+    LegendStop { color_hex: "#606060", label: "20" },
+    LegendStop { color_hex: "#464646", label: "" },
+    LegendStop { color_hex: "#2C2C2C", label: "40" },
+];
+
 const SATELLITE_LEGEND: MapLayerLegend = MapLayerLegend {
     style: MapLayerLegendStyle::Qualitative,
     unit: "",
@@ -261,11 +279,11 @@ const ECCC_PRECIP_LEGEND: MapLayerLegend = MapLayerLegend {
 };
 
 const JMA_SATELLITE_LEGEND: MapLayerLegend = MapLayerLegend {
-    style: MapLayerLegendStyle::Qualitative,
-    unit: "",
+    style: MapLayerLegendStyle::ColorScale,
+    unit: "°C",
     period_key: "Latest available image",
     description_key: "Infrared clouds (IR) · day and night",
-    stops: &[],
+    stops: JMA_IR_STOPS,
 };
 
 pub const SATELLITE: MapLayer = MapLayer {
@@ -1580,7 +1598,7 @@ mod tests {
                     assert!(layer.legend.stops.is_empty());
                 }
             }
-            assert_eq!(layer.kind == MapLayerKind::Satellite, layer.legend.style == MapLayerLegendStyle::Qualitative);
+            assert!(layer.legend.style != MapLayerLegendStyle::Qualitative || layer.kind == MapLayerKind::Satellite);
         }
         assert_eq!(DWD_TEMP.legend.unit, "°C");
         assert_eq!(DWD_WIND.legend.style, MapLayerLegendStyle::WindBarbs);
@@ -1588,6 +1606,8 @@ mod tests {
         assert_eq!(ECCC_WIND.legend.style, MapLayerLegendStyle::WindArrows);
         assert_eq!(ECCC_PRECIP.legend.unit, "mm");
         assert_eq!(SATELLITE.legend.style, MapLayerLegendStyle::Qualitative);
+        assert_eq!(JMA_SATELLITE.legend.unit, "°C");
+        assert_eq!(JMA_SATELLITE.legend.style, MapLayerLegendStyle::ColorScale);
         assert_eq!(legend_label("0.1–2.0", true), "0,1–2,0");
         assert_eq!(legend_label("0.1–2.0", false), "0.1–2.0");
     }
