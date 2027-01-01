@@ -228,10 +228,7 @@ fn fallback_areas() -> Vec<JmaOfficeArea> {
 }
 
 fn nearest_office(lat: f64, lon: f64) -> JmaOfficeArea {
-    nearest_in(&office_areas(), lat, lon).unwrap_or_else(|| {
-        let fallback = fallback_areas();
-        nearest_in(&fallback, lat, lon).unwrap_or_else(|| fallback[0].clone())
-    })
+    nearest_in(&office_areas(), lat, lon).unwrap_or_else(|| fallback_areas().remove(0))
 }
 
 #[derive(Deserialize)]
