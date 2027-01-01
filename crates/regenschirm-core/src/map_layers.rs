@@ -263,7 +263,7 @@ const ECCC_PRECIP_LEGEND: MapLayerLegend = MapLayerLegend {
 const JMA_SATELLITE_LEGEND: MapLayerLegend = MapLayerLegend {
     style: MapLayerLegendStyle::Qualitative,
     unit: "",
-    period_key: "10-minute composite",
+    period_key: "Latest available image",
     description_key: "Infrared clouds (IR) · day and night",
     stops: &[],
 };

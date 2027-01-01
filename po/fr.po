@@ -1814,8 +1814,8 @@ msgstr "Prévision de modèle"
 msgid "3-hourly composite"
 msgstr "Composite 3 h"
 
-msgid "10-minute composite"
-msgstr "Composite 10 min"
+msgid "Latest available image"
+msgstr "Dernière image disponible"
 
 msgid "Infrared clouds (IR) · day and night"
 msgstr "Nuages infrarouges (IR) · jour et nuit"
