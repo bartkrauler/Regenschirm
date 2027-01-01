@@ -351,6 +351,31 @@ pub(crate) fn cached_get_bytes(
     Ok(bytes)
 }
 
+/// Like [`cached_get_bytes`], but only responses accepted by `accept` are
+/// cached and returned; rejected bodies (e.g. HTTP 200 XML error pages) are
+/// returned as `Ok(None)` without being stored.
+pub(crate) fn cached_get_bytes_if(
+    url: &str,
+    params: &[(&str, String)],
+    limit: u64,
+    ttl: StdDuration,
+    accept: impl Fn(&[u8]) -> bool,
+) -> ApiResult<Option<Vec<u8>>> {
+    let key = format!("{url}?{params:?}");
+    let cell = BODY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((false, bytes)) = body_cache_lookup(cell, &key)
+        && accept(&bytes)
+    {
+        return Ok(Some(bytes));
+    }
+    let bytes = crate::api::get_bytes_url(url, params, limit)?;
+    if !accept(&bytes) {
+        return Ok(None);
+    }
+    body_cache_store(cell, key, bytes.clone(), false, ttl);
+    Ok(Some(bytes))
+}
+
 /// Like [`cached_get_bytes`], but HTTP 404 is cached as `Ok(None)` so dry radar
 /// tiles (JMA) are not fetched twice per refresh.
 pub(crate) fn cached_get_bytes_optional(
@@ -426,6 +451,48 @@ mod tests {
         assert_eq!(revalidating_get(&url, 1024).unwrap(), "payload");
         expire_cached(&url);
         assert_eq!(revalidating_get(&url, 1024).unwrap(), "payload");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn cached_get_bytes_if_rejects_without_caching_then_caches_accepted() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for i in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if stream.read(&mut byte).unwrap_or(0) == 0 { break; }
+                    head.push(byte[0]);
+                }
+                let body: &[u8] = if i == 0 {
+                    b"<?xml version=\"1.0\"?><ServiceException/>"
+                } else {
+                    b"\x89PNG\r\n\x1a\npngdata"
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        let ttl = StdDuration::from_secs(60);
+        let accept = |b: &[u8]| b.starts_with(b"\x89PNG\r\n\x1a\n");
+        assert_eq!(cached_get_bytes_if(&url, &[], 1024, ttl, accept).unwrap(), None);
+        assert_eq!(
+            cached_get_bytes_if(&url, &[], 1024, ttl, accept).unwrap(),
+            Some(b"\x89PNG\r\n\x1a\npngdata".to_vec())
+        );
+        assert_eq!(
+            cached_get_bytes_if(&url, &[], 1024, ttl, accept).unwrap(),
+            Some(b"\x89PNG\r\n\x1a\npngdata".to_vec())
+        );
         server.join().unwrap();
     }
 

@@ -234,7 +234,7 @@ pub fn build(
         let confidence = adw::SwitchRow::new();
         confidence.set_title(&tr("Confidence band"));
         confidence.set_subtitle(&tr(
-            "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)",
+            "Show the 10–90 % ensemble temperature range in the 48-hour chart",
         ));
         confidence.set_active(settings.boolean("confidence-band"));
         {

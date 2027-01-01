@@ -1622,8 +1622,8 @@ msgstr "{delta} plus chaud que la moyenne 1991–2020"
 msgid "{delta} cooler than the 1991–2020 average"
 msgstr "{delta} plus froid que la moyenne 1991–2020"
 
-msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
-msgstr "Affiche la plage de température d'ensemble de 10–90 % dans le graphique sur 48 heures (Open-Meteo)"
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart"
+msgstr "Affiche la plage de température d'ensemble de 10–90 % dans le graphique sur 48 heures"
 
 msgid "Confidence band"
 msgstr "Bande de confiance"
@@ -1822,6 +1822,9 @@ msgstr "Prévision de modèle"
 
 msgid "3-hourly composite"
 msgstr "Composite 3 h"
+
+msgid "10-minute composite"
+msgstr "Composite 10 min"
 
 msgid "5-minute composite"
 msgstr "Composite 5 min"

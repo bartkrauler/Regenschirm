@@ -157,7 +157,10 @@ use super::map::station_detail_time;
 
         client.set_location(43.65, -79.38, "Toronto".into(), false, "America/Toronto".into());
         let eccc = client.list_map_layers();
-        assert_eq!(eccc.len(), 3);
+        assert_eq!(eccc.len(), 4);
+        let eccc_sat = eccc.iter().find(|l| l.id == "satellite").unwrap();
+        assert_eq!(eccc_sat.kind, FfiMapLayerKind::Satellite);
+        assert!(!eccc_sat.supports_time);
         let eccc_wind = eccc.iter().find(|l| l.id == "model-wind").unwrap();
         assert_eq!(eccc_wind.legend.style, FfiMapLayerLegendStyle::WindArrows);
         assert!(!eccc_wind.legend.stops.is_empty());

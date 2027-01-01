@@ -1442,7 +1442,7 @@ msgstr ""
 msgid "{delta} cooler than the 1991–2020 average"
 msgstr ""
 
-msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart"
 msgstr ""
 
 msgid "Confidence band"
@@ -1818,6 +1818,9 @@ msgid "Model forecast"
 msgstr ""
 
 msgid "3-hourly composite"
+msgstr ""
+
+msgid "10-minute composite"
 msgstr ""
 
 msgid "5-minute composite"

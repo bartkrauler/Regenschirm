@@ -1623,8 +1623,8 @@ msgstr "{delta} más cálido que la media 1991–2020"
 msgid "{delta} cooler than the 1991–2020 average"
 msgstr "{delta} más frío que la media 1991–2020"
 
-msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
-msgstr "Muestra el rango de temperatura del ensamble del 10–90 % en el gráfico de 48 horas (Open-Meteo)"
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart"
+msgstr "Muestra el rango de temperatura del ensamble del 10–90 % en el gráfico de 48 horas"
 
 msgid "Confidence band"
 msgstr "Banda de confianza"
@@ -1823,6 +1823,9 @@ msgstr "Pronóstico de modelo"
 
 msgid "3-hourly composite"
 msgstr "Compuesto cada 3 horas"
+
+msgid "10-minute composite"
+msgstr "Compuesto cada 10 minutos"
 
 msgid "5-minute composite"
 msgstr "Compuesto cada 5 minutos"
