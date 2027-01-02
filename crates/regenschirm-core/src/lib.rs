@@ -26,6 +26,7 @@ mod eaws_regions;
 pub mod external_advisories;
 pub mod fire_danger;
 pub mod flood;
+pub(crate) mod geotiff;
 pub mod history;
 pub mod hymecng;
 pub mod i18n;

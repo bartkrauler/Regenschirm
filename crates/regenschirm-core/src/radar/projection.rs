@@ -332,9 +332,14 @@ fn tm_meridian_arc(phi: f64, e2: f64) -> f64 {
 
 /// Forward TM: (lat, lon) degrees -> (easting, northing) metres.
 pub fn tm_forward(lat_deg: f64, lon_deg: f64) -> (f64, f64) {
+    tm_forward_lon0(lat_deg, lon_deg, TM_LON0)
+}
+
+/// Forward TM with an explicit central meridian (e.g. 27°E for ETRS-TM35FIN).
+pub fn tm_forward_lon0(lat_deg: f64, lon_deg: f64, lon0: f64) -> (f64, f64) {
     let (e2, ep2) = tm_params();
     let phi = lat_deg.to_radians();
-    let dlon = (lon_deg - TM_LON0).to_radians();
+    let dlon = (lon_deg - lon0).to_radians();
     let (s, c) = (phi.sin(), phi.cos());
     let t = phi.tan();
     let n = TM_A / (1.0 - e2 * s * s).sqrt();
@@ -354,6 +359,11 @@ pub fn tm_forward(lat_deg: f64, lon_deg: f64) -> (f64, f64) {
 
 /// Inverse TM: (easting, northing) metres -> (lat, lon) degrees.
 pub fn tm_inverse(x: f64, y: f64) -> (f64, f64) {
+    tm_inverse_lon0(x, y, TM_LON0)
+}
+
+/// Inverse TM with an explicit central meridian.
+pub fn tm_inverse_lon0(x: f64, y: f64, lon0: f64) -> (f64, f64) {
     let (e2, ep2) = tm_params();
     let e4 = e2 * e2;
     let e6 = e4 * e2;
@@ -375,7 +385,7 @@ pub fn tm_inverse(x: f64, y: f64) -> (f64, f64) {
         - (5.0 + 3.0 * t1 * t1 + 10.0 * ep2 * c1sq - 4.0 * ep2 * ep2 * c1sq * c1sq - 9.0 * ep2) * d.powi(4) / 24.0
         + (61.0 + 90.0 * t1 * t1 + 298.0 * ep2 * c1sq + 45.0 * t1.powi(4)
             - 252.0 * ep2 - 3.0 * ep2 * ep2 * c1sq * c1sq) * d.powi(6) / 720.0);
-    let lon = TM_LON0.to_radians() + (d
+    let lon = lon0.to_radians() + (d
         - (1.0 + 2.0 * t1 * t1 + ep2 * c1sq) * d.powi(3) / 6.0
         + (5.0 - 2.0 * ep2 * c1sq + 28.0 * t1 * t1 - 8.0 * ep2 * ep2 * c1sq * c1sq
             + 8.0 * ep2 + 24.0 * t1.powi(4)) * d.powi(5) / 120.0) / c1;
@@ -389,15 +399,27 @@ pub const SMHI_RADAR_N1: f64 = 7771252.0;
 pub const SMHI_RADAR_E0: f64 = 126648.0;
 pub const SMHI_RADAR_E1: f64 = 1075693.0;
 
-/// Reproject an SMHI SWEREF99-TM RGBA PNG to a Web-Mercator overlay.
-pub fn smhi_tm_to_mercator(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> Option<RadarOverlayImage> {
-    if w == 0 || h == 0 || max_dim == 0 {
+/// Reproject a Transverse Mercator pixel grid to a Web-Mercator overlay.
+/// `sample` maps source pixel coordinates `(sx, sy)` to an RGBA pixel.
+#[allow(clippy::too_many_arguments)]
+fn tm_to_mercator(
+    w: u32,
+    h: u32,
+    e0: f64,
+    e1: f64,
+    n0: f64,
+    n1: f64,
+    max_dim: u32,
+    lon0: f64,
+    sample: impl Fn(i64, i64) -> Option<[u8; 4]>,
+) -> Option<RadarOverlayImage> {
+    if w == 0 || h == 0 || max_dim == 0 || e1 <= e0 || n1 <= n0 {
         return None;
     }
     // Bounds from the image border (corners bulge like the DWD grid).
     let mut bounds = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
     let mut add = |e: f64, n: f64| {
-        let (lat, lon) = tm_inverse(e, n);
+        let (lat, lon) = tm_inverse_lon0(e, n, lon0);
         let (mx, my) = mercator_xy(lat, lon);
         bounds.0 = bounds.0.min(mx);
         bounds.1 = bounds.1.max(mx);
@@ -406,12 +428,12 @@ pub fn smhi_tm_to_mercator(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> Option<
     };
     for i in 0..=20 {
         let f = i as f64 / 20.0;
-        let e = SMHI_RADAR_E0 + f * (SMHI_RADAR_E1 - SMHI_RADAR_E0);
-        let n = SMHI_RADAR_N0 + f * (SMHI_RADAR_N1 - SMHI_RADAR_N0);
-        add(e, SMHI_RADAR_N0);
-        add(e, SMHI_RADAR_N1);
-        add(SMHI_RADAR_E0, n);
-        add(SMHI_RADAR_E1, n);
+        let e = e0 + f * (e1 - e0);
+        let n = n0 + f * (n1 - n0);
+        add(e, n0);
+        add(e, n1);
+        add(e0, n);
+        add(e1, n);
     }
     let (min_x, max_x, min_y, max_y) = bounds;
     let (range_x, range_y) = (max_x - min_x, max_y - min_y);
@@ -429,28 +451,16 @@ pub fn smhi_tm_to_mercator(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> Option<
         for px in 0..ow {
             let mx = min_x + (px as f64 + 0.5) / ow as f64 * range_x;
             let (lat, lon) = mercator_latlon(mx, my);
-            let (e, n) = tm_forward(lat, lon);
-            let sx = ((e - SMHI_RADAR_E0) / (SMHI_RADAR_E1 - SMHI_RADAR_E0) * w as f64) as i64;
-            let sy = ((SMHI_RADAR_N1 - n) / (SMHI_RADAR_N1 - SMHI_RADAR_N0) * h as f64) as i64;
+            let (e, n) = tm_forward_lon0(lat, lon, lon0);
+            if !e.is_finite() || !n.is_finite() {
+                continue;
+            }
+            let sx = ((e - e0) / (e1 - e0) * w as f64).floor() as i64;
+            let sy = ((n1 - n) / (n1 - n0) * h as f64).floor() as i64;
             if sx < 0 || sy < 0 || sx >= w as i64 || sy >= h as i64 {
                 continue;
             }
-            let si = ((sy as u32 * w + sx as u32) * 4) as usize;
-            if si + 4 > rgba.len() {
-                continue;
-            }
-            // SMHI burns a black logo with anti-aliased edges into the
-            // top-left corner and a dark coverage mask over the rest. The logo
-            // occupies roughly the first quarter/16th of the 471x887 image.
-            if sx < (w / 4) as i64 && sy < (h / 16) as i64 {
-                continue;
-            }
-            if rgba[si] == 0 && rgba[si + 1] == 0 && rgba[si + 2] == 0 {
-                continue;
-            }
-            let Some(pixel) = smhi_palette_rgba(rgba[si], rgba[si + 1], rgba[si + 2]) else {
-                continue;
-            };
+            let Some(pixel) = sample(sx, sy) else { continue };
             let di = ((py * ow + px) * 4) as usize;
             out[di..di + 4].copy_from_slice(&pixel);
         }
@@ -458,6 +468,65 @@ pub fn smhi_tm_to_mercator(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> Option<
     let (north, west) = mercator_latlon(min_x, min_y);
     let (south, east) = mercator_latlon(max_x, max_y);
     Some(RadarOverlayImage { width: ow, height: oh, north, south, west, east, rgba: out })
+}
+
+/// Reproject an SMHI SWEREF99-TM RGBA PNG to a Web-Mercator overlay.
+pub fn smhi_tm_to_mercator(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> Option<RadarOverlayImage> {
+    tm_to_mercator(
+        w,
+        h,
+        SMHI_RADAR_E0,
+        SMHI_RADAR_E1,
+        SMHI_RADAR_N0,
+        SMHI_RADAR_N1,
+        max_dim,
+        TM_LON0,
+        |sx, sy| {
+            // SMHI burns a black logo with anti-aliased edges into the
+            // top-left corner and a dark coverage mask over the rest. The logo
+            // occupies roughly the first quarter/16th of the 471x887 image.
+            if sx < (w / 4) as i64 && sy < (h / 16) as i64 {
+                return None;
+            }
+            let si = ((sy as u32 * w + sx as u32) * 4) as usize;
+            if si + 4 > rgba.len() {
+                return None;
+            }
+            if rgba[si] == 0 && rgba[si + 1] == 0 && rgba[si + 2] == 0 {
+                return None;
+            }
+            smhi_palette_rgba(rgba[si], rgba[si + 1], rgba[si + 2])
+        },
+    )
+}
+
+/// Reproject an FMI ETRS-TM35FIN (EPSG:3067, lon0 = 27°E) rain-rate grid to a
+/// Web-Mercator overlay. Rates are `0.001 mm/h`; `<= 0` (dry or nodata) stays
+/// transparent, positive values are mapped to the shared DWD palette.
+#[allow(clippy::too_many_arguments)]
+pub fn fmi_tm35_to_mercator(
+    rates: &[i32],
+    w: u32,
+    h: u32,
+    e0: f64,
+    e1: f64,
+    n0: f64,
+    n1: f64,
+    max_dim: u32,
+) -> Option<RadarOverlayImage> {
+    if rates.len() != (w as usize).checked_mul(h as usize)? {
+        return None;
+    }
+    tm_to_mercator(w, h, e0, e1, n0, n1, max_dim, 27.0, |sx, sy| {
+        let raw = rates[sy as usize * w as usize + sx as usize];
+        if raw <= 0 {
+            return None;
+        }
+        let dwd_val = ((raw as f64 * 0.001) / 0.12)
+            .round()
+            .clamp(1.0, i16::MAX as f64) as i16;
+        Some(color_rgba_for(dwd_val))
+    })
 }
 
 /// Lat/lon bounds of an EPSG:3857 metre bbox (WMS requests).

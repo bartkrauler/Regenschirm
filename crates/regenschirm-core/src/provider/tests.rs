@@ -875,7 +875,7 @@ fn map_section_follows_any_map_layer_not_only_radar() {
     let dk = capabilities(ProviderId::Dmi);
     assert!(!dk.radar && !dk.warning_map && dk.lightning_map && dk.has_map());
     let fi = capabilities(ProviderId::Fmi);
-    assert!(!fi.radar && fi.warning_map && fi.lightning_map && fi.has_map());
+    assert!(fi.radar && fi.warning_map && fi.lightning_map && fi.has_map());
     // No map layer at all: the section stays hidden.
     let om = capabilities(ProviderId::OpenMeteo);
     assert!(!om.has_map());

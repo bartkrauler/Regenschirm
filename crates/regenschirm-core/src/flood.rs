@@ -13,13 +13,19 @@
 //! level >= 2; the nearest station with a fresh live observation is shown.
 //! Canada (ECCC): only when an active flood warning polygon covers the place;
 //! the nearest fresh hydrometric-realtime station is shown.
+//! Finland (Syke Hydrologiarajapinta, CC BY 4.0): only when an active Syke CAP
+//! flood warning polygon covers the place; the nearest fresh water-level gauge
+//! within 60 km is shown.
 //!
 //! shortcut: LHMT hydro API has no flood thresholds, so Lithuania has no
 //! river-level tile.
 
 use crate::api::{ApiResult, get_json_url_limited};
 use crate::provider::{ProviderId, cached_get_bytes, cached_get_bytes_if, valid_path_id};
-use chrono::{DateTime, Duration, Utc};
+use crate::provider::xml as xmlscan;
+use crate::warning_map::{WarningPoly, point_in_polys};
+use std::collections::HashSet;
+use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration as StdDuration;
@@ -34,6 +40,11 @@ const BAFU_GEFAHREN_URL: &str =
     "https://data.geo.admin.ch/ch.bafu.hydroweb-messstationen_gefahren/ch.bafu.hydroweb-messstationen_gefahren_de.json";
 const BAFU_API_URL: &str = "https://data.bafu.admin.ch/api";
 const ECCC_HYDROMETRIC_URL: &str = "https://api.weather.gc.ca/collections/hydrometric-realtime/items";
+const SYKE_BASE: &str = "https://rajapinnat.ymparisto.fi/api/Hydrologiarajapinta/1.1/odata";
+const SYKE_CAP_URL: &str = "https://wwwi2.ymparisto.fi/i2/CAP/SYKE_CAP_current.atom";
+const SYKE_CAP_BODY_LIMIT: u64 = 16 * 1024 * 1024;
+const SYKE_CAP_CACHE_SECS: u64 = 30 * 60;
+const SYKE_RADIUS_KM: f64 = 60.0;
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
 const VIGICRUES_BODY_LIMIT: u64 = 8 * 1024 * 1024;
 const SEARCH_RADIUS_KM: u32 = 50;
@@ -122,6 +133,7 @@ pub fn attribution_for(lat: f64, lon: f64) -> Option<(&'static str, &'static str
             "Environment and Climate Change Canada (Hydrometric)",
             "https://wateroffice.ec.gc.ca",
         )),
+        ProviderId::Fmi => Some(("Syke Hydrologia (CC BY 4.0)", "https://www.syke.fi")),
         _ => None,
     }
 }
@@ -140,6 +152,7 @@ pub fn report(lat: f64, lon: f64) -> ApiResult<Option<FloodReport>> {
         },
         ProviderId::MeteoSwiss => report_ch(lat, lon),
         ProviderId::Eccc => report_ca(lat, lon),
+        ProviderId::Fmi => report_fi(lat, lon),
         _ => Ok(None),
     }
 }
@@ -1236,6 +1249,344 @@ pub fn ca_hydrometric_probe(lat: f64, lon: f64) -> ApiResult<String> {
     ))
 }
 
+// ---- Finland: Syke Hydrologiarajapinta OData 1.1 ----
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct SykePlaces {
+    #[serde(default, rename = "value")]
+    value: Vec<SykePlace>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct SykePlace {
+    #[serde(default, rename = "Paikka_Id")]
+    id: i64,
+    #[serde(default, rename = "Nimi")]
+    nimi: String,
+    #[serde(default, rename = "KuntaNimi")]
+    kunta: Option<String>,
+    #[serde(default, rename = "PaaVesalNimi")]
+    paa_vesal: Option<String>,
+    #[serde(default, rename = "JarviNimi")]
+    jarvi: Option<String>,
+    #[serde(default, rename = "KoordLat")]
+    koord_lat: Option<String>,
+    #[serde(default, rename = "KoordLong")]
+    koord_long: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct SykeLevels {
+    #[serde(default, rename = "value")]
+    value: Vec<SykeLevel>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct SykeLevel {
+    #[serde(default, rename = "Aika")]
+    aika: String,
+    #[serde(default, rename = "Arvo")]
+    arvo: Option<f64>,
+}
+
+/// OData query endpoint: Syke rejects `$format=json` (HTTP 400) and requires
+/// `Accept: application/json` instead.
+fn syke_get(url: &str, filter: &str, extra: &[(&str, String)]) -> ApiResult<String> {
+    let mut req = crate::api::http_agent()
+        .get(url)
+        .header("Accept", "application/json")
+        .query("$filter", filter);
+    for (key, value) in extra {
+        req = req.query(key, value);
+    }
+    let mut resp = match crate::api::request_timeout(None) {
+        Some(timeout) => req.config().timeout_global(Some(timeout)).build().call(),
+        None => req.call(),
+    }
+    .map_err(|e| format!("request failed: {e}"))?;
+    resp.body_mut()
+        .with_config()
+        .limit(BODY_LIMIT)
+        .lossy_utf8(true)
+        .read_to_string()
+        .map_err(|e| format!("request failed: {e}"))
+}
+
+/// `DDMMSS` (e.g. `"602335"`) -> degrees, or `None` for malformed input.
+fn parse_ddmmss(text: &str) -> Option<f64> {
+    let text = text.trim();
+    if text.len() != 6 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let deg: f64 = text[0..2].parse().ok()?;
+    let min: f64 = text[2..4].parse().ok()?;
+    let sec: f64 = text[4..6].parse().ok()?;
+    if min >= 60.0 || sec >= 60.0 {
+        return None;
+    }
+    Some(deg + min / 60.0 + sec / 3600.0)
+}
+
+fn ddmmss(deg: f64) -> String {
+    let total = (deg.abs() * 3600.0).round() as i64;
+    format!("{:02}{:02}{:02}", total / 3600, (total % 3600) / 60, total % 60)
+}
+
+fn parse_syke_places(body: &str) -> ApiResult<Vec<SykePlace>> {
+    let resp: SykePlaces = serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
+    Ok(resp.value)
+}
+
+fn parse_syke_levels(body: &str) -> ApiResult<Vec<SykeLevel>> {
+    let resp: SykeLevels = serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
+    Ok(resp.value)
+}
+
+fn fetch_syke_places(lat: f64, lon: f64) -> ApiResult<Vec<SykePlace>> {
+    let filter = format!(
+        "Suure_Id eq 1 and Tila_Id eq 1 and KoordLat ge '{}' and KoordLat le '{}' and KoordLong ge '{}' and KoordLong le '{}'",
+        ddmmss(lat - 0.8),
+        ddmmss(lat + 0.8),
+        ddmmss(lon - 1.5),
+        ddmmss(lon + 1.5),
+    );
+    let body = syke_get(
+        &format!("{SYKE_BASE}/Paikka"),
+        &filter,
+        &[(
+            "$select",
+            "Paikka_Id,Nimi,KuntaNimi,PaaVesalNimi,JarviNimi,KoordLat,KoordLong".to_string(),
+        )],
+    )?;
+    parse_syke_places(&body)
+}
+
+fn fetch_syke_level(station_id: i64) -> ApiResult<Vec<SykeLevel>> {
+    let body = syke_get(
+        &format!("{SYKE_BASE}/Vedenkorkeus"),
+        &format!("Paikka_Id eq {station_id}"),
+        &[
+            ("$orderby", "Aika desc".to_string()),
+            ("$top", "1".to_string()),
+        ],
+    )?;
+    parse_syke_levels(&body)
+}
+
+/// `Aika` is a naive Finnish wall-clock stamp; return (UTC instant, RFC 3339
+/// with the place's offset).
+fn syke_time(aika: &str, lat: f64, lon: f64) -> Option<(DateTime<Utc>, String)> {
+    let text = aika.trim();
+    if let Ok(naive) = NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S") {
+        let offset = crate::provider::place_offset(lat, lon, naive.and_utc());
+        let local = naive.and_local_timezone(offset).single()?;
+        return Some((local.with_timezone(&Utc), local.to_rfc3339()));
+    }
+    let parsed = crate::api::parse_ts(text)?;
+    Some((parsed.with_timezone(&Utc), parsed.to_rfc3339()))
+}
+
+fn syke_report(
+    place: &SykePlace,
+    level: &SykeLevel,
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Option<FloodReport> {
+    let value = level.arvo.filter(|v| v.is_finite())?;
+    let (at, updated) = syke_time(&level.aika, lat, lon)?;
+    let age = now.signed_duration_since(at);
+    if age > Duration::hours(72) || age < -Duration::hours(24) {
+        return None;
+    }
+    let trimmed = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let water = trimmed(place.jarvi.as_deref())
+        .or_else(|| trimmed(place.paa_vesal.as_deref()))
+        .or_else(|| trimmed(place.kunta.as_deref()))
+        .or_else(|| trimmed(Some(place.nimi.as_str())))?;
+    let station = trimmed(Some(place.nimi.as_str()))
+        .or_else(|| trimmed(place.kunta.as_deref()))?;
+    Some(FloodReport {
+        station,
+        water,
+        level: value,
+        unit: "cm".to_string(),
+        updated,
+    })
+}
+
+fn syke_candidates(places: &[SykePlace], lat: f64, lon: f64) -> Vec<(f64, &SykePlace)> {
+    let mut candidates: Vec<(f64, &SykePlace)> = places
+        .iter()
+        .filter_map(|place| {
+            let plat = parse_ddmmss(place.koord_lat.as_deref()?)?;
+            let plon = parse_ddmmss(place.koord_long.as_deref()?)?;
+            let distance = crate::pollen::distance_km(lat, lon, plat, plon);
+            (distance <= SYKE_RADIUS_KM).then_some((distance, place))
+        })
+        .collect();
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+    candidates
+}
+
+/// True when an active, non-cancelled Syke CAP entry with a Moderate or
+/// higher flood warning polygon covers the point and has not expired. Syke
+/// lifts warnings through Update entries with Minor severity that reference
+/// the alerts they replace, so all referenced IDs are superseded first.
+fn syke_cap_has_active_flood(xml: &str, lat: f64, lon: f64, now: DateTime<Utc>) -> bool {
+    let entries = xmlscan::blocks(xml, "<entry>", "</entry>");
+    let mut superseded = HashSet::new();
+    for entry in &entries {
+        if let Some(references) = xmlscan::text(entry, "references") {
+            for token in references.split_ascii_whitespace() {
+                if let Some(id) = token
+                    .split(',')
+                    .nth(1)
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                {
+                    superseded.insert(id.to_string());
+                }
+            }
+        }
+    }
+    for entry in entries {
+        let Some(identifier) = xmlscan::text(entry, "identifier") else {
+            continue;
+        };
+        let identifier = identifier.trim();
+        if identifier.is_empty() || superseded.contains(identifier) {
+            continue;
+        }
+        let status = xmlscan::text(entry, "status").unwrap_or_default();
+        if !status.eq_ignore_ascii_case("Actual") {
+            continue;
+        }
+        let msg_type = xmlscan::text(entry, "msgType").unwrap_or_default();
+        if msg_type.eq_ignore_ascii_case("Cancel") {
+            continue;
+        }
+        for info in xmlscan::blocks(entry, "<info>", "</info>") {
+            let severity = xmlscan::text(info, "severity").unwrap_or_default();
+            if !matches!(
+                severity.to_ascii_lowercase().as_str(),
+                "moderate" | "severe" | "extreme"
+            ) {
+                continue;
+            }
+            let Some(expires) = xmlscan::text(info, "expires") else {
+                continue;
+            };
+            let Some(expires_at) = crate::api::parse_ts(&expires) else {
+                continue;
+            };
+            if expires_at.with_timezone(&Utc) <= now {
+                continue;
+            }
+            if let Some(event) = xmlscan::text(info, "event") {
+                let lower = event.to_lowercase();
+                if !["flood", "tulva", "översväm", "vesistö"]
+                    .iter()
+                    .any(|word| lower.contains(word))
+                {
+                    continue;
+                }
+            }
+            let mut polys = Vec::new();
+            for raw in xmlscan::all(info, "polygon") {
+                let ring = xmlscan::polygon_ring(&raw);
+                if ring.len() < 3 {
+                    continue;
+                }
+                let (mut min_lat, mut max_lat) = (f64::INFINITY, f64::NEG_INFINITY);
+                let (mut min_lon, mut max_lon) = (f64::INFINITY, f64::NEG_INFINITY);
+                for &(la, lo) in &ring {
+                    min_lat = min_lat.min(la);
+                    max_lat = max_lat.max(la);
+                    min_lon = min_lon.min(lo);
+                    max_lon = max_lon.max(lo);
+                }
+                polys.push(WarningPoly {
+                    bbox: (min_lat, max_lat, min_lon, max_lon),
+                    rings: vec![ring],
+                });
+            }
+            if point_in_polys(lat, lon, &polys) {
+                return true;
+            }
+            // The language blocks repeat the same polygons.
+            if !polys.is_empty() {
+                break;
+            }
+        }
+    }
+    false
+}
+
+fn report_fi(lat: f64, lon: f64) -> ApiResult<Option<FloodReport>> {
+    let bytes = cached_get_bytes(
+        SYKE_CAP_URL,
+        &[],
+        SYKE_CAP_BODY_LIMIT,
+        StdDuration::from_secs(SYKE_CAP_CACHE_SECS),
+    )?;
+    let feed = String::from_utf8_lossy(&bytes);
+    if !syke_cap_has_active_flood(&feed, lat, lon, Utc::now()) {
+        return Ok(None);
+    }
+    let places = fetch_syke_places(lat, lon)?;
+    let now = Utc::now();
+    let mut any_ok = false;
+    let mut last_err = None;
+    for (_, place) in syke_candidates(&places, lat, lon).into_iter().take(5) {
+        match fetch_syke_level(place.id) {
+            Ok(levels) => {
+                any_ok = true;
+                if let Some(report) = levels
+                    .iter()
+                    .find_map(|level| syke_report(place, level, lat, lon, now))
+                {
+                    return Ok(Some(report));
+                }
+            }
+            Err(err) => last_err = Some(err),
+        }
+    }
+    match last_err {
+        Some(err) if !any_ok => Err(err),
+        _ => Ok(None),
+    }
+}
+
+/// Healthcheck probe: parse the nearest active Syke stations and check their
+/// latest water levels without needing an active flood warning.
+pub fn fi_syke_probe(lat: f64, lon: f64) -> ApiResult<String> {
+    let places = fetch_syke_places(lat, lon)?;
+    let candidates = syke_candidates(&places, lat, lon);
+    let nearest = candidates
+        .first()
+        .map(|(_, place)| place.id)
+        .ok_or_else(|| "no Syke station nearby".to_string())?;
+    let now = Utc::now();
+    for (_, place) in candidates.iter().take(5) {
+        let levels = fetch_syke_level(place.id)?;
+        if levels
+            .iter()
+            .any(|level| syke_report(place, level, lat, lon, now).is_some())
+        {
+            return Ok(format!(
+                "station {} ({} places, level ready)",
+                place.id,
+                places.len()
+            ));
+        }
+    }
+    Ok(format!(
+        "station {nearest} ({} places, no fresh level)",
+        places.len()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1621,6 +1972,226 @@ mod tests {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn syke_entry(
+        id: &str,
+        status: &str,
+        msg_type: &str,
+        references: Option<&str>,
+        severity: &str,
+        event: &str,
+        expires: &str,
+        polygon: &str,
+    ) -> String {
+        let references = references
+            .map(|refs| format!("<references>\n{refs}\n</references>"))
+            .unwrap_or_default();
+        format!(
+            r#"<entry><identifier>{id}</identifier><status>{status}</status><msgType>{msg_type}</msgType>{references}<info><language>fi-FI</language><event>{event}</event><severity>{severity}</severity><expires>{expires}</expires><area><polygon>{polygon}</polygon></area></info></entry>"#
+        )
+    }
+
+    fn syke_feed(entries: &[String]) -> String {
+        format!("<feed>{}</feed>", entries.join(""))
+    }
+
+    #[test]
+    fn syke_cap_requires_active_moderate_alert_covering_point() {
+        let now = crate::api::parse_ts("2027-01-02T00:00:00Z").unwrap().with_timezone(&Utc);
+        let polygon = "60,22 61,22 61,23 60,23 60,22";
+        let alert = syke_entry(
+            "alert-1",
+            "Actual",
+            "Alert",
+            None,
+            "Moderate",
+            "Tulva",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        let feed = syke_feed(std::slice::from_ref(&alert));
+        assert!(syke_cap_has_active_flood(&feed, 60.5, 22.5, now));
+        assert!(!syke_cap_has_active_flood(&feed, 50.0, 10.0, now));
+
+        let wind = syke_entry(
+            "wind-1",
+            "Actual",
+            "Alert",
+            None,
+            "Severe",
+            "Tuuli",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        assert!(!syke_cap_has_active_flood(&syke_feed(&[wind]), 60.5, 22.5, now));
+    }
+
+    #[test]
+    fn syke_cap_update_minor_and_multiline_references_supersede_alerts() {
+        let now = crate::api::parse_ts("2027-01-02T00:00:00Z").unwrap().with_timezone(&Utc);
+        let polygon = "60,22 61,22 61,23 60,23 60,22";
+        let earlier_a = syke_entry(
+            "alert-a",
+            "Actual",
+            "Alert",
+            None,
+            "Moderate",
+            "Tulva",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        let earlier_b = syke_entry(
+            "alert-b",
+            "Actual",
+            "Update",
+            None,
+            "Moderate",
+            "Vesistötulva",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        let lift = syke_entry(
+            "update-minor",
+            "Actual",
+            "Update",
+            Some(
+                "vesistomallit@ymparisto.fi,alert-a,2026-12-31T14:09:04+02:00\n                 vesistomallit@ymparisto.fi,alert-b,2026-12-28T20:00:54+02:00",
+            ),
+            "Minor",
+            "Tulva",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        let feed = syke_feed(&[earlier_a, earlier_b, lift]);
+        assert!(!syke_cap_has_active_flood(&feed, 60.5, 22.5, now));
+    }
+
+    #[test]
+    fn syke_cap_update_moderate_replaces_earlier_alert() {
+        let now = crate::api::parse_ts("2027-01-02T00:00:00Z").unwrap().with_timezone(&Utc);
+        let polygon = "60,22 61,22 61,23 60,23 60,22";
+        let elsewhere = "50,10 51,10 51,11 50,11 50,10";
+        let earlier = syke_entry(
+            "alert-1",
+            "Actual",
+            "Alert",
+            None,
+            "Moderate",
+            "Tulva",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        let update_far = syke_entry(
+            "update-1",
+            "Actual",
+            "Update",
+            Some("vesistomallit@ymparisto.fi,alert-1,2027-01-01T00:00:00+02:00"),
+            "Moderate",
+            "Tulva",
+            "2099-01-02T00:00:00+02:00",
+            elsewhere,
+        );
+        assert!(!syke_cap_has_active_flood(
+            &syke_feed(&[earlier, update_far]),
+            60.5,
+            22.5,
+            now,
+        ));
+
+        let earlier = syke_entry(
+            "alert-1",
+            "Actual",
+            "Alert",
+            None,
+            "Moderate",
+            "Tulva",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        let update_near = syke_entry(
+            "update-1",
+            "Actual",
+            "Update",
+            Some("vesistomallit@ymparisto.fi,alert-1,2027-01-01T00:00:00+02:00"),
+            "Moderate",
+            "Tulva",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        assert!(syke_cap_has_active_flood(
+            &syke_feed(&[earlier, update_near]),
+            60.5,
+            22.5,
+            now,
+        ));
+    }
+
+    #[test]
+    fn syke_cap_cancel_expired_and_test_entries_are_ignored() {
+        let now = crate::api::parse_ts("2027-01-02T00:00:00Z").unwrap().with_timezone(&Utc);
+        let polygon = "60,22 61,22 61,23 60,23 60,22";
+        let alert = syke_entry(
+            "alert-1",
+            "Actual",
+            "Alert",
+            None,
+            "Moderate",
+            "Tulva",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        let cancel = syke_entry(
+            "cancel-1",
+            "Actual",
+            "Cancel",
+            Some("vesistomallit@ymparisto.fi,alert-1,2027-01-01T00:00:00+02:00"),
+            "Moderate",
+            "Tulva",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        assert!(!syke_cap_has_active_flood(
+            &syke_feed(&[alert.clone(), cancel]),
+            60.5,
+            22.5,
+            now,
+        ));
+
+        let expired = syke_entry(
+            "expired-1",
+            "Actual",
+            "Alert",
+            None,
+            "Moderate",
+            "Tulva",
+            "2000-01-02T00:00:00+02:00",
+            polygon,
+        );
+        assert!(!syke_cap_has_active_flood(
+            &syke_feed(&[expired]),
+            60.5,
+            22.5,
+            now,
+        ));
+
+        let test = syke_entry(
+            "test-1",
+            "Test",
+            "Alert",
+            None,
+            "Moderate",
+            "Tulva",
+            "2099-01-02T00:00:00+02:00",
+            polygon,
+        );
+        assert!(!syke_cap_has_active_flood(
+            &syke_feed(&[test]),
+            60.5,
+            22.5,
+            now,
+        ));
+    }
+
     #[test]
     fn flood_capabilities_and_attribution_cover_new_countries() {
         assert!(crate::provider::capabilities_for(40.7128, -74.0060).flood);
@@ -1653,5 +2224,75 @@ mod tests {
             Some(ProviderId::Nws), used,
         ).into_iter().map(|(name, _)| name).collect();
         assert!(names.iter().any(|n| n.contains("NOAA NWPS")), "{names:?}");
+    }
+
+    #[test]
+    fn syke_coordinates_and_reports_parse() {
+        let lat = parse_ddmmss("602335").unwrap();
+        let lon = parse_ddmmss("252552").unwrap();
+        assert!((lat - 60.393_056).abs() < 1e-5, "lat={lat}");
+        assert!((lon - 25.431_111).abs() < 1e-5, "lon={lon}");
+        assert_eq!(parse_ddmmss("606035"), None);
+        assert_eq!(parse_ddmmss("bad"), None);
+
+        let places = parse_syke_places(
+            r#"{"value":[{"Paikka_Id":2123,"Nimi":"Vekkoski","KuntaNimi":"Porvoo","PaaVesalNimi":"Mustijoki","JarviNimi":null,"KoordLat":"602335","KoordLong":"252552"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0].id, 2123);
+        let levels = parse_syke_levels(
+            r#"{"value":[{"Paikka_Id":2123,"Aika":"2027-01-02T00:00:00","Arvo":206,"Lippu_id":115}]}"#,
+        )
+        .unwrap();
+        let now = crate::api::parse_ts("2027-01-02T08:00:00Z").unwrap().with_timezone(&Utc);
+        let report = syke_report(&places[0], &levels[0], 60.17, 24.94, now).expect("fresh");
+        assert_eq!(report.station, "Vekkoski");
+        assert_eq!(report.water, "Mustijoki");
+        assert_eq!(report.level, 206.0);
+        assert_eq!(report.unit, "cm");
+        assert!(report.updated.ends_with("+02:00"), "{}", report.updated);
+
+        let mut with_lake = places[0].clone();
+        with_lake.jarvi = Some("  Kevätjärvi ".to_string());
+        let lake = syke_report(&with_lake, &levels[0], 60.17, 24.94, now).expect("lake");
+        assert_eq!(lake.water, "Kevätjärvi");
+
+        let stale = crate::api::parse_ts("2027-01-05T00:00:00Z").unwrap().with_timezone(&Utc);
+        assert!(syke_report(&places[0], &levels[0], 60.17, 24.94, stale).is_none());
+        // A reading more than a day in the future is rejected too.
+        let early = crate::api::parse_ts("2026-12-31T00:00:00Z").unwrap().with_timezone(&Utc);
+        assert!(syke_report(&places[0], &levels[0], 60.17, 24.94, early).is_none());
+    }
+
+    #[test]
+    fn syke_candidates_order_by_distance_and_enforce_radius() {
+        let place = |id: i64, lat: Option<f64>, lon: Option<f64>| SykePlace {
+            id,
+            nimi: format!("Station {id}"),
+            koord_lat: lat.map(ddmmss),
+            koord_long: lon.map(ddmmss),
+            ..SykePlace::default()
+        };
+        let places = vec![
+            place(4, Some(61.5), Some(25.0)), // > 60 km away
+            place(3, Some(60.30), Some(25.0)),
+            place(2, Some(60.17), Some(24.94)),
+            place(5, None, Some(24.94)),
+        ];
+        let candidates = syke_candidates(&places, 60.17, 24.94);
+        let ids: Vec<i64> = candidates.iter().map(|(_, p)| p.id).collect();
+        assert_eq!(ids, vec![2, 3]);
+        assert!(candidates.iter().all(|(d, _)| *d <= SYKE_RADIUS_KM));
+        assert!(candidates[0].0 < candidates[1].0);
+    }
+
+    #[test]
+    fn syke_capability_and_attribution_cover_finland() {
+        assert!(crate::provider::capabilities_for(60.17, 24.94).flood);
+        assert_eq!(
+            attribution_for(60.17, 24.94),
+            Some(("Syke Hydrologia (CC BY 4.0)", "https://www.syke.fi")),
+        );
     }
 }

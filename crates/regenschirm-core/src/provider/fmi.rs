@@ -2,13 +2,13 @@
 //!
 //! Supplies HARMONIE (56 h window) + ECMWF (10 d) forecasts via OGC EDR
 //! CoverageJSON, WFS station observations + lightning (simple GML parsed
-//! with a targeted scanner — no XML dependency), and CAP weather warnings
-//! from the Atom feed (Finnish or English selected by UI language).
-//!
-//! shortcut: radar is not served (FMI WMS is evaluation-only in their
-//! ToS; GeoTIFF download + TIFF decoding is out of scope here).
+//! with a targeted scanner — no XML dependency), CAP weather warnings
+//! from the Atom feed (Finnish or English selected by UI language), and the
+//! 5-minute FMI rain-radar composite from the public S3 GeoTIFF bucket
+//! (ETRS-TM35FIN, decoded with the shared GeoTIFF decoder; the evaluation-only
+//! WMS is not used).
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, HistoryHandler, RadarHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
@@ -756,6 +756,7 @@ pub fn warning_map(lat: f64, lon: f64) -> ApiResult<WarningMap> {
 }
 
 // ---- Air quality (SILAM WFS, CC BY 4.0) ----
+// Pollen: SILAM has no pollen parameters and serves NetCDF-4 only; Finland uses Open-Meteo/CAMS.
 
 fn parse_silam_air_quality(xml: &str) -> ApiResult<crate::air::AirResponse> {
     let elements = parse_bswfs(xml);
@@ -832,6 +833,195 @@ pub fn air_quality(lat: f64, lon: f64) -> ApiResult<crate::air::AirResponse> {
     parse_silam_air_quality(&xml)
 }
 
+// ---- Rain radar: FMI public S3 GeoTIFF composite (CC BY 4.0) ----
+
+const S3_RADAR: &str = "https://fmi-opendata-radar-geotiff.s3.eu-west-1.amazonaws.com";
+const FMI_RADAR_SUFFIX: &str = "_composite_cappi_600_rate_finradfast_qc.tif";
+const FMI_RADAR_FRAMES: usize = 12;
+const MAX_GEOTIFF_PIXELS: u64 = 4096 * 4096;
+
+/// S3 ListObjectsV2 XML -> chronologically sorted `(YYYYMMDDHHMM, key)` pairs
+/// for the 5-minute composite rain-rate GeoTIFFs only.
+fn parse_s3_radar_keys(xml: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = xmlscan::all(xml, "Key")
+        .into_iter()
+        .filter_map(|key| {
+            let key = key.trim().to_string();
+            if key.contains("..")
+                || !key.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.')
+                })
+                || !key.contains("/finradfast/")
+            {
+                return None;
+            }
+            let stem = key.strip_suffix(FMI_RADAR_SUFFIX)?;
+            let stamp = stem.rsplit('/').next()?;
+            if stamp.len() != 12 || !stamp.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some((stamp.to_string(), key))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+fn radar_stamp_iso(stamp: &str) -> Option<String> {
+    if stamp.len() != 12 || !stamp.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(format!(
+        "{}-{}-{}T{}:{}:00Z",
+        &stamp[0..4],
+        &stamp[4..6],
+        &stamp[6..8],
+        &stamp[8..10],
+        &stamp[10..12],
+    ))
+}
+
+fn fetch_s3_radar_day(now: DateTime<Utc>, days_back: i64) -> Option<Vec<(String, String)>> {
+    let day = (now - Duration::days(days_back)).date_naive();
+    let prefix = format!("{}/finradfast/", day.format("%Y/%m/%d"));
+    let bytes = crate::provider::cached_get_bytes(
+        &format!("{S3_RADAR}/"),
+        &[
+            ("list-type", "2".to_string()),
+            ("prefix", prefix),
+        ],
+        2 * 1024 * 1024,
+        StdDuration::from_secs(60),
+    )
+    .ok()?;
+    Some(parse_s3_radar_keys(&String::from_utf8_lossy(&bytes)))
+}
+
+fn fmi_radar_keys(now: DateTime<Utc>) -> ApiResult<Vec<(String, String)>> {
+    let mut listed = false;
+    let mut keys: Vec<(String, String)> = Vec::new();
+    if let Some(today) = fetch_s3_radar_day(now, 0) {
+        listed = true;
+        keys.extend(today);
+    }
+    if keys.len() < FMI_RADAR_FRAMES
+        && let Some(yesterday) = fetch_s3_radar_day(now, 1)
+    {
+        listed = true;
+        keys.extend(yesterday);
+    }
+    if !listed {
+        return Err("FMI radar listing unavailable".into());
+    }
+    keys.sort_by(|a, b| a.0.cmp(&b.0));
+    keys.dedup_by(|a, b| a.0 == b.0);
+    let skip = keys.len().saturating_sub(FMI_RADAR_FRAMES);
+    Ok(keys.into_iter().skip(skip).collect())
+}
+
+pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<crate::radar::RadarFrames> {
+    radar_frames_limited(lat, lon, Utc::now(), None)
+}
+
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    request: crate::radar::WidgetRadarRequest,
+) -> ApiResult<crate::radar::RadarFrames> {
+    radar_frames_limited(lat, lon, now, Some(request))
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    widget: Option<crate::radar::WidgetRadarRequest>,
+) -> ApiResult<crate::radar::RadarFrames> {
+    let mut links = fmi_radar_keys(now)?;
+    if links.is_empty() {
+        return Err("FMI radar listing has no GeoTIFF frames".into());
+    }
+    let link_ts = |stamp: &str| {
+        let iso = radar_stamp_iso(stamp).unwrap_or_default();
+        crate::provider::to_local_rfc3339(&iso, ProviderId::Fmi, lat, lon)
+    };
+    if widget.is_some() {
+        let timestamps: Vec<String> = links.iter().map(|(stamp, _)| link_ts(stamp)).collect();
+        links = crate::provider::limit_radar_frames(
+            links,
+            &timestamps,
+            now,
+            widget,
+            crate::radar::WIDGET_FALLBACK_5MIN,
+        );
+    }
+    let frames: Vec<(String, crate::radar::RadarFrameData)> =
+        crate::provider::map_ordered(&links, 4, |(stamp, key)| {
+            let ts = link_ts(stamp);
+            let url = format!("{S3_RADAR}/{key}");
+            let bytes = crate::provider::cached_get_bytes(
+                &url,
+                &[],
+                8 * 1024 * 1024,
+                StdDuration::from_secs(300),
+            )
+            .ok()?;
+            let grid = crate::geotiff::decode_i32_geotiff(&bytes, MAX_GEOTIFF_PIXELS).ok()?;
+            let img = crate::radar::fmi_tm35_to_mercator(
+                &grid.values,
+                grid.width as u32,
+                grid.height as u32,
+                grid.west,
+                grid.east,
+                grid.south,
+                grid.north,
+                896,
+            )?;
+            Some((ts, crate::radar::RadarFrameData::Overlay(img)))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+    if frames.is_empty() {
+        return Err("FMI radar frames unavailable".into());
+    }
+    Ok(crate::radar::RadarFrames {
+        frames,
+        has_forecast: false,
+        quota: None,
+    })
+}
+
+/// Healthcheck probe: decode and reproject only the newest S3 GeoTIFF frame.
+pub fn radar_geotiff_probe() -> ApiResult<String> {
+    let keys = fmi_radar_keys(Utc::now())?;
+    let (_, key) = keys
+        .last()
+        .ok_or_else(|| "FMI radar listing has no GeoTIFF frames".to_string())?;
+    let url = format!("{S3_RADAR}/{key}");
+    let bytes = crate::provider::cached_get_bytes(
+        &url,
+        &[],
+        8 * 1024 * 1024,
+        StdDuration::from_secs(300),
+    )?;
+    let grid = crate::geotiff::decode_i32_geotiff(&bytes, MAX_GEOTIFF_PIXELS)?;
+    crate::radar::fmi_tm35_to_mercator(
+        &grid.values,
+        grid.width as u32,
+        grid.height as u32,
+        grid.west,
+        grid.east,
+        grid.south,
+        grid.north,
+        896,
+    )
+    .ok_or_else(|| "FMI radar TM35FIN reprojection failed".to_string())?;
+    Ok(format!("{}x{}, {} frames", grid.width, grid.height, keys.len()))
+}
+
 pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["FI"],
     tz: TzRule::EuDst(120),
@@ -843,8 +1033,13 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     history: HistoryHandler::Native(super::fmi::history_day),
     alerts: AlertsHandler::Native(super::fmi::alerts),
     warning_map: Some(WarningMapHandler::Coords(super::fmi::warning_map)),
+    radar: RadarHandler::National {
+        frames: super::fmi::radar_frames,
+        widget: Some(super::fmi::widget_radar_frames),
+    },
     storms: Some((super::fmi::storms, super::fmi::storms_local)),
     air_quality: Some(super::fmi::air_quality),
+    flood: FloodHandler::SharedFlood,
     station_markers: StationMarkersHandler::National(super::fmi::station_markers),
     road_weather: true,
     ..ProviderSpec::new(
@@ -973,5 +1168,222 @@ mod tests {
             silam_start(now).format("%Y-%m-%dT%H:%M:%SZ").to_string(),
             "2026-12-21T13:00:00Z"
         );
+    }
+
+    #[test]
+    fn s3_listing_filters_and_sorts_geotiff_radar_keys() {
+        let xml = r#"<ListBucketResult>
+<Contents><Key>2027/01/02/finradfast/202701020005_composite_cappi_600_rate_finradfast_qc.tif</Key></Contents>
+<Contents><Key>2027/01/02/finradfast/202701020005_composite_cappi_600_rate_finradfast_qc_acrr1h.tif</Key></Contents>
+<Contents><Key>2027/01/02/finradfast/202701020000_composite_cappi_600_rate_finradfast_qc.tif</Key></Contents>
+<Contents><Key>2027/01/02/finradfast/202701020005_acrr6h.tif</Key></Contents>
+<Contents><Key>2027/01/02/finradfast/202701020005_rate_finradfast_qc.tif</Key></Contents>
+</ListBucketResult>"#;
+        let keys = parse_s3_radar_keys(xml);
+        assert_eq!(keys.len(), 2, "{keys:?}");
+        assert_eq!(keys[0].0, "202701020000");
+        assert!(keys[0].1.ends_with("202701020000_composite_cappi_600_rate_finradfast_qc.tif"));
+        assert_eq!(keys[1].0, "202701020005");
+        assert_eq!(
+            radar_stamp_iso("202701020005").as_deref(),
+            Some("2027-01-02T00:05:00Z"),
+        );
+        assert_eq!(radar_stamp_iso("bad"), None);
+    }
+
+    fn le_u16(buf: &[u8], pos: usize) -> Option<u16> {
+        let bytes = buf.get(pos..pos.checked_add(2)?)?;
+        Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    fn le_u32(buf: &[u8], pos: usize) -> Option<u32> {
+        let bytes = buf.get(pos..pos.checked_add(4)?)?;
+        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn tiff_type_size(typ: u16) -> Option<usize> {
+        match typ {
+            1 | 2 | 6 | 7 => Some(1),
+            3 | 8 => Some(2),
+            4 | 9 | 11 | 13 => Some(4),
+            5 | 10 | 12 => Some(8),
+            _ => None,
+        }
+    }
+
+    fn tiff_tag(tag: u16, typ: u16, payload: Vec<u8>) -> (u16, u16, u32, Vec<u8>) {
+        let unit = tiff_type_size(typ).unwrap();
+        (tag, typ, (payload.len() / unit) as u32, payload)
+    }
+
+    fn build_fmi_tiff(
+        width: u32,
+        height: u32,
+        rates: &[i32],
+        tiled: bool,
+        lzw: bool,
+    ) -> Vec<u8> {
+        let mut offsets = Vec::new();
+        let mut counts = Vec::new();
+        let mut data = Vec::new();
+        if tiled {
+            let (tile_w, tile_h) = (2u32, 2u32);
+            let across = width.div_ceil(tile_w);
+            let down = height.div_ceil(tile_h);
+            for ty in 0..down {
+                for tx in 0..across {
+                    let mut raw = Vec::new();
+                    for row in 0..tile_h {
+                        for col in 0..tile_w {
+                            let x = tx * tile_w + col;
+                            let y = ty * tile_h + row;
+                            let value = if x < width && y < height {
+                                rates[(y * width + x) as usize]
+                            } else {
+                                -1
+                            };
+                            raw.extend_from_slice(&value.to_le_bytes());
+                        }
+                    }
+                    let chunk = if lzw { crate::geotiff::encode_tiff_lzw(&raw, None) } else { raw };
+                    offsets.push((8 + data.len()) as u32);
+                    counts.push(chunk.len() as u32);
+                    data.extend_from_slice(&chunk);
+                }
+            }
+        } else {
+            let raw: Vec<u8> = rates.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let chunk = if lzw { crate::geotiff::encode_tiff_lzw(&raw, None) } else { raw };
+            offsets.push(8);
+            counts.push(chunk.len() as u32);
+            data.extend_from_slice(&chunk);
+        }
+        let short = |v: u16| v.to_le_bytes().to_vec();
+        let long = |v: u32| v.to_le_bytes().to_vec();
+        let mut tags = vec![
+            tiff_tag(256, 4, long(width)),
+            tiff_tag(257, 4, long(height)),
+            tiff_tag(258, 3, short(32)),
+            tiff_tag(259, 3, short(if lzw { 5 } else { 1 })),
+            tiff_tag(262, 3, short(1)),
+            tiff_tag(277, 3, short(1)),
+            tiff_tag(284, 3, short(1)),
+            tiff_tag(317, 3, short(1)),
+            tiff_tag(339, 3, short(2)),
+            tiff_tag(
+                33550,
+                12,
+                [1000.0f64, 1000.0, 0.0]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect(),
+            ),
+            tiff_tag(
+                33922,
+                12,
+                [0.0f64, 0.0, 0.0, 500_000.0, 6_700_000.0, 0.0]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect(),
+            ),
+        ];
+        if tiled {
+            tags.push(tiff_tag(322, 4, long(2)));
+            tags.push(tiff_tag(323, 4, long(2)));
+            tags.push(tiff_tag(
+                324,
+                4,
+                offsets.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            ));
+            tags.push(tiff_tag(
+                325,
+                4,
+                counts.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            ));
+        } else {
+            tags.push(tiff_tag(
+                273,
+                4,
+                offsets.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            ));
+            tags.push(tiff_tag(278, 4, long(height)));
+            tags.push(tiff_tag(
+                279,
+                4,
+                counts.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            ));
+        }
+        tags.sort_by_key(|t| t.0);
+        let ifd_start = 8 + data.len();
+        let ifd_size = 2 + tags.len() * 12 + 4;
+        let mut entries = Vec::with_capacity(ifd_size);
+        entries.extend_from_slice(&(tags.len() as u16).to_le_bytes());
+        let mut extra = Vec::new();
+        for (tag, typ, count, payload) in &tags {
+            entries.extend_from_slice(&tag.to_le_bytes());
+            entries.extend_from_slice(&typ.to_le_bytes());
+            entries.extend_from_slice(&count.to_le_bytes());
+            if payload.len() <= 4 {
+                let mut value = [0u8; 4];
+                value[..payload.len()].copy_from_slice(payload);
+                entries.extend_from_slice(&value);
+            } else {
+                let offset = (ifd_start + ifd_size + extra.len()) as u32;
+                entries.extend_from_slice(&offset.to_le_bytes());
+                extra.extend_from_slice(payload);
+            }
+        }
+        entries.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(entries.len(), ifd_size);
+        let mut out = Vec::new();
+        out.extend_from_slice(b"II");
+        out.extend_from_slice(&42u16.to_le_bytes());
+        out.extend_from_slice(&(ifd_start as u32).to_le_bytes());
+        out.extend_from_slice(&data);
+        out.extend_from_slice(&entries);
+        out.extend_from_slice(&extra);
+        out
+    }
+
+    fn patch_tiff_long(bytes: &mut [u8], tag: u16, value: u32) {
+        let ifd = le_u32(bytes, 4).unwrap() as usize;
+        let count = le_u16(bytes, ifd).unwrap() as usize;
+        for i in 0..count {
+            let off = ifd + 2 + i * 12;
+            if le_u16(bytes, off) == Some(tag) {
+                bytes[off + 8..off + 12].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn parses_fmi_geotiff_tiled_lzw_and_striped_uncompressed() {
+        let tiled_rates = vec![0, -1, 5000, 12000, 300, 0];
+        let tiled = build_fmi_tiff(3, 2, &tiled_rates, true, true);
+        let parsed = crate::geotiff::decode_i32_geotiff(&tiled, MAX_GEOTIFF_PIXELS)
+            .expect("tiled LZW");
+        assert_eq!((parsed.width, parsed.height), (3, 2));
+        assert_eq!(parsed.values, tiled_rates);
+        assert_eq!(parsed.west, 500_000.0);
+        assert_eq!(parsed.east, 503_000.0);
+        assert_eq!(parsed.north, 6_700_000.0);
+        assert_eq!(parsed.south, 6_698_000.0);
+
+        let striped_rates = vec![10, -1, 20, 0, 500, 600];
+        let striped = build_fmi_tiff(3, 2, &striped_rates, false, false);
+        let parsed = crate::geotiff::decode_i32_geotiff(&striped, MAX_GEOTIFF_PIXELS)
+            .expect("striped raw");
+        assert_eq!(parsed.values, striped_rates);
+
+        assert!(crate::geotiff::decode_i32_geotiff(&[], MAX_GEOTIFF_PIXELS).is_err());
+        assert!(crate::geotiff::decode_i32_geotiff(b"NOPE", MAX_GEOTIFF_PIXELS).is_err());
+        assert!(
+            crate::geotiff::decode_i32_geotiff(&tiled[..tiled.len() / 2], MAX_GEOTIFF_PIXELS)
+                .is_err()
+        );
+        let mut oversized = tiled.clone();
+        patch_tiff_long(&mut oversized, 256, 100_000);
+        patch_tiff_long(&mut oversized, 257, 100_000);
+        assert!(crate::geotiff::decode_i32_geotiff(&oversized, MAX_GEOTIFF_PIXELS).is_err());
     }
 }

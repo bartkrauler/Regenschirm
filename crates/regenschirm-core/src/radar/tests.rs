@@ -756,6 +756,35 @@ use chrono::{DateTime, Duration, FixedOffset, Utc};
     }
 
     #[test]
+    fn tm35_helsinki_roundtrip_and_fmi_mercator_reprojection() {
+        let (e, n) = tm_forward_lon0(60.17, 24.94, 27.0);
+        assert!((e - 385_700.0).abs() < 1_000.0, "E={e}");
+        assert!((n - 6_672_127.0).abs() < 1_000.0, "N={n}");
+        let (lat, lon) = tm_inverse_lon0(e, n, 27.0);
+        assert!((lat - 60.17).abs() < 1e-6, "lat={lat}");
+        assert!((lon - 24.94).abs() < 1e-6, "lon={lon}");
+
+        let e0 = 384_000.0;
+        let n0 = 6_670_000.0;
+        let (w, h) = (4u32, 4u32);
+        let rates = vec![5000i32; 16];
+        let img = fmi_tm35_to_mercator(&rates, w, h, e0, e0 + 4_000.0, n0, n0 + 4_000.0, 64)
+            .expect("reprojected");
+        assert!(img.width > 0 && img.height > 0);
+        assert!(img.south < 60.17 && 60.17 < img.north);
+        assert!(img.west < 24.94 && 24.94 < img.east);
+        let expected = color_rgba_for(42); // 5000 * 0.001 / 0.12 = 41.7 -> 42
+        assert!(
+            img.rgba.as_chunks::<4>().0.contains(&expected),
+            "positive rates must paint in the shared palette"
+        );
+        let dry = vec![0, -1, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1];
+        let img = fmi_tm35_to_mercator(&dry, w, h, e0, e0 + 4_000.0, n0, n0 + 4_000.0, 64)
+            .expect("dry reprojected");
+        assert!(img.rgba.iter().all(|&b| b == 0), "dry/nodata must stay transparent");
+    }
+
+    #[test]
     fn smhi_reprojection_drops_black_logo_and_mask() {
         // All-black source like the SMHI logo/background; the blue block is rain.
         let mut rgba = vec![0u8; 4 * 4 * 4];
@@ -854,7 +883,19 @@ use chrono::{DateTime, Duration, FixedOffset, Utc};
             wet.iter().all(|&(px, py)| px < cx && py < cy * 5 / 4),
             "NW source cell must paint upper-left area"
         );
-        assert!(wet.contains(&(0, 0)), "top-left corner must be wet");
+        let nw = (img.width as usize / 8, img.height as usize / 8);
+        assert!(wet.contains(&nw), "in-bounds NW pixel {nw:?} must be wet");
+        let nw_i = (nw.1 * img.width as usize + nw.0) * 4;
+        assert_eq!(
+            &img.rgba[nw_i..nw_i + 4],
+            &color_rgba_for(200),
+            "NW pixel must carry the remapped red palette color"
+        );
+        // Pixel (0, 0) lies outside the curved TM grid (north of N1/west of E0).
+        for (px, py) in [(0, 0), (0, img.height as usize / 2), (img.width as usize / 2, 0)] {
+            let i = (py * img.width as usize + px) * 4;
+            assert_eq!(img.rgba[i + 3], 0, "out-of-bounds pixel ({px}, {py}) must stay transparent");
+        }
         assert!(!wet.contains(&(img.width as usize - 1, img.height as usize - 1)), "bottom-right must be dry");
     }
 
