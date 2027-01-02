@@ -806,6 +806,12 @@ fn main() {
     run(&mut rows, "ECCC", "WMS radar extrapolation (1 PNG)", || {
         eccc_radar_probe(now, true)
     });
+    run(&mut rows, "ECCC", "GET hydrometric-realtime (flood)", || {
+        flood_outcome(flood::report(CA.0, CA.1), "endpoint ok (no active flood warning)")
+    });
+    run(&mut rows, "ECCC", "GET hydrometric-realtime stations", || {
+        ok_or_fail(flood::ca_hydrometric_probe(CA.0, CA.1), |detail| detail)
+    });
 
     // ---- Switzerland: MeteoSwiss ----
     run(&mut rows, "MeteoSwiss", "GET STAC + local forecast CSVs", || {
@@ -827,6 +833,12 @@ fn main() {
             Ok(None) => Outcome::Warn("off-season: no recent pollen rows".to_string()),
             Err(e) => Outcome::Fail(e),
         }
+    });
+    run(&mut rows, "BAFU", "GET hydroweb danger stations (CH)", || {
+        ok_or_fail(flood::bafu_gefahren_probe(CH.0, CH.1), |detail| detail)
+    });
+    run(&mut rows, "BAFU", "GET hydroweb gauges (flood)", || {
+        flood_outcome(flood::report(CH.0, CH.1), "endpoint ok (no elevated gauge)")
     });
 
     // ---- Africa: national CAP v1.2 warning feeds (Open-Meteo forecasts) ----

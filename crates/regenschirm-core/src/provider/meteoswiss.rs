@@ -15,7 +15,7 @@
 //! species-independent thresholds; upgrade if MeteoSwiss publishes official
 //! thresholds for the automatic measurements.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, HistoryHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherSource, WeatherResponse,
     get_bytes_url, get_bytes_url_optional, get_json_url_limited,
@@ -810,6 +810,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     weather: WeatherHandler::MeteoSwiss,
     history: HistoryHandler::MeteoSwiss,
     alerts: AlertsHandler::MeteoAlarm,
+    flood: FloodHandler::SharedFlood,
     pollen: Some(super::meteoswiss::pollen),
     station_markers: StationMarkersHandler::Bbox(super::meteoswiss::station_markers_in_bbox),
     ..ProviderSpec::new(super::ProviderId::MeteoSwiss, "meteoswiss", "MeteoSwiss")
