@@ -352,7 +352,7 @@ fn percent_encode(value: &str) -> String {
     out
 }
 
-fn fmt_height(value: f64) -> String {
+pub(crate) fn fmt_height(value: f64) -> String {
     if (value.fract()).abs() < 1e-9 {
         format!("{}", value.round() as i64)
     } else {
@@ -699,7 +699,7 @@ pub fn fetch_canada(lat: f64, lon: f64) -> ApiResult<Option<AvalancheReport>> {
 
 // ---- NVE Varsom (Norway) ----
 
-fn de_opt_level<'de, D>(deserializer: D) -> Result<Option<u8>, D::Error>
+pub(crate) fn de_opt_level<'de, D>(deserializer: D) -> Result<Option<u8>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {

@@ -8,15 +8,15 @@
 use crate::api::{ApiResult, get_bytes_url_optional};
 use crate::avalanche::{
     AvalancheProblem, AvalancheReport, AvalancheSection, AvalancheSource, DetailedAvalancheReport,
-    ca_aspects, strip_html,
+    ca_aspects, de_opt_level, fmt_height, strip_html,
 };
 use crate::cache::Cache;
 use crate::i18n::{Lang, lang};
 use chrono::{DateTime, Duration, Utc};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 pub(crate) const CAAML_MAX_BYTES: usize = 6 * 1024 * 1024;
-const EMPTY_FEED_TTL_SECS: i64 = 15 * 60;
+const SHORT_FEED_TTL_SECS: i64 = 15 * 60;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct CaamlFeed {
@@ -115,7 +115,7 @@ struct RawProblem {
     elevation: Option<RawElevation>,
     #[serde(default)]
     aspects: Vec<String>,
-    #[serde(default, rename = "avalancheSize", deserialize_with = "de_opt_u8")]
+    #[serde(default, rename = "avalancheSize", deserialize_with = "de_opt_level")]
     avalanche_size: Option<u8>,
     #[serde(default)]
     comment: Option<String>,
@@ -157,18 +157,6 @@ struct RawTendency {
     comment: Option<String>,
 }
 
-fn de_opt_u8<'de, D>(deserializer: D) -> Result<Option<u8>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(match value {
-        serde_json::Value::Number(n) => n.as_u64().and_then(|v| u8::try_from(v).ok()),
-        serde_json::Value::String(s) => s.trim().parse::<u8>().ok(),
-        _ => None,
-    })
-}
-
 fn plain(raw: Option<&str>) -> String {
     raw.map(strip_html).unwrap_or_default().trim().to_string()
 }
@@ -197,19 +185,11 @@ fn parse_number(value: &str) -> Option<f64> {
     value.trim().parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-fn fmt_number(value: f64) -> String {
-    if value.fract().abs() < 1e-9 {
-        format!("{}", value.round() as i64)
-    } else {
-        format!("{value}")
-    }
-}
-
 fn bound_display(value: &str) -> String {
     if is_treeline(value) {
         "treeline".to_string()
     } else if let Some(number) = parse_number(value) {
-        format!("{} m", fmt_number(number))
+        format!("{} m", fmt_height(number))
     } else {
         value.trim().to_string()
     }
@@ -225,17 +205,17 @@ fn elevation_label(elevation: Option<&RawElevation>) -> String {
         (Some(lo), None) if is_treeline(lo) => "Above treeline".to_string(),
         (None, Some(hi)) if is_treeline(hi) => "Below treeline".to_string(),
         (Some(lo), None) => match parse_number(lo) {
-            Some(number) => format!("> {} m", fmt_number(number)),
+            Some(number) => format!("> {} m", fmt_height(number)),
             None => format!("> {lo}"),
         },
         (None, Some(hi)) => match parse_number(hi) {
-            Some(number) => format!("< {} m", fmt_number(number)),
+            Some(number) => format!("< {} m", fmt_height(number)),
             None => format!("< {hi}"),
         },
         (Some(lo), Some(hi)) => match (parse_number(lo), parse_number(hi)) {
             (Some(a), Some(b)) => {
                 let (low, high) = if a <= b { (a, b) } else { (b, a) };
-                format!("{}–{} m", fmt_number(low), fmt_number(high))
+                format!("{}–{} m", fmt_height(low), fmt_height(high))
             }
             _ => format!("{}–{}", bound_display(lo), bound_display(hi)),
         },
@@ -560,12 +540,14 @@ fn load_cached_feed(cache: &Cache, key: &str, now: DateTime<Utc>) -> Option<Caam
         cache.load_named::<CaamlFeed>(key, crate::ttl::AVALANCHE_TTL_SECS as i64)?;
     let saved: DateTime<Utc> = saved_at.into();
     if feed.bulletins.is_empty() {
-        if (now - saved).num_seconds() > EMPTY_FEED_TTL_SECS {
+        if (now - saved).num_seconds() > SHORT_FEED_TTL_SECS {
             return None;
         }
     } else {
         let max_end = feed.bulletins.iter().filter_map(|b| b.end_time).max();
-        if max_end.is_some_and(|end| saved <= end && end < now) {
+        if max_end.is_some_and(|end| {
+            end < now && (saved <= end || (now - saved).num_seconds() > SHORT_FEED_TTL_SECS)
+        }) {
             return None;
         }
     }
@@ -871,6 +853,21 @@ mod tests {
         assert!(load_cached_feed(&cache, key, now).is_none());
         cache.save_named_at(key, saved_sys, &make_feed(Some(now + Duration::minutes(5))));
         assert!(load_cached_feed(&cache, key, now).is_some());
+
+        let saved_late = SystemTime::now() - StdDuration::from_secs(5 * 60);
+        let saved_late_dt: DateTime<Utc> = saved_late.into();
+        let end_before_saved = saved_late_dt - Duration::minutes(55);
+        cache.save_named_at(key, saved_late, &make_feed(Some(end_before_saved)));
+        assert!(load_cached_feed(&cache, key, saved_late_dt + Duration::minutes(5)).is_some());
+        let saved_20m_late = SystemTime::now() - StdDuration::from_secs(20 * 60);
+        let saved_20m_late_dt: DateTime<Utc> = saved_20m_late.into();
+        let end_before_saved_late = saved_20m_late_dt - Duration::minutes(40);
+        cache.save_named_at(
+            key,
+            saved_20m_late,
+            &make_feed(Some(end_before_saved_late)),
+        );
+        assert!(load_cached_feed(&cache, key, saved_20m_late_dt + Duration::minutes(20)).is_none());
 
         let empty = CaamlFeed::default();
         let saved_20m = SystemTime::now() - StdDuration::from_secs(20 * 60);
