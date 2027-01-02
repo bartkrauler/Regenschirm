@@ -741,7 +741,7 @@ impl CurrentSection {
                                 avalanche::landslide_level_label(ls.level),
                             ))
                         } else if let Some(problem) = av.problems.first() {
-                            Some(problem.name.clone())
+                            Some(avalanche::format_problem_name(&problem.name))
                         } else if !av.region.is_empty() {
                             Some(av.region.clone())
                         } else {

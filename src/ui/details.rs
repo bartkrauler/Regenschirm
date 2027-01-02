@@ -702,6 +702,9 @@ fn source_text(detail: &MetricDetail) -> String {
                         "NVE / Varsom".to_string()
                     }
                 }
+                avalanche::AvalancheSource::Alpine(service) => {
+                    avalanche::alpine_service_name(service).to_string()
+                }
             };
         }
     }
@@ -872,7 +875,7 @@ fn avalanche_groups(
     }
     for (label, level) in &section.elevations {
         let row = action_row();
-        row.set_title(label);
+        row.set_title(&avalanche::format_elevation_label(label));
         row.set_subtitle(&format!("{level} · {}", avalanche::level_label(*level)));
         let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         swatch.add_css_class("metric-swatch");
@@ -894,10 +897,17 @@ fn avalanche_groups(
         problems.set_title(&tr("Avalanche problems"));
         for problem in &section.problems {
             let row = action_row();
-            row.set_title(&problem.name);
+            row.set_title(&avalanche::format_problem_name(&problem.name));
             let mut parts = Vec::new();
             if !problem.elevations.is_empty() {
-                parts.push(problem.elevations.join(", "));
+                parts.push(
+                    problem
+                        .elevations
+                        .iter()
+                        .map(|elevation| avalanche::format_elevation_label(elevation))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
             }
             if !problem.aspects.is_empty() {
                 parts.push(avalanche::format_aspects(&problem.aspects));

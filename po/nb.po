@@ -2107,3 +2107,39 @@ msgstr "Åpne offisielt varsel ↗"
 
 msgid "Elevation ratings"
 msgstr "Høydegraderinger"
+
+msgid "New snow"
+msgstr "Nysnø"
+
+msgid "Wind slab"
+msgstr "Fokksnø"
+
+msgid "Persistent weak layer"
+msgstr "Vedvarende svakt lag"
+
+msgid "Wet snow"
+msgstr "Våt snø"
+
+msgid "Gliding snow"
+msgstr "Glidende snø"
+
+msgid "Cornices"
+msgstr "Snøoverheng"
+
+msgid "Favourable situation"
+msgstr "Gunstig situasjon"
+
+msgid "Above treeline"
+msgstr "Over tregrensen"
+
+msgid "Below treeline"
+msgstr "Under tregrensen"
+
+msgid " (earlier)"
+msgstr " (tidligere)"
+
+msgid " (later)"
+msgstr " (senere)"
+
+msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
+msgstr "De regionale snøskredvarslingstjenestene publiserer daglige EAWS CAAML v6-varsler på den europeiske femtrinnsskalaen fra 1 (lav) til 5 (ekstrem), med faregrader per høyde, skredproblemer, snødekke og utvikling."

@@ -2108,3 +2108,39 @@ msgstr "Abrir boletín oficial ↗"
 
 msgid "Elevation ratings"
 msgstr "Valoraciones por altitud"
+
+msgid "New snow"
+msgstr "Nieve nueva"
+
+msgid "Wind slab"
+msgstr "Placa de viento"
+
+msgid "Persistent weak layer"
+msgstr "Capa débil persistente"
+
+msgid "Wet snow"
+msgstr "Nieve húmeda"
+
+msgid "Gliding snow"
+msgstr "Nieve deslizante"
+
+msgid "Cornices"
+msgstr "Cornisas"
+
+msgid "Favourable situation"
+msgstr "Situación favorable"
+
+msgid "Above treeline"
+msgstr "Por encima del límite de vegetación"
+
+msgid "Below treeline"
+msgstr "Por debajo del límite de vegetación"
+
+msgid " (earlier)"
+msgstr " (antes)"
+
+msgid " (later)"
+msgstr " (después)"
+
+msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
+msgstr "Los servicios regionales de alerta de aludes publican boletines diarios EAWS CAAML v6 en la escala europea de cinco niveles de 1 (bajo) a 5 (extremo), con niveles de peligro por altitud, problemas de aludes, estado del manto nivoso y tendencia."

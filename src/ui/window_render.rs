@@ -179,6 +179,7 @@ impl Ctx {
             avalanche_canada: s.avalanche.as_ref().is_some_and(|r| r.uses_avalanche_canada()),
             avalanche_nve: s.avalanche.as_ref().is_some_and(|r| r.uses_nve()),
             avalanche_kartverket: s.avalanche.as_ref().is_some_and(|r| r.uses_kartverket()),
+            avalanche_alpine_source: s.avalanche.as_ref().and_then(|r| r.alpine_attribution()),
             flood_source: s.flood.as_ref().and_then(|_| {
                 regenschirm_core::flood::attribution_for(s.lat, s.lon)
             }),

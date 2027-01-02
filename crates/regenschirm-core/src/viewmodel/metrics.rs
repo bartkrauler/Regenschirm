@@ -249,6 +249,10 @@ pub fn description_for_with_source(
         return match provider {
             Some(crate::provider::ProviderId::Eccc) => tr("Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook."),
             Some(crate::provider::ProviderId::MetNo) => tr("NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4)."),
+            Some(crate::provider::ProviderId::Dwd)
+            | Some(crate::provider::ProviderId::MeteoSwiss)
+            | Some(crate::provider::ProviderId::GeoSphere)
+            | Some(crate::provider::ProviderId::Dpc) => tr("The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."),
             _ => tr("In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."),
         };
     }
@@ -784,6 +788,9 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                                 "NVE / Varsom".to_string()
                             }
                         }
+                        crate::avalanche::AvalancheSource::Alpine(service) => {
+                            crate::avalanche::alpine_service_name(service).to_string()
+                        }
                     };
                     if let Some(avalanche) = &detailed.avalanche {
                         if m.external_url.is_none() && !avalanche.bulletin_url.is_empty() {
@@ -798,7 +805,10 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                             .elevations
                             .iter()
                             .map(|(name, level)| {
-                                (name.clone(), format!("{level} · {}", crate::avalanche::level_label(*level)))
+                                (
+                                    crate::avalanche::format_elevation_label(name),
+                                    format!("{level} · {}", crate::avalanche::level_label(*level)),
+                                )
                             })
                             .collect();
                         m.avalanche_problems = avalanche
@@ -807,7 +817,16 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                             .map(|problem| {
                                 let mut parts = Vec::new();
                                 if !problem.elevations.is_empty() {
-                                    parts.push(problem.elevations.join(", "));
+                                    parts.push(
+                                        problem
+                                            .elevations
+                                            .iter()
+                                            .map(|elevation| {
+                                                crate::avalanche::format_elevation_label(elevation)
+                                            })
+                                            .collect::<Vec<_>>()
+                                            .join(", "),
+                                    );
                                 }
                                 if !problem.aspects.is_empty() {
                                     parts.push(crate::avalanche::format_aspects(&problem.aspects));
@@ -825,7 +844,10 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                                     }
                                     value.push_str(&problem.comment);
                                 }
-                                (problem.name.clone(), value)
+                                (
+                                    crate::avalanche::format_problem_name(&problem.name),
+                                    value,
+                                )
                             })
                             .collect();
                         m.avalanche_outlook = avalanche

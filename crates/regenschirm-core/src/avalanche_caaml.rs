@@ -1,0 +1,722 @@
+//! Shared EAWS CAAML v6 JSON parser for the Alpine avalanche warning services.
+//!
+//! One feed format (`{ "bulletins": [...] }`) covers SLF, LfU Bayern,
+//! lawinen.report (AT-07 / IT-32) and the Austrian AT-02..AT-08 services.
+//! Parsed feeds are stripped down to the fields needed for region lookup and
+//! cached per service and language so several places share one download.
+
+use crate::api::{ApiResult, get_bytes_url_optional};
+use crate::avalanche::{
+    AvalancheProblem, AvalancheReport, AvalancheSection, AvalancheSource, DetailedAvalancheReport,
+    ca_aspects, strip_html,
+};
+use crate::cache::Cache;
+use crate::i18n::{Lang, lang};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Deserializer, Serialize};
+
+pub(crate) const CAAML_MAX_BYTES: usize = 6 * 1024 * 1024;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct CaamlFeed {
+    bulletins: Vec<CaamlBulletin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CaamlBulletin {
+    #[serde(default)]
+    end_time: Option<DateTime<Utc>>,
+    #[serde(default)]
+    regions: Vec<CaamlRegion>,
+    #[serde(default)]
+    level: Option<u8>,
+    #[serde(default)]
+    elevations: Vec<(String, u8)>,
+    #[serde(default)]
+    problems: Vec<AvalancheProblem>,
+    #[serde(default)]
+    summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CaamlRegion {
+    id: String,
+    name: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawDocument {
+    #[serde(default)]
+    bulletins: Vec<RawBulletin>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawBulletin {
+    #[serde(default, rename = "validTime")]
+    valid_time: Option<RawValidTime>,
+    #[serde(default)]
+    regions: Vec<RawRegion>,
+    #[serde(default, rename = "dangerRatings")]
+    danger_ratings: Vec<RawDangerRating>,
+    #[serde(default, rename = "avalancheProblems")]
+    avalanche_problems: Vec<RawProblem>,
+    #[serde(default)]
+    highlights: Option<String>,
+    #[serde(default, rename = "avalancheActivity")]
+    avalanche_activity: Option<RawActivity>,
+    #[serde(default, rename = "snowpackStructure")]
+    snowpack_structure: Option<RawComment>,
+    #[serde(default)]
+    tendency: Vec<RawTendency>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawValidTime {
+    #[serde(default, rename = "endTime")]
+    end_time: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawRegion {
+    #[serde(default, rename = "regionID")]
+    region_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawDangerRating {
+    #[serde(default, rename = "mainValue")]
+    main_value: Option<String>,
+    #[serde(default)]
+    elevation: Option<RawElevation>,
+    #[serde(default, rename = "validTimePeriod")]
+    valid_time_period: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawElevation {
+    #[serde(default, rename = "lowerBound")]
+    lower_bound: Option<String>,
+    #[serde(default, rename = "upperBound")]
+    upper_bound: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawProblem {
+    #[serde(default, rename = "problemType")]
+    problem_type: Option<String>,
+    #[serde(default)]
+    elevation: Option<RawElevation>,
+    #[serde(default)]
+    aspects: Vec<String>,
+    #[serde(default, rename = "avalancheSize", deserialize_with = "de_opt_u8")]
+    avalanche_size: Option<u8>,
+    #[serde(default)]
+    comment: Option<String>,
+    #[serde(default, rename = "customData")]
+    custom_data: Option<RawProblemCustomData>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawProblemCustomData {
+    #[serde(default)]
+    ch: Option<RawChCustomData>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawChCustomData {
+    #[serde(default, rename = "coreZoneText")]
+    core_zone_text: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawActivity {
+    #[serde(default)]
+    highlights: Option<String>,
+    #[serde(default)]
+    comment: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawComment {
+    #[serde(default)]
+    comment: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct RawTendency {
+    #[serde(default)]
+    highlights: Option<String>,
+    #[serde(default)]
+    comment: Option<String>,
+}
+
+fn de_opt_u8<'de, D>(deserializer: D) -> Result<Option<u8>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::Number(n) => n.as_u64().and_then(|v| u8::try_from(v).ok()),
+        serde_json::Value::String(s) => s.trim().parse::<u8>().ok(),
+        _ => None,
+    })
+}
+
+fn plain(raw: Option<&str>) -> String {
+    raw.map(strip_html).unwrap_or_default().trim().to_string()
+}
+
+fn danger_level(value: Option<&str>) -> Option<u8> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "low" => Some(1),
+        "moderate" => Some(2),
+        "considerable" => Some(3),
+        "high" => Some(4),
+        "very_high" | "extreme" => Some(5),
+        _ => None,
+    }
+}
+
+fn bound_text(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn is_treeline(value: &str) -> bool {
+    value.eq_ignore_ascii_case("treeline")
+}
+
+fn parse_number(value: &str) -> Option<f64> {
+    value.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn fmt_number(value: f64) -> String {
+    if value.fract().abs() < 1e-9 {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+fn bound_display(value: &str) -> String {
+    if is_treeline(value) {
+        "treeline".to_string()
+    } else if let Some(number) = parse_number(value) {
+        fmt_number(number)
+    } else {
+        value.trim().to_string()
+    }
+}
+
+fn elevation_label(elevation: Option<&RawElevation>) -> String {
+    let Some(elevation) = elevation else {
+        return String::new();
+    };
+    let lower = bound_text(elevation.lower_bound.as_deref());
+    let upper = bound_text(elevation.upper_bound.as_deref());
+    match (lower.as_deref(), upper.as_deref()) {
+        (Some(lo), None) if is_treeline(lo) => "Above treeline".to_string(),
+        (None, Some(hi)) if is_treeline(hi) => "Below treeline".to_string(),
+        (Some(lo), None) => match parse_number(lo) {
+            Some(number) => format!("> {} m", fmt_number(number)),
+            None => format!("> {lo}"),
+        },
+        (None, Some(hi)) => match parse_number(hi) {
+            Some(number) => format!("< {} m", fmt_number(number)),
+            None => format!("< {hi}"),
+        },
+        (Some(lo), Some(hi)) => match (parse_number(lo), parse_number(hi)) {
+            (Some(a), Some(b)) => {
+                let (low, high) = if a <= b { (a, b) } else { (b, a) };
+                format!("{}–{} m", fmt_number(low), fmt_number(high))
+            }
+            _ => format!("{}–{}", bound_display(lo), bound_display(hi)),
+        },
+        (None, None) => String::new(),
+    }
+}
+
+fn rating_label(rating: &RawDangerRating) -> String {
+    let base = elevation_label(rating.elevation.as_ref());
+    match rating
+        .valid_time_period
+        .as_deref()
+        .map(|p| p.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("earlier") => {
+            if base.is_empty() {
+                "Morning".to_string()
+            } else {
+                format!("{base} (earlier)")
+            }
+        }
+        Some("later") => {
+            if base.is_empty() {
+                "Afternoon".to_string()
+            } else {
+                format!("{base} (later)")
+            }
+        }
+        _ => base,
+    }
+}
+
+fn caaml_elevations(ratings: &[RawDangerRating]) -> Vec<(String, u8)> {
+    let mut out = Vec::new();
+    for rating in ratings {
+        let Some(level) = danger_level(rating.main_value.as_deref()) else {
+            continue;
+        };
+        let label = rating_label(rating);
+        if label.is_empty() {
+            continue;
+        }
+        let row = (label, level);
+        if !out.contains(&row) {
+            out.push(row);
+        }
+    }
+    out
+}
+
+fn problem_comment(problem: &RawProblem) -> String {
+    let primary = plain(problem.comment.as_deref());
+    if !primary.is_empty() {
+        return primary;
+    }
+    let fallback = problem
+        .custom_data
+        .as_ref()
+        .and_then(|data| data.ch.as_ref())
+        .and_then(|ch| ch.core_zone_text.as_deref());
+    plain(fallback)
+}
+
+fn caaml_problem(problem: &RawProblem) -> Option<AvalancheProblem> {
+    let name = problem.problem_type.as_deref()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let elevation = elevation_label(problem.elevation.as_ref());
+    let elevations = if elevation.is_empty() {
+        Vec::new()
+    } else {
+        vec![elevation]
+    };
+    let size = problem
+        .avalanche_size
+        .filter(|n| (1..=5).contains(n))
+        .map(|n| format!("D{n}"))
+        .unwrap_or_default();
+    Some(AvalancheProblem {
+        name: name.to_string(),
+        comment: problem_comment(problem),
+        elevations,
+        aspects: ca_aspects(&problem.aspects),
+        likelihood: String::new(),
+        size,
+    })
+}
+
+fn push_block(blocks: &mut Vec<String>, text: String) {
+    if !text.is_empty() && !blocks.contains(&text) {
+        blocks.push(text);
+    }
+}
+
+fn caaml_summary(bulletin: &RawBulletin) -> String {
+    let mut blocks = Vec::new();
+    let top_highlight = plain(bulletin.highlights.as_deref());
+    let activity = bulletin.avalanche_activity.as_ref();
+    let activity_highlight = plain(activity.and_then(|a| a.highlights.as_deref()));
+    let activity_comment = plain(activity.and_then(|a| a.comment.as_deref()));
+    let activity_empty = activity_highlight.is_empty() && activity_comment.is_empty();
+    if !top_highlight.is_empty() {
+        push_block(&mut blocks, top_highlight);
+    } else if !activity_highlight.is_empty() {
+        push_block(&mut blocks, activity_highlight);
+    }
+    if !activity_comment.is_empty() {
+        push_block(&mut blocks, activity_comment);
+    }
+    if activity_empty {
+        let snowpack = plain(
+            bulletin
+                .snowpack_structure
+                .as_ref()
+                .and_then(|s| s.comment.as_deref()),
+        );
+        push_block(&mut blocks, snowpack);
+    }
+    if let Some(tendency) = bulletin.tendency.iter().find_map(|t| {
+        let highlights = plain(t.highlights.as_deref());
+        if !highlights.is_empty() {
+            return Some(highlights);
+        }
+        let comment = plain(t.comment.as_deref());
+        (!comment.is_empty()).then_some(comment)
+    }) {
+        push_block(&mut blocks, tendency);
+    }
+    blocks.join("\n\n")
+}
+
+fn parse_end_time(value: Option<&str>) -> Option<DateTime<Utc>> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|time| time.with_timezone(&Utc))
+}
+
+pub(crate) fn parse_feed(bytes: &[u8]) -> ApiResult<CaamlFeed> {
+    let document: RawDocument =
+        serde_json::from_slice(bytes).map_err(|e| format!("CAAML parse failed: {e}"))?;
+    let bulletins = document
+        .bulletins
+        .into_iter()
+        .map(|raw| {
+            let end_time =
+                parse_end_time(raw.valid_time.as_ref().and_then(|v| v.end_time.as_deref()));
+            let level = raw
+                .danger_ratings
+                .iter()
+                .filter_map(|r| danger_level(r.main_value.as_deref()))
+                .max();
+            let elevations = caaml_elevations(&raw.danger_ratings);
+            let problems = raw
+                .avalanche_problems
+                .iter()
+                .filter_map(caaml_problem)
+                .collect();
+            let summary = caaml_summary(&raw);
+            let regions = raw
+                .regions
+                .iter()
+                .filter_map(|region| {
+                    let id = region.region_id.as_deref()?.trim();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let name = region.name.as_deref().unwrap_or("").trim().to_string();
+                    Some(CaamlRegion {
+                        id: id.to_string(),
+                        name,
+                    })
+                })
+                .collect();
+            CaamlBulletin {
+                end_time,
+                regions,
+                level,
+                elevations,
+                problems,
+                summary,
+            }
+        })
+        .collect();
+    Ok(CaamlFeed { bulletins })
+}
+
+pub(crate) fn report_for_region(
+    feed: &CaamlFeed,
+    region_id: &str,
+    service: u8,
+    now: DateTime<Utc>,
+) -> Option<AvalancheReport> {
+    let target = region_id.trim();
+    if target.is_empty() {
+        return None;
+    }
+    for bulletin in &feed.bulletins {
+        if bulletin
+            .end_time
+            .is_some_and(|end| end + Duration::hours(24) < now)
+        {
+            continue;
+        }
+        let Some(region) = bulletin
+            .regions
+            .iter()
+            .find(|region| region.id.trim().eq_ignore_ascii_case(target))
+        else {
+            continue;
+        };
+        let level = bulletin.level?;
+        let region_name = if region.name.trim().is_empty() {
+            crate::avalanche::alpine_service_name(service).to_string()
+        } else {
+            region.name.trim().to_string()
+        };
+        let bulletin_url = crate::external_advisories::avalanche_advisory(service)
+            .map(|(_, url)| url.to_string())
+            .unwrap_or_default();
+        return Some(AvalancheReport::Detailed(DetailedAvalancheReport {
+            avalanche: Some(AvalancheSection {
+                region: region_name,
+                level,
+                summary: bulletin.summary.clone(),
+                elevations: bulletin.elevations.clone(),
+                problems: bulletin.problems.clone(),
+                outlook: Vec::new(),
+                advices: Vec::new(),
+                bulletin_url,
+            }),
+            landslide: None,
+            source: AvalancheSource::Alpine(service),
+            used_kartverket: false,
+        }));
+    }
+    None
+}
+
+fn language_code(service: u8, lang: Lang) -> Option<&'static str> {
+    match service {
+        0 => Some(match lang {
+            Lang::De => "de",
+            Lang::Fr => "fr",
+            _ => "en",
+        }),
+        2 | 8 => Some(match lang {
+            Lang::De => "de",
+            Lang::Fr => "fr",
+            Lang::Es => "es",
+            _ => "en",
+        }),
+        1 | 3..=7 | 9 => Some(match lang {
+            Lang::De => "de",
+            _ => "en",
+        }),
+        _ => None,
+    }
+}
+
+fn caaml_url(service: u8, code: &str) -> Option<String> {
+    Some(match service {
+        0 => format!("https://aws.slf.ch/api/bulletin/caaml/{code}/json"),
+        1 => format!(
+            "https://static.de-by.lawinen-warnung.eu/bulletins/latest/DE-BY_{code}_CAAMLv6.json"
+        ),
+        2 | 8 => {
+            format!("https://static.avalanche.report/bulletins/latest/EUREGIO_{code}_CAAMLv6.json")
+        }
+        3 => format!("https://static.avalanche.report/bulletins/latest/AT-02_{code}_CAAMLv6.json"),
+        4 => format!(
+            "https://static.at-03.lawinen-warnung.eu/bulletins/latest/AT-03_{code}_CAAMLv6.json"
+        ),
+        5 => format!(
+            "https://static.at-04.lawinen-warnung.eu/bulletins/latest/AT-04_{code}_CAAMLv6.json"
+        ),
+        6 => format!(
+            "https://static.at-05.lawinen-warnung.eu/bulletins/latest/AT-05_{code}_CAAMLv6.json"
+        ),
+        7 => format!(
+            "https://static.at-06.lawinen-warnung.eu/bulletins/latest/AT-06_{code}_CAAMLv6.json"
+        ),
+        9 => format!(
+            "https://static.at-08.lawinen-warnung.eu/bulletins/latest/AT-08_{code}_CAAMLv6.json"
+        ),
+        _ => return None,
+    })
+}
+
+pub(crate) fn fetch_feed(cache: &Cache, service: u8) -> ApiResult<CaamlFeed> {
+    let Some(code) = language_code(service, lang()) else {
+        return Ok(CaamlFeed::default());
+    };
+    let key = if matches!(service, 2 | 8) {
+        format!("caaml_euregio_{code}")
+    } else {
+        format!("caaml_{service}_{code}")
+    };
+    if let Some((feed, _)) =
+        cache.load::<CaamlFeed>(&key, 0.0, 0.0, crate::ttl::AVALANCHE_TTL_SECS as i64)
+    {
+        return Ok(feed);
+    }
+    let Some(url) = caaml_url(service, code) else {
+        return Ok(CaamlFeed::default());
+    };
+    let Some(bytes) = get_bytes_url_optional(&url, &[], CAAML_MAX_BYTES as u64)? else {
+        let feed = CaamlFeed::default();
+        cache.save(&key, 0.0, 0.0, &feed);
+        return Ok(feed);
+    };
+    let feed = parse_feed(&bytes)?;
+    cache.save(&key, 0.0, 0.0, &feed);
+    Ok(feed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::with_lang;
+    use chrono::TimeZone;
+
+    fn winter() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2027, 1, 2, 12, 0, 0).single().unwrap()
+    }
+
+    fn parse(bytes: &[u8], region: &str, service: u8) -> Option<AvalancheReport> {
+        let feed = parse_feed(bytes).unwrap();
+        report_for_region(&feed, region, service, winter())
+    }
+
+    #[test]
+    fn parses_de_by_fixture() {
+        let bytes = include_bytes!("../tests/fixtures/caaml_de_by.json");
+        let report = parse(bytes, "DE-BY-30", 1).expect("DE-BY report");
+        let AvalancheReport::Detailed(d) = report else {
+            panic!("expected detailed");
+        };
+        assert_eq!(d.source, AvalancheSource::Alpine(1));
+        let av = d.avalanche.expect("avalanche");
+        assert_eq!(av.region, "Werdenfelser Alpen");
+        assert_eq!(av.level, 3);
+        assert_eq!(
+            av.elevations,
+            vec![("< 1500 m".to_string(), 2), ("> 1500 m".to_string(), 3),]
+        );
+        assert_eq!(av.problems.len(), 2);
+        assert_eq!(av.problems[0].name, "wind_slab");
+        assert_eq!(av.problems[0].elevations, vec!["> 1500 m".to_string()]);
+        assert_eq!(av.problems[0].aspects, "N, SE, NE, NW, E");
+        assert_eq!(av.problems[1].name, "persistent_weak_layers");
+        assert_eq!(av.problems[1].elevations, vec!["> 1800 m".to_string()]);
+        assert!(av.summary.contains("Triebschnee"));
+        assert!(av.summary.contains("\n\n"));
+        assert_eq!(av.bulletin_url, crate::external_advisories::LFU_BAVARIA_URL);
+    }
+
+    #[test]
+    fn parses_slf_fixture_with_snowpack_and_tendency() {
+        let bytes = include_bytes!("../tests/fixtures/caaml_slf.json");
+        let report = parse(bytes, "ch-4222 ", 0).expect("SLF report");
+        let AvalancheReport::Detailed(d) = report else {
+            panic!("expected detailed");
+        };
+        assert_eq!(d.source, AvalancheSource::Alpine(0));
+        let av = d.avalanche.expect("avalanche");
+        assert_eq!(av.region, "Zermatt");
+        assert_eq!(av.level, 3);
+        assert!(av.elevations.is_empty());
+        assert_eq!(av.problems.len(), 2);
+        assert_eq!(av.problems[0].name, "persistent_weak_layers");
+        assert_eq!(av.problems[1].name, "new_snow");
+        assert_eq!(av.problems[1].elevations, vec!["> 2200 m".to_string()]);
+        assert_eq!(av.problems[1].aspects, crate::avalanche::ALL_ASPECTS);
+        assert!(av.problems[0].comment.contains("Neuschnee"));
+        assert!(!av.summary.is_empty());
+        assert!(av.summary.contains("Schneedecke"));
+        assert!(av.summary.contains("Weiterhin kritische"));
+        assert!(av.summary.contains("\n\n"));
+    }
+
+    #[test]
+    fn parses_at_08_treeline_and_period_fixture() {
+        let bytes = include_bytes!("../tests/fixtures/caaml_at_08.json");
+        let report = parse(bytes, "AT-08-03-02", 9).expect("AT-08 report");
+        let AvalancheReport::Detailed(d) = report else {
+            panic!("expected detailed");
+        };
+        assert_eq!(d.source, AvalancheSource::Alpine(9));
+        let av = d.avalanche.expect("avalanche");
+        assert_eq!(av.level, 3);
+        assert_eq!(
+            av.elevations,
+            vec![
+                ("Below treeline".to_string(), 2),
+                ("Above treeline".to_string(), 3),
+                ("Above treeline (earlier)".to_string(), 2),
+                ("Morning".to_string(), 1),
+                ("Afternoon".to_string(), 2),
+            ]
+        );
+        assert_eq!(
+            av.problems[0].elevations,
+            vec!["Above treeline".to_string()]
+        );
+        assert_eq!(av.problems[0].aspects, crate::avalanche::ALL_ASPECTS);
+    }
+
+    #[test]
+    fn parses_euregio_and_at_02_highlights() {
+        let euregio = include_bytes!("../tests/fixtures/caaml_euregio.json");
+        let report = parse(euregio, "AT-07-14-04", 8).expect("EUREGIO report");
+        let AvalancheReport::Detailed(d) = report else {
+            panic!("expected detailed");
+        };
+        let av = d.avalanche.expect("avalanche");
+        assert_eq!(av.level, 3);
+        assert_eq!(av.problems[0].name, "persistent_weak_layers");
+        assert_eq!(av.problems[0].size, "D3");
+
+        let at02 = include_bytes!("../tests/fixtures/caaml_at_02.json");
+        let report = parse(at02, "AT-02-03-01-02", 3).expect("AT-02 report");
+        let AvalancheReport::Detailed(d) = report else {
+            panic!("expected detailed");
+        };
+        let av = d.avalanche.expect("avalanche");
+        assert_eq!(av.level, 3);
+        assert!(av.summary.starts_with("Spontane Lawinen"));
+        assert!(
+            av.summary
+                .contains("Mit Neuschnee und Sturm sind spontane Lawinen möglich.")
+        );
+    }
+
+    #[test]
+    fn rejects_expired_no_rating_and_unknown_region() {
+        let bytes = include_bytes!("../tests/fixtures/caaml_de_by.json");
+        let feed = parse_feed(bytes).unwrap();
+        let stale = Utc.with_ymd_and_hms(2027, 1, 4, 12, 0, 0).single().unwrap();
+        assert!(report_for_region(&feed, "DE-BY-30", 1, stale).is_none());
+        let edge = Utc.with_ymd_and_hms(2027, 1, 3, 16, 0, 0).single().unwrap();
+        assert!(report_for_region(&feed, "DE-BY-30", 1, edge).is_some());
+
+        let no_rating = br#"{"bulletins":[{"validTime":{"endTime":"2027-01-02T16:00:00Z"},"regions":[{"regionID":"X-1","name":"Test"}],"dangerRatings":[{"mainValue":"no_rating"},{"mainValue":"no_snow"}]}]}"#;
+        assert!(parse(no_rating, "X-1", 1).is_none());
+        let unknown = br#"{"bulletins":[{"regions":[{"regionID":"OTHER","name":"Test"}],"dangerRatings":[{"mainValue":"low"}]}]}"#;
+        assert!(parse(unknown, "X-1", 1).is_none());
+        // Unknown region ids return no report, malformed JSON is an error.
+        assert!(parse_feed(b"not json").is_err());
+    }
+
+    #[test]
+    fn formats_problem_and_elevation_labels_at_render_time() {
+        use crate::avalanche::{format_elevation_label, format_problem_name};
+        assert_eq!(format_problem_name("wind_slab"), "Wind slab");
+        assert_eq!(format_problem_name("Storm Slab"), "Storm Slab");
+        assert_eq!(format_problem_name("unknown_token"), "unknown_token");
+        assert_eq!(format_elevation_label("Above treeline"), "Above treeline");
+        assert_eq!(format_elevation_label("> 1500 m"), "> 1500 m");
+        with_lang(Lang::De, || {
+            assert_eq!(format_problem_name("wind_slab"), "Triebschnee");
+            assert_eq!(format_problem_name("new_snow"), "Neuschnee");
+            assert_eq!(
+                format_elevation_label("Above treeline"),
+                "Über der Waldgrenze"
+            );
+            assert_eq!(
+                format_elevation_label("Below treeline"),
+                "Unter der Waldgrenze"
+            );
+            assert_eq!(
+                format_elevation_label("Above treeline (earlier)"),
+                "Über der Waldgrenze (früher)"
+            );
+        });
+    }
+
+    #[test]
+    fn feed_cache_round_trips_minimal_bulletins() {
+        let feed = parse_feed(include_bytes!("../tests/fixtures/caaml_at_08.json")).unwrap();
+        let json = serde_json::to_vec(&feed).unwrap();
+        let decoded: CaamlFeed = serde_json::from_slice(&json).unwrap();
+        assert_eq!(decoded.bulletins.len(), feed.bulletins.len());
+        assert!(report_for_region(&decoded, "AT-08-03-02", 9, winter()).is_some());
+    }
+}

@@ -27,6 +27,7 @@ const VARSOM_NO_LANDSLIDE_EN: &str =
 pub enum AvalancheSource {
     Canada,
     Norway,
+    Alpine(u8),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +119,34 @@ impl AvalancheReport {
                     && d.used_kartverket
         )
     }
+
+    pub fn alpine_attribution(&self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Detailed(d) => match d.source {
+                AvalancheSource::Alpine(service) => {
+                    crate::external_advisories::alpine_attribution(service)
+                }
+                _ => None,
+            },
+            Self::LinkOnly { .. } => None,
+        }
+    }
+}
+
+/// Display name of an Alpine avalanche warning service.
+pub fn alpine_service_name(service: u8) -> &'static str {
+    match service {
+        0 => "SLF / WSL",
+        1 => "LfU Bayern",
+        2 | 8 => "lawinen.report",
+        3 => "Lawinenwarndienst Kärnten",
+        4 => "Lawinenwarndienst Niederösterreich",
+        5 => "Lawinenwarndienst Oberösterreich",
+        6 => "Lawinenwarndienst Salzburg",
+        7 => "Lawinenwarndienst Steiermark",
+        9 => "Lawinenwarndienst Vorarlberg",
+        _ => "Regional avalanche service",
+    }
 }
 
 /// Avalanche danger labels on the five-step EAWS / North American scale.
@@ -173,6 +202,54 @@ pub fn format_aspects(aspects: &str) -> String {
     } else {
         aspects.to_string()
     }
+}
+
+/// Translate a stored EAWS avalanche problem token at render time.
+pub fn format_problem_name(name: &str) -> String {
+    let key = name.trim().to_ascii_lowercase();
+    let msgid = match key.as_str() {
+        "new_snow" => "New snow",
+        "wind_slab" => "Wind slab",
+        "persistent_weak_layers" => "Persistent weak layer",
+        "wet_snow" => "Wet snow",
+        "gliding_snow" => "Gliding snow",
+        "cornices" => "Cornices",
+        "favourable_situation" => "Favourable situation",
+        _ => return name.to_string(),
+    };
+    tr(msgid)
+}
+
+/// Translate a stored canonical elevation or period label at render time.
+pub fn format_elevation_label(label: &str) -> String {
+    if let Some(base) = label.strip_suffix(" (earlier)") {
+        return format!("{}{}", format_elevation_label(base), tr(" (earlier)"));
+    }
+    if let Some(base) = label.strip_suffix(" (later)") {
+        return format!("{}{}", format_elevation_label(base), tr(" (later)"));
+    }
+    match label {
+        "Above treeline" | "Below treeline" | "Morning" | "Afternoon" => tr(label),
+        _ => label.to_string(),
+    }
+}
+
+/// Fetch and parse the structured EAWS CAAML v6 bulletin for an Alpine place.
+pub fn fetch_alpine(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<AvalancheReport>> {
+    let now = Utc::now();
+    if !crate::external_advisories::in_avalanche_season(now) {
+        return Ok(None);
+    }
+    let Some(service) = crate::advisory_data::avalanche_service(lat, lon) else {
+        return Ok(None);
+    };
+    let Some(region_id) = crate::eaws_regions::micro_region_for(service, lat, lon) else {
+        return Ok(None);
+    };
+    let feed = crate::avalanche_caaml::fetch_feed(cache, service)?;
+    Ok(crate::avalanche_caaml::report_for_region(
+        &feed, region_id, service, now,
+    ))
 }
 
 fn strip_tags(input: &str) -> String {
@@ -456,7 +533,7 @@ fn ca_elevations(day: &CaRatingDay) -> Vec<(String, u8)> {
     out
 }
 
-fn ca_aspects(values: &[String]) -> String {
+pub(crate) fn ca_aspects(values: &[String]) -> String {
     const DIRECTIONS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
     let mut seen: Vec<String> = Vec::new();
     for value in values {

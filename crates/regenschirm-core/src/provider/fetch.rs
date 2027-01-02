@@ -670,10 +670,11 @@ pub fn fire_danger(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<FireDa
 }
 
 /// Avalanche or landslide bulletin where the provider offers one (Avalanche
-/// Canada, NVE Varsom); Alpine regions fall back to an offline link-only tile.
+/// Canada, NVE Varsom, Alpine CAAML v6); Alpine regions fall back to an
+/// offline link-only tile when no structured bulletin is active.
 pub fn avalanche(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<AvalancheReport>> {
     let report = match resolve(lat, lon).spec().avalanche {
-        AvalancheHandler::None => None,
+        AvalancheHandler::None => crate::avalanche::fetch_alpine(cache, lat, lon)?,
         AvalancheHandler::Simple(handler) => handler(lat, lon)?,
         AvalancheHandler::WithCache(handler) => handler(cache, lat, lon)?,
     };
