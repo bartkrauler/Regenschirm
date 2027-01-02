@@ -1145,11 +1145,16 @@ fn road_weather_capability_is_dwd_only() {
 }
 
 #[test]
-fn precip_type_radar_capability_is_dwd_only() {
-    let dwd = capabilities(ProviderId::Dwd);
-    assert!(dwd.precip_type_radar);
-    assert!(capabilities_for(52.52, 13.405).precip_type_radar);
-    for id in [ProviderId::OpenMeteo, ProviderId::MeteoSwiss, ProviderId::Smhi, ProviderId::Eccc] {
+fn precip_type_radar_capability_covers_dwd_eccc_and_nws() {
+    for (id, (lat, lon)) in [
+        (ProviderId::Dwd, (52.52, 13.405)),
+        (ProviderId::Eccc, (43.65, -79.38)),
+        (ProviderId::Nws, (40.71, -74.0)),
+    ] {
+        assert!(capabilities(id).precip_type_radar, "{id:?}");
+        assert!(capabilities_for(lat, lon).precip_type_radar, "{id:?}");
+    }
+    for id in [ProviderId::OpenMeteo, ProviderId::MeteoSwiss, ProviderId::Smhi] {
         assert!(!capabilities(id).precip_type_radar, "{id:?}");
     }
     assert!(!capabilities_for(48.8566, 2.3522).precip_type_radar);

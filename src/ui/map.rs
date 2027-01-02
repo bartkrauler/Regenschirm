@@ -28,7 +28,7 @@ use regenschirm_core::road_weather::{self, RoadCluster, RoadStation, RoadStation
 use crate::units::Units;
 use crate::warning_map::WarningMap;
 use adw::prelude::*;
-use regenschirm_core::hymecng;
+use regenschirm_core::precip_type;
 use regenschirm_core::map_layers::{same_instant, timeline_slot_index};
 use regenschirm_core::wind_field::{self, WindGrid};
 use shumate::prelude::*;
@@ -595,9 +595,7 @@ impl MapSection {
         let precip_available = Rc::new(Cell::new(false));
         let precip_toggle = layer_toggle("weather-showers-symbolic", &tr("Precipitation type"), false);
         precip_toggle.set_visible(false);
-        precip_toggle.set_tooltip_text(Some(&format!(
-            "{} · {}", tr("Precipitation type"), hymecng::ATTRIBUTION,
-        )));
+        precip_toggle.set_tooltip_text(Some(&tr("Precipitation type")));
 
         let storm_toggle = layer_toggle("storm-symbolic", &tr("Thunderstorms"), true);
         storm_toggle.connect_toggled({
@@ -1082,15 +1080,6 @@ impl MapSection {
         section.content.append(&storm_monitor_btn);
         let legend_precip = gtk::Box::new(gtk::Orientation::Vertical, 6);
         legend_precip.set_visible(false);
-        {
-            let precip_legend = hymecng::legend();
-            legend_precip.append(&model_legend_for(&precip_legend, units.get().comma));
-            let credit = gtk::Label::new(Some(hymecng::ATTRIBUTION));
-            credit.add_css_class("caption");
-            credit.add_css_class("dim-label");
-            credit.set_xalign(0.0);
-            legend_precip.append(&credit);
-        }
         section.content.append(&legend_precip);
         let precip_note = gtk::Label::new(Some(&tr(
             "Precipitation type is available for past & current radar only",
@@ -2219,6 +2208,13 @@ impl MapSection {
     /// overlay layers for the previous location.
     pub fn set_location(&self, lat: f64, lon: f64) {
         self.location.set(Some((lat, lon)));
+        fill_precip_legend_content(
+            &self.legend_precip,
+            &self.precip_toggle,
+            lat,
+            lon,
+            self.units.get().comma,
+        );
         self.rebuild_layer_buttons(lat, lon);
         self.rebuild_timeline();
         self.recenter_btn.set_sensitive(true);
@@ -2387,7 +2383,7 @@ impl MapSection {
         let this = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let result = gio::spawn_blocking(move || {
-                hymecng::fetch_for_timestamp(lat, lon, radius, Some(&time), 768)
+                precip_type::fetch_for_timestamp(lat, lon, radius, Some(&time), 768)
             })
             .await;
             let loaded = match result {
@@ -3025,6 +3021,36 @@ fn show_storm_monitor(
     page.add(&group);
     win.add(&page);
     win.present(Some(parent));
+}
+
+fn fill_precip_legend_content(
+    box_: &gtk::Box,
+    toggle: &gtk::ToggleButton,
+    lat: f64,
+    lon: f64,
+    comma: bool,
+) {
+    while let Some(child) = box_.first_child() {
+        box_.remove(&child);
+    }
+    let Some(legend) = precip_type::legend_for(lat, lon) else {
+        toggle.set_tooltip_text(Some(&tr("Precipitation type")));
+        return;
+    };
+    let attribution = precip_type::attribution_for(lat, lon).unwrap_or("");
+    toggle.set_tooltip_text(Some(&if attribution.is_empty() {
+        tr("Precipitation type")
+    } else {
+        format!("{} · {attribution}", tr("Precipitation type"))
+    }));
+    box_.append(&model_legend_for(&legend, comma));
+    if !attribution.is_empty() {
+        let credit = gtk::Label::new(Some(attribution));
+        credit.add_css_class("caption");
+        credit.add_css_class("dim-label");
+        credit.set_xalign(0.0);
+        box_.append(&credit);
+    }
 }
 
 fn fill_wind_legend_content(box_: &gtk::Box, units: &Units) {

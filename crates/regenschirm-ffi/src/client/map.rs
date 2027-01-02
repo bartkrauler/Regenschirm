@@ -305,16 +305,19 @@ impl RegenschirmClient {
         })
     }
 
-    /// Localized legend for the DWD HymecNG precipitation-type overlay.
+    /// Localized legend for the active location's precipitation-type overlay.
     pub fn precip_type_legend(&self) -> FfiMapLayerLegend {
         let decimal_comma = self.with_state(|s| s.units.comma);
-        self.with_client_lang(|| {
-            translated_legend_to_ffi(&regenschirm_core::hymecng::legend(), decimal_comma)
-        })
+        let legend = self
+            .loc()
+            .ok()
+            .and_then(|(lat, lon, _)| regenschirm_core::precip_type::legend_for(lat, lon))
+            .unwrap_or_else(regenschirm_core::hymecng::legend);
+        self.with_client_lang(|| translated_legend_to_ffi(&legend, decimal_comma))
     }
 
-    /// Render the HymecNG precipitation-type overlay for a radar slot. Future
-    /// timestamps and non-DWD places return `Ok(None)`.
+    /// Render the precipitation-type overlay for a radar slot. Future
+    /// timestamps and unsupported places return `Ok(None)`.
     pub fn render_precip_type_frame(
         &self,
         time_iso: Option<String>,
@@ -330,7 +333,7 @@ impl RegenschirmClient {
         let radius = self.with_state(|s| {
             regenschirm_core::settings::radar_radius_m(&s.settings.radar_coverage) as f64
         });
-        let frame = regenschirm_core::hymecng::fetch_for_timestamp(
+        let frame = regenschirm_core::precip_type::fetch_for_timestamp(
             lat,
             lon,
             radius,
@@ -351,6 +354,7 @@ impl RegenschirmClient {
                     rgba: img.rgba,
                 },
                 fallback: frame.fallback,
+                attribution: frame.attribution.to_string(),
             }
         }))
     }

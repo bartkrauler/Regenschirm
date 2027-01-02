@@ -375,7 +375,7 @@ pub struct FfiCapabilities {
     pub flood: bool,
     /// DWD SWSMOS road-weather points are available around this location.
     pub road_weather: bool,
-    /// DWD HymecNG precipitation-type overlay is available for past/current radar.
+    /// Precipitation-type radar overlay is available for past/current radar.
     pub precip_type_radar: bool,
     /// DWD WCS 10 m wind field is available for animated wind-flow particles.
     pub wind_particles: bool,
@@ -530,6 +530,7 @@ pub struct FfiStormMonitorEntry {
 pub struct FfiPrecipTypeFrame {
     pub image: FfiRadarOverlayImage,
     pub fallback: bool,
+    pub attribution: String,
 }
 
 #[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
