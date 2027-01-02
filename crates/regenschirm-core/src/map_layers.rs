@@ -14,7 +14,7 @@
 //!   GOES / global longwave infrared satellite imagery.
 //! - NWS NDFD (`digital.weather.gov/ndfd/wms`): temperature, wind barbs, and
 //!   6-hourly QPF.
-//! - JMA Himawari-9 via NASA GIBS (`gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi`):
+//! - JMA Himawari-9 via NASA GIBS (`gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi`):
 //!   Band 13 clean infrared imagery (`Himawari_AHI_Band13_Clean_Infrared`).
 //! - FMI (`openwms.fmi.fi`) only exposes radar layers in GetCapabilities, and
 //!   KNMI shares an anonymous rate-limited quota endpoint, so neither is enabled here.
@@ -109,7 +109,7 @@ pub struct MapLayer {
 
 const DWD_BASE: &str = "https://maps.dwd.de/geoserver/dwd/wms";
 const ECCC_BASE: &str = "https://geo.weather.gc.ca/geomet";
-const GIBS_BASE: &str = "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi";
+const GIBS_BASE: &str = "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi";
 const NOWCOAST_SAT_BASE: &str = "https://nowcoast.noaa.gov/geoserver/observations/satellite/wms";
 const NDFD_BASE: &str = "https://digital.weather.gov/ndfd/wms";
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
@@ -558,7 +558,7 @@ pub const JMA_SATELLITE: MapLayer = MapLayer {
     endpoint: GIBS_BASE,
     layer: "Himawari_AHI_Band13_Clean_Infrared",
     style: "",
-    mercator_bbox: false,
+    mercator_bbox: true,
     supports_time: false,
     step_hours: 0,
     max_hours: 0,
@@ -1507,6 +1507,16 @@ mod tests {
         assert_eq!(west_sat_get("crs"), Some("EPSG:3857"));
         assert_eq!(west_sat_get("layers"), Some("GOES-West_1km_DayVis-NightIR"));
 
+        let himawari = request(
+            &JMA_SATELLITE,
+            "15400000,4100000,15700000,4400000",
+            Some("2026-12-31T12:00:00Z"),
+        );
+        let get_h = |key: &str| himawari.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get_h("crs"), Some("EPSG:3857"));
+        assert_eq!(get_h("layers"), Some("Himawari_AHI_Band13_Clean_Infrared"));
+        assert_eq!(get_h("time"), None);
+
         let nyc = layers(40.71, -74.0);
         assert_eq!(nyc.len(), 4);
         assert_eq!(nyc[0].layer, "goes_longwave_imagery");
@@ -1559,16 +1569,6 @@ mod tests {
         let timed = request(&DWD_TEMP, "51.1,11.2,53.8,15.6", Some("2026-12-27T12:00:00Z"));
         let get_t = |key: &str| timed.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
         assert_eq!(get_t("time"), Some("2026-12-27T12:00:00Z"));
-
-        let himawari = request(
-            &JMA_SATELLITE,
-            "34.0,138.0,37.0,141.0",
-            Some("2026-12-31T12:00:00Z"),
-        );
-        let get_h = |key: &str| himawari.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
-        assert_eq!(get_h("crs"), Some("EPSG:4326"));
-        assert_eq!(get_h("layers"), Some("Himawari_AHI_Band13_Clean_Infrared"));
-        assert_eq!(get_h("time"), None);
         assert_eq!(get_t("styles"), Some("icon_reg025_fd_sl_t2m_wmc_isoarea"));
 
         let offset = request(&DWD_TEMP, "51.1,11.2,53.8,15.6", Some("2026-12-27T13:00:00+01:00"));
