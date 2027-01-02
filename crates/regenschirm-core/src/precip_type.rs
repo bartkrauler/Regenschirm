@@ -7,7 +7,7 @@
 use crate::api::{parse_ts, ApiResult};
 use crate::map_layers::{LegendStop, MapLayerLegend, MapLayerLegendStyle};
 use crate::provider::{cached_get_bytes_if, nws, resolve, wms_mercator_box, ProviderId};
-use crate::radar::{decode_png_rgba, RadarOverlayImage};
+use crate::radar::{overlay_from_png, RadarOverlayImage};
 use chrono::{DateTime, Duration, Utc};
 use std::time::Duration as StdDuration;
 
@@ -138,20 +138,9 @@ fn decode_overlay(
     fallback: bool,
     attribution: &'static str,
 ) -> ApiResult<PrecipTypeFrame> {
-    let (width, height, rgba) = decode_png_rgba(bytes)?;
-    Ok(PrecipTypeFrame {
-        image: RadarOverlayImage {
-            width,
-            height,
-            north: bounds.0,
-            south: bounds.1,
-            west: bounds.2,
-            east: bounds.3,
-            rgba,
-        },
-        fallback,
-        attribution,
-    })
+    let image = overlay_from_png(bytes, bounds.0, bounds.1, bounds.2, bounds.3, true)
+        .ok_or_else(|| "invalid precipitation-type PNG".to_string())?;
+    Ok(PrecipTypeFrame { image, fallback, attribution })
 }
 
 fn fetch_wms_with_fallback(
@@ -376,6 +365,9 @@ mod tests {
         assert!(recent.fallback);
         assert_eq!(recent.attribution, ECCC_ATTRIBUTION);
         assert!(recent.image.width > 0 && recent.image.height > 0);
+        assert_eq!(recent.image.rgba[3], 191);
+        assert_eq!(recent.image.rgba[7], 0);
+        assert_eq!(recent.image.rgba[11], 95);
 
         // Older slot (30 min old): XML ServiceException must NOT silently show latest.
         let older = fetch_wms_with_fallback(

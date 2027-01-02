@@ -386,7 +386,7 @@ fun RadarCard(
         mutableStateOf(mapShowWarnings && hasWarnings)
     }
     var showPrecipType by remember(hasPrecipType) { mutableStateOf(false) }
-    var precipLegend by remember(hasPrecipType) { mutableStateOf<FfiMapLayerLegend?>(null) }
+    var precipLegend by remember(hasPrecipType, lat, lon) { mutableStateOf<FfiMapLayerLegend?>(null) }
     var showWindFlow by remember(hasWindFlow) { mutableStateOf(false) }
     var windLegend by remember(hasWindFlow) { mutableStateOf<FfiMapLayerLegend?>(null) }
     var windBands by remember(hasWindFlow) { mutableStateOf<List<FfiWindSpeedBand>>(emptyList()) }
