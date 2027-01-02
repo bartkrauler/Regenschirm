@@ -16,6 +16,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub(crate) const CAAML_MAX_BYTES: usize = 6 * 1024 * 1024;
+const EMPTY_FEED_TTL_SECS: i64 = 15 * 60;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct CaamlFeed {
@@ -208,7 +209,7 @@ fn bound_display(value: &str) -> String {
     if is_treeline(value) {
         "treeline".to_string()
     } else if let Some(number) = parse_number(value) {
-        fmt_number(number)
+        format!("{} m", fmt_number(number))
     } else {
         value.trim().to_string()
     }
@@ -470,6 +471,7 @@ pub(crate) fn report_for_region(
         return None;
     }
     let mut fallback = None;
+    let mut has_active_unrated = false;
     for bulletin in &feed.bulletins {
         if bulletin
             .end_time
@@ -484,15 +486,21 @@ pub(crate) fn report_for_region(
         else {
             continue;
         };
-        let Some(level) = bulletin.level else {
-            continue;
-        };
         let active = bulletin.start_time.is_none_or(|start| start <= now)
             && bulletin.end_time.is_none_or(|end| now <= end);
+        let Some(level) = bulletin.level else {
+            if active {
+                has_active_unrated = true;
+            }
+            continue;
+        };
         if active {
             return Some(bulletin_report(bulletin, region, level, service));
         }
         fallback.get_or_insert((bulletin, region, level));
+    }
+    if has_active_unrated {
+        return None;
     }
     fallback.map(|(bulletin, region, level)| bulletin_report(bulletin, region, level, service))
 }
@@ -547,7 +555,28 @@ fn caaml_url(service: u8, code: &str) -> Option<String> {
     })
 }
 
-pub(crate) fn fetch_feed(cache: &Cache, service: u8) -> ApiResult<CaamlFeed> {
+fn load_cached_feed(cache: &Cache, key: &str, now: DateTime<Utc>) -> Option<CaamlFeed> {
+    let (feed, saved_at) =
+        cache.load_named::<CaamlFeed>(key, crate::ttl::AVALANCHE_TTL_SECS as i64)?;
+    let saved: DateTime<Utc> = saved_at.into();
+    if feed.bulletins.is_empty() {
+        if (now - saved).num_seconds() > EMPTY_FEED_TTL_SECS {
+            return None;
+        }
+    } else {
+        let max_end = feed.bulletins.iter().filter_map(|b| b.end_time).max();
+        if max_end.is_some_and(|end| saved <= end && end < now) {
+            return None;
+        }
+    }
+    Some(feed)
+}
+
+pub(crate) fn fetch_feed(
+    cache: &Cache,
+    service: u8,
+    now: DateTime<Utc>,
+) -> ApiResult<CaamlFeed> {
     let Some(code) = language_code(service, lang()) else {
         return Ok(CaamlFeed::default());
     };
@@ -556,9 +585,7 @@ pub(crate) fn fetch_feed(cache: &Cache, service: u8) -> ApiResult<CaamlFeed> {
     } else {
         format!("caaml_{service}_{code}")
     };
-    if let Some((feed, _)) =
-        cache.load::<CaamlFeed>(&key, 0.0, 0.0, crate::ttl::AVALANCHE_TTL_SECS as i64)
-    {
+    if let Some(feed) = load_cached_feed(cache, &key, now) {
         return Ok(feed);
     }
     let Some(url) = caaml_url(service, code) else {
@@ -566,11 +593,11 @@ pub(crate) fn fetch_feed(cache: &Cache, service: u8) -> ApiResult<CaamlFeed> {
     };
     let Some(bytes) = get_bytes_url_optional(&url, &[], CAAML_MAX_BYTES as u64)? else {
         let feed = CaamlFeed::default();
-        cache.save(&key, 0.0, 0.0, &feed);
+        cache.save_named(&key, &feed);
         return Ok(feed);
     };
     let feed = parse_feed(&bytes)?;
-    cache.save(&key, 0.0, 0.0, &feed);
+    cache.save_named(&key, &feed);
     Ok(feed)
 }
 
@@ -727,7 +754,9 @@ mod tests {
             {"validTime":{"startTime":"2027-01-02T07:00:00Z","endTime":"2027-01-02T16:00:00Z"},"regions":[{"regionID":"X-1","name":"One"}],"dangerRatings":[{"mainValue":"no_rating"}]},
             {"validTime":{"startTime":"2027-01-02T07:00:00Z","endTime":"2027-01-02T16:00:00Z"},"regions":[{"regionID":"X-1","name":"One"}],"dangerRatings":[{"mainValue":"moderate"}]},
             {"validTime":{"startTime":"2027-01-02T16:00:00Z","endTime":"2027-01-03T16:00:00Z"},"regions":[{"regionID":"X-2","name":"Two"}],"dangerRatings":[{"mainValue":"low"}]},
-            {"validTime":{"startTime":"2027-01-02T07:00:00Z","endTime":"2027-01-02T16:00:00Z"},"regions":[{"regionID":"X-2","name":"Two"}],"dangerRatings":[{"mainValue":"considerable"}]}
+            {"validTime":{"startTime":"2027-01-02T07:00:00Z","endTime":"2027-01-02T16:00:00Z"},"regions":[{"regionID":"X-2","name":"Two"}],"dangerRatings":[{"mainValue":"considerable"}]},
+            {"validTime":{"startTime":"2027-01-02T05:00:00Z","endTime":"2027-01-02T10:00:00Z"},"regions":[{"regionID":"X-3","name":"Three"}],"dangerRatings":[{"mainValue":"moderate"}]},
+            {"validTime":{"startTime":"2027-01-02T11:00:00Z","endTime":"2027-01-02T16:00:00Z"},"regions":[{"regionID":"X-3","name":"Three"}],"dangerRatings":[{"mainValue":"no_rating"}]}
         ]}"#;
         let feed = parse_feed(bytes).unwrap();
         let AvalancheReport::Detailed(one) =
@@ -742,6 +771,7 @@ mod tests {
             panic!("expected detailed");
         };
         assert_eq!(two.avalanche.unwrap().level, 3);
+        assert!(report_for_region(&feed, "X-3", 1, winter()).is_none());
     }
 
     #[test]
@@ -750,11 +780,27 @@ mod tests {
         assert_eq!(format_problem_name("wind_slab"), "Wind slab");
         assert_eq!(format_problem_name("Storm Slab"), "Storm Slab");
         assert_eq!(format_problem_name("unknown_token"), "unknown_token");
+        assert_eq!(
+            format_problem_name("no_distinct_avalanche_problem"),
+            "No distinct avalanche problem"
+        );
+        assert_eq!(
+            format_elevation_label("treeline–2400 m"),
+            "Treeline–2400 m"
+        );
+        assert_eq!(
+            format_elevation_label("1600 m–treeline"),
+            "1600 m–Treeline"
+        );
         assert_eq!(format_elevation_label("Above treeline"), "Above treeline");
         assert_eq!(format_elevation_label("> 1500 m"), "> 1500 m");
         with_lang(Lang::De, || {
             assert_eq!(format_problem_name("wind_slab"), "Triebschnee");
             assert_eq!(format_problem_name("new_snow"), "Neuschnee");
+            assert_eq!(
+                format_problem_name("no_distinct_avalanche_problem"),
+                "Kein ausgeprägtes Lawinenproblem"
+            );
             assert_eq!(
                 format_elevation_label("Above treeline"),
                 "Über der Waldgrenze"
@@ -764,10 +810,79 @@ mod tests {
                 "Unter der Waldgrenze"
             );
             assert_eq!(
+                format_elevation_label("treeline–2400 m"),
+                "Waldgrenze–2400 m"
+            );
+            assert_eq!(
+                format_elevation_label("1600 m–treeline"),
+                "1600 m–Waldgrenze"
+            );
+            assert_eq!(
                 format_elevation_label("Above treeline (earlier)"),
                 "Über der Waldgrenze (Morgens)"
             );
+            assert_eq!(
+                format_elevation_label("treeline–2400 m (earlier)"),
+                "Waldgrenze–2400 m (Morgens)"
+            );
         });
+    }
+
+    #[test]
+    fn formats_mixed_treeline_and_numeric_elevation_bounds() {
+        let lower_treeline = RawElevation {
+            lower_bound: Some("treeline".into()),
+            upper_bound: Some("2400".into()),
+        };
+        assert_eq!(elevation_label(Some(&lower_treeline)), "treeline–2400 m");
+        let upper_treeline = RawElevation {
+            lower_bound: Some("1600".into()),
+            upper_bound: Some("treeline".into()),
+        };
+        assert_eq!(elevation_label(Some(&upper_treeline)), "1600 m–treeline");
+    }
+
+    #[test]
+    fn load_cached_feed_expires_after_bulletin_end_and_short_empty_ttl() {
+        use std::time::{Duration as StdDuration, SystemTime};
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-caaml-cache-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::new(dir.clone());
+        let key = "caaml_test";
+        let make_feed = |end_time| CaamlFeed {
+            bulletins: vec![CaamlBulletin {
+                start_time: None,
+                end_time,
+                regions: Vec::new(),
+                level: Some(2),
+                elevations: Vec::new(),
+                problems: Vec::new(),
+                summary: String::new(),
+            }],
+        };
+
+        let saved_sys = SystemTime::now() - StdDuration::from_secs(600);
+        let saved: DateTime<Utc> = saved_sys.into();
+        let now = saved + Duration::seconds(900);
+        cache.save_named_at(key, saved_sys, &make_feed(Some(saved + Duration::minutes(5))));
+        assert!(load_cached_feed(&cache, key, now).is_none());
+        cache.save_named_at(key, saved_sys, &make_feed(Some(now + Duration::minutes(5))));
+        assert!(load_cached_feed(&cache, key, now).is_some());
+
+        let empty = CaamlFeed::default();
+        let saved_20m = SystemTime::now() - StdDuration::from_secs(20 * 60);
+        let saved_20m_dt: DateTime<Utc> = saved_20m.into();
+        cache.save_named_at(key, saved_20m, &empty);
+        assert!(load_cached_feed(&cache, key, saved_20m_dt + Duration::minutes(20)).is_none());
+        let saved_5m = SystemTime::now() - StdDuration::from_secs(5 * 60);
+        let saved_5m_dt: DateTime<Utc> = saved_5m.into();
+        cache.save_named_at(key, saved_5m, &empty);
+        assert!(load_cached_feed(&cache, key, saved_5m_dt + Duration::minutes(5)).is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -2129,6 +2129,12 @@ msgstr "Snøoverheng"
 msgid "Favourable situation"
 msgstr "Gunstig situasjon"
 
+msgid "No distinct avalanche problem"
+msgstr "Intet tydelig skredproblem"
+
+msgid "Treeline"
+msgstr "Tregrense"
+
 msgid "Above treeline"
 msgstr "Over tregrensen"
 

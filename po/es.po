@@ -2130,6 +2130,12 @@ msgstr "Cornisas"
 msgid "Favourable situation"
 msgstr "Situación favorable"
 
+msgid "No distinct avalanche problem"
+msgstr "Sin problema de aludes definido"
+
+msgid "Treeline"
+msgstr "Límite de vegetación"
+
 msgid "Above treeline"
 msgstr "Por encima del límite de vegetación"
 

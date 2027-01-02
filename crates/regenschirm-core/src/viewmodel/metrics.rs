@@ -252,7 +252,8 @@ pub fn description_for_with_source(
             Some(crate::provider::ProviderId::Dwd)
             | Some(crate::provider::ProviderId::MeteoSwiss)
             | Some(crate::provider::ProviderId::GeoSphere)
-            | Some(crate::provider::ProviderId::Dpc) => tr("The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."),
+            | Some(crate::provider::ProviderId::Dpc)
+            | Some(crate::provider::ProviderId::OpenMeteo) => tr("The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."),
             _ => tr("In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."),
         };
     }

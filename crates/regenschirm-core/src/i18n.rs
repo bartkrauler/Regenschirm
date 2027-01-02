@@ -247,8 +247,10 @@ mod tests {
             "Gliding snow",
             "Cornices",
             "Favourable situation",
+            "No distinct avalanche problem",
             "Above treeline",
             "Below treeline",
+            "Treeline",
             "Morning",
             "Afternoon",
         ];

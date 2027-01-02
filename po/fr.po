@@ -2129,6 +2129,12 @@ msgstr "Corniches"
 msgid "Favourable situation"
 msgstr "Situation favorable"
 
+msgid "No distinct avalanche problem"
+msgstr "Pas de problème avalancheux marqué"
+
+msgid "Treeline"
+msgstr "Limite des arbres"
+
 msgid "Above treeline"
 msgstr "Au-dessus de la limite des arbres"
 

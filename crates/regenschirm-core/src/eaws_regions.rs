@@ -9,19 +9,14 @@
 //! polygon a u16 ring count and per ring a u16 point count of `(i32 lat,
 //! i32 lon)` at 1/100000 degrees.
 
-use crate::storms::point_in_ring;
+use crate::advisory_data::{
+    Cursor, Poly, dist_km, in_bbox, in_poly, poly_from_rings, read_ring,
+};
 use std::io::Read;
 use std::sync::OnceLock;
 
 const DATA: &[u8] = include_bytes!("eaws_regions.bin");
-const SCALE: f64 = 100000.0;
 const BORDER_FALLBACK_KM: f64 = 5.0;
-
-struct Poly {
-    /// `(min_lat, max_lat, min_lon, max_lon)`.
-    bbox: (f64, f64, f64, f64),
-    rings: Vec<Vec<(f64, f64)>>,
-}
 
 struct Region {
     service: u8,
@@ -36,60 +31,12 @@ struct Data {
     regions: Vec<Region>,
 }
 
-struct Cursor<'a> {
-    data: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> Cursor<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let end = self.pos.checked_add(n)?;
-        let slice = self.data.get(self.pos..end)?;
-        self.pos = end;
-        Some(slice)
-    }
-
-    fn u8(&mut self) -> Option<u8> {
-        self.take(1).map(|b| b[0])
-    }
-
-    fn u16(&mut self) -> Option<u16> {
-        Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
-    }
-
-    fn i32(&mut self) -> Option<i32> {
-        Some(i32::from_le_bytes(self.take(4)?.try_into().ok()?))
-    }
-}
-
-fn read_point(cur: &mut Cursor) -> Option<(f64, f64)> {
-    let lat = f64::from(cur.i32()?) / SCALE;
-    let lon = f64::from(cur.i32()?) / SCALE;
-    Some((lat, lon))
-}
-
-fn point_bbox(points: impl Iterator<Item = (f64, f64)>) -> (f64, f64, f64, f64) {
-    let mut bbox = (
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-    );
-    for (lat, lon) in points {
-        bbox.0 = bbox.0.min(lat);
-        bbox.1 = bbox.1.max(lat);
-        bbox.2 = bbox.2.min(lon);
-        bbox.3 = bbox.3.max(lon);
-    }
-    bbox
-}
-
 fn union_bbox(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
     (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3))
 }
 
 fn parse(raw: &[u8]) -> Option<Data> {
-    let mut cur = Cursor { data: raw, pos: 0 };
+    let mut cur = Cursor::new(raw);
     if cur.take(4)? != b"EAW1" || cur.u16()? != 1 {
         return None;
     }
@@ -105,15 +52,9 @@ fn parse(raw: &[u8]) -> Option<Data> {
             let ring_count = cur.u16()? as usize;
             let mut rings = Vec::with_capacity(ring_count);
             for _ in 0..ring_count {
-                let n = cur.u16()? as usize;
-                let mut ring = Vec::with_capacity(n);
-                for _ in 0..n {
-                    ring.push(read_point(&mut cur)?);
-                }
-                rings.push(ring);
+                rings.push(read_ring(&mut cur)?);
             }
-            let bbox = point_bbox(rings.iter().flatten().copied());
-            polys.push(Poly { bbox, rings });
+            polys.push(poly_from_rings(rings));
         }
         if polys.is_empty() {
             return None;
@@ -131,7 +72,7 @@ fn parse(raw: &[u8]) -> Option<Data> {
             polys,
         });
     }
-    if cur.pos != raw.len() {
+    if cur.pos() != raw.len() {
         return None;
     }
     Some(Data { regions })
@@ -149,28 +90,6 @@ fn load() -> &'static Data {
     })
 }
 
-fn in_bbox(bbox: (f64, f64, f64, f64), lat: f64, lon: f64) -> bool {
-    (bbox.0..=bbox.1).contains(&lat) && (bbox.2..=bbox.3).contains(&lon)
-}
-
-fn in_poly(poly: &Poly, lat: f64, lon: f64) -> bool {
-    if !in_bbox(poly.bbox, lat, lon) {
-        return false;
-    }
-    poly.rings
-        .iter()
-        .filter(|ring| point_in_ring(lat, lon, ring))
-        .count()
-        % 2
-        == 1
-}
-
-fn dist_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let dy = (lat1 - lat2) * 111.32;
-    let dx = (lon1 - lon2) * 111.32 * ((lat1 + lat2) * 0.5).to_radians().cos();
-    dx.hypot(dy)
-}
-
 fn bbox_distance_km(bbox: (f64, f64, f64, f64), lat: f64, lon: f64) -> f64 {
     let dlat = (bbox.0 - lat).max(lat - bbox.1).max(0.0);
     let dlon = (bbox.2 - lon).max(lon - bbox.3).max(0.0);
@@ -184,7 +103,7 @@ pub(crate) fn micro_region_for(service: u8, lat: f64, lon: f64) -> Option<&'stat
     }
     let data = load();
     for region in &data.regions {
-        if region.service != service || !in_bbox(region.bbox, lat, lon) {
+        if region.service != service || !in_bbox(region.bbox, lat, lon, 0.0, 0.0) {
             continue;
         }
         if region.polys.iter().any(|poly| in_poly(poly, lat, lon)) {

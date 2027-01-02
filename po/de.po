@@ -2126,6 +2126,12 @@ msgstr "Wechten"
 msgid "Favourable situation"
 msgstr "Günstige Situation"
 
+msgid "No distinct avalanche problem"
+msgstr "Kein ausgeprägtes Lawinenproblem"
+
+msgid "Treeline"
+msgstr "Waldgrenze"
+
 msgid "Above treeline"
 msgstr "Über der Waldgrenze"
 

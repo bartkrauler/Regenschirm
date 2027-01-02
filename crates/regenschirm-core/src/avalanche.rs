@@ -215,6 +215,7 @@ pub fn format_problem_name(name: &str) -> String {
         "gliding_snow" => "Gliding snow",
         "cornices" => "Cornices",
         "favourable_situation" => "Favourable situation",
+        "no_distinct_avalanche_problem" => "No distinct avalanche problem",
         _ => return name.to_string(),
     };
     tr(msgid)
@@ -228,7 +229,13 @@ pub fn format_elevation_label(label: &str) -> String {
     if let Some(base) = label.strip_suffix(" (later)") {
         return format!("{} ({})", format_elevation_label(base), tr("Afternoon"));
     }
+    if let Some((lo, hi)) = label.split_once('–') {
+        let lo = if lo == "treeline" { tr("Treeline") } else { lo.to_string() };
+        let hi = if hi == "treeline" { tr("Treeline") } else { hi.to_string() };
+        return format!("{lo}–{hi}");
+    }
     match label {
+        "treeline" => tr("Treeline"),
         "Above treeline" | "Below treeline" | "Morning" | "Afternoon" => tr(label),
         _ => label.to_string(),
     }
@@ -246,7 +253,7 @@ pub fn fetch_alpine(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<Avala
     let Some(region_id) = crate::eaws_regions::micro_region_for(service, lat, lon) else {
         return Ok(None);
     };
-    let feed = crate::avalanche_caaml::fetch_feed(cache, service)?;
+    let feed = crate::avalanche_caaml::fetch_feed(cache, service, now)?;
     Ok(crate::avalanche_caaml::report_for_region(
         &feed, region_id, service, now,
     ))
