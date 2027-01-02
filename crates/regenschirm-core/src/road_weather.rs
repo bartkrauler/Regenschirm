@@ -1,7 +1,8 @@
-//! DWD SWSMOS road-weather stations: station catalog and hourly forecasts
-//! from `opendata.dwd.de/weather/local_forecasts/swsmos/`.
+//! Road-weather stations: DWD SWSMOS (Germany) station catalog and hourly
+//! forecasts from `opendata.dwd.de/weather/local_forecasts/swsmos/`, plus live
+//! Fintraffic Digitraffic (Finland) observations from `tie.digitraffic.fi`.
 //!
-//! Both feeds are bzip2-compressed CSV. The forecast has ~310k rows (~20 MB
+//! Both DWD feeds are bzip2-compressed CSV. The forecast has ~310k rows (~20 MB
 //! uncompressed), so it is decompressed and parsed as a bounded stream and
 //! only the next 48 hours per station are kept in a process-wide cache.
 
@@ -10,12 +11,14 @@ use crate::i18n::{tr, tr_fmt};
 use crate::units::Units;
 use bzip2_rs::DecoderReader;
 use chrono::{DateTime, Duration, Utc};
+use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Cursor, Read};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration as StdDuration, Instant};
 
 pub const ATTRIBUTION: &str = "DWD SWSMOS";
+pub const DIGITRAFFIC_ATTRIBUTION: &str = "Fintraffic Digitraffic (CC BY 4.0)";
 const BASE_URL: &str = "https://opendata.dwd.de/weather/local_forecasts/swsmos/";
 const CATALOG_URL: &str =
     "https://opendata.dwd.de/weather/local_forecasts/swsmos/swsKatalog.csv.bz2";
@@ -28,6 +31,14 @@ const CATALOG_TTL: StdDuration = StdDuration::from_secs(24 * 60 * 60);
 const FORECAST_TTL: StdDuration = StdDuration::from_secs(60 * 60);
 const DE_LAT: (f64, f64) = (47.2, 55.1);
 const DE_LON: (f64, f64) = (5.8, 15.1);
+const FI_LAT: (f64, f64) = (59.5, 70.2);
+const FI_LON: (f64, f64) = (18.4, 31.6);
+const DIGITRAFFIC_CATALOG_URL: &str = "https://tie.digitraffic.fi/api/weather/v2/stations";
+const DIGITRAFFIC_DATA_URL: &str = "https://tie.digitraffic.fi/api/weather/v2/stations/data";
+const DIGITRAFFIC_CATALOG_BODY_LIMIT: u64 = 1024 * 1024;
+const DIGITRAFFIC_DATA_BODY_LIMIT: u64 = 16 * 1024 * 1024;
+const DIGITRAFFIC_CATALOG_TTL: StdDuration = StdDuration::from_secs(24 * 60 * 60);
+const DIGITRAFFIC_DATA_TTL: StdDuration = StdDuration::from_secs(300);
 const MAX_CLUSTERS: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +187,48 @@ pub struct RoadStationDetail {
     pub current_risk: IceRisk,
     pub current_condition: RoadCondition,
     pub hours: Vec<RoadHour>,
+    pub current: Option<RoadObservation>,
+    pub attribution: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoadObservation {
+    pub timestamp: String,
+    pub road_temp_c: Option<f64>,
+    pub air_temp_c: Option<f64>,
+    pub dew_point_c: Option<f64>,
+    pub friction: Option<f64>,
+    pub precip_rate_mm_h: Option<f64>,
+    pub precip_is_snow: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoadObservationText {
+    pub time_text: String,
+    pub road_temp_text: Option<String>,
+    pub air_temp_text: Option<String>,
+    pub dew_point_text: Option<String>,
+    pub friction_text: Option<String>,
+    pub precip_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoadClusterResult {
+    pub clusters: Vec<RoadCluster>,
+    pub attribution: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DigitrafficStationData {
+    pub timestamp: String,
+    pub road_temp_c: Option<f64>,
+    pub air_temp_c: Option<f64>,
+    pub dew_point_c: Option<f64>,
+    pub friction: Option<f64>,
+    pub precip_rate_mm_h: Option<f64>,
+    pub precip_is_snow: bool,
+    pub condition: RoadCondition,
+    pub risk: IceRisk,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -185,25 +238,50 @@ pub struct ForecastSnapshot {
 
 type CatalogCache = Option<(Instant, Arc<Vec<RoadStation>>)>;
 type ForecastCache = Option<(Instant, Arc<ForecastSnapshot>)>;
+type DigitrafficCatalogCache = Option<(Instant, Arc<Vec<RoadStation>>)>;
+type DigitrafficDataCache = Option<(Instant, Arc<HashMap<String, DigitrafficStationData>>)>;
 static CATALOG_CACHE: LazyLock<Mutex<CatalogCache>> = LazyLock::new(|| Mutex::new(None));
 static FORECAST_CACHE: LazyLock<Mutex<ForecastCache>> = LazyLock::new(|| Mutex::new(None));
+static DIGITRAFFIC_CATALOG_CACHE: LazyLock<Mutex<DigitrafficCatalogCache>> =
+    LazyLock::new(|| Mutex::new(None));
+static DIGITRAFFIC_DATA_CACHE: LazyLock<Mutex<DigitrafficDataCache>> =
+    LazyLock::new(|| Mutex::new(None));
 
-/// True when the viewport overlaps the German SWSMOS coverage box.
-pub fn available_in_bbox(north: f64, south: f64, west: f64, east: f64) -> bool {
+fn bbox_overlaps(
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+    lat_range: (f64, f64),
+    lon_range: (f64, f64),
+) -> bool {
     if ![north, south, west, east].iter().all(|v| v.is_finite()) {
         return false;
     }
     let lat_lo = south.min(north).clamp(-90.0, 90.0);
     let lat_hi = south.max(north).clamp(-90.0, 90.0);
-    if lat_hi < DE_LAT.0 || lat_lo > DE_LAT.1 {
+    if lat_hi < lat_range.0 || lat_lo > lat_range.1 {
         return false;
     }
-    let overlaps_lon = |lo: f64, hi: f64| hi >= DE_LON.0 && lo <= DE_LON.1;
+    let overlaps_lon = |lo: f64, hi: f64| hi >= lon_range.0 && lo <= lon_range.1;
     if west <= east {
         overlaps_lon(west, east)
     } else {
         overlaps_lon(west, 180.0) || overlaps_lon(-180.0, east)
     }
+}
+
+fn overlaps_de(north: f64, south: f64, west: f64, east: f64) -> bool {
+    bbox_overlaps(north, south, west, east, DE_LAT, DE_LON)
+}
+
+fn overlaps_fi(north: f64, south: f64, west: f64, east: f64) -> bool {
+    bbox_overlaps(north, south, west, east, FI_LAT, FI_LON)
+}
+
+/// True when the viewport overlaps the German or Finnish road-weather box.
+pub fn available_in_bbox(north: f64, south: f64, west: f64, east: f64) -> bool {
+    overlaps_de(north, south, west, east) || overlaps_fi(north, south, west, east)
 }
 
 fn point_in_bbox(lat: f64, lon: f64, north: f64, south: f64, west: f64, east: f64) -> bool {
@@ -281,6 +359,306 @@ fn parse_decimal(raw: &str) -> Option<f64> {
     }
     let normalized = value.replace(',', ".");
     normalized.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+// ---- Fintraffic Digitraffic (Finland) ----
+
+#[derive(Deserialize)]
+struct DigitrafficCatalog {
+    #[serde(default)]
+    features: Vec<DigitrafficFeature>,
+}
+
+#[derive(Deserialize)]
+struct DigitrafficFeature {
+    #[serde(default)]
+    id: Option<serde_json::Value>,
+    #[serde(default)]
+    geometry: Option<DigitrafficGeometry>,
+    #[serde(default)]
+    properties: Option<DigitrafficProperties>,
+}
+
+#[derive(Deserialize)]
+struct DigitrafficGeometry {
+    #[serde(default)]
+    coordinates: Vec<Option<f64>>,
+}
+
+#[derive(Deserialize)]
+struct DigitrafficProperties {
+    #[serde(default)]
+    id: Option<serde_json::Value>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default, rename = "collectionStatus")]
+    collection_status: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DigitrafficData {
+    #[serde(default, rename = "dataUpdatedTime")]
+    data_updated_time: Option<String>,
+    #[serde(default)]
+    stations: Vec<DigitrafficDataStation>,
+}
+
+#[derive(Deserialize)]
+struct DigitrafficDataStation {
+    #[serde(default)]
+    id: Option<serde_json::Value>,
+    #[serde(default, rename = "dataUpdatedTime")]
+    data_updated_time: Option<String>,
+    #[serde(default, rename = "sensorValues")]
+    sensor_values: Vec<DigitrafficSensor>,
+}
+
+#[derive(Deserialize)]
+struct DigitrafficSensor {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default, rename = "measuredTime")]
+    measured_time: Option<String>,
+    #[serde(default)]
+    value: Option<f64>,
+}
+
+fn digitraffic_id(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        _ => None,
+    }
+}
+
+/// Parse the Digitraffic v2 station catalog GeoJSON, keeping active
+/// (`GATHERING`) stations with `fi:`-prefixed IDs.
+pub fn parse_digitraffic_catalog(bytes: &[u8]) -> ApiResult<Vec<RoadStation>> {
+    let catalog: DigitrafficCatalog = serde_json::from_slice(bytes)
+        .map_err(|e| format!("digitraffic catalog parse: {e}"))?;
+    let mut stations = Vec::new();
+    for feature in catalog.features {
+        let Some(props) = feature.properties else { continue };
+        if props.collection_status.as_deref() != Some("GATHERING") {
+            continue;
+        }
+        let Some(id) = feature
+            .id
+            .as_ref()
+            .and_then(digitraffic_id)
+            .or_else(|| props.id.as_ref().and_then(digitraffic_id))
+        else {
+            continue;
+        };
+        let Some(geometry) = feature.geometry else { continue };
+        let Some(lon) = geometry.coordinates.first().copied().flatten() else { continue };
+        let Some(lat) = geometry.coordinates.get(1).copied().flatten() else { continue };
+        if !lat.is_finite() || !lon.is_finite() {
+            continue;
+        }
+        let elevation_m = geometry
+            .coordinates
+            .get(2)
+            .copied()
+            .flatten()
+            .filter(|e| e.is_finite() && *e > 0.0);
+        let name = props
+            .name
+            .unwrap_or_default()
+            .replace('_', " ")
+            .trim()
+            .to_string();
+        stations.push(RoadStation {
+            id: format!("fi:{id}"),
+            name,
+            road_type: None,
+            surface: None,
+            lat,
+            lon,
+            elevation_m,
+        });
+    }
+    Ok(stations)
+}
+
+fn digitraffic_condition(code: i64) -> Option<RoadCondition> {
+    match code {
+        0 => None,
+        1 => Some(RoadCondition::Dry),
+        2 | 3 | 4 | 8 => Some(RoadCondition::Wet),
+        5 => Some(RoadCondition::Hoarfrost),
+        6 | 9 => Some(RoadCondition::SnowSlush),
+        7 => Some(RoadCondition::Ice),
+        other if (1..=255).contains(&other) => Some(RoadCondition::Unknown(other as u8)),
+        _ => None,
+    }
+}
+
+fn condition_rank(condition: RoadCondition) -> u8 {
+    match condition {
+        RoadCondition::Unknown(_) => 0,
+        RoadCondition::Dry => 1,
+        RoadCondition::Wet => 2,
+        RoadCondition::SnowSlush => 3,
+        RoadCondition::Hoarfrost => 4,
+        RoadCondition::Ice => 5,
+        RoadCondition::FreezingRain => 6,
+    }
+}
+
+fn worse_condition(current: Option<RoadCondition>, next: RoadCondition) -> Option<RoadCondition> {
+    match current {
+        Some(cur) if condition_rank(cur) >= condition_rank(next) => Some(cur),
+        _ => Some(next),
+    }
+}
+
+/// Parse the Digitraffic v2 bulk observations into per-station live data,
+/// keyed by the `fi:<id>` RoadStation ID.
+pub fn parse_digitraffic_observations(
+    bytes: &[u8],
+) -> ApiResult<HashMap<String, DigitrafficStationData>> {
+    let data: DigitrafficData = serde_json::from_slice(bytes)
+        .map_err(|e| format!("digitraffic data parse: {e}"))?;
+    let mut out = HashMap::new();
+    for station in data.stations {
+        let Some(id) = station.id.as_ref().and_then(digitraffic_id) else { continue };
+        let mut latest: HashMap<String, (String, f64)> = HashMap::new();
+        let mut latest_ts: Option<String> = None;
+        for sensor in &station.sensor_values {
+            let Some(name) = sensor.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) else {
+                continue;
+            };
+            let Some(value) = sensor.value.filter(|v| v.is_finite()) else { continue };
+            if let Some(ts) = sensor.measured_time.as_deref().filter(|t| !t.is_empty())
+                && latest_ts.as_deref().is_none_or(|cur| ts > cur)
+            {
+                latest_ts = Some(ts.to_string());
+            }
+            let time = sensor.measured_time.clone().unwrap_or_default();
+            match latest.get(name) {
+                Some((prev, _)) if prev.as_str() > time.as_str() => {}
+                _ => {
+                    latest.insert(name.to_string(), (time, value));
+                }
+            }
+        }
+        let sensor = |name: &str| latest.get(name).map(|(_, v)| *v);
+        let min_valid = |names: &[&str], ok: &dyn Fn(f64) -> bool| -> Option<f64> {
+            names
+                .iter()
+                .filter_map(|name| sensor(name))
+                .filter(|v| ok(*v))
+                .reduce(f64::min)
+        };
+
+        let road_temp_c = min_valid(&["TIE_1", "TIE_2", "TIE_3", "TIE_4"], &|_| true);
+        let air_temp_c = sensor("ILMA");
+        let dew_point_c = sensor("KASTEPISTE");
+        let friction = min_valid(&["KITKA1", "KITKA2"], &|v| v > 0.0 && v <= 1.0).or_else(|| {
+            min_valid(&["KITKA1_LUKU", "KITKA2_LUKU"], &|v| v > 0.0 && v <= 1.0)
+        });
+        let precip_rate_mm_h = sensor("SADE_INTENSITEETTI").filter(|v| *v > 0.0);
+        let precip_is_snow = sensor("SADE").is_some_and(|v| (4.0..=6.0).contains(&v));
+
+        let mut worst_condition: Option<RoadCondition> = None;
+        let mut has_valid_condition = false;
+        let mut embedded_salted = false;
+        let mut embedded_unsalted_wet = false;
+        for name in ["KELI_1", "KELI_2", "KELI_3", "KELI_4"] {
+            let Some(value) = sensor(name) else { continue };
+            let code = value.round() as i64;
+            if code == 4 || code == 8 {
+                embedded_salted = true;
+            }
+            if code == 2 || code == 3 {
+                embedded_unsalted_wet = true;
+            }
+            if let Some(condition) = digitraffic_condition(code) {
+                if !matches!(condition, RoadCondition::Unknown(_)) {
+                    has_valid_condition = true;
+                }
+                worst_condition = worse_condition(worst_condition, condition);
+            }
+        }
+        for name in ["OPTISEN_ANTURIN_KELI1", "OPTISEN_ANTURIN_KELI2"] {
+            let Some(value) = sensor(name) else { continue };
+            if let Some(condition) = digitraffic_condition(value.round() as i64) {
+                if !matches!(condition, RoadCondition::Unknown(_)) {
+                    has_valid_condition = true;
+                }
+                worst_condition = worse_condition(worst_condition, condition);
+            }
+        }
+        let condition = worst_condition.unwrap_or(RoadCondition::Unknown(0));
+
+        let mut warning_risk = IceRisk::None;
+        for name in [
+            "VAROITUS_1",
+            "VAROITUS_2",
+            "VAROITUS_3",
+            "VAROITUS_4",
+            "OPTISEN_ANTURIN_VAROITUS1",
+            "OPTISEN_ANTURIN_VAROITUS2",
+        ] {
+            let Some(value) = sensor(name) else { continue };
+            let escalation = match value.round() as i64 {
+                1 => IceRisk::Caution,
+                2 | 3 => IceRisk::High,
+                _ => IceRisk::None,
+            };
+            warning_risk = warning_risk.max(escalation);
+        }
+
+        let salted_only_wet = condition == RoadCondition::Wet
+            && embedded_salted
+            && !embedded_unsalted_wet;
+        let mut risk = if salted_only_wet {
+            match road_temp_c {
+                Some(t) if t <= 2.0 => IceRisk::Caution,
+                Some(_) => IceRisk::None,
+                None => IceRisk::Caution,
+            }
+        } else {
+            IceRisk::from_condition(condition, road_temp_c)
+        };
+        risk = risk.max(warning_risk);
+        if let Some(f) = friction {
+            if f < 0.35 {
+                risk = risk.max(IceRisk::High);
+            } else if f < 0.60 {
+                risk = risk.max(IceRisk::Caution);
+            }
+        }
+
+        if !has_valid_condition
+            && warning_risk == IceRisk::None
+            && friction.is_none()
+            && road_temp_c.is_none()
+            && air_temp_c.is_none()
+        {
+            continue;
+        }
+        let timestamp = latest_ts
+            .or(station.data_updated_time)
+            .or_else(|| data.data_updated_time.clone())
+            .unwrap_or_default();
+        out.insert(
+            format!("fi:{id}"),
+            DigitrafficStationData {
+                timestamp,
+                road_temp_c,
+                air_temp_c,
+                dew_point_c,
+                friction,
+                precip_rate_mm_h,
+                precip_is_snow,
+                condition,
+                risk,
+            },
+        );
+    }
+    Ok(out)
 }
 
 /// Pick the lexicographically newest `swsmos_YYYYMMDDHHMMSS_opendata.csv.bz2`
@@ -437,6 +815,53 @@ fn load_forecast(now: DateTime<Utc>) -> ApiResult<Arc<ForecastSnapshot>> {
     Ok(snapshot)
 }
 
+fn digitraffic_get(url: &str, limit: u64) -> ApiResult<Vec<u8>> {
+    let user_agent = crate::api::user_agent();
+    let req = crate::api::http_agent()
+        .get(url)
+        .header("Digitraffic-User", user_agent.as_str());
+    let mut resp = match crate::api::request_timeout(None) {
+        Some(timeout) => req.config().timeout_global(Some(timeout)).build().call(),
+        None => req.call(),
+    }
+    .map_err(|e| format!("request failed: {e}"))?;
+    resp.body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_vec()
+        .map_err(|e| format!("request failed: {e}"))
+}
+
+fn load_digitraffic_catalog() -> ApiResult<Arc<Vec<RoadStation>>> {
+    let mut guard = DIGITRAFFIC_CATALOG_CACHE
+        .lock()
+        .map_err(|_| "digitraffic catalog cache poisoned".to_string())?;
+    if let Some((at, stations)) = guard.as_ref()
+        && at.elapsed() < DIGITRAFFIC_CATALOG_TTL
+    {
+        return Ok(Arc::clone(stations));
+    }
+    let bytes = digitraffic_get(DIGITRAFFIC_CATALOG_URL, DIGITRAFFIC_CATALOG_BODY_LIMIT)?;
+    let stations = Arc::new(parse_digitraffic_catalog(&bytes)?);
+    *guard = Some((Instant::now(), Arc::clone(&stations)));
+    Ok(stations)
+}
+
+fn load_digitraffic_observations() -> ApiResult<Arc<HashMap<String, DigitrafficStationData>>> {
+    let mut guard = DIGITRAFFIC_DATA_CACHE
+        .lock()
+        .map_err(|_| "digitraffic data cache poisoned".to_string())?;
+    if let Some((at, data)) = guard.as_ref()
+        && at.elapsed() < DIGITRAFFIC_DATA_TTL
+    {
+        return Ok(Arc::clone(data));
+    }
+    let bytes = digitraffic_get(DIGITRAFFIC_DATA_URL, DIGITRAFFIC_DATA_BODY_LIMIT)?;
+    let data = Arc::new(parse_digitraffic_observations(&bytes)?);
+    *guard = Some((Instant::now(), Arc::clone(&data)));
+    Ok(data)
+}
+
 fn hour_for_now(hours: &[RoadHour], now: DateTime<Utc>) -> Option<&RoadHour> {
     let stamp = rfc3339_utc(now);
     hours
@@ -535,6 +960,27 @@ fn entries_in_bbox(
         .collect()
 }
 
+fn digitraffic_entries_in_bbox(
+    stations: &[RoadStation],
+    data: &HashMap<String, DigitrafficStationData>,
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+) -> Vec<RiskEntry> {
+    stations
+        .iter()
+        .filter(|station| point_in_bbox(station.lat, station.lon, north, south, west, east))
+        .filter_map(|station| {
+            let live = data.get(&station.id)?;
+            Some(RiskEntry {
+                station: station.clone(),
+                risk: live.risk,
+            })
+        })
+        .collect()
+}
+
 /// Fetch and cluster road-weather markers inside a viewport bounding box.
 pub fn fetch_clusters_in_bbox(
     north: f64,
@@ -544,13 +990,72 @@ pub fn fetch_clusters_in_bbox(
     zoom: f64,
     now: DateTime<Utc>,
 ) -> ApiResult<Vec<RoadCluster>> {
-    if !available_in_bbox(north, south, west, east) {
-        return Ok(Vec::new());
+    Ok(fetch_clusters_with_attribution(north, south, west, east, zoom, now)?.clusters)
+}
+
+/// Fetch and cluster road-weather markers plus the attribution of the
+/// contributing providers (Germany and/or Finland).
+pub fn fetch_clusters_with_attribution(
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+    zoom: f64,
+    now: DateTime<Utc>,
+) -> ApiResult<RoadClusterResult> {
+    let in_de = overlaps_de(north, south, west, east);
+    let in_fi = overlaps_fi(north, south, west, east);
+    if !in_de && !in_fi {
+        return Ok(RoadClusterResult {
+            clusters: Vec::new(),
+            attribution: String::new(),
+        });
     }
-    let stations = load_catalog()?;
-    let snapshot = load_forecast(now)?;
-    let entries = entries_in_bbox(&stations, &snapshot, north, south, west, east, now);
-    Ok(cluster_entries(&entries, zoom))
+    let mut entries = Vec::new();
+    let mut attributions = Vec::new();
+    let mut errors = Vec::new();
+    let mut any_ok = false;
+    if in_de {
+        let result = load_catalog().and_then(|stations| {
+            let snapshot = load_forecast(now)?;
+            Ok(entries_in_bbox(&stations, &snapshot, north, south, west, east, now))
+        });
+        match result {
+            Ok(mut found) => {
+                any_ok = true;
+                if !found.is_empty() {
+                    attributions.push(ATTRIBUTION);
+                }
+                entries.append(&mut found);
+            }
+            Err(err) => errors.push(err),
+        }
+    }
+    if in_fi {
+        let result = load_digitraffic_catalog().and_then(|stations| {
+            let data = load_digitraffic_observations()?;
+            Ok(digitraffic_entries_in_bbox(
+                &stations, &data, north, south, west, east,
+            ))
+        });
+        match result {
+            Ok(mut found) => {
+                any_ok = true;
+                if !found.is_empty() {
+                    attributions.push(DIGITRAFFIC_ATTRIBUTION);
+                }
+                entries.append(&mut found);
+            }
+            Err(err) => errors.push(err),
+        }
+    }
+    if !any_ok {
+        return Err(errors.join("; "));
+    }
+    Ok(RoadClusterResult {
+        clusters: cluster_entries(&entries, zoom),
+        attribution: attributions.join(" · "),
+    })
 }
 
 fn hours_from_current_hour(hours: &[RoadHour], now: DateTime<Utc>) -> Vec<RoadHour> {
@@ -595,8 +1100,38 @@ fn detail_hours(rows: &[RoadHour], lat: f64, lon: f64, now: DateTime<Utc>) -> Ro
     }
 }
 
-/// Full 48-hour detail for one catalog station from the cached SWSMOS snapshot.
+fn digitraffic_station_detail(id: &str) -> ApiResult<Option<RoadStationDetail>> {
+    let stations = load_digitraffic_catalog()?;
+    let Some(station) = stations.iter().find(|station| station.id == id).cloned() else {
+        return Ok(None);
+    };
+    let data = load_digitraffic_observations()?;
+    let live = data.get(id);
+    let current = live.map(|d| RoadObservation {
+        timestamp: local_timestamp(&d.timestamp, station.lat, station.lon),
+        road_temp_c: d.road_temp_c,
+        air_temp_c: d.air_temp_c,
+        dew_point_c: d.dew_point_c,
+        friction: d.friction,
+        precip_rate_mm_h: d.precip_rate_mm_h,
+        precip_is_snow: d.precip_is_snow,
+    });
+    Ok(Some(RoadStationDetail {
+        current_condition: live.map(|d| d.condition).unwrap_or(RoadCondition::Unknown(0)),
+        current_risk: live.map(|d| d.risk).unwrap_or(IceRisk::None),
+        station,
+        hours: Vec::new(),
+        current,
+        attribution: DIGITRAFFIC_ATTRIBUTION.to_string(),
+    }))
+}
+
+/// Full detail for one catalog station: 48-hour forecast for DWD, live
+/// observation for Fintraffic Digitraffic.
 pub fn station_detail(id: &str, now: DateTime<Utc>) -> ApiResult<Option<RoadStationDetail>> {
+    if id.starts_with("fi:") {
+        return digitraffic_station_detail(id);
+    }
     let stations = load_catalog()?;
     let Some(station) = stations.iter().find(|station| station.id == id).cloned() else {
         return Ok(None);
@@ -609,6 +1144,8 @@ pub fn station_detail(id: &str, now: DateTime<Utc>) -> ApiResult<Option<RoadStat
         current_risk: detail.current_risk,
         current_condition: detail.current_condition,
         hours: detail.hours,
+        current: None,
+        attribution: ATTRIBUTION.to_string(),
     }))
 }
 
@@ -659,6 +1196,35 @@ fn road_precip_text(hour: &RoadHour, units: &Units) -> String {
         }
     }
     parts.join(" · ")
+}
+
+pub fn format_observation(obs: &RoadObservation, units: &Units) -> RoadObservationText {
+    let time_text = crate::api::parse_ts(&obs.timestamp)
+        .map(|ts| units.clock(&ts))
+        .unwrap_or_else(|| obs.timestamp.clone());
+    let friction_text = obs
+        .friction
+        .map(|f| format!("{} µ", units.number(f, 2)));
+    let precip_text = match obs.precip_rate_mm_h.filter(|v| v.is_finite() && *v > 0.0) {
+        Some(rate) => {
+            let amount = format!("{}/h", units.precip(rate));
+            let key = if obs.precip_is_snow {
+                "Snow {amount}"
+            } else {
+                "Rain {amount}"
+            };
+            tr_fmt(key, &[("amount", &amount)])
+        }
+        None => String::new(),
+    };
+    RoadObservationText {
+        time_text,
+        road_temp_text: obs.road_temp_c.map(|v| units.temperature(v)),
+        air_temp_text: obs.air_temp_c.map(|v| units.temperature(v)),
+        dew_point_text: obs.dew_point_c.map(|v| units.temperature(v)),
+        friction_text,
+        precip_text,
+    }
 }
 
 #[cfg(test)]
@@ -828,11 +1394,17 @@ A006;54.889156;8.908735;202612281400;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;3;-0.
     }
 
     #[test]
-    fn bbox_availability_and_details_follow_germany_bounds() {
+    fn bbox_availability_and_details_follow_germany_and_finland_bounds() {
         assert!(available_in_bbox(55.0, 47.5, 6.0, 15.0));
         assert!(!available_in_bbox(48.0, 47.5, 2.0, 2.5));
         assert!(!available_in_bbox(f64::NAN, 47.0, 6.0, 15.0));
         assert!(available_in_bbox(55.5, 54.5, 4.0, 8.0));
+        assert!(available_in_bbox(61.0, 59.8, 24.0, 26.0));
+        assert!(overlaps_fi(61.0, 59.8, 24.0, 26.0) && !overlaps_de(61.0, 59.8, 24.0, 26.0));
+        assert!(available_in_bbox(62.0, 54.5, 10.0, 25.0));
+        assert!(overlaps_de(62.0, 54.5, 10.0, 25.0) && overlaps_fi(62.0, 54.5, 10.0, 25.0));
+        assert!(!available_in_bbox(40.0, 35.0, 20.0, 25.0));
+        assert!(!available_in_bbox(60.0, 59.0, f64::NAN, 25.0));
     }
 
     #[test]
@@ -855,5 +1427,142 @@ A006;54.889156;8.908735;202612281400;8.2;0.4;0.0;0.0;0.2;100.0;0.0;0.0;0.0;3;-0.
         assert_eq!(text.risk, IceRisk::High);
         assert!(text.precip_text.contains("Rain"), "{}", text.precip_text);
         assert!(text.time_text.contains("13:00"), "{}", text.time_text);
+    }
+
+    #[test]
+    fn digitraffic_catalog_keeps_gathering_stations_and_maps_elevation() {
+        let bytes = include_bytes!("../tests/fixtures/digitraffic_stations.json");
+        let stations = parse_digitraffic_catalog(bytes).unwrap();
+        assert_eq!(stations.len(), 2);
+        let nupuri = stations.iter().find(|s| s.id == "fi:1001").unwrap();
+        assert_eq!(nupuri.name, "vt1 Espoo Nupuri");
+        assert_eq!(nupuri.elevation_m, Some(50.0));
+        assert_eq!(nupuri.road_type, None);
+        assert!((nupuri.lat - 60.2096).abs() < 1e-9);
+        assert!((nupuri.lon - 24.7985).abs() < 1e-9);
+        let inland = stations.iter().find(|s| s.id == "fi:1002").unwrap();
+        assert_eq!(inland.name, "kt51 Kuopio Inland");
+        assert_eq!(inland.elevation_m, None);
+        assert!(stations.iter().all(|s| s.id != "fi:1003"));
+    }
+
+    #[test]
+    fn digitraffic_observations_apply_risk_salted_optical_and_friction_rules() {
+        let bytes = include_bytes!("../tests/fixtures/digitraffic_data.json");
+        let observations = parse_digitraffic_observations(bytes).unwrap();
+        assert!(!observations.contains_key("fi:1005"), "fault-only station skipped");
+
+        let dry = &observations["fi:1001"];
+        assert_eq!(dry.timestamp, "2026-12-28T11:55:00Z");
+        assert_eq!(dry.road_temp_c, Some(11.8));
+        assert_eq!(dry.air_temp_c, Some(13.0));
+        assert_eq!(dry.dew_point_c, Some(5.0));
+        assert_eq!(dry.friction, Some(0.78));
+        assert_eq!(dry.precip_rate_mm_h, None);
+        assert!(!dry.precip_is_snow);
+        assert_eq!(dry.condition, RoadCondition::Dry);
+        assert_eq!(dry.risk, IceRisk::None);
+
+        let salted = &observations["fi:1002"];
+        assert_eq!(salted.road_temp_c, Some(-1.6));
+        assert_eq!(salted.friction, Some(0.62));
+        assert_eq!(salted.precip_rate_mm_h, Some(0.4));
+        assert!(salted.precip_is_snow);
+        assert_eq!(salted.condition, RoadCondition::Wet);
+        assert_eq!(salted.risk, IceRisk::Caution, "salted wet caps at caution");
+        assert_eq!(
+            local_timestamp("2026-12-28T11:55:00Z", 60.2096, 24.7985),
+            "2026-12-28T13:55:00+02:00"
+        );
+
+        let ice = &observations["fi:1004"];
+        assert_eq!(ice.road_temp_c, Some(-5.0));
+        assert_eq!(ice.friction, Some(0.25));
+        assert!(!ice.precip_is_snow);
+        assert_eq!(ice.condition, RoadCondition::Ice);
+        assert_eq!(ice.risk, IceRisk::High);
+    }
+
+    #[test]
+    fn digitraffic_warning_escalates_and_friction_luku_fallback_works() {
+        let json = r#"{
+          "stations": [
+            {
+              "id": 2001,
+              "dataUpdatedTime": "2026-12-28T12:00:00Z",
+              "sensorValues": [
+                {"name": "KELI_1", "measuredTime": "2026-12-28T12:00:00Z", "value": 1},
+                {"name": "VAROITUS_1", "measuredTime": "2026-12-28T12:00:00Z", "value": 2},
+                {"name": "KITKA1_LUKU", "measuredTime": "2026-12-28T12:00:00Z", "value": 0.45}
+              ]
+            },
+            {
+              "id": 2002,
+              "dataUpdatedTime": "2026-12-28T12:00:00Z",
+              "sensorValues": [
+                {"name": "KELI_1", "measuredTime": "2026-12-28T12:00:00Z", "value": 3},
+                {"name": "KELI_2", "measuredTime": "2026-12-28T12:00:00Z", "value": 2},
+                {"name": "TIE_1", "measuredTime": "2026-12-28T12:00:00Z", "value": -1.0}
+              ]
+            },
+            {
+              "id": 2003,
+              "dataUpdatedTime": "2026-12-28T12:00:00Z",
+              "sensorValues": [
+                {"name": "KELI_1", "measuredTime": "2026-12-28T12:00:00Z", "value": 1},
+                {"name": "TIE_1", "measuredTime": "2026-12-28T12:00:00Z", "value": 10.0},
+                {"name": "KITKA1", "measuredTime": "2026-12-28T12:00:00Z", "value": 0.50}
+              ]
+            }
+          ]
+        }"#;
+        let observations = parse_digitraffic_observations(json.as_bytes()).unwrap();
+        let warned = &observations["fi:2001"];
+        assert_eq!(warned.condition, RoadCondition::Dry);
+        assert_eq!(warned.friction, Some(0.45));
+        assert_eq!(warned.risk, IceRisk::High);
+        let unsalted = &observations["fi:2002"];
+        assert_eq!(unsalted.condition, RoadCondition::Wet);
+        assert_eq!(unsalted.risk, IceRisk::High, "unsalted wet below zero stays high");
+        let dry_slippery = &observations["fi:2003"];
+        assert_eq!(dry_slippery.condition, RoadCondition::Dry);
+        assert_eq!(dry_slippery.risk, IceRisk::Caution, "dry road with low friction cautions");
+    }
+
+    #[test]
+    fn formats_live_observation_with_units_and_comma() {
+        let units = Units::from_keys("c", "kmh", "hpa", "mm", "m", true, false);
+        let obs = RoadObservation {
+            timestamp: "2026-12-28T12:10:00+02:00".into(),
+            road_temp_c: Some(-1.6),
+            air_temp_c: Some(-2.0),
+            dew_point_c: Some(-3.0),
+            friction: Some(0.25),
+            precip_rate_mm_h: Some(0.4),
+            precip_is_snow: true,
+        };
+        let text = format_observation(&obs, &units);
+        assert_eq!(text.time_text, "12:10");
+        assert_eq!(text.road_temp_text.as_deref(), Some("-1,6 °C"));
+        assert_eq!(text.air_temp_text.as_deref(), Some("-2,0 °C"));
+        assert_eq!(text.dew_point_text.as_deref(), Some("-3,0 °C"));
+        assert_eq!(text.friction_text.as_deref(), Some("0,25 µ"));
+        assert!(text.precip_text.contains("0,4 mm/h"), "{}", text.precip_text);
+        assert!(text.precip_text.to_lowercase().contains("snow"), "{}", text.precip_text);
+
+        let empty = format_observation(
+            &RoadObservation {
+                timestamp: "2026-12-28T12:10:00+02:00".into(),
+                road_temp_c: None,
+                air_temp_c: None,
+                dew_point_c: None,
+                friction: None,
+                precip_rate_mm_h: None,
+                precip_is_snow: false,
+            },
+            &units,
+        );
+        assert_eq!(empty.precip_text, "");
+        assert_eq!(empty.friction_text, None);
     }
 }

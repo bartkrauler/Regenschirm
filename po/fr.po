@@ -1760,6 +1760,9 @@ msgstr "Inondation / Côte"
 msgid "Frost"
 msgstr "Gel"
 
+msgid "Friction"
+msgstr "Adhérence"
+
 msgid "Other"
 msgstr "Autre"
 

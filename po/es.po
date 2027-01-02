@@ -1761,6 +1761,9 @@ msgstr "Inundación / Costa"
 msgid "Frost"
 msgstr "Helada"
 
+msgid "Friction"
+msgstr "Fricción"
+
 msgid "Other"
 msgstr "Otro"
 

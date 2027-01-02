@@ -751,6 +751,12 @@ pub struct FfiRoadStationDetail {
     pub current_risk: FfiIceRisk,
     pub hours: Vec<FfiRoadHour>,
     pub attribution: String,
+    pub observed_time_text: Option<String>,
+    pub road_temp_text: Option<String>,
+    pub air_temp_text: Option<String>,
+    pub dew_point_text: Option<String>,
+    pub friction_text: Option<String>,
+    pub precip_text: Option<String>,
 }
 
 #[derive(uniffi::Record, Debug, Clone)]

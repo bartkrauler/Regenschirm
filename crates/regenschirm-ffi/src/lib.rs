@@ -478,15 +478,20 @@ mod tests {
     }
 
     #[test]
-    fn road_weather_availability_and_capability_are_scoped_to_germany() {
+    fn road_weather_availability_and_capability_are_scoped_to_germany_and_finland() {
         let _guard = lock();
         let client = test_client();
         assert!(client.road_weather_available(55.0, 47.5, 6.0, 15.0));
+        assert!(client.road_weather_available(61.0, 59.8, 24.0, 26.0));
         assert!(!client.road_weather_available(48.0, 47.0, 2.0, 2.5));
         let germany = FfiCapabilities::from(
             regenschirm_core::provider::capabilities_for(52.52, 13.405),
         );
         assert!(germany.road_weather);
+        let finland = FfiCapabilities::from(
+            regenschirm_core::provider::capabilities_for(60.1699, 24.9384),
+        );
+        assert!(finland.road_weather);
         let france = FfiCapabilities::from(
             regenschirm_core::provider::capabilities_for(48.8566, 2.3522),
         );

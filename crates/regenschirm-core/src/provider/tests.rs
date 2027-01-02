@@ -1137,11 +1137,14 @@ fn station_cache_ttl_and_concurrency_guard() {
 }
 
 #[test]
-fn road_weather_capability_is_dwd_only() {
+fn road_weather_capability_covers_dwd_and_fmi() {
     assert!(capabilities(ProviderId::Dwd).road_weather);
     assert!(capabilities_for(52.52, 13.405).road_weather);
+    assert!(capabilities(ProviderId::Fmi).road_weather);
+    assert!(capabilities_for(60.1699, 24.9384).road_weather);
     assert!(!capabilities_for(48.8566, 2.3522).road_weather);
     assert!(!capabilities(ProviderId::OpenMeteo).road_weather);
+    assert!(!capabilities(ProviderId::Smhi).road_weather);
 }
 
 #[test]

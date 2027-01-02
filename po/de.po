@@ -1757,6 +1757,9 @@ msgstr "Hochwasser / Küste"
 msgid "Frost"
 msgstr "Frost"
 
+msgid "Friction"
+msgstr "Reibung"
+
 msgid "Other"
 msgstr "Sonstiges"
 
