@@ -2484,7 +2484,7 @@ private fun RadarMap(
                                 MapLayerOption(
                                     selected = showWindFlow,
                                     icon = Icons.Filled.Air,
-                                    label = tr("Wind flow (ICON)"),
+                                    label = tr("Wind flow"),
                                     onClick = onToggleWindFlow,
                                 )
                             }

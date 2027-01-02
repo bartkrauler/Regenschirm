@@ -2004,7 +2004,7 @@ msgstr ""
 
 msgid "Precipitation type is available for past & current radar only"
 
-msgid "Wind flow (ICON)"
+msgid "Wind flow"
 msgstr ""
 
 msgid "10 m wind flow"

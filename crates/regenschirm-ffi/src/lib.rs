@@ -664,6 +664,14 @@ mod tests {
         );
         assert_eq!(bands[0].max_kmh, Some(10.0));
         assert_eq!(bands[6].max_kmh, None);
+        let toronto = client.set_location(
+            43.6532,
+            -79.3832,
+            "Toronto".into(),
+            false,
+            "America/Toronto".into(),
+        );
+        assert!(toronto.capabilities.wind_particles);
         let paris = client.set_location(
             48.8566,
             2.3522,

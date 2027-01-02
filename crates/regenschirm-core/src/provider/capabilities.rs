@@ -122,6 +122,9 @@ pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
     if crate::advisory_data::avalanche_service(lat, lon).is_some() {
         caps.avalanche = true;
     }
+    if id == ProviderId::Eccc && !crate::wind_field::in_eccc_domain(lat, lon) {
+        caps.wind_particles = false;
+    }
     caps
 }
 
@@ -205,7 +208,7 @@ mod tests {
             "GeoSphere station=true days=3 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=true",
             "Smhi station=true days=10 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=false report=false pollen=true bio=false fire=true av=false layers=false flood=false road=false precip=false wind=false horizon=false",
             "Nws station=true days=7 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=true report=true pollen=false bio=false fire=true av=false layers=true flood=true road=false precip=true wind=false horizon=false",
-            "Eccc station=true days=7 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=true av=true layers=true flood=true road=false precip=true wind=false horizon=false",
+            "Eccc station=true days=7 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=true av=true layers=true flood=true road=false precip=true wind=true horizon=false",
             "MetNo station=false days=9 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false av=true layers=false flood=false road=false precip=false wind=false horizon=false",
             "Dmi station=true days=3 radar=false rain=false warn=false map=false civil=false storms=true lightning=true history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=true",
             "Fmi station=true days=10 radar=false rain=false warn=true map=true civil=false storms=true lightning=true history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=true precip=false wind=false horizon=false",

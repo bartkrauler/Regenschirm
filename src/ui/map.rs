@@ -636,11 +636,9 @@ impl MapSection {
         let road_toggle = layer_toggle("weather-fog-symbolic", &tr("Road weather"), false);
         road_toggle.set_visible(false);
         road_toggle.set_tooltip_text(Some(&tr("Road weather")));
-        let wind_toggle = layer_toggle("weather-windy-symbolic", &tr("Wind flow (ICON)"), false);
+        let wind_toggle = layer_toggle("weather-windy-symbolic", &tr("Wind flow"), false);
         wind_toggle.set_visible(false);
-        wind_toggle.set_tooltip_text(Some(&format!(
-            "{} · {}", tr("Wind flow (ICON)"), wind_field::ATTRIBUTION,
-        )));
+        wind_toggle.set_tooltip_text(Some(&tr("Wind flow")));
 
         let layer_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
         layer_popover_box.set_margin_top(6);
@@ -1082,7 +1080,7 @@ impl MapSection {
         section.content.append(&precip_note);
         let legend_wind = gtk::Box::new(gtk::Orientation::Vertical, 6);
         legend_wind.set_visible(false);
-        fill_wind_legend_content(&legend_wind, &units.get());
+        fill_wind_legend_content(&legend_wind, &units.get(), None);
         section.content.append(&legend_wind);
         storm_toggle.connect_toggled({
             let bolt = legend.storm.clone();
@@ -2209,6 +2207,7 @@ impl MapSection {
             lon,
             self.units.get().comma,
         );
+        self.update_wind_legend();
         self.rebuild_layer_buttons(lat, lon);
         self.rebuild_timeline();
         self.recenter_btn.set_sensitive(true);
@@ -2437,8 +2436,21 @@ impl MapSection {
     /// Update the units used by map legends (called when the user changes them).
     pub fn set_units(&self, units: Units) {
         self.units.set(units);
-        fill_wind_legend_content(&self.legend_wind, &units);
+        self.update_wind_legend();
         self.update_model_legend();
+    }
+
+    fn update_wind_legend(&self) {
+        let attribution = self
+            .location
+            .get()
+            .and_then(|(lat, lon)| wind_field::attribution_for(lat, lon));
+        fill_wind_legend_content(&self.legend_wind, &self.units.get(), attribution);
+        let label = tr("Wind flow");
+        self.wind_toggle.set_tooltip_text(Some(&match attribution {
+            Some(attribution) => format!("{label} · {attribution}"),
+            None => label,
+        }));
     }
 
     fn set_wind_flow_active(&self, on: bool) {
@@ -3092,19 +3104,21 @@ fn fill_precip_legend_content(
     }
 }
 
-fn fill_wind_legend_content(box_: &gtk::Box, units: &Units) {
+fn fill_wind_legend_content(box_: &gtk::Box, units: &Units, attribution: Option<&str>) {
     while let Some(child) = box_.first_child() {
         box_.remove(&child);
     }
     let legend = wind_field::wind_flow_legend(units);
     box_.append(&model_legend_for(&legend, units.comma));
-    let credit = gtk::Label::new(Some(&format!(
-        "{} · {}", tr("Wind flow (ICON)"), wind_field::ATTRIBUTION,
-    )));
-    credit.add_css_class("caption");
-    credit.add_css_class("dim-label");
-    credit.set_xalign(0.0);
-    box_.append(&credit);
+    if let Some(attribution) = attribution {
+        let credit = gtk::Label::new(Some(&format!(
+            "{} · {}", tr("Wind flow"), attribution,
+        )));
+        credit.add_css_class("caption");
+        credit.add_css_class("dim-label");
+        credit.set_xalign(0.0);
+        box_.append(&credit);
+    }
 }
 
 fn fetch_station_detail(
