@@ -463,6 +463,17 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
     }
 
     #[test]
+    fn flood_metadata_credits_syke_for_finland() {
+        use crate::provider::ProviderId;
+        assert_eq!(source_text_for(MetricKind::Flood, false, Some(ProviderId::Fmi)), "Syke");
+        let description = description_for(MetricKind::Flood, Some(ProviderId::Fmi));
+        let know = good_to_know_for(MetricKind::Flood, Some(ProviderId::Fmi));
+        assert_eq!(description, description_for(MetricKind::Flood, Some(ProviderId::OpenMeteo)));
+        assert_eq!(know, good_to_know_for(MetricKind::Flood, Some(ProviderId::OpenMeteo)));
+        assert!(!description.contains("PEGELONLINE"));
+    }
+
+    #[test]
     fn hourly_overview_hides_missing_data() {
         let u = test_units();
         assert_eq!(hourly_overview(&[], false, &u), "");

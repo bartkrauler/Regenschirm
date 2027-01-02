@@ -319,6 +319,15 @@ fn main() {
             format!("AQI {}", a.current.european_aqi.unwrap_or_default().round())
         })
     });
+    run(&mut rows, "FMI", "GET S3 GeoTIFF radar (1 frame)", || {
+        ok_or_fail(provider::fmi::radar_geotiff_probe(), |detail| detail)
+    });
+    run(&mut rows, "Syke", "GET Hydrologiarajapinta (flood)", || {
+        flood_outcome(flood::report(FI.0, FI.1), "endpoint ok (no active flood warning)")
+    });
+    run(&mut rows, "Syke", "GET Hydrologiarajapinta stations", || {
+        ok_or_fail(flood::fi_syke_probe(FI.0, FI.1), |detail| detail)
+    });
 
     // ---- Ireland: Met Éireann ----
     run(&mut rows, "Met Éireann", "GET EDR locationforecast/position", || {

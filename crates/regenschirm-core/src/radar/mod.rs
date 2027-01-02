@@ -20,9 +20,9 @@ pub use overlay::{
     overlay_from_png, overlay_is_wet, paint_overlay_argb32,
 };
 pub use projection::{
-    SMHI_RADAR_E0, SMHI_RADAR_E1, SMHI_RADAR_N0, SMHI_RADAR_N1, ViewportLut, full_pixel,
-    mercator_m_bbox_to_latlon, render_mercator_rgba, smhi_tm_to_mercator, stereographic,
-    tile_pixel_latlon, tm_forward, tm_inverse,
+    SMHI_RADAR_E0, SMHI_RADAR_E1, SMHI_RADAR_N0, SMHI_RADAR_N1, ViewportLut, fmi_tm35_to_mercator,
+    full_pixel, mercator_m_bbox_to_latlon, render_mercator_rgba, smhi_tm_to_mercator,
+    stereographic, tile_pixel_latlon, tm_forward, tm_forward_lon0, tm_inverse, tm_inverse_lon0,
 };
 pub(crate) use projection::mercator_xy;
 pub use nowcast::{
