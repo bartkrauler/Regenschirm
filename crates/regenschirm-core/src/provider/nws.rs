@@ -1070,12 +1070,17 @@ fn parse_spc_fire_outlook(body: &[u8]) -> ApiResult<BTreeMap<String, u8>> {
     if let Some(error) = value.get("error") {
         return Err(format!("SPC fire outlook error: {error}"));
     }
+    if value.get("status").and_then(|s| s.as_str()) == Some("error") {
+        return Err(format!(
+            "SPC fire outlook error: {}",
+            value.get("messages").unwrap_or(&value)
+        ));
+    }
     let mut out: BTreeMap<String, u8> = BTreeMap::new();
     let results = value
         .get("results")
         .and_then(|r| r.as_array())
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
+        .ok_or("SPC fire outlook missing results")?;
     for result in results {
         let Some(attrs) = result.get("attributes") else { continue };
         let layer_id = result.get("layerId").and_then(|v| v.as_u64());
@@ -1109,12 +1114,14 @@ fn fetch_spc_fire_outlook(lat: f64, lon: f64) -> ApiResult<BTreeMap<String, u8>>
         ("returnGeometry", "false".to_string()),
         ("f", "json".to_string()),
     ];
-    let body = crate::provider::cached_get_bytes(
+    let body = crate::provider::cached_get_bytes_if(
         SPC_FIRE_URL,
         &params,
         BODY_LIMIT,
         std::time::Duration::from_secs(15 * 60),
-    )?;
+        |b| parse_spc_fire_outlook(b).is_ok(),
+    )?
+    .ok_or_else(|| "SPC fire outlook returned an invalid or error response".to_string())?;
     parse_spc_fire_outlook(&body)
 }
 
@@ -1549,6 +1556,17 @@ mod tests {
             assert_eq!(levels.get(date), Some(&want), "layer {layer_id}");
             assert_eq!(levels.len(), 1, "layer {layer_id}");
         }
+    }
+
+    #[test]
+    fn rejects_spc_fire_outlook_error_payloads() {
+        let err = parse_spc_fire_outlook(
+            br#"{"status":"error","messages":["Could not access any server machines"]}"#,
+        )
+        .unwrap_err();
+        assert!(err.contains("Could not access any server machines"), "{err}");
+        assert!(parse_spc_fire_outlook(b"{}").is_err());
+        assert!(parse_spc_fire_outlook(b"<html>error</html>").is_err());
     }
 
     #[test]
