@@ -221,6 +221,22 @@ mod tests {
     }
 
     #[test]
+    fn avalanche_descriptions_are_localized_in_every_language() {
+        let ids = [
+            "Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook.",
+            "NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4).",
+            "In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request.",
+        ];
+        for lang in [Lang::De, Lang::Es, Lang::Fr, Lang::Sv, Lang::Nb, Lang::Da, Lang::Fi, Lang::Pl] {
+            for id in ids {
+                let translated = tr_lang(lang, id);
+                assert_ne!(translated, id, "{lang:?} missing translation for {id}");
+                assert!(!translated.trim().is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn column_headings_are_localized_in_every_language() {
         let expected = [
             (Lang::De, "Regen", "Min", "Max"),

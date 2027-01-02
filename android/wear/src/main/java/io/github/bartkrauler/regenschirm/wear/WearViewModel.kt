@@ -440,6 +440,9 @@ class WearViewModel(application: Application) : AndroidViewModel(application) {
                     if (stale.biowetter) jobs += async(Dispatchers.IO) { runCatching { client.fetchBiowetter() } }
                     if (stale.fireDanger) jobs += async(Dispatchers.IO) { runCatching { client.fetchFireDanger() } }
                     if (stale.flood) jobs += async(Dispatchers.IO) { runCatching { client.fetchFlood() } }
+                    if (stale.avalanche && snapshot?.capabilities?.avalanche == true) {
+                        jobs += async(Dispatchers.IO) { runCatching { client.fetchAvalanche() } }
+                    }
                     if (stale.aurora) jobs += async(Dispatchers.IO) { runCatching { client.fetchAurora() } }
                     placeJob?.let { jobs += it }
                     didSecondary = jobs.isNotEmpty() || alertsJob != null || reportJob != null

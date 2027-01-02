@@ -78,6 +78,7 @@ class WeatherViewModelRefreshTest {
         override fun fetchBiowetter() {}
         override fun fetchFireDanger() {}
         override fun fetchFlood() {}
+        override fun fetchAvalanche() {}
         override fun fetchAurora() {}
         override fun fetchClimate() {}
         override fun fetchReport() {}

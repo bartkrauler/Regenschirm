@@ -134,6 +134,7 @@ fn viewmodel_handles_empty_single_hour_and_non_finite_records() {
         biowetter: None,
         fire_danger: None,
         flood: None,
+        avalanche: None,
         provider: None,
     };
     let detail = viewmodel::metric_detail_model(
@@ -209,6 +210,7 @@ fn viewmodel_handles_empty_single_hour_and_non_finite_records() {
             biowetter: None,
             fire_danger: None,
             flood: Some(&flood),
+            avalanche: None,
             provider: Some(ProviderId::Dwd),
         };
         for kind in MetricKind::ALL {

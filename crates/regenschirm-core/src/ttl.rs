@@ -22,6 +22,7 @@ pub const BIOWETTER_TTL_SECS: u64 = 10800;
 pub const FIRE_DANGER_TTL_SECS: u64 = 21600;
 pub const REPORT_TTL_SECS: u64 = 3600;
 pub const AURORA_TTL_SECS: u64 = 1800;
+pub const AVALANCHE_TTL_SECS: u64 = 10800;
 /// Climate normals are immutable per place; this only bounds failure retries.
 pub const CLIMATE_TTL_SECS: u64 = 30 * 24 * 3600;
 /// Re-resolve the device location this often while automatic mode is active.

@@ -442,6 +442,7 @@ fn tiles_page(settings: &Settings) -> adw::PreferencesPage {
             MetricKind::FireDanger,
             MetricKind::Flood,
             MetricKind::Aurora,
+            MetricKind::Avalanche,
         ]),
     ];
 

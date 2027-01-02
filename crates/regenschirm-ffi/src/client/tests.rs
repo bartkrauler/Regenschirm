@@ -237,3 +237,47 @@ use super::map::station_detail_time;
         // Empty frames -> None.
         assert!(super::snapshot::pick_now_overlay(&[], now).is_none());
     }
+
+    #[test]
+    fn finish_cached_saves_and_reloads_avalanche_negative_result() {
+        let dir = scratch("avalanche-negative");
+        let (lat, lon) = (52.52, 13.405);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let generation = client.with_state(|s| s.generation);
+        let cache = client.with_state(|s| s.cache.clone());
+        client.finish_cached(
+            lat, lon, generation, |_| true, "avalanche", ttl::AVALANCHE_TTL_SECS,
+            Ok(None::<AvalancheReport>),
+            |s, resp| s.avalanche = Some(resp.clone()),
+            |resp| cache.save("avalanche", lat, lon, resp),
+        ).unwrap();
+        assert!(client.with_state(|s| matches!(s.avalanche, Some(None))));
+        assert!(!client.stale_sources().avalanche);
+
+        let reloaded = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        reloaded.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        assert!(reloaded.with_state(|s| matches!(s.avalanche, Some(None))));
+        assert!(!reloaded.stale_sources().avalanche);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn link_only_avalanche_tile_exposes_direct_url_without_gauge() {
+        let dir = scratch("avalanche-link");
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(47.4917, 11.0955, "Garmisch".into(), false, "Europe/Berlin".into());
+        client.with_state(|s| {
+            s.avalanche = Some(Some(AvalancheReport::LinkOnly {
+                service_name: "LfU Bayern".into(),
+                url: "https://www.lawinenwarndienst-bayern.de/".into(),
+            }));
+        });
+        let snap = client.snapshot();
+        let tile = snap.tiles.iter().find(|t| t.kind == FfiMetricKind::Avalanche)
+            .expect("link tile");
+        assert_eq!(tile.value, "LfU Bayern ↗");
+        assert_eq!(tile.scale_steps, None);
+        assert_eq!(tile.link_url.as_deref(), Some("https://www.lawinenwarndienst-bayern.de/"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }

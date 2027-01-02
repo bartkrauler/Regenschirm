@@ -173,6 +173,15 @@ private fun RegenschirmApp(
     var showSettings by remember { mutableStateOf(false) }
     var settingsTab by remember { mutableIntStateOf(0) }
     var detailKind by remember { mutableStateOf<uniffi.regenschirm_ffi.FfiMetricKind?>(null) }
+    val uriHandler = LocalUriHandler.current
+    val openTile: (uniffi.regenschirm_ffi.FfiMetricTile) -> Unit = { tile ->
+        val link = tile.linkUrl
+        if (link != null) {
+            runCatching { uriHandler.openUri(link) }
+        } else {
+            detailKind = tile.kind
+        }
+    }
     var radarFocusToken by remember { mutableStateOf(0) }
     var wideLayout by remember { mutableStateOf(false) }
     val radarRequester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
@@ -338,7 +347,7 @@ private fun RegenschirmApp(
                                         FfiBriefingTarget.Report -> showReport = true
                                     }
                                 },
-                                onTileClick = { detailKind = it },
+                                onTileClick = openTile,
                                 onTileTogglePin = { viewModel.toggleTilePinKey(it.storageKey()) },
                             )
                         }
@@ -472,7 +481,7 @@ private fun RegenschirmApp(
                                 }
                                 MetricsGrid(
                                     snapshot = snapshot,
-                                    onTileClick = { detailKind = it },
+                                    onTileClick = openTile,
                                     onTileTogglePin = { viewModel.toggleTilePinKey(it.storageKey()) },
                                 )
                             }

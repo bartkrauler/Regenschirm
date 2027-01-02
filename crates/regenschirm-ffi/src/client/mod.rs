@@ -18,6 +18,7 @@ use crate::settings::FfiAppSettings;
 use crate::types::*;
 use chrono::{DateTime, Datelike, FixedOffset, Timelike, Utc};
 use regenschirm_core::air::{AqiLevel, AirResponse};
+use regenschirm_core::avalanche::{self, AvalancheReport};
 use regenschirm_core::alerts::{self, visible_alerts};
 use regenschirm_core::api::{self, AlertsResponse, CurrentResponse, RadarResponse, WeatherResponse};
 use regenschirm_core::cache::Cache;
@@ -93,6 +94,7 @@ pub(crate) struct ClientState {
     pub(crate) biowetter: Option<Option<regenschirm_core::biowetter::BiowetterReport>>,
     pub(crate) fire_danger: Option<Option<FireDangerReport>>,
     pub(crate) flood: Option<Option<FloodReport>>,
+    pub(crate) avalanche: Option<Option<AvalancheReport>>,
     pub(crate) report: Option<Option<DwdReport>>,
     pub(crate) aurora: Option<regenschirm_core::aurora::AuroraReport>,
     pub(crate) climate: Option<regenschirm_core::climate::Normals>,
@@ -242,6 +244,9 @@ impl ClientState {
         }
         if let Some((value, saved)) = bundle.flood {
             apply!("flood", flood, value, saved);
+        }
+        if let Some((value, saved)) = bundle.avalanche {
+            apply!("avalanche", avalanche, value, saved);
         }
         if let Some((value, saved)) = bundle.report {
             let loadable = match (value.as_ref(), self.lat.zip(self.lon)) {
@@ -414,7 +419,8 @@ impl RegenschirmClient {
                 storms_saved: None,
                 alerts_saved: None, alerts_failed: false,
                 warning_map: None, air: None, uv: None, sun: None, pressure: None,
-                pollen: None, biowetter: None, fire_danger: None, flood: None, report: None,
+                pollen: None, biowetter: None, fire_danger: None, flood: None,
+                avalanche: None, report: None,
                 aurora: None, climate: None,
                 report_state: None, rain_samples: None,
                 radar_frames_state: None, rain_nowcast_value: None,
@@ -481,7 +487,8 @@ impl RegenschirmClient {
                 s.alerts_saved = None; s.alerts_failed = false;
                 s.storms = None; s.storms_saved = None; s.warning_map = None; s.air = None; s.uv = None;
                 s.sun = None; s.pressure = None; s.pollen = None; s.biowetter = None;
-                s.fire_danger = None; s.flood = None; s.report = None; s.report_state = None;
+                s.fire_danger = None; s.flood = None; s.avalanche = None;
+                s.report = None; s.report_state = None;
                 s.aurora = None; s.climate = None;
                 s.rain_samples = None;
                 s.radar_frames_state = None; s.rain_nowcast_value = None;
@@ -529,7 +536,8 @@ impl RegenschirmClient {
             s.alerts_saved = None; s.alerts_failed = false;
             s.storms = None; s.storms_saved = None; s.warning_map = None; s.air = None; s.uv = None;
             s.sun = None; s.pressure = None; s.pollen = None; s.biowetter = None;
-            s.fire_danger = None; s.flood = None; s.report = None; s.report_state = None;
+            s.fire_danger = None; s.flood = None; s.avalanche = None;
+            s.report = None; s.report_state = None;
             s.aurora = None; s.climate = None;
             s.rain_samples = None;
             s.radar_frames_state = None; s.rain_nowcast_value = None;
@@ -630,6 +638,7 @@ impl RegenschirmClient {
                 report: stale("report", ttl::REPORT_TTL_SECS),
                 aurora: stale("aurora", ttl::AURORA_TTL_SECS),
                 climate: stale("climate", ttl::CLIMATE_TTL_SECS),
+                avalanche: stale("avalanche", ttl::AVALANCHE_TTL_SECS),
             }
         })
     }

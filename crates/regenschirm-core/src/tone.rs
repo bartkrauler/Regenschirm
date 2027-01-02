@@ -95,6 +95,28 @@ pub fn fire_danger(level: u8) -> Option<&'static str> {
     }
 }
 
+/// Avalanche danger level 1..=5 on the EAWS / North American scale.
+pub fn avalanche(level: u8) -> Option<&'static str> {
+    match level {
+        1 => Some(GREEN),
+        2 => Some(YELLOW),
+        3 => Some(ORANGE),
+        4 => Some(RED),
+        5 => Some(VIOLET),
+        _ => None,
+    }
+}
+
+/// NVE landslide warning level 1..=4; level 1 (green) is hidden in the UI.
+pub fn landslide(level: u8) -> Option<&'static str> {
+    match level {
+        2 => Some(YELLOW),
+        3 => Some(ORANGE),
+        4 => Some(RED),
+        _ => None,
+    }
+}
+
 /// Aurora chance score (0..100): subtle blue for low, violet for a strong chance.
 pub fn aurora(score: u8) -> Option<&'static str> {
     if score < crate::aurora::MIN_SCORE {
@@ -315,6 +337,22 @@ mod tests {
         assert_eq!(fire_danger(3), Some(YELLOW));
         assert_eq!(fire_danger(4), Some(ORANGE));
         assert_eq!(fire_danger(5), Some(RED));
+    }
+
+    #[test]
+    fn avalanche_and_landslide_tints() {
+        assert_eq!(avalanche(0), None);
+        assert_eq!(avalanche(1), Some(GREEN));
+        assert_eq!(avalanche(2), Some(YELLOW));
+        assert_eq!(avalanche(3), Some(ORANGE));
+        assert_eq!(avalanche(4), Some(RED));
+        assert_eq!(avalanche(5), Some(VIOLET));
+        assert_eq!(avalanche(6), None);
+        assert_eq!(landslide(1), None);
+        assert_eq!(landslide(2), Some(YELLOW));
+        assert_eq!(landslide(3), Some(ORANGE));
+        assert_eq!(landslide(4), Some(RED));
+        assert_eq!(landslide(5), None);
     }
 
     #[test]

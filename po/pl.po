@@ -167,7 +167,7 @@ msgid "Maps"
 msgstr "Mapy"
 
 msgid "Moderate"
-msgstr "Umiarkowana"
+msgstr "Umiarkowane"
 
 msgid "Mon"
 msgstr "pon."
@@ -410,10 +410,10 @@ msgid "Extreme"
 msgstr "Ekstremalne"
 
 msgid "High"
-msgstr "Wysoki"
+msgstr "Wysokie"
 
 msgid "Low"
-msgstr "Niski"
+msgstr "Niskie"
 
 msgid "Notifications"
 msgstr "Powiadomienia"
@@ -2050,3 +2050,60 @@ msgstr "Rodzaj opadów z ECCC GeoMet (tylko przeszły i bieżący radar)"
 
 msgid "Precipitation type from NOAA MRMS (past and current radar only)"
 msgstr "Rodzaj opadów z NOAA MRMS (tylko przeszły i bieżący radar)"
+
+msgid "Avalanche"
+msgstr "Lawina"
+
+msgid "Landslide"
+msgstr "Osuwisko"
+
+msgid "Considerable"
+msgstr "Znaczący"
+
+msgid "All aspects"
+msgstr "Wszystkie wystawy"
+
+msgid "Only appears in covered mountain regions when a bulletin is active."
+msgstr "Pojawia się tylko w objętych regionach górskich, gdy obowiązuje komunikat."
+
+msgid "Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook."
+msgstr "Avalanche Canada publikuje codzienne regionalne stopnie zagrożenia lawinowego w pięciostopniowej skali od 1 (niskie) do 5 (ekstremalne), wraz z problemami lawinowymi i krótką prognozą."
+
+msgid "NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4)."
+msgstr "NVE / Varsom publikuje codzienne stopnie zagrożenia lawinowego w pięciostopniowej skali od 1 (niskie) do 5 (ekstremalne) oraz ostrzeżenia o osuwiskach od żółtego do czerwonego (poziomy 2–4)."
+
+msgid "In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."
+msgstr "W regionach alpejskich Regenschirm zimą linkuje bezpośrednio do oficjalnej regionalnej służby lawinowej, bez żądania sieciowego."
+
+msgid "An avalanche bulletin describes regional danger, not conditions on a specific slope. Check local terrain, weather and avalanche forecasts before going into the mountains."
+msgstr "Komunikat lawinowy opisuje zagrożenie regionalne, a nie warunki na konkretnym stoku. Przed wyjściem w góry sprawdź teren, pogodę i prognozy lawinowe."
+
+msgid "Regional avalanche service"
+msgstr "Regionalna służba lawinowa"
+
+msgid "Region"
+msgstr "Region"
+
+msgid "Danger type"
+msgstr "Rodzaj zagrożenia"
+
+msgid "Warning"
+msgstr "Ostrzeżenie"
+
+msgid "Advice"
+msgstr "Zalecenie"
+
+msgid "Consequences"
+msgstr "Skutki"
+
+msgid "Avalanche problems"
+msgstr "Problemy lawinowe"
+
+msgid "Terrain and travel advice"
+msgstr "Wskazówki dotyczące terenu i poruszania się"
+
+msgid "Open official bulletin ↗"
+msgstr "Otwórz oficjalny komunikat ↗"
+
+msgid "Elevation ratings"
+msgstr "Oceny według wysokości"

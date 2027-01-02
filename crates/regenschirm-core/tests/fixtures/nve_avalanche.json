@@ -1,0 +1,47 @@
+[
+  {
+    "RegionId": 3011,
+    "RegionName": "Tromsø",
+    "DangerLevel": "2",
+    "DangerLevelName": "2 Moderate",
+    "ValidFrom": "2027-01-02T00:00:00",
+    "ValidTo": "2027-01-02T23:59:59",
+    "MainText": "Persistent weak layers are present in the snowpack.",
+    "AvalancheProblems": [
+      {
+        "AvalancheExtName": "Dry slab avalanche",
+        "AvalCauseName": "Buried weak layer of faceted snow near surface",
+        "AvalProbabilityName": "Possible",
+        "DestructiveSizeExtName": "2 - Medium",
+        "AvalancheProblemTypeName": "Persistent weak layer (slab avalanches)",
+        "ValidExpositions": "11111111",
+        "ExposedHeight1": 400,
+        "ExposedHeight2": 400,
+        "ExposedHeightFill": 1,
+        "TriggerSenitivityPropagationDestuctiveSizeText": "You can trigger avalanches on many steep slopes.",
+        "DangerLevel": 2
+      }
+    ],
+    "AvalancheAdvices": [
+      { "AdviceID": 0, "Text": "Avoid terrain steeper than 30 degrees." }
+    ]
+  },
+  {
+    "RegionId": 3011,
+    "RegionName": "Tromsø",
+    "DangerLevel": "2",
+    "DangerLevelName": "2 Moderate",
+    "ValidFrom": "2027-01-03T00:00:00",
+    "ValidTo": "2027-01-03T23:59:59",
+    "MainText": "Persistent weak layers remain."
+  },
+  {
+    "RegionId": 3011,
+    "RegionName": "Tromsø",
+    "DangerLevel": "0",
+    "DangerLevelName": null,
+    "ValidFrom": "2027-01-04T00:00:00",
+    "ValidTo": "2027-01-04T23:59:59",
+    "MainText": "No Rating"
+  }
+]

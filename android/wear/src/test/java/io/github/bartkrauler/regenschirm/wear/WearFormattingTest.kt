@@ -199,6 +199,8 @@ class WearFormattingTest {
             raw = null,
             toneHex = "#FF8800",
             toneAlpha = 0.2f,
+            linkUrl = null,
+            scaleSteps = null,
         )
         assertTrue(tileToneColor(tile) != null)
         assertTrue(tileContainerColor(tile, base) != base)

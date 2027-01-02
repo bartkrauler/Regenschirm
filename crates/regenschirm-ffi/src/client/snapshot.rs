@@ -58,6 +58,17 @@ impl ClientState {
         self.storms.as_ref().and_then(|d| d.nowcast(lat, lon, Utc::now(), offset))
     }
 
+    pub(crate) fn effective_avalanche(&self) -> Option<AvalancheReport> {
+        self.avalanche
+            .as_ref()
+            .and_then(|value| value.clone())
+            .or_else(|| {
+                self.lat.zip(self.lon).and_then(|(lat, lon)| {
+                    avalanche::alpine_link(lat, lon, Utc::now())
+                })
+            })
+    }
+
     /// (value, raw, tone class) for one tile kind; `None` value = tile absent.
     fn tile_value(&self, kind: MetricKind) -> (Option<String>, Option<f64>, Option<String>) {
         let u = &self.units;
@@ -175,6 +186,34 @@ impl ClientState {
             MetricKind::Aurora => self.aurora.as_ref().filter(|r| r.relevant())
                 .map(|r| (u.percent(r.score as f64), Some(r.score as f64),
                     tone::aurora(r.score).map(str::to_string))),
+            MetricKind::Avalanche => match self.effective_avalanche() {
+                Some(AvalancheReport::LinkOnly { service_name, .. }) =>
+                    Some((format!("{service_name} ↗"), None, None)),
+                Some(AvalancheReport::Detailed(d)) => {
+                    if let Some(av) = &d.avalanche {
+                        let max_level = d
+                            .landslide
+                            .as_ref()
+                            .map(|l| l.level)
+                            .unwrap_or(0)
+                            .max(av.level);
+                        Some((
+                            format!("{} · {}", av.level, avalanche::level_label(av.level)),
+                            Some(av.level as f64),
+                            tone::avalanche(max_level).map(str::to_string),
+                        ))
+                    } else if let Some(ls) = &d.landslide {
+                        Some((
+                            format!("{} · {}", ls.level, avalanche::landslide_level_label(ls.level)),
+                            Some(ls.level as f64),
+                            tone::landslide(ls.level).map(str::to_string),
+                        ))
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            },
         }.map(|(v, r, t)| (Some(v), r, t)).unwrap_or((None, None, None))
     }
 
@@ -265,6 +304,39 @@ impl ClientState {
                     .map(|k| format!("Kp {:.1}", k))
                     .or_else(|| r.probability.map(|p| u.percent(p)))
             }),
+            MetricKind::Avalanche => match self.effective_avalanche() {
+                Some(AvalancheReport::LinkOnly { .. }) =>
+                    Some(tr("Official avalanche bulletin")),
+                Some(AvalancheReport::Detailed(d)) => {
+                    if let Some(av) = &d.avalanche {
+                        if let Some(ls) = d.landslide.as_ref().filter(|l| l.level >= 2) {
+                            Some(format!(
+                                "{}: {} · {}",
+                                tr("Landslide"),
+                                ls.level,
+                                avalanche::landslide_level_label(ls.level),
+                            ))
+                        } else if let Some(problem) = av.problems.first() {
+                            Some(problem.name.clone())
+                        } else if !av.region.is_empty() {
+                            Some(av.region.clone())
+                        } else {
+                            None
+                        }
+                    } else if let Some(ls) = &d.landslide {
+                        if !ls.danger_type.is_empty() {
+                            Some(ls.danger_type.clone())
+                        } else if !ls.headline.is_empty() {
+                            Some(ls.headline.clone())
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            },
             _ => None,
         }
     }
@@ -280,10 +352,28 @@ impl ClientState {
                         let tone = class.as_deref().and_then(Tone::from_class);
                         (tone.map(|t| t.hex_color().to_string()), tone.map(|t| t.tint_alpha()))
                     };
+                    let avalanche_report = (kind == MetricKind::Avalanche)
+                        .then(|| self.effective_avalanche())
+                        .flatten();
+                    let title = if avalanche_report.as_ref().is_some_and(|r| r.is_landslide_only()) {
+                        tr("Landslide")
+                    } else {
+                        kind.title()
+                    };
+                    let (link_url, scale_steps) = match avalanche_report.as_ref() {
+                        Some(AvalancheReport::LinkOnly { url, .. }) => (Some(url.clone()), None),
+                        Some(AvalancheReport::Detailed(d)) if d.avalanche.is_some() => {
+                            (None, Some(5))
+                        }
+                        Some(AvalancheReport::Detailed(d)) if d.landslide.is_some() => {
+                            (None, Some(4))
+                        }
+                        _ => (None, None),
+                    };
                     FfiMetricTile {
-                        kind: kind.into(), title: kind.title(), value: v,
+                        kind: kind.into(), title, value: v,
                         sub: self.tile_sub(kind), raw,
-                        tone_hex, tone_alpha,
+                        tone_hex, tone_alpha, link_url, scale_steps,
                     }
                 })
             }).collect()
@@ -555,6 +645,7 @@ impl ClientState {
             sources: {
                 let id = self.lat.zip(self.lon)
                     .map(|(la, lo)| regenschirm_core::provider::resolve(la, lo));
+                let avalanche_report = self.effective_avalanche();
                 let used = regenschirm_core::provider::UsedSources {
                     air: self.air.is_some(),
                     pressure: self.pressure.is_some(),
@@ -593,6 +684,15 @@ impl ClientState {
                         .and_then(|o| o.as_ref())
                         .and_then(|r| r.source.as_deref())
                         == Some("open-meteo"),
+                    avalanche_canada: avalanche_report
+                        .as_ref()
+                        .is_some_and(|r| r.uses_avalanche_canada()),
+                    avalanche_nve: avalanche_report
+                        .as_ref()
+                        .is_some_and(|r| r.uses_nve()),
+                    avalanche_kartverket: avalanche_report
+                        .as_ref()
+                        .is_some_and(|r| r.uses_kartverket()),
                 };
                 regenschirm_core::provider::active_attribution(id, used)
                     .into_iter()
@@ -805,6 +905,7 @@ impl RegenschirmClient {
                 value.unwrap_or_default()
             };
             let uv_peak = s.air.as_ref().and_then(|a| a.today_uv_peak()).map(|(_, t)| t);
+            let avalanche_report = s.effective_avalanche();
             let input = viewmodel::MetricInputs {
                 value,
                 aurora: s.aurora.as_ref(),
@@ -824,6 +925,7 @@ impl RegenschirmClient {
                 biowetter: s.biowetter.as_ref().and_then(|o| o.as_ref()),
                 fire_danger: s.fire_danger.as_ref().and_then(|o| o.as_ref()),
                 flood: s.flood.as_ref().and_then(|o| o.as_ref()),
+                avalanche: avalanche_report.as_ref(),
                 provider: s.lat.zip(s.lon).map(|(la, lo)| regenschirm_core::provider::resolve(la, lo)),
             };
             let now = chrono::Local::now();
@@ -836,6 +938,14 @@ impl RegenschirmClient {
                 pollen_kinds: m.pollen_kinds,
                 biowetter_today: m.biowetter_today, biowetter_recomms: m.biowetter_recomms,
                 biowetter_outlook: m.biowetter_outlook, fire_danger_days: lv(&m.fire_danger_days),
+                avalanche_elevations: lv(&m.avalanche_elevations),
+                avalanche_problems: lv(&m.avalanche_problems),
+                avalanche_outlook: lv(&m.avalanche_outlook),
+                avalanche_summary: m.avalanche_summary,
+                avalanche_advices: m.avalanche_advices,
+                landslide_headline: m.landslide_headline,
+                landslide_details: lv(&m.landslide_details),
+                external_url: m.external_url,
                 description: m.description,
                 scale_bands: m.scale_bands.into_iter().map(|b| FfiScaleBand {
                     range: b.range, meaning: b.meaning,

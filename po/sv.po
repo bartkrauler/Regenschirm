@@ -1476,7 +1476,7 @@ msgid "Steady"
 msgstr "Oförändrat"
 
 msgid "Unknown"
-msgstr "Okänt"
+msgstr "Okänd"
 
 msgid "Flood"
 msgstr "Översvämning"
@@ -2050,3 +2050,60 @@ msgstr "Nederbördstyp från ECCC GeoMet (endast tidigare och aktuell radar)"
 
 msgid "Precipitation type from NOAA MRMS (past and current radar only)"
 msgstr "Nederbördstyp från NOAA MRMS (endast tidigare och aktuell radar)"
+
+msgid "Avalanche"
+msgstr "Lavin"
+
+msgid "Landslide"
+msgstr "Jordskred"
+
+msgid "Considerable"
+msgstr "Betydande"
+
+msgid "All aspects"
+msgstr "Alla exponeringar"
+
+msgid "Only appears in covered mountain regions when a bulletin is active."
+msgstr "Visas bara i täckta bergsregioner när en bulletin är aktiv."
+
+msgid "Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook."
+msgstr "Avalanche Canada publicerar dagliga regionala lavinfaror på en femgradig skala från 1 (låg) till 5 (extrem), med lavinproblem och en kort utblick."
+
+msgid "NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4)."
+msgstr "NVE / Varsom publicerar dagliga lavinfaror på en femgradig skala från 1 (låg) till 5 (extrem) och jordskredsvarningar från gult till rött (nivå 2 till 4)."
+
+msgid "In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."
+msgstr "I alpregioner länkar Regenschirm direkt till den officiella regionala lavintjänsten under vintersäsongen, utan någon nätverksförfrågan."
+
+msgid "An avalanche bulletin describes regional danger, not conditions on a specific slope. Check local terrain, weather and avalanche forecasts before going into the mountains."
+msgstr "En lavinbulletin beskriver den regionala faran, inte förhållandena på en specifik sluttning. Kontrollera terräng, väder och lavinprognoser innan du ger dig ut i bergen."
+
+msgid "Regional avalanche service"
+msgstr "Regional lavintjänst"
+
+msgid "Region"
+msgstr "Region"
+
+msgid "Danger type"
+msgstr "Farotyp"
+
+msgid "Warning"
+msgstr "Varning"
+
+msgid "Advice"
+msgstr "Råd"
+
+msgid "Consequences"
+msgstr "Konsekvenser"
+
+msgid "Avalanche problems"
+msgstr "Lavinproblem"
+
+msgid "Terrain and travel advice"
+msgstr "Terräng- och färdråd"
+
+msgid "Open official bulletin ↗"
+msgstr "Öppna officiell bulletin ↗"
+
+msgid "Elevation ratings"
+msgstr "Bedömningar per höjd"

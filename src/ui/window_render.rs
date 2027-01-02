@@ -175,6 +175,9 @@ impl Ctx {
             map: map_visible,
             horizon_extend: s.weather.as_ref().is_some_and(|w| w.days4_10_open_meteo),
             flood: s.flood.is_some(),
+            avalanche_canada: s.avalanche.as_ref().is_some_and(|r| r.uses_avalanche_canada()),
+            avalanche_nve: s.avalanche.as_ref().is_some_and(|r| r.uses_nve()),
+            avalanche_kartverket: s.avalanche.as_ref().is_some_and(|r| r.uses_kartverket()),
             flood_source: s.flood.as_ref().and_then(|_| {
                 regenschirm_core::flood::attribution_for(s.lat, s.lon)
             }),
@@ -246,6 +249,7 @@ impl Ctx {
                 s.fire_danger.as_ref(),
                 s.flood.as_ref(),
                 s.aurora.as_ref(),
+                s.avalanche.as_ref(),
                 climate_line.as_deref(),
                 today,
                 place_today,
@@ -338,6 +342,7 @@ impl Ctx {
                 s.fire_danger.as_ref(),
                 s.flood.as_ref(),
                 s.aurora.as_ref(),
+                s.avalanche.as_ref(),
                 climate_line.as_deref(),
                 today,
                 place_today,

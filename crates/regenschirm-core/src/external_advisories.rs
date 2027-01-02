@@ -70,8 +70,28 @@ fn advisory(
     }
 }
 
+/// Link-only alpine avalanche advisory for coordinates during the winter
+/// season; served by the avalanche metric tile instead of the alerts list.
+pub fn alpine_avalanche_advisory(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Option<ExternalAdvisory> {
+    if !lat.is_finite() || !lon.is_finite() || !avalanche_season(now) {
+        return None;
+    }
+    let service = crate::advisory_data::avalanche_service(lat, lon)?;
+    let (provider, url) = avalanche_advisory(service)?;
+    Some(advisory(
+        AdvisoryKind::Avalanche,
+        "Official avalanche bulletin",
+        provider,
+        url,
+    ))
+}
+
 /// Official advisories relevant to a coordinate and date.
-pub fn advisories_for(lat: f64, lon: f64, now: DateTime<Utc>) -> Vec<ExternalAdvisory> {
+pub fn advisories_for(lat: f64, lon: f64, _now: DateTime<Utc>) -> Vec<ExternalAdvisory> {
     if !lat.is_finite() || !lon.is_finite() {
         return Vec::new();
     }
@@ -94,16 +114,6 @@ pub fn advisories_for(lat: f64, lon: f64, now: DateTime<Utc>) -> Vec<ExternalAdv
             url,
         ));
     }
-    if avalanche_season(now)
-        && let Some(service) = crate::advisory_data::avalanche_service(lat, lon)
-            && let Some((provider, url)) = avalanche_advisory(service) {
-                out.push(advisory(
-                    AdvisoryKind::Avalanche,
-                    "Official avalanche bulletin",
-                    provider,
-                    url,
-                ));
-            }
     out
 }
 
@@ -359,13 +369,14 @@ mod tests {
             ("Roa", 46.0591, 11.6913, LAWINEN_REPORT_URL),
             ("Case Celeste", 45.9689, 11.6701, LAWINEN_REPORT_URL),
         ] {
+            let advisory = alpine_avalanche_advisory(lat, lon, winter());
             let list = single(lat, lon, winter());
-            let ok = list.len() == 1
-                && list[0].kind == AdvisoryKind::Avalanche
-                && list[0].url == url
-                && single(lat, lon, summer()).is_empty();
+            let ok = advisory.as_ref().is_some_and(|a| {
+                a.kind == AdvisoryKind::Avalanche && a.url == url
+            }) && alpine_avalanche_advisory(lat, lon, summer()).is_none()
+                && !list.iter().any(|a| a.kind == AdvisoryKind::Avalanche);
             if !ok {
-                failures.push(format!("{name}: expected {url}, got {list:?}"));
+                failures.push(format!("{name}: expected {url}, got {advisory:?} / {list:?}"));
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -495,5 +506,6 @@ mod tests {
     fn non_finite_coordinates_are_ignored() {
         assert!(advisories_for(f64::NAN, 10.0, winter()).is_empty());
         assert!(advisories_for(54.0, f64::INFINITY, winter()).is_empty());
+        assert!(alpine_avalanche_advisory(f64::NAN, 10.0, winter()).is_none());
     }
 }

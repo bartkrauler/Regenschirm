@@ -401,10 +401,12 @@ class WeatherViewModel internal constructor(
             if (automatic && locateDue() && resolveDevice()) return@launch
             val stale = withContext(Dispatchers.IO) { runCatching { client.staleSources() }.getOrNull() }
                 ?: return@launch
+            val avalancheCapable = _state.value.snapshot?.capabilities?.avalanche == true
             val anyStale = stale.current || stale.weather || stale.alerts || stale.radar ||
                 stale.storms || stale.warningMap || stale.air || stale.uv || stale.sun ||
                 stale.pressure || stale.pollen || stale.biowetter || stale.fireDanger ||
-                stale.flood || stale.report || stale.aurora || stale.climate
+                stale.flood || stale.report || stale.aurora || stale.climate ||
+                (stale.avalanche && avalancheCapable)
             if (anyStale && _state.value.snapshot != null) {
                 fetchAll(generation.get(), stale)
             } else if (automatic && _state.value.snapshot?.let { it.automatic && !it.placeResolved } == true) {
@@ -529,6 +531,7 @@ class WeatherViewModel internal constructor(
     ) = coroutineScope {
         if (gen != generation.get()) return@coroutineScope
         val snapshot = _state.value.snapshot
+        val avalancheEnabled = snapshot?.capabilities?.avalanche == true
         val needPlace = snapshot != null && snapshot.automatic && !snapshot.placeResolved
         fun due(source: (FfiStaleFlags) -> Boolean): Boolean = stale?.let(source) != false
         var recovered = false
@@ -610,6 +613,7 @@ class WeatherViewModel internal constructor(
                             if (due { it.biowetter }) add(async(Dispatchers.IO) { runCatching { client.fetchBiowetter() } })
                             if (due { it.fireDanger }) add(async(Dispatchers.IO) { runCatching { client.fetchFireDanger() } })
                             if (due { it.flood }) add(async(Dispatchers.IO) { runCatching { client.fetchFlood() } })
+                            if (due { it.avalanche } && avalancheEnabled) add(async(Dispatchers.IO) { runCatching { client.fetchAvalanche() } })
                             if (due { it.aurora }) add(async(Dispatchers.IO) { runCatching { client.fetchAurora() } })
                             if (due { it.climate }) add(async(Dispatchers.IO) { runCatching { client.fetchClimate() } })
                             if (due { it.report } || reportChanged) {

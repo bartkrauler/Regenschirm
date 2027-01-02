@@ -1,0 +1,22 @@
+[
+  {
+    "ActivityLevel": "2",
+    "DangerTypeName": "Debris avalanches and debris flows",
+    "ValidFrom": "2026-10-20T07:00:00",
+    "ValidTo": "2026-10-21T06:59:00",
+    "MainText": "Debris avalanches and debris flows warning yellow level for Nordland",
+    "WarningText": "Heavy rain and snowmelt may trigger debris flows.",
+    "AdviceText": "Keep away from steep slopes and swollen streams.",
+    "ConsequenceText": "Exposed roads and railways may be closed."
+  },
+  {
+    "ActivityLevel": "1",
+    "DangerTypeName": null,
+    "ValidFrom": "2026-10-21T07:00:00",
+    "ValidTo": "2026-10-22T06:59:00",
+    "MainText": "Green level",
+    "WarningText": null,
+    "AdviceText": null,
+    "ConsequenceText": null
+  }
+]

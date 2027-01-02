@@ -40,13 +40,14 @@ pub struct FfiStaleFlags {
     pub storms: bool, pub warning_map: bool, pub air: bool, pub uv: bool,
     pub sun: bool, pub pressure: bool, pub pollen: bool, pub biowetter: bool,
     pub fire_danger: bool, pub flood: bool, pub report: bool,
-    pub aurora: bool, pub climate: bool,
+    pub aurora: bool, pub climate: bool, pub avalanche: bool,
 }
 
 #[derive(uniffi::Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FfiMetricKind {
     Wind, Pressure, Visibility, Humidity, CloudCover, Precipitation, Sunshine,
     Sun, AirQuality, UvIndex, Moon, Pollen, Biowetter, FireDanger, Flood, Aurora,
+    Avalanche,
 }
 
 impl From<MetricKind> for FfiMetricKind {
@@ -61,6 +62,7 @@ impl From<MetricKind> for FfiMetricKind {
             MetricKind::Biowetter => Self::Biowetter, MetricKind::FireDanger => Self::FireDanger,
             MetricKind::Flood => Self::Flood,
             MetricKind::Aurora => Self::Aurora,
+            MetricKind::Avalanche => Self::Avalanche,
         }
     }
 }
@@ -77,6 +79,7 @@ impl From<FfiMetricKind> for MetricKind {
             FfiMetricKind::Biowetter => Self::Biowetter, FfiMetricKind::FireDanger => Self::FireDanger,
             FfiMetricKind::Flood => Self::Flood,
             FfiMetricKind::Aurora => Self::Aurora,
+            FfiMetricKind::Avalanche => Self::Avalanche,
         }
     }
 }
@@ -355,6 +358,10 @@ pub struct FfiMetricTile {
     pub raw: Option<f64>, pub tone_hex: Option<String>,
     /// Opaque mix intensity of `tone_hex` over the card surface (0..1).
     pub tone_alpha: Option<f32>,
+    /// Direct official bulletin URL for link-only tiles (Alpine avalanche).
+    pub link_url: Option<String>,
+    /// Number of segments in the tile's step gauge (5 avalanche, 4 landslide).
+    pub scale_steps: Option<u8>,
 }
 
 /// Provider feature flags for the current coordinates; the UI uses these to
@@ -368,7 +375,7 @@ pub struct FfiCapabilities {
     /// Radar, warning polygons or lightning: the map section is shown.
     pub has_map: bool,
     pub history: bool, pub report: bool, pub pollen: bool,
-    pub biowetter: bool, pub fire_danger: bool,
+    pub biowetter: bool, pub fire_danger: bool, pub avalanche: bool,
     /// The provider's WMS serves raster map layers as PNG.
     pub map_layers: bool,
     /// River-gauge flood context is available via the flood facade.
@@ -394,7 +401,8 @@ impl From<regenschirm_core::provider::Capabilities> for FfiCapabilities {
             lightning_map: c.lightning_map, has_map: c.has_map(),
             history: c.history,
             report: c.report, pollen: c.pollen, biowetter: c.biowetter,
-            fire_danger: c.fire_danger, map_layers: c.map_layers, flood: c.flood,
+            fire_danger: c.fire_danger, avalanche: c.avalanche,
+            map_layers: c.map_layers, flood: c.flood,
             road_weather: c.road_weather,
             precip_type_radar: c.precip_type_radar,
             wind_particles: c.wind_particles,
@@ -499,6 +507,14 @@ pub struct FfiMetricDetailModel {
     pub biowetter_recomms: Vec<String>,
     pub biowetter_outlook: Vec<String>,
     pub fire_danger_days: Vec<FfiLabelValue>,
+    pub avalanche_elevations: Vec<FfiLabelValue>,
+    pub avalanche_problems: Vec<FfiLabelValue>,
+    pub avalanche_outlook: Vec<FfiLabelValue>,
+    pub avalanche_summary: String,
+    pub avalanche_advices: Vec<String>,
+    pub landslide_headline: String,
+    pub landslide_details: Vec<FfiLabelValue>,
+    pub external_url: Option<String>,
     pub description: String,
     pub scale_bands: Vec<FfiScaleBand>,
     pub good_to_know: String,

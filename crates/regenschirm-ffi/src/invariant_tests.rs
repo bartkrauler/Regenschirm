@@ -76,11 +76,36 @@ fn snapshot_before_location_is_empty_and_coherent() {
     assert!(snap.radar_quota_note.is_none());
     assert!(snap.briefing.is_none());
     assert!(!snap.outlook_extended);
+    assert!(!snap.capabilities.avalanche);
     assert!(snap.precip_chart.points.is_empty());
     assert!(snap.precip_chart.probabilities.is_empty());
     assert!(snap.precip_chart.columns.is_finite() && snap.precip_chart.columns > 0.0);
     assert!(snap.precip_chart.now_x.is_finite());
     assert!(snap.capabilities.forecast_days > 0);
+}
+
+#[test]
+fn link_only_avalanche_snapshot_is_neutral_and_links_directly() {
+    let _guard = crate::tests::lock();
+    let dir = TempDir::new("avalanche-link");
+    let client = RegenschirmClient::new(dir.path().to_string_lossy().into_owned());
+    client.set_location(47.4917, 11.0955, "Garmisch".into(), false, "Europe/Berlin".into());
+    client.with_state(|s| {
+        s.avalanche = Some(Some(
+            regenschirm_core::avalanche::AvalancheReport::LinkOnly {
+                service_name: "LfU Bayern".into(),
+                url: regenschirm_core::external_advisories::LFU_BAVARIA_URL.into(),
+            },
+        ));
+    });
+    let snap = client.snapshot();
+    assert!(snap.capabilities.avalanche);
+    let tile = snap.tiles.iter().find(|t| t.kind == crate::FfiMetricKind::Avalanche)
+        .expect("avalanche link tile");
+    assert_eq!(tile.value, "LfU Bayern ↗");
+    assert!(tile.link_url.as_deref().is_some_and(|url| url.starts_with("https://")));
+    assert!(tile.tone_hex.is_none());
+    assert!(tile.scale_steps.is_none());
 }
 
 #[test]

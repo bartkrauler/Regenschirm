@@ -21,6 +21,7 @@ use super::window_location::{location_popover, widget_place};
 use super::window_render::apply_color_scheme;
 use crate::air;
 use crate::api;
+use crate::avalanche;
 use crate::biowetter;
 use crate::fire_danger;
 use crate::flood;
@@ -71,6 +72,7 @@ pub(super) struct State {
     pub(super) biowetter: Option<biowetter::BiowetterReport>,
     pub(super) fire_danger: Option<fire_danger::FireDangerReport>,
     pub(super) flood: Option<flood::FloodReport>,
+    pub(super) avalanche: Option<avalanche::AvalancheReport>,
     pub(super) aurora: Option<regenschirm_core::aurora::AuroraReport>,
     pub(super) climate: Option<regenschirm_core::climate::Normals>,
     pub(super) report: Option<report::DwdReport>,
@@ -97,6 +99,7 @@ pub(super) struct State {
     pub(super) t_biowetter: Option<SystemTime>,
     pub(super) t_fire_danger: Option<SystemTime>,
     pub(super) t_flood: Option<SystemTime>,
+    pub(super) t_avalanche: Option<SystemTime>,
     pub(super) t_aurora: Option<SystemTime>,
     pub(super) t_aurora_ok: Option<SystemTime>,
     pub(super) t_climate: Option<SystemTime>,
@@ -126,6 +129,7 @@ pub(super) struct FetchGen {
     pub(super) biowetter: Cell<u64>,
     pub(super) fire_danger: Cell<u64>,
     pub(super) flood: Cell<u64>,
+    pub(super) avalanche: Cell<u64>,
     pub(super) aurora: Cell<u64>,
     pub(super) climate: Cell<u64>,
     pub(super) report: Cell<u64>,
@@ -143,6 +147,7 @@ pub(super) struct FetchGen {
     pub(super) biowetter_flying: Cell<Option<u64>>,
     pub(super) fire_danger_flying: Cell<Option<u64>>,
     pub(super) flood_flying: Cell<Option<u64>>,
+    pub(super) avalanche_flying: Cell<Option<u64>>,
     pub(super) aurora_flying: Cell<Option<u64>>,
     pub(super) climate_flying: Cell<Option<u64>>,
     pub(super) report_flying: Cell<Option<u64>>,
@@ -156,7 +161,7 @@ impl FetchGen {
             &self.current, &self.weather, &self.alerts, &self.radar,
             &self.storms, &self.warning_map, &self.air, &self.uv, &self.sun,
             &self.pressure, &self.pollen, &self.biowetter, &self.fire_danger,
-            &self.flood, &self.aurora, &self.climate, &self.report,
+            &self.flood, &self.avalanche, &self.aurora, &self.climate, &self.report,
         ] {
             g.set(g.get() + 1);
         }
@@ -165,8 +170,8 @@ impl FetchGen {
             &self.radar_flying, &self.storms_flying, &self.warning_map_flying,
             &self.air_flying, &self.uv_flying, &self.sun_flying,
             &self.pressure_flying, &self.pollen_flying, &self.biowetter_flying,
-            &self.fire_danger_flying, &self.flood_flying, &self.aurora_flying,
-            &self.climate_flying, &self.report_flying,
+            &self.fire_danger_flying, &self.flood_flying, &self.avalanche_flying,
+            &self.aurora_flying, &self.climate_flying, &self.report_flying,
         ] {
             f.set(None);
         }
@@ -410,7 +415,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             units, tz, current: None, weather: None, alerts: None,
             air: None, uv: None, sun: None, pressure: None, pollen: None,
             biowetter: None, fire_danger: None, flood: None,
-            aurora: None, climate: None,
+            avalanche: None, aurora: None, climate: None,
             report: None, report_state: None,
             rain_nowcast: None, rain_samples: None, storm_nowcast: None,
             t_current: None, t_weather: None, t_alerts: None,
@@ -419,7 +424,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             t_warning_map: None, t_warning_map_ok: None,
             t_air: None, t_uv: None, t_sun: None, t_pressure: None,
             t_pollen: None, t_biowetter: None, t_fire_danger: None,
-            t_flood: None, t_aurora: None, t_aurora_ok: None, t_climate: None,
+            t_flood: None, t_avalanche: None, t_aurora: None, t_aurora_ok: None, t_climate: None,
             t_report: None, t_report_ok: None,
             air_error_shown: false, sun_error_shown: false, offline_toast_shown: false,
         })),

@@ -80,6 +80,14 @@ private val FireDangerStepColors = listOf(
     Color(0xFF22C55E), Color(0xFF84CC16), Color(0xFFFBBF24),
     Color(0xFFF97316), Color(0xFFEF4444),
 )
+private val AvalancheStepColors = listOf(
+    Color(0xFF22C55E), Color(0xFFFBBF24), Color(0xFFF97316),
+    Color(0xFFEF4444), Color(0xFF8B5CF6),
+)
+private val LandslideStepColors = listOf(
+    Color(0xFF22C55E), Color(0xFFFBBF24), Color(0xFFF97316),
+    Color(0xFFEF4444),
+)
 
 /** Wind speed colour matching core `tone::WIND_LIMITS` (20 / 39 / 62 km/h) and `gauges.rs`. */
 internal fun windFlowColor(speedKmh: Double?): Color = when {
@@ -111,7 +119,7 @@ internal fun DrawScope.drawWindArrow(
 @Composable
 fun MetricsGrid(
     snapshot: FfiDashboardSnapshot,
-    onTileClick: (FfiMetricKind) -> Unit,
+    onTileClick: (FfiMetricTile) -> Unit,
     onTileTogglePin: (FfiMetricKind) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -141,7 +149,7 @@ fun MetricsGrid(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight(),
-                            onClick = { onTileClick(tile.kind) },
+                            onClick = { onTileClick(tile) },
                             onLongClick = { onTileTogglePin(tile.kind) },
                         )
                     }
@@ -388,6 +396,7 @@ private fun ValueAndSub(tile: FfiMetricTile, modifier: Modifier = Modifier) {
         FfiMetricKind.POLLEN,
         FfiMetricKind.BIOWETTER,
         FfiMetricKind.FIRE_DANGER,
+        FfiMetricKind.AVALANCHE,
     )
     val large = tile.sub == null && !hasGauge
     Column(modifier = modifier) {
@@ -490,6 +499,23 @@ private fun FullWidthGauge(tile: FfiMetricTile, snapshot: FfiDashboardSnapshot, 
                 active = (tile.raw ?: 0.0).toInt(),
                 colors = FireDangerStepColors,
             )
+        }
+        FfiMetricKind.AVALANCHE -> when (tile.scaleSteps) {
+            5u.toUByte() -> {
+                Spacer(modifier = Modifier.height(6.dp))
+                StepScaleGauge(
+                    active = (tile.raw ?: 0.0).toInt(),
+                    colors = AvalancheStepColors,
+                )
+            }
+            4u.toUByte() -> {
+                Spacer(modifier = Modifier.height(6.dp))
+                StepScaleGauge(
+                    active = (tile.raw ?: 0.0).toInt(),
+                    colors = LandslideStepColors,
+                )
+            }
+            else -> Unit
         }
         else -> Unit
     }

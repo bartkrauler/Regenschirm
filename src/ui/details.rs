@@ -9,6 +9,7 @@
 use super::tint::{self, BLUE, GREEN, ORANGE, RED, VIOLET, YELLOW};
 use crate::air::{AQI_BOUNDS, AirCurrent, AqiLevel, UV_BOUNDS, UvLevel};
 use crate::api;
+use crate::avalanche::{self, AvalancheReport};
 use crate::biowetter::{self, BioLevel, BiowetterReport};
 use crate::fire_danger::{self, FireDangerReport};
 use crate::flood::FloodReport;
@@ -45,6 +46,7 @@ pub struct MetricDetail {
     pub fire_danger: Option<FireDangerReport>,
     pub flood: Option<FloodReport>,
     pub aurora: Option<regenschirm_core::aurora::AuroraReport>,
+    pub avalanche: Option<AvalancheReport>,
     pub place_today: Option<chrono::NaiveDate>,
     pub provider: Option<regenschirm_core::provider::ProviderId>,
     pub settings: Option<Settings>,
@@ -106,7 +108,13 @@ fn css(value: &str) -> Option<String> {
 /// Present the detail dialog for one metric. Everything shown comes from
 /// `detail`; no network access happens here.
 pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units) {
-    let title = detail.kind.title();
+    let title = if detail.kind == MetricKind::Avalanche
+        && detail.avalanche.as_ref().is_some_and(|r| r.is_landslide_only())
+    {
+        tr("Landslide")
+    } else {
+        detail.kind.title()
+    };
     let win = adw::PreferencesDialog::builder().title(&title).build();
     win.set_search_enabled(false);
     win.set_content_width(460);
@@ -260,6 +268,34 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
         }
     }
 
+    if detail.kind == MetricKind::Avalanche {
+        if let Some(report) = &detail.avalanche {
+            match report {
+                AvalancheReport::Detailed(detailed) => {
+                    if let Some(av) = &detailed.avalanche {
+                        for group in avalanche_groups(av, parent) {
+                            page.add(&group);
+                        }
+                    }
+                    if let Some(ls) = &detailed.landslide {
+                        for group in landslide_groups(ls, parent) {
+                            page.add(&group);
+                        }
+                    }
+                }
+                AvalancheReport::LinkOnly { service_name, url } => {
+                    let group = adw::PreferencesGroup::new();
+                    group.set_title(&tr("Avalanche"));
+                    let row = action_row();
+                    row.set_title(service_name);
+                    group.add(&row);
+                    group.add(&bulletin_row(parent, url));
+                    page.add(&group);
+                }
+            }
+        }
+    }
+
     if detail.kind == MetricKind::Aurora {
         if let Some(report) = &detail.aurora {
             page.add(&aurora_group(report, units));
@@ -275,7 +311,13 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
     )));
     page.add(&meaning);
 
-    let bands = scale_for(detail.kind, units);
+    let bands = if detail.kind == MetricKind::Avalanche
+        && detail.avalanche.as_ref().is_some_and(|r| r.is_landslide_only())
+    {
+        landslide_scale()
+    } else {
+        scale_for(detail.kind, units)
+    };
     if !bands.is_empty() {
         let legend = adw::PreferencesGroup::new();
         legend.set_title(&tr("Colors and limits"));
@@ -662,6 +704,24 @@ fn pollen_level_text(level: Option<crate::pollen::PollenLevel>) -> String {
 }
 
 fn source_text(detail: &MetricDetail) -> String {
+    if detail.kind == MetricKind::Avalanche {
+        match detail.avalanche.as_ref() {
+            Some(AvalancheReport::LinkOnly { service_name, .. }) => return service_name.clone(),
+            Some(AvalancheReport::Detailed(d)) => {
+                return match d.source {
+                    avalanche::AvalancheSource::Canada => "Avalanche Canada".to_string(),
+                    avalanche::AvalancheSource::Norway => {
+                        if d.landslide.is_some() && d.used_kartverket {
+                            "NVE / Varsom · Kartverket".to_string()
+                        } else {
+                            "NVE / Varsom".to_string()
+                        }
+                    }
+                };
+            }
+            None => {}
+        }
+    }
     regenschirm_core::viewmodel::source_text_for_sources(
         detail.kind,
         detail.dwd_uv.is_some(),
@@ -706,7 +766,13 @@ fn assessment(detail: &MetricDetail, units: Units) -> String {
             &[("meaning", &meaning), ("value", &detail.value)],
         );
     }
-    let bands = scale_for(detail.kind, units);
+    let bands = if detail.kind == MetricKind::Avalanche
+        && detail.avalanche.as_ref().is_some_and(|r| r.is_landslide_only())
+    {
+        landslide_scale()
+    } else {
+        scale_for(detail.kind, units)
+    };
     if let Some(b) = bands.iter().find(|b| b.contains(raw)) {
         return tr_fmt(
             "The current value falls in the range {range}: {meaning}.",
@@ -777,9 +843,174 @@ fn scale_for(kind: MetricKind, units: Units) -> Vec<Band> {
         MetricKind::AirQuality => aqi_scale(units),
         MetricKind::UvIndex => uv_scale(units),
         MetricKind::FireDanger => fire_danger_scale(),
+        MetricKind::Avalanche => avalanche_scale(),
         MetricKind::Sun | MetricKind::Moon | MetricKind::Pollen | MetricKind::Biowetter
         | MetricKind::Flood | MetricKind::Aurora => Vec::new(),
     }
+}
+
+fn day_label(date: &str) -> String {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map(|d| super::weekday_short(chrono::Datelike::weekday(&d)))
+        .unwrap_or_else(|_| date.to_string())
+}
+
+fn bulletin_row(parent: &adw::ApplicationWindow, url: &str) -> adw::ActionRow {
+    let row = action_row();
+    row.set_title(&tr("Open official bulletin ↗"));
+    row.set_activatable(true);
+    let icon = gtk::Image::from_icon_name("go-next-symbolic");
+    icon.add_css_class("dim-label");
+    row.add_suffix(&icon);
+    let weak = parent.downgrade();
+    let url = url.to_string();
+    row.connect_activated(move |_| {
+        if let Some(parent) = weak.upgrade() {
+            gtk::UriLauncher::new(&url).launch(Some(&parent), gio::Cancellable::NONE, |_| {});
+        }
+    });
+    row
+}
+
+fn avalanche_groups(
+    section: &avalanche::AvalancheSection,
+    parent: &adw::ApplicationWindow,
+) -> Vec<adw::PreferencesGroup> {
+    let mut groups = Vec::new();
+    let main = adw::PreferencesGroup::new();
+    let title = if section.region.is_empty() {
+        tr("Avalanche")
+    } else {
+        section.region.clone()
+    };
+    main.set_title(&title);
+    if !section.summary.is_empty() {
+        main.set_description(Some(&glib::markup_escape_text(&section.summary)));
+    }
+    for (label, level) in &section.elevations {
+        let row = action_row();
+        row.set_title(label);
+        row.set_subtitle(&format!("{level} · {}", avalanche::level_label(*level)));
+        let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        swatch.add_css_class("metric-swatch");
+        match tint::avalanche(*level) {
+            Some(class) => swatch.add_css_class(class),
+            None => swatch.add_css_class("metric-swatch-neutral"),
+        }
+        swatch.set_valign(gtk::Align::Center);
+        row.add_prefix(&swatch);
+        main.add(&row);
+    }
+    if !section.bulletin_url.is_empty() {
+        main.add(&bulletin_row(parent, &section.bulletin_url));
+    }
+    groups.push(main);
+
+    if !section.problems.is_empty() {
+        let problems = adw::PreferencesGroup::new();
+        problems.set_title(&tr("Avalanche problems"));
+        for problem in &section.problems {
+            let row = action_row();
+            row.set_title(&problem.name);
+            let mut parts = Vec::new();
+            if !problem.elevations.is_empty() {
+                parts.push(problem.elevations.join(", "));
+            }
+            if !problem.aspects.is_empty() {
+                parts.push(problem.aspects.clone());
+            }
+            if !problem.likelihood.is_empty() {
+                parts.push(problem.likelihood.clone());
+            }
+            if !problem.size.is_empty() {
+                parts.push(problem.size.clone());
+            }
+            let mut details = parts.join(" · ");
+            if !problem.comment.is_empty() {
+                if !details.is_empty() {
+                    details.push_str(" — ");
+                }
+                details.push_str(&problem.comment);
+            }
+            row.set_subtitle(&details);
+            problems.add(&row);
+        }
+        groups.push(problems);
+    }
+
+    if !section.outlook.is_empty() {
+        let outlook = adw::PreferencesGroup::new();
+        outlook.set_title(&tr("Outlook"));
+        for day in &section.outlook {
+            let row = action_row();
+            row.set_title(&day_label(&day.date));
+            row.set_subtitle(&format!("{} · {}", day.level, avalanche::level_label(day.level)));
+            let swatch = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            swatch.add_css_class("metric-swatch");
+            match tint::avalanche(day.level) {
+                Some(class) => swatch.add_css_class(class),
+                None => swatch.add_css_class("metric-swatch-neutral"),
+            }
+            swatch.set_valign(gtk::Align::Center);
+            row.add_prefix(&swatch);
+            outlook.add(&row);
+        }
+        groups.push(outlook);
+    }
+
+    if !section.advices.is_empty() {
+        let advices = adw::PreferencesGroup::new();
+        advices.set_title(&tr("Terrain and travel advice"));
+        for advice in &section.advices {
+            advices.add(&text_label(advice));
+        }
+        groups.push(advices);
+    }
+    groups
+}
+
+fn landslide_groups(
+    section: &avalanche::LandslideSection,
+    parent: &adw::ApplicationWindow,
+) -> Vec<adw::PreferencesGroup> {
+    let mut groups = Vec::new();
+    let main = adw::PreferencesGroup::new();
+    main.set_title(&tr("Landslide"));
+    if !section.headline.is_empty() {
+        main.set_description(Some(&glib::markup_escape_text(&section.headline)));
+    }
+    let rows = [
+        (tr("Danger type"), &section.danger_type),
+        (tr("Warning"), &section.warning_text),
+        (tr("Advice"), &section.advice_text),
+        (tr("Consequences"), &section.consequence_text),
+    ];
+    for (label, value) in rows {
+        if value.is_empty() {
+            continue;
+        }
+        let row = action_row();
+        row.set_title(&label);
+        row.set_subtitle(value);
+        main.add(&row);
+    }
+    if !section.outlook.is_empty() {
+        for day in &section.outlook {
+            let row = action_row();
+            row.set_title(&day_label(&day.date));
+            row.set_subtitle(&format!(
+                "{} · {}",
+                day.level,
+                avalanche::landslide_level_label(day.level),
+            ));
+            main.add(&row);
+        }
+    }
+    if !section.bulletin_url.is_empty() {
+        main.add(&bulletin_row(parent, &section.bulletin_url));
+    }
+    groups.push(main);
+    groups
 }
 
 fn flood_group(report: &FloodReport, units: Units) -> adw::PreferencesGroup {
@@ -856,6 +1087,25 @@ fn fire_danger_scale() -> Vec<Band> {
         band(3.0, true, Some(4.0), false, "3".into(), tr("Moderate"), css(YELLOW)),
         band(4.0, true, Some(5.0), false, "4".into(), tr("High"), css(ORANGE)),
         band(5.0, true, None, false, "5".into(), tr("Very high"), css(RED)),
+    ]
+}
+
+fn avalanche_scale() -> Vec<Band> {
+    vec![
+        band(f64::NEG_INFINITY, true, Some(2.0), false, "1".into(), tr("Low"), css(GREEN)),
+        band(2.0, true, Some(3.0), false, "2".into(), tr("Moderate"), css(YELLOW)),
+        band(3.0, true, Some(4.0), false, "3".into(), tr("Considerable"), css(ORANGE)),
+        band(4.0, true, Some(5.0), false, "4".into(), tr("High"), css(RED)),
+        band(5.0, true, None, false, "5".into(), tr("Extreme"), css(VIOLET)),
+    ]
+}
+
+fn landslide_scale() -> Vec<Band> {
+    vec![
+        band(f64::NEG_INFINITY, true, Some(2.0), false, "1".into(), tr("Low"), css(GREEN)),
+        band(2.0, true, Some(3.0), false, "2".into(), tr("Moderate"), css(YELLOW)),
+        band(3.0, true, Some(4.0), false, "3".into(), tr("Considerable"), css(ORANGE)),
+        band(4.0, true, None, false, "4".into(), tr("High"), css(RED)),
     ]
 }
 
@@ -1381,6 +1631,8 @@ mod tests {
             ("Ozone", pollutant_scale(&tint::OZONE_LIMITS, u)),
             ("NO2", pollutant_scale(&tint::NITROGEN_DIOXIDE_LIMITS, u)),
             ("FireDanger", scale_for(MetricKind::FireDanger, u)),
+            ("Avalanche", scale_for(MetricKind::Avalanche, u)),
+            ("Landslide", landslide_scale()),
         ];
         for (name, bands) in scales {
             // The limits themselves are where a band edge slips: every one must
@@ -1463,6 +1715,7 @@ mod tests {
             fire_danger: None,
             flood: None,
             aurora: None,
+            avalanche: None,
             place_today: None,
             provider: None,
             settings: None,
