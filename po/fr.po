@@ -168,7 +168,7 @@ msgid "Maps"
 msgstr "Cartes"
 
 msgid "Moderate"
-msgstr "Modéré"
+msgstr "Modérée"
 
 msgid "Mon"
 msgstr "lun."

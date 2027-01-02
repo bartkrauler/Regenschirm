@@ -59,14 +59,8 @@ impl ClientState {
     }
 
     pub(crate) fn effective_avalanche(&self) -> Option<AvalancheReport> {
-        self.avalanche
-            .as_ref()
-            .and_then(|value| value.clone())
-            .or_else(|| {
-                self.lat.zip(self.lon).and_then(|(lat, lon)| {
-                    avalanche::alpine_link(lat, lon, Utc::now())
-                })
-            })
+        let loaded = self.avalanche.as_ref().and_then(|value| value.as_ref());
+        avalanche::effective_avalanche(loaded, self.lat, self.lon, Utc::now())
     }
 
     /// (value, raw, tone class) for one tile kind; `None` value = tile absent.

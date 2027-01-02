@@ -917,7 +917,7 @@ fn avalanche_groups(
                 parts.push(problem.elevations.join(", "));
             }
             if !problem.aspects.is_empty() {
-                parts.push(problem.aspects.clone());
+                parts.push(avalanche::format_aspects(&problem.aspects));
             }
             if !problem.likelihood.is_empty() {
                 parts.push(problem.likelihood.clone());

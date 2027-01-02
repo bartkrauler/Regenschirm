@@ -167,7 +167,7 @@ msgid "Maps"
 msgstr "Mapy"
 
 msgid "Moderate"
-msgstr "Umiarkowane"
+msgstr "Umiarkowana"
 
 msgid "Mon"
 msgstr "pon."
@@ -410,10 +410,10 @@ msgid "Extreme"
 msgstr "Ekstremalne"
 
 msgid "High"
-msgstr "Wysokie"
+msgstr "Wysoki"
 
 msgid "Low"
-msgstr "Niskie"
+msgstr "Niski"
 
 msgid "Notifications"
 msgstr "Powiadomienia"

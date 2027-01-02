@@ -8,6 +8,7 @@
 
 use super::window::{Ctx, State};
 use crate::api;
+use crate::avalanche;
 use crate::i18n::{tr, tr_fmt};
 use crate::pollen::PollenKind;
 use crate::radar::Nowcast;
@@ -237,6 +238,12 @@ impl Ctx {
         let today = today_range(s.weather.as_ref());
         let place_today = place_today(&s);
         let climate_line = climate_line_for(&s);
+        let avalanche = avalanche::effective_avalanche(
+            s.avalanche.as_ref(),
+            s.have_location.then_some(s.lat),
+            s.have_location.then_some(s.lon),
+            chrono::Utc::now(),
+        );
         if let Some(c) = &s.current {
             self.current.update(
                 c,
@@ -249,7 +256,7 @@ impl Ctx {
                 s.fire_danger.as_ref(),
                 s.flood.as_ref(),
                 s.aurora.as_ref(),
-                s.avalanche.as_ref(),
+                avalanche.as_ref(),
                 climate_line.as_deref(),
                 today,
                 place_today,
@@ -330,6 +337,12 @@ impl Ctx {
         let today = today_range(s.weather.as_ref());
         let place_today = place_today(&s);
         let climate_line = climate_line_for(&s);
+        let avalanche = avalanche::effective_avalanche(
+            s.avalanche.as_ref(),
+            s.have_location.then_some(s.lat),
+            s.have_location.then_some(s.lon),
+            chrono::Utc::now(),
+        );
         if let Some(c) = &s.current {
             self.current.update(
                 c,
@@ -342,7 +355,7 @@ impl Ctx {
                 s.fire_danger.as_ref(),
                 s.flood.as_ref(),
                 s.aurora.as_ref(),
-                s.avalanche.as_ref(),
+                avalanche.as_ref(),
                 climate_line.as_deref(),
                 today,
                 place_today,

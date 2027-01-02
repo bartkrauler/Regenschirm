@@ -1673,12 +1673,8 @@ mod tests {
         assert_eq!(detail.landslide_headline, "Landslide warning");
         assert!(!detail.landslide_details.is_empty());
 
-        // Alpine link-only uses a direct link, neutral tone and no gauge.
-        let link = regenschirm_core::avalanche::AvalancheReport::LinkOnly {
-            service_name: "SLF".into(),
-            url: "https://www.slf.ch/".into(),
-        };
-        client.with_state(|s| s.avalanche = Some(Some(link)));
+        // Alpine link-only uses a direct live link, neutral tone and no gauge.
+        client.set_location(46.0207, 7.7491, "Zermatt".into(), false, "Europe/Zurich".into());
         let snap = client.snapshot();
         let tile = snap.tiles.iter().find(|t| t.kind == FfiMetricKind::Avalanche)
             .expect("link tile");

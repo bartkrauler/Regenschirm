@@ -55,8 +55,8 @@ impl MetricKind {
         Self::FireDanger,
         Self::Flood,
         Self::Aurora,
-        Self::Moon,
         Self::Avalanche,
+        Self::Moon,
     ];
 
     /// Stable GSettings identifier, independent of labels and order.
@@ -810,7 +810,7 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                                     parts.push(problem.elevations.join(", "));
                                 }
                                 if !problem.aspects.is_empty() {
-                                    parts.push(problem.aspects.clone());
+                                    parts.push(crate::avalanche::format_aspects(&problem.aspects));
                                 }
                                 if !problem.likelihood.is_empty() {
                                     parts.push(problem.likelihood.clone());

@@ -5,11 +5,12 @@
 use crate::api::{get_bytes_url, get_bytes_url_optional, ApiResult};
 use crate::cache::{Cache, MAX_AGE_SECS};
 use crate::i18n::{tr, Lang};
-use chrono::{Duration, Utc};
+use chrono::{Duration, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const MAX_BYTES: usize = 512 * 1024;
+pub const ALL_ASPECTS: &str = "All aspects";
 const CA_FALLBACK_URL: &str = "https://avalanche.ca";
 const NO_AVALANCHE_BASE: &str =
     "https://api01.nve.no/hydrology/forecast/avalanche/v6.3.0/api/AvalancheWarningByCoordinates/Detail";
@@ -149,6 +150,29 @@ pub fn alpine_link(lat: f64, lon: f64, now: chrono::DateTime<Utc>) -> Option<Ava
         service_name: advisory.provider,
         url: advisory.url.to_string(),
     })
+}
+
+/// Keep a detailed bulletin; recompute a link-only advisory live so an
+/// offline Alpine tile appears immediately and never outlives the season.
+pub fn effective_avalanche(
+    loaded: Option<&AvalancheReport>,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    now: chrono::DateTime<Utc>,
+) -> Option<AvalancheReport> {
+    if let Some(report @ AvalancheReport::Detailed(_)) = loaded {
+        return Some(report.clone());
+    }
+    alpine_link(lat?, lon?, now)
+}
+
+/// Translate the stored untranslated aspect key at render time.
+pub fn format_aspects(aspects: &str) -> String {
+    if aspects == ALL_ASPECTS {
+        tr(ALL_ASPECTS)
+    } else {
+        aspects.to_string()
+    }
 }
 
 fn strip_tags(input: &str) -> String {
@@ -425,7 +449,7 @@ fn ca_aspects(values: &[String]) -> String {
         }
     }
     if !seen.is_empty() && DIRECTIONS.iter().all(|d| seen.iter().any(|s| s == d)) {
-        tr("All aspects")
+        ALL_ASPECTS.to_string()
     } else {
         seen.join(", ")
     }
@@ -666,7 +690,7 @@ fn decode_nve_aspects(bits: Option<&str>) -> String {
     };
     let chars: Vec<char> = bits.trim().chars().take(8).collect();
     if chars.len() == 8 && chars.iter().all(|c| *c == '1') {
-        return tr("All aspects");
+        return ALL_ASPECTS.to_string();
     }
     chars
         .iter()
@@ -687,22 +711,24 @@ fn nve_elevation(fill: Option<i32>, h1: Option<f64>, h2: Option<f64>) -> String 
         Some(2) => h1
             .map(|v| format!("< {} m", fmt_height(v)))
             .unwrap_or_default(),
-        Some(3) => match (h2, h1) {
-            (Some(a), Some(b)) => format!("{}–{} m", fmt_height(a), fmt_height(b)),
-            (Some(a), None) => format!("< {} m", fmt_height(a)),
-            (None, Some(b)) => format!("> {} m", fmt_height(b)),
+        Some(3) => match (h1, h2) {
+            (Some(a), Some(b)) => {
+                let (low, high) = (a.min(b), a.max(b));
+                format!("{}–{} m", fmt_height(low), fmt_height(high))
+            }
+            (Some(b), None) => format!("> {} m", fmt_height(b)),
+            (None, Some(a)) => format!("< {} m", fmt_height(a)),
             (None, None) => String::new(),
         },
-        Some(4) => {
-            let mut parts = Vec::new();
-            if let Some(a) = h2 {
-                parts.push(format!("< {} m", fmt_height(a)));
+        Some(4) => match (h1, h2) {
+            (Some(a), Some(b)) => {
+                let (low, high) = (a.min(b), a.max(b));
+                format!("< {} m / > {} m", fmt_height(low), fmt_height(high))
             }
-            if let Some(b) = h1 {
-                parts.push(format!("> {} m", fmt_height(b)));
-            }
-            parts.join(" / ")
-        }
+            (Some(b), None) => format!("> {} m", fmt_height(b)),
+            (None, Some(a)) => format!("< {} m", fmt_height(a)),
+            (None, None) => String::new(),
+        },
         _ => String::new(),
     }
 }
@@ -864,28 +890,35 @@ pub fn parse_kartverket(bytes: &[u8]) -> ApiResult<Option<String>> {
     Ok((!nr.is_empty()).then_some(nr))
 }
 
-fn nve_dates_match(entry: &NveLandslideEntry, today: &str) -> bool {
-    let valid_from = entry
-        .valid_from
-        .as_deref()
-        .map(date_prefix)
-        .unwrap_or("");
-    if valid_from == today {
-        return true;
+fn parse_nve_datetime(value: &str) -> Option<NaiveDateTime> {
+    let value = value.trim();
+    ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f"]
+        .into_iter()
+        .find_map(|fmt| NaiveDateTime::parse_from_str(value, fmt).ok())
+}
+
+fn nve_dates_match(entry: &NveLandslideEntry, today: &str, now_local: NaiveDateTime) -> bool {
+    let from = entry.valid_from.as_deref().and_then(parse_nve_datetime);
+    let to = entry.valid_to.as_deref().and_then(parse_nve_datetime);
+    match (from, to) {
+        (Some(from), Some(to)) => from <= now_local && now_local <= to,
+        _ => entry
+            .valid_from
+            .as_deref()
+            .is_some_and(|date| date_prefix(date) == today),
     }
-    let valid_to = entry.valid_to.as_deref().map(date_prefix).unwrap_or("");
-    !valid_from.is_empty() && !valid_to.is_empty() && valid_from <= today && today <= valid_to
 }
 
 fn landslide_section(
     entries: &[NveLandslideEntry],
     today: &str,
+    now_local: NaiveDateTime,
     lang_key: u8,
 ) -> Option<LandslideSection> {
     let active = entries
         .iter()
         .filter(|entry| entry.activity_level.unwrap_or(0) >= 2)
-        .filter(|entry| nve_dates_match(entry, today))
+        .filter(|entry| nve_dates_match(entry, today, now_local))
         .max_by_key(|entry| entry.activity_level.unwrap_or(0))?;
     let level = active.activity_level.unwrap_or(0);
     if level < 2 {
@@ -927,11 +960,12 @@ fn landslide_section(
 pub fn parse_nve_landslide(
     bytes: &[u8],
     today: &str,
+    now_local: NaiveDateTime,
     lang_key: u8,
 ) -> ApiResult<Option<LandslideSection>> {
     let entries: Vec<NveLandslideEntry> = serde_json::from_slice(bytes)
         .map_err(|e| format!("NVE landslide parse failed: {e}"))?;
-    Ok(landslide_section(&entries, today, lang_key))
+    Ok(landslide_section(&entries, today, now_local, lang_key))
 }
 
 fn fetch_nve_landslide(
@@ -940,6 +974,7 @@ fn fetch_nve_landslide(
     lon: f64,
     lang_key: u8,
     today: &str,
+    now_local: NaiveDateTime,
     end: &str,
 ) -> ApiResult<(Option<LandslideSection>, bool)> {
     let cached = cache
@@ -966,7 +1001,7 @@ fn fetch_nve_landslide(
         "{NO_LANDSLIDE_BASE}/{kommune_nr}/{lang_key}/{today}/{end}"
     );
     let bytes = get_bytes_url(&url, &[], MAX_BYTES as u64)?;
-    Ok((parse_nve_landslide(&bytes, today, lang_key)?, used_kartverket))
+    Ok((parse_nve_landslide(&bytes, today, now_local, lang_key)?, used_kartverket))
 }
 
 fn combine_norway(
@@ -1015,9 +1050,12 @@ fn combine_norway(
 }
 
 pub fn fetch_norway(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<AvalancheReport>> {
-    let today = crate::provider::local_date(lat, lon, Utc::now());
-    let end = today + Duration::days(2);
-    let today = today.to_string();
+    let now = Utc::now();
+    let offset = crate::provider::place_offset(lat, lon, now);
+    let today_date = now.with_timezone(&offset).date_naive();
+    let now_local = now.with_timezone(&offset).naive_local();
+    let end = today_date + Duration::days(2);
+    let today = today_date.to_string();
     let end = end.to_string();
     let lang_key = if matches!(crate::i18n::lang(), Lang::Nb) { 1 } else { 2 };
     let (avalanche, landslide) = std::thread::scope(|scope| {
@@ -1025,7 +1063,7 @@ pub fn fetch_norway(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<Avala
             fetch_nve_avalanche(lat, lon, lang_key, &today, &end)
         });
         let landslide_task = scope.spawn(|| {
-            fetch_nve_landslide(cache, lat, lon, lang_key, &today, &end)
+            fetch_nve_landslide(cache, lat, lon, lang_key, &today, now_local, &end)
         });
         (
             avalanche_task
@@ -1046,6 +1084,10 @@ mod tests {
 
     fn winter() -> chrono::DateTime<Utc> {
         Utc.with_ymd_and_hms(2027, 1, 2, 12, 0, 0).single().unwrap()
+    }
+
+    fn local_dt(value: &str) -> NaiveDateTime {
+        parse_nve_datetime(value).expect("test datetime")
     }
 
     #[test]
@@ -1100,7 +1142,7 @@ mod tests {
         let av = d.avalanche.unwrap();
         assert_eq!(av.bulletin_url, CA_FALLBACK_URL);
         assert_eq!(av.summary, "One & two three\nfour");
-        assert_eq!(av.problems[0].aspects, tr("All aspects"));
+        assert_eq!(av.problems[0].aspects, ALL_ASPECTS);
         assert_eq!(av.problems[0].comment, "Wind 'loading'");
     }
 
@@ -1122,7 +1164,7 @@ mod tests {
         assert_eq!(section.problems.len(), 1);
         let p = &section.problems[0];
         assert_eq!(p.name, "Persistent weak layer (slab avalanches)");
-        assert_eq!(p.aspects, tr("All aspects"));
+        assert_eq!(p.aspects, ALL_ASPECTS);
         assert_eq!(p.elevations, vec!["> 400 m".to_string()]);
         assert_eq!(p.likelihood, "Possible");
         assert_eq!(p.size, "2 - Medium");
@@ -1152,14 +1194,16 @@ mod tests {
         assert_eq!(nve_elevation(Some(1), Some(400.0), Some(400.0)), "> 400 m");
         assert_eq!(nve_elevation(Some(2), Some(600.0), None), "< 600 m");
         assert_eq!(nve_elevation(Some(3), Some(800.0), Some(400.0)), "400–800 m");
-        assert_eq!(nve_elevation(Some(4), Some(200.0), Some(800.0)), "< 800 m / > 200 m");
+        assert_eq!(nve_elevation(Some(3), Some(400.0), Some(800.0)), "400–800 m");
+        assert_eq!(nve_elevation(Some(4), Some(200.0), Some(800.0)), "< 200 m / > 800 m");
+        assert_eq!(nve_elevation(Some(4), Some(800.0), Some(200.0)), "< 200 m / > 800 m");
         assert_eq!(nve_elevation(Some(1), Some(0.0), None), "");
     }
 
     #[test]
     fn parses_nve_landslide_fixture_and_hides_green_level() {
         let bytes = include_bytes!("../tests/fixtures/nve_landslide.json");
-        let section = parse_nve_landslide(bytes, "2026-10-20", 1)
+        let section = parse_nve_landslide(bytes, "2026-10-20", local_dt("2026-10-20T12:00:00"), 1)
             .unwrap()
             .expect("section");
         assert_eq!(section.level, 2);
@@ -1175,7 +1219,39 @@ mod tests {
         assert_eq!(section.bulletin_url, VARSOM_NO_LANDSLIDE_NB);
         // Green level alone is hidden.
         let green_only = br#"[{"ActivityLevel":"1","ValidFrom":"2026-10-21T07:00:00","ValidTo":"2026-10-22T06:59:00","MainText":"Green level"}]"#;
-        assert!(parse_nve_landslide(green_only, "2026-10-21", 2).unwrap().is_none());
+        assert!(parse_nve_landslide(green_only, "2026-10-21", local_dt("2026-10-21T12:00:00"), 2).unwrap().is_none());
+    }
+
+    #[test]
+    fn nve_landslide_matches_valid_datetime_window() {
+        let bytes = include_bytes!("../tests/fixtures/nve_landslide.json");
+        let active = parse_nve_landslide(bytes, "2026-10-21", local_dt("2026-10-21T05:00:00"), 2)
+            .unwrap()
+            .expect("warning still active before 06:59");
+        assert_eq!(active.level, 2);
+        let expired = parse_nve_landslide(bytes, "2026-10-21", local_dt("2026-10-21T12:00:00"), 2)
+            .unwrap();
+        assert!(expired.is_none());
+    }
+
+    #[test]
+    fn nve_landslide_falls_back_to_date_when_timestamp_unparseable() {
+        let body = br#"[{"ActivityLevel":"2","ValidFrom":"2026-10-20","ValidTo":"not-a-date","MainText":"a"}]"#;
+        let section = parse_nve_landslide(body, "2026-10-20", local_dt("2026-10-21T12:00:00"), 2)
+            .unwrap()
+            .expect("date fallback");
+        assert_eq!(section.level, 2);
+    }
+
+    #[test]
+    fn format_aspects_translates_at_render_time() {
+        use crate::i18n::with_lang;
+        assert_eq!(format_aspects("N, NE"), "N, NE");
+        assert_eq!(format_aspects(ALL_ASPECTS), "All aspects");
+        assert_eq!(
+            with_lang(Lang::De, || format_aspects(ALL_ASPECTS)),
+            "Alle Expositionen"
+        );
     }
 
     #[test]
@@ -1186,7 +1262,9 @@ mod tests {
             {"ActivityLevel":"3","ValidFrom":"2026-10-22T07:00:00","ValidTo":"2026-10-23T06:59:00","MainText":"c"},
             {"ActivityLevel":"2","ValidFrom":"2026-10-22T07:00:00","ValidTo":"2026-10-23T06:59:00","MainText":"d"}
         ]"#;
-        let section = parse_nve_landslide(body, "2026-10-20", 2).unwrap().unwrap();
+        let section = parse_nve_landslide(body, "2026-10-20", local_dt("2026-10-20T12:00:00"), 2)
+            .unwrap()
+            .unwrap();
         assert_eq!(section.outlook, vec![AvalancheDay { date: "2026-10-22".into(), level: 3 }]);
         assert_eq!(section.bulletin_url, VARSOM_NO_LANDSLIDE_EN);
     }
@@ -1231,6 +1309,26 @@ mod tests {
             combine_norway(Err("one".into()), Err("two".into())).unwrap_err(),
             "one; two"
         );
+    }
+
+    #[test]
+    fn effective_avalanche_keeps_detailed_and_ignores_stale_links() {
+        let stale = AvalancheReport::LinkOnly {
+            service_name: "SLF".into(),
+            url: "https://www.slf.ch/".into(),
+        };
+        let summer = Utc.with_ymd_and_hms(2027, 7, 15, 12, 0, 0).single().unwrap();
+        assert!(effective_avalanche(Some(&stale), Some(47.4917), Some(11.0955), summer).is_none());
+        assert!(matches!(
+            effective_avalanche(None, Some(47.4917), Some(11.0955), winter()),
+            Some(AvalancheReport::LinkOnly { .. })
+        ));
+        let detailed = parse_canada(include_bytes!("../tests/fixtures/avalanche_canada.json"))
+            .unwrap()
+            .unwrap();
+        let kept = effective_avalanche(Some(&detailed), Some(47.4917), Some(11.0955), summer)
+            .expect("detailed kept");
+        assert_eq!(kept, detailed);
     }
 
     #[test]

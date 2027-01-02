@@ -249,7 +249,11 @@ impl CurrentSection {
         else {
             return;
         };
-        details::show(&parent, &detail, units);
+        if let Some(url) = detail_link_url(&detail) {
+            launch_uri(&parent, &url);
+        } else {
+            details::show(&parent, &detail, units);
+        }
     }
 
     pub fn clear_tiles(&self) {
@@ -365,7 +369,12 @@ impl CurrentSection {
                 let Some(parent) = parent.as_ref() else { return; };
                 let weak = parent.downgrade();
                 let title = report_title(kind, detail.avalanche.as_ref());
-                let full = format!("{title} · {chip_text}. {}", tr("Show details"));
+                let action = if detail_link_url(&detail).is_some() {
+                    tr("Open official bulletin ↗")
+                } else {
+                    tr("Show details")
+                };
+                let full = format!("{title} · {chip_text}. {action}");
                 let chip = super::pinned_chip(kind.icon(), chip_text);
                 chip.set_tooltip_text(Some(&full));
                 chip.update_property(&[gtk::accessible::Property::Label(&full)]);
@@ -939,9 +948,14 @@ fn bento_card(
     let title = report_title(kind, detail.avalanche.as_ref());
     inner.append(&super::tile_header(kind.icon(), &title, tint));
     inner.append(body);
-    let accessible = format!("{title}: {}. {}", detail.value, tr("Show details"));
+    let action = if detail_link_url(&detail).is_some() {
+        tr("Open official bulletin ↗")
+    } else {
+        tr("Show details")
+    };
+    let accessible = format!("{title}: {}. {}", detail.value, action);
     card.update_property(&[gtk::accessible::Property::Label(&accessible)]);
-    card.set_tooltip_text(Some(&tr("Show details")));
+    card.set_tooltip_text(Some(&action));
     let parent = parent.downgrade();
     card.connect_clicked(move |_| {
         if let Some(parent) = parent.upgrade() {

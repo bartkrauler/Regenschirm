@@ -169,7 +169,7 @@ msgid "Maps"
 msgstr "Mapas"
 
 msgid "Moderate"
-msgstr "Moderado"
+msgstr "Moderada"
 
 msgid "Mon"
 msgstr "lun"

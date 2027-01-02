@@ -410,7 +410,7 @@ msgid "High"
 msgstr "Hoch"
 
 msgid "Low"
-msgstr "Gering"
+msgstr "Niedrig"
 
 msgid "Notifications"
 msgstr "Benachrichtigungen"
@@ -1947,7 +1947,7 @@ msgid "Official storm surge forecast"
 msgstr "Amtliche Sturmflutvorhersage"
 
 msgid "Official avalanche bulletin"
-msgstr "Offizieller Lawinenlagebericht"
+msgstr "Amtlicher Lawinenlagebericht"
 
 msgid "BSH North Sea"
 msgstr "BSH Nordsee"

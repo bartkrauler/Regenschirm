@@ -1476,7 +1476,7 @@ msgid "Steady"
 msgstr "Oförändrat"
 
 msgid "Unknown"
-msgstr "Okänd"
+msgstr "Okänt"
 
 msgid "Flood"
 msgstr "Översvämning"
