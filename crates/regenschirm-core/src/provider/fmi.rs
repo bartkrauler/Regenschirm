@@ -838,30 +838,6 @@ const FMI_RADAR_SUFFIX: &str = "_composite_cappi_600_rate_finradfast_qc.tif";
 const FMI_RADAR_FRAMES: usize = 12;
 const MAX_GEOTIFF_PIXELS: u64 = 4096 * 4096;
 
-#[derive(Debug, Clone)]
-struct FmiRadarGeoTiff {
-    width: u32,
-    height: u32,
-    e0: f64,
-    e1: f64,
-    n0: f64,
-    n1: f64,
-    rates: Vec<i32>,
-}
-
-fn parse_fmi_radar_geotiff(bytes: &[u8]) -> Option<FmiRadarGeoTiff> {
-    let grid = crate::geotiff::decode_i32_geotiff(bytes, MAX_GEOTIFF_PIXELS).ok()?;
-    Some(FmiRadarGeoTiff {
-        width: grid.width as u32,
-        height: grid.height as u32,
-        e0: grid.west,
-        e1: grid.east,
-        n0: grid.south,
-        n1: grid.north,
-        rates: grid.values,
-    })
-}
-
 /// S3 ListObjectsV2 XML -> chronologically sorted `(YYYYMMDDHHMM, key)` pairs
 /// for the 5-minute composite rain-rate GeoTIFFs only.
 fn parse_s3_radar_keys(xml: &str) -> Vec<(String, String)> {
@@ -990,15 +966,15 @@ fn radar_frames_limited(
                 StdDuration::from_secs(300),
             )
             .ok()?;
-            let tiff = parse_fmi_radar_geotiff(&bytes)?;
+            let grid = crate::geotiff::decode_i32_geotiff(&bytes, MAX_GEOTIFF_PIXELS).ok()?;
             let img = crate::radar::fmi_tm35_to_mercator(
-                &tiff.rates,
-                tiff.width,
-                tiff.height,
-                tiff.e0,
-                tiff.e1,
-                tiff.n0,
-                tiff.n1,
+                &grid.values,
+                grid.width as u32,
+                grid.height as u32,
+                grid.west,
+                grid.east,
+                grid.south,
+                grid.north,
                 896,
             )?;
             Some((ts, crate::radar::RadarFrameData::Overlay(img)))
@@ -1029,20 +1005,19 @@ pub fn radar_geotiff_probe() -> ApiResult<String> {
         8 * 1024 * 1024,
         StdDuration::from_secs(300),
     )?;
-    let tiff = parse_fmi_radar_geotiff(&bytes)
-        .ok_or_else(|| "FMI radar GeoTIFF decode failed".to_string())?;
+    let grid = crate::geotiff::decode_i32_geotiff(&bytes, MAX_GEOTIFF_PIXELS)?;
     crate::radar::fmi_tm35_to_mercator(
-        &tiff.rates,
-        tiff.width,
-        tiff.height,
-        tiff.e0,
-        tiff.e1,
-        tiff.n0,
-        tiff.n1,
+        &grid.values,
+        grid.width as u32,
+        grid.height as u32,
+        grid.west,
+        grid.east,
+        grid.south,
+        grid.north,
         896,
     )
     .ok_or_else(|| "FMI radar TM35FIN reprojection failed".to_string())?;
-    Ok(format!("{}x{}, {} frames", tiff.width, tiff.height, keys.len()))
+    Ok(format!("{}x{}, {} frames", grid.width, grid.height, keys.len()))
 }
 
 pub(crate) const SPEC: ProviderSpec = ProviderSpec {
@@ -1383,25 +1358,30 @@ mod tests {
     fn parses_fmi_geotiff_tiled_lzw_and_striped_uncompressed() {
         let tiled_rates = vec![0, -1, 5000, 12000, 300, 0];
         let tiled = build_fmi_tiff(3, 2, &tiled_rates, true, true);
-        let parsed = parse_fmi_radar_geotiff(&tiled).expect("tiled LZW");
+        let parsed = crate::geotiff::decode_i32_geotiff(&tiled, MAX_GEOTIFF_PIXELS)
+            .expect("tiled LZW");
         assert_eq!((parsed.width, parsed.height), (3, 2));
-        assert_eq!(parsed.rates, tiled_rates);
-        assert_eq!(parsed.e0, 500_000.0);
-        assert_eq!(parsed.e1, 503_000.0);
-        assert_eq!(parsed.n1, 6_700_000.0);
-        assert_eq!(parsed.n0, 6_698_000.0);
+        assert_eq!(parsed.values, tiled_rates);
+        assert_eq!(parsed.west, 500_000.0);
+        assert_eq!(parsed.east, 503_000.0);
+        assert_eq!(parsed.north, 6_700_000.0);
+        assert_eq!(parsed.south, 6_698_000.0);
 
         let striped_rates = vec![10, -1, 20, 0, 500, 600];
         let striped = build_fmi_tiff(3, 2, &striped_rates, false, false);
-        let parsed = parse_fmi_radar_geotiff(&striped).expect("striped raw");
-        assert_eq!(parsed.rates, striped_rates);
+        let parsed = crate::geotiff::decode_i32_geotiff(&striped, MAX_GEOTIFF_PIXELS)
+            .expect("striped raw");
+        assert_eq!(parsed.values, striped_rates);
 
-        assert!(parse_fmi_radar_geotiff(&[]).is_none());
-        assert!(parse_fmi_radar_geotiff(b"NOPE").is_none());
-        assert!(parse_fmi_radar_geotiff(&tiled[..tiled.len() / 2]).is_none());
+        assert!(crate::geotiff::decode_i32_geotiff(&[], MAX_GEOTIFF_PIXELS).is_err());
+        assert!(crate::geotiff::decode_i32_geotiff(b"NOPE", MAX_GEOTIFF_PIXELS).is_err());
+        assert!(
+            crate::geotiff::decode_i32_geotiff(&tiled[..tiled.len() / 2], MAX_GEOTIFF_PIXELS)
+                .is_err()
+        );
         let mut oversized = tiled.clone();
         patch_tiff_long(&mut oversized, 256, 100_000);
         patch_tiff_long(&mut oversized, 257, 100_000);
-        assert!(parse_fmi_radar_geotiff(&oversized).is_none());
+        assert!(crate::geotiff::decode_i32_geotiff(&oversized, MAX_GEOTIFF_PIXELS).is_err());
     }
 }

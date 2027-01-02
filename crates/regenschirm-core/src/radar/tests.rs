@@ -883,7 +883,19 @@ use chrono::{DateTime, Duration, FixedOffset, Utc};
             wet.iter().all(|&(px, py)| px < cx && py < cy * 5 / 4),
             "NW source cell must paint upper-left area"
         );
-        assert!(wet.contains(&(0, 0)), "top-left corner must be wet");
+        let nw = (img.width as usize / 8, img.height as usize / 8);
+        assert!(wet.contains(&nw), "in-bounds NW pixel {nw:?} must be wet");
+        let nw_i = (nw.1 * img.width as usize + nw.0) * 4;
+        assert_eq!(
+            &img.rgba[nw_i..nw_i + 4],
+            &color_rgba_for(200),
+            "NW pixel must carry the remapped red palette color"
+        );
+        // Pixel (0, 0) lies outside the curved TM grid (north of N1/west of E0).
+        for (px, py) in [(0, 0), (0, img.height as usize / 2), (img.width as usize / 2, 0)] {
+            let i = (py * img.width as usize + px) * 4;
+            assert_eq!(img.rgba[i + 3], 0, "out-of-bounds pixel ({px}, {py}) must stay transparent");
+        }
         assert!(!wet.contains(&(img.width as usize - 1, img.height as usize - 1)), "bottom-right must be dry");
     }
 

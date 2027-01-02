@@ -455,8 +455,8 @@ fn tm_to_mercator(
             if !e.is_finite() || !n.is_finite() {
                 continue;
             }
-            let sx = ((e - e0) / (e1 - e0) * w as f64) as i64;
-            let sy = ((n1 - n) / (n1 - n0) * h as f64) as i64;
+            let sx = ((e - e0) / (e1 - e0) * w as f64).floor() as i64;
+            let sy = ((n1 - n) / (n1 - n0) * h as f64).floor() as i64;
             if sx < 0 || sy < 0 || sx >= w as i64 || sy >= h as i64 {
                 continue;
             }
