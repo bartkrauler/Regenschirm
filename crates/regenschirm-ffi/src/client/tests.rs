@@ -186,6 +186,20 @@ use super::map::station_detail_time;
         assert_eq!(jma[0].legend.style, FfiMapLayerLegendStyle::ColorScale);
         assert!(!jma[0].legend.stops.is_empty());
         assert_eq!(jma[0].attribution, "JMA Himawari-9 / NASA GIBS");
+
+        client.set_location(48.21, 16.37, "Vienna".into(), false, "Europe/Vienna".into());
+        let austria = client.list_map_layers();
+        assert_eq!(austria.len(), 3);
+        assert!(austria.iter().any(|l| l.id == "model-temp" && l.kind == FfiMapLayerKind::Temperature));
+        assert!(austria.iter().any(|l| l.id == "model-wind" && l.kind == FfiMapLayerKind::Wind));
+        assert!(austria.iter().any(|l| l.id == "model-precip" && l.kind == FfiMapLayerKind::Precipitation));
+        for layer in &austria {
+            assert_eq!(layer.attribution, "GeoSphere Austria (CC BY 4.0)");
+            assert!(layer.supports_time);
+            assert!(!layer.legend.stops.is_empty(), "{} needs legend stops", layer.id);
+            assert!(!layer.legend.unit.is_empty());
+            assert!(!layer.legend.period.is_empty() && !layer.legend.description.is_empty());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

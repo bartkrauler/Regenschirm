@@ -173,6 +173,46 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     Ok(WeatherResponse { weather: parse_nwp(&text, lat, lon)?, fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
 }
 
+// ---- C-LAEF AlpeAdria ensemble confidence band ----
+
+const CONFIDENCE_BODY_LIMIT: u64 = 2 * 1024 * 1024;
+
+fn parse_confidence(body: &str, lat: f64, lon: f64) -> ApiResult<Vec<crate::confidence::ConfidencePoint>> {
+    let resp: TsResp = serde_json::from_str(body).map_err(|e| format!("parse failed: {e}"))?;
+    let p10 = param(&resp, "2t_p10");
+    let p90 = param(&resp, "2t_p90");
+    let mut points = Vec::new();
+    for (i, ts) in resp.timestamps.iter().enumerate() {
+        let (Some(a), Some(b)) = (at(p10, i), at(p90, i)) else { continue };
+        if !a.is_finite() || !b.is_finite() {
+            continue;
+        }
+        points.push(crate::confidence::ConfidencePoint {
+            timestamp: crate::provider::to_local_rfc3339(ts, ProviderId::GeoSphere, lat, lon),
+            p10: a.min(b),
+            p90: a.max(b),
+        });
+    }
+    if points.is_empty() {
+        return Err("ensemble response had no temperature percentiles".to_string());
+    }
+    Ok(points)
+}
+
+pub fn confidence(lat: f64, lon: f64) -> ApiResult<Vec<crate::confidence::ConfidencePoint>> {
+    let body = crate::api::get_bytes_url(
+        &format!("{HUB}/timeseries/forecast/ensemble-v2-1h-1km"),
+        &[
+            ("lat_lon", format!("{lat},{lon}")),
+            ("parameters", "2t_p10,2t_p90".to_string()),
+            ("output_format", "geojson".to_string()),
+        ],
+        CONFIDENCE_BODY_LIMIT,
+    )?;
+    let text = String::from_utf8_lossy(&body);
+    parse_confidence(&text, lat, lon)
+}
+
 // ---- current weather from the nearest TAWES station ----
 
 #[derive(Debug, Clone)]
@@ -281,6 +321,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     )],
     history_source_label: Some("GeoSphere Austria"),
     forecast_days: 3,
+    map_layers: true,
     horizon_extend: HorizonExtend::MergeOpenMeteo,
     current: CurrentHandler::Native(super::geosphere::current_weather),
     weather: WeatherHandler::Native(super::geosphere::weather),
@@ -886,6 +927,40 @@ mod tests {
         assert_eq!(epoch_value(&serde_json::json!(null)), None);
         assert_eq!(severity_for_level(Some(3)), "severe");
         assert_eq!(severity_for_level(Some(1)), "minor");
+    }
+
+    #[test]
+    fn claef_confidence_parses_percentiles_and_normalizes() {
+        let body = r#"{
+            "timestamps": [
+                "2027-01-02T18:00+00:00",
+                "2027-01-02T19:00+00:00",
+                "2027-01-02T20:00+00:00",
+                "2027-01-02T21:00+00:00"
+            ],
+            "features": [{"properties": {"parameters": {
+                "2t_p10": {"data": [1.0, 5.0, null, 2.0]},
+                "2t_p90": {"data": [3.0, -1.0, 4.0, 2.5]}
+            }}}]
+        }"#;
+        let points = parse_confidence(body, 48.21, 16.37).unwrap();
+        assert_eq!(points.len(), 3);
+        assert_eq!(points[0].timestamp, "2027-01-02T19:00:00+01:00");
+        assert_eq!((points[0].p10, points[0].p90), (1.0, 3.0));
+        // Inverted percentiles are normalized to p10 <= p90.
+        assert_eq!(points[1].timestamp, "2027-01-02T20:00:00+01:00");
+        assert_eq!((points[1].p10, points[1].p90), (-1.0, 5.0));
+        // The step with a null p10 is skipped.
+        assert_eq!(points[2].timestamp, "2027-01-02T22:00:00+01:00");
+        assert_eq!((points[2].p10, points[2].p90), (2.0, 2.5));
+
+        let err = parse_confidence(
+            r#"{"timestamps":["2027-01-02T18:00+00:00"],"features":[]}"#,
+            48.21,
+            16.37,
+        )
+        .unwrap_err();
+        assert_eq!(err, "ensemble response had no temperature percentiles");
     }
 
     #[test]

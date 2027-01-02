@@ -190,6 +190,16 @@ fn main() {
     run(&mut rows, "GeoSphere", "GET timeseries nowcast-v1-15min-1km", || {
         nowcast_outcome(provider::geosphere::rain_nowcast(AT.0, AT.1, Utc::now()))
     });
+    run(&mut rows, "GeoSphere", "GET timeseries forecast ensemble-v2-1h-1km", || {
+        ok_or_fail(provider::geosphere::confidence(AT.0, AT.1), |points| {
+            format!("{} points", points.len())
+        })
+    });
+    run(&mut rows, "GeoSphere", "GET grid forecast nowcast-v1-15min-1km (INCA 1 km)", || {
+        ok_or_fail(map_layers::fetch("model-temp", AT.0, AT.1, 30_000.0), |image| {
+            format!("PNG {} KB", image.png.len().div_ceil(1024))
+        })
+    });
     run(&mut rows, "GeoSphere", "GET historical spartacus-v3-1d-1km", || {
         optional_doc(
             provider::geosphere::history_day(AT.0, AT.1, &history_date),

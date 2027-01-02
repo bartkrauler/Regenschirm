@@ -26,8 +26,8 @@ use super::registry::{
 };
 use super::time::{dwd_day_window, is_solar_day, DWD_TZ};
 use super::{
-    cap_feed, dwd, emma, finalize_widget_frames, geo, meteoalarm, meteoswiss, open_meteo, resolve,
-    ProviderId,
+    cap_feed, dwd, emma, finalize_widget_frames, geo, geosphere, meteoalarm, meteoswiss,
+    open_meteo, resolve, ProviderId,
 };
 use crate::api::{AlertsResponse, ApiResult, CurrentResponse, WeatherResponse};
 use crate::avalanche::AvalancheReport;
@@ -231,6 +231,15 @@ fn with_confidence(
         Ok(mut response) if confidence => {
             // The opt-in ensemble band is optional: a failed band request keeps
             // the normal forecast without a band instead of failing the weather.
+            if response.confidence.is_empty()
+                && !response.fallback
+                && resolve(lat, lon) == ProviderId::GeoSphere
+                && let Ok(points) = geosphere::confidence(lat, lon)
+                && !points.is_empty()
+            {
+                response.confidence = points;
+                response.confidence_open_meteo = false;
+            }
             if response.confidence.is_empty()
                 && let Ok(points) = crate::confidence::fetch(lat, lon)
                 && !points.is_empty()
@@ -812,6 +821,27 @@ mod tests {
     }
 
     #[test]
+    fn with_confidence_keeps_austria_native_band_without_open_meteo_credit() {
+        let native = vec![crate::confidence::ConfidencePoint {
+            timestamp: "2026-12-13T14:00:00+01:00".to_string(),
+            p10: -6.1,
+            p90: -4.2,
+        }];
+        let response = WeatherResponse {
+            weather: Vec::new(),
+            fallback: false,
+            days4_10_open_meteo: false,
+            daily: Vec::new(),
+            hourly_open_meteo: false,
+            confidence: native.clone(),
+            confidence_open_meteo: false,
+        };
+        let out = with_confidence(Ok(response), 48.21, 16.37, true).unwrap();
+        assert_eq!(out.confidence, native);
+        assert!(!out.confidence_open_meteo);
+    }
+
+    #[test]
     fn with_confidence_disabled_strips_native_band() {
         let response = WeatherResponse {
             weather: Vec::new(),
@@ -827,6 +857,23 @@ mod tests {
             confidence_open_meteo: true,
         };
         let out = with_confidence(Ok(response), 59.91, 10.75, false).unwrap();
+        assert!(out.confidence.is_empty());
+        assert!(!out.confidence_open_meteo);
+        // Disabling confidence also strips an Austria-native band and never fetches.
+        let austria = WeatherResponse {
+            weather: Vec::new(),
+            fallback: false,
+            days4_10_open_meteo: false,
+            daily: Vec::new(),
+            hourly_open_meteo: false,
+            confidence: vec![crate::confidence::ConfidencePoint {
+                timestamp: "2026-12-13T14:00:00+01:00".to_string(),
+                p10: -6.1,
+                p90: -4.2,
+            }],
+            confidence_open_meteo: false,
+        };
+        let out = with_confidence(Ok(austria), 48.21, 16.37, false).unwrap();
         assert!(out.confidence.is_empty());
         assert!(!out.confidence_open_meteo);
     }

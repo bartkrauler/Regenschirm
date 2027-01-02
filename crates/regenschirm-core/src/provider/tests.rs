@@ -444,7 +444,7 @@ fn dwd_serves_the_optional_map_and_flood_layers() {
     let dwd = capabilities_for(52.52, 13.405);
     assert!(dwd.map_layers && dwd.flood);
     let austria = capabilities_for(48.2, 16.37);
-    assert!(!austria.map_layers && !austria.flood);
+    assert!(austria.map_layers && !austria.flood);
 }
 
 #[test]

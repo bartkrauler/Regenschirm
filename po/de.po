@@ -1799,6 +1799,15 @@ msgstr "Wind (NDFD)"
 msgid "Precipitation (NDFD)"
 msgstr "Niederschlag (NDFD)"
 
+msgid "Temperature (INCA)"
+msgstr "Temperatur (INCA)"
+
+msgid "Wind (INCA)"
+msgstr "Wind (INCA)"
+
+msgid "Precipitation (INCA)"
+msgstr "Niederschlag (INCA)"
+
 msgid "+{h} h"
 msgstr "+{h} Std."
 
@@ -1867,6 +1876,15 @@ msgstr "Prognostizierter Gesamtniederschlag der vorangehenden 3 Stunden (LAWA-Sk
 
 msgid "Forecast total precipitation over the preceding 6 hours"
 msgstr "Prognostizierter Gesamtniederschlag der vorangehenden 6 Stunden"
+
+msgid "Forecast 10 m wind speed"
+msgstr "Prognostizierte Windgeschwindigkeit in 10 m"
+
+msgid "15-minute precipitation total"
+msgstr "Niederschlagssumme 15 min"
+
+msgid "Forecast total precipitation over the preceding 15 minutes"
+msgstr "Prognostizierter Gesamtniederschlag der vorangehenden 15 Minuten"
 
 msgid "Accumulated since model run start"
 msgstr "Seit Modelllaufbeginn akkumuliert"

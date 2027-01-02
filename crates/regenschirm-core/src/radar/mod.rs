@@ -32,7 +32,7 @@ pub use nowcast::{
 pub use nowcast::RAIN_THRESHOLD;
 pub(crate) use nowcast::nowcast_from_samples_with_horizon;
 
-use overlay::encode_png_rgba;
+pub(crate) use overlay::encode_png_rgba;
 
 /// A decoded radar sub-grid together with its origin in full-grid pixels.
 #[derive(Clone)]
