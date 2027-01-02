@@ -1622,8 +1622,8 @@ msgstr "{delta} plus chaud que la moyenne 1991–2020"
 msgid "{delta} cooler than the 1991–2020 average"
 msgstr "{delta} plus froid que la moyenne 1991–2020"
 
-msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
-msgstr "Affiche la plage de température d'ensemble de 10–90 % dans le graphique sur 48 heures (Open-Meteo)"
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart"
+msgstr "Affiche la plage de température d'ensemble de 10–90 % dans le graphique sur 48 heures"
 
 msgid "Confidence band"
 msgstr "Bande de confiance"
@@ -1793,6 +1793,15 @@ msgstr "Vent (HRDPS)"
 msgid "Precipitation (HRDPS)"
 msgstr "Précipitations (HRDPS)"
 
+msgid "Temperature (NDFD)"
+msgstr "Température (NDFD)"
+
+msgid "Wind (NDFD)"
+msgstr "Vent (NDFD)"
+
+msgid "Precipitation (NDFD)"
+msgstr "Précipitations (NDFD)"
+
 msgid "+{h} h"
 msgstr "+{h} h"
 
@@ -1813,6 +1822,15 @@ msgstr "Prévision de modèle"
 
 msgid "3-hourly composite"
 msgstr "Composite 3 h"
+
+msgid "10-minute composite"
+msgstr "Composite 10 min"
+
+msgid "5-minute composite"
+msgstr "Composite 5 min"
+
+msgid "Hourly composite"
+msgstr "Composite horaire"
 
 msgid "Latest available image"
 msgstr "Dernière image disponible"
@@ -1844,8 +1862,14 @@ msgstr "Les flèches indiquent la direction et la vitesse du vent en nœuds (cer
 msgid "3-hour precipitation total"
 msgstr "Cumul de précipitations 3 h"
 
+msgid "6-hour precipitation total"
+msgstr "Cumul de précipitations 6 h"
+
 msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
 msgstr "Précipitations totales prévues sur les 3 heures précédentes (échelle LAWA)"
+
+msgid "Forecast total precipitation over the preceding 6 hours"
+msgstr "Précipitations totales prévues sur les 6 heures précédentes"
 
 msgid "Accumulated since model run start"
 msgstr "Cumul depuis le début du cycle du modèle"

@@ -418,7 +418,7 @@ private fun GeneralTab(
     SectionTitle(tr("Forecast"))
     SwitchRow(
         title = tr("Confidence band"),
-        subtitle = tr("Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"),
+        subtitle = tr("Show the 10–90 % ensemble temperature range in the 48-hour chart"),
         checked = settings.confidenceBand,
         onChecked = { on -> viewModel.applySettings { it.copy(confidenceBand = on) } },
     )

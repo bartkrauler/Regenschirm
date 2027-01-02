@@ -1622,8 +1622,8 @@ msgstr "{delta} varmere end gennemsnittet 1991–2020"
 msgid "{delta} cooler than the 1991–2020 average"
 msgstr "{delta} koldere end gennemsnittet 1991–2020"
 
-msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
-msgstr "Viser ensemblets temperaturområde 10–90 % i 48-timersdiagrammet (Open-Meteo)"
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart"
+msgstr "Viser ensemblets temperaturområde 10–90 % i 48-timersdiagrammet"
 
 msgid "Confidence band"
 msgstr "Konfidensbånd"
@@ -1793,6 +1793,15 @@ msgstr "Vind (HRDPS)"
 msgid "Precipitation (HRDPS)"
 msgstr "Nedbør (HRDPS)"
 
+msgid "Temperature (NDFD)"
+msgstr "Temperatur (NDFD)"
+
+msgid "Wind (NDFD)"
+msgstr "Vind (NDFD)"
+
+msgid "Precipitation (NDFD)"
+msgstr "Nedbør (NDFD)"
+
 msgid "+{h} h"
 msgstr "+{h} t"
 
@@ -1813,6 +1822,15 @@ msgstr "Modelprognose"
 
 msgid "3-hourly composite"
 msgstr "3-timers komposit"
+
+msgid "10-minute composite"
+msgstr "10-minutters komposit"
+
+msgid "5-minute composite"
+msgstr "5-minutters komposit"
+
+msgid "Hourly composite"
+msgstr "Timevis komposit"
 
 msgid "Latest available image"
 msgstr "Seneste tilgængelige billede"
@@ -1844,8 +1862,14 @@ msgstr "Pilene viser vindretning og styrke i knob (cirkel = 0 kt, 1 knob ≈ 1,8
 msgid "3-hour precipitation total"
 msgstr "3-timers nedbør"
 
+msgid "6-hour precipitation total"
+msgstr "6-timers nedbør"
+
 msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
 msgstr "Forventet samlet nedbør de foregående 3 timer (LAWA-skala)"
+
+msgid "Forecast total precipitation over the preceding 6 hours"
+msgstr "Forventet samlet nedbør de foregående 6 timer"
 
 msgid "Accumulated since model run start"
 msgstr "Akkumuleret siden modellørs start"

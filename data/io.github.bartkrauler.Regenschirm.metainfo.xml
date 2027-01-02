@@ -90,6 +90,13 @@
     <control>touch</control>
   </supports>
 
+  <screenshots>
+    <screenshot type="default">
+      <caption>Weather forecast, rain radar and metric tiles</caption>
+      <image>https://raw.githubusercontent.com/bartkrauler/Regenschirm/main/screenshots/linux.png</image>
+    </screenshot>
+  </screenshots>
+
   <releases>
     <release version="1.11.2" date="2026-12-30">
       <description>

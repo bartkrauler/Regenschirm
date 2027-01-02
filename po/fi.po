@@ -1622,8 +1622,8 @@ msgstr "{delta} lämpimämpi kuin vuosien 1991–2020 keskiarvo"
 msgid "{delta} cooler than the 1991–2020 average"
 msgstr "{delta} viileämpi kuin vuosien 1991–2020 keskiarvo"
 
-msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart (Open-Meteo)"
-msgstr "Näyttää 10–90 %:n ensemble-lämpötila-alueen 48 tunnin kaaviossa (Open-Meteo)"
+msgid "Show the 10–90 % ensemble temperature range in the 48-hour chart"
+msgstr "Näyttää 10–90 %:n ensemble-lämpötila-alueen 48 tunnin kaaviossa"
 
 msgid "Confidence band"
 msgstr "Luottamuskaista"
@@ -1793,6 +1793,15 @@ msgstr "Tuuli (HRDPS)"
 msgid "Precipitation (HRDPS)"
 msgstr "Sade (HRDPS)"
 
+msgid "Temperature (NDFD)"
+msgstr "Lämpötila (NDFD)"
+
+msgid "Wind (NDFD)"
+msgstr "Tuuli (NDFD)"
+
+msgid "Precipitation (NDFD)"
+msgstr "Sade (NDFD)"
+
 msgid "+{h} h"
 msgstr "+{h} h"
 
@@ -1813,6 +1822,15 @@ msgstr "Malliennuste"
 
 msgid "3-hourly composite"
 msgstr "3 tunnin kooste"
+
+msgid "10-minute composite"
+msgstr "10 minuutin kooste"
+
+msgid "5-minute composite"
+msgstr "5 minuutin kooste"
+
+msgid "Hourly composite"
+msgstr "Tuntikooste"
 
 msgid "Latest available image"
 msgstr "Uusin saatavilla oleva kuva"
@@ -1844,8 +1862,14 @@ msgstr "Nuolet näyttävät tuulen suunnan ja nopeuden solmuina (ympyrä = 0 kt,
 msgid "3-hour precipitation total"
 msgstr "3 tunnin sademäärä"
 
+msgid "6-hour precipitation total"
+msgstr "6 tunnin sademäärä"
+
 msgid "Forecast total precipitation over the preceding 3 hours (LAWA scale)"
 msgstr "Ennustettu kokonaissademäärä edellisiltä 3 tunnilta (LAWA-asteikko)"
+
+msgid "Forecast total precipitation over the preceding 6 hours"
+msgstr "Ennustettu kokonaissademäärä edellisiltä 6 tunnilta"
 
 msgid "Accumulated since model run start"
 msgstr "Kertynyt malliajon alusta"

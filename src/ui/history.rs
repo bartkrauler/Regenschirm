@@ -142,7 +142,7 @@ impl HistoryUi {
         let single_year = matches!(self.choice(), YearChoice::Year(_));
         self.section.content.append(&year_card(entries, &self.units, single_year));
 
-        let source = gtk::Label::new(Some(&source_name(
+        let source = gtk::Label::new(Some(&regenschirm_core::provider::history_source_label(
             self.lat,
             self.lon,
             entries.iter().any(|entry| entry.fallback),
@@ -153,12 +153,6 @@ impl HistoryUi {
         self.section.content.append(&source);
         self.section.show();
     }
-}
-
-/// Data source of the history view; NWS history is served by the Open-Meteo
-/// archive, SMHI and MET Norway do not expose history here.
-fn source_name(lat: f64, lon: f64, fallback: bool) -> String {
-    regenschirm_core::provider::history_source_label(lat, lon, fallback)
 }
 
 pub fn show_dialog(
