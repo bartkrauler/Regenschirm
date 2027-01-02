@@ -105,9 +105,19 @@ impl ClientState {
                     };
                     (value, s.day_length.map(|d| d as f64), Some(tone::sun(sun::is_daytime(s, Utc::now())).to_string()))
                 }),
-            MetricKind::AirQuality => self.air.as_ref().and_then(|a| a.current.european_aqi).map(|v| {
-                let level = AqiLevel::from_aqi(v);
-                (format!("{} · {}", u.number(v, 0), tr(level.key())), Some(v), Some(tone::aqi(level).to_string()))
+            MetricKind::AirQuality => self.air.as_ref().and_then(|a| {
+                if let Some(aqhi) = a.current.aqhi {
+                    let (_, level) = regenschirm_core::air::aqhi_level(aqhi);
+                    return Some((
+                        regenschirm_core::air::format_aqhi_summary(aqhi),
+                        Some(aqhi),
+                        Some(tone::aqi(level).to_string()),
+                    ));
+                }
+                a.current.european_aqi.map(|v| {
+                    let level = AqiLevel::from_aqi(v);
+                    (format!("{} · {}", u.number(v, 0), tr(level.key())), Some(v), Some(tone::aqi(level).to_string()))
+                })
             }),
             MetricKind::UvIndex => {
                 let today = self.place_today().unwrap_or_else(|| chrono::Local::now().date_naive());
@@ -1473,13 +1483,17 @@ impl RegenschirmClient {
         let hourly_summary = self.hourly_overview(false);
         let (aqi_label, aqi_primary, aqi_tone_hex) = self.with_state(|s| {
             let Some(air) = s.air.as_ref() else { return (None, None, None) };
-            let Some(aqi) = air.current.european_aqi else { return (None, None, None) };
-            let level = AqiLevel::from_aqi(aqi);
             let primary = air.current.pm2_5
                 .map(|v| format!("{} · {}", tr("PM2.5"), s.units.concentration(v)))
                 .or_else(|| air.current.pm10.map(|v| format!("{} · {}", tr("PM10"), s.units.concentration(v))))
                 .or_else(|| air.current.ozone.map(|v| format!("{} · {}", tr("Ozone"), s.units.concentration(v))))
                 .or_else(|| air.current.nitrogen_dioxide.map(|v| format!("{} · {}", tr("Nitrogen dioxide"), s.units.concentration(v))));
+            if let Some(aqhi) = air.current.aqhi {
+                let (label, level) = regenschirm_core::air::aqhi_level(aqhi);
+                return (Some(tr(label)), primary, tone_hex(Some(tone::aqi(level))));
+            }
+            let Some(aqi) = air.current.european_aqi else { return (None, None, None) };
+            let level = AqiLevel::from_aqi(aqi);
             (Some(tr(level.key())), primary, tone_hex(Some(tone::aqi(level))))
         });
         FfiWidgetSnapshot {

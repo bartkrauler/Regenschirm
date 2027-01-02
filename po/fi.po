@@ -2143,3 +2143,30 @@ msgstr "Puurajan alapuolella"
 
 msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
 msgstr "Alueelliset lumivyöryvaroituspalvelut julkaisevat päivittäin EAWS CAAML v6 -tiedotteita eurooppalaisella viisiportaisella asteikolla 1 (matala) – 5 (äärimmäinen), sisältäen vaaratasot korkeuden mukaan, lumivyöryongelmat, lumipeitteen tilan ja kehityksen."
+
+msgid "Wildfire smoke (FireWork)"
+msgstr "Metsäpalosavu (FireWork)"
+
+msgid "Surface wildfire smoke (PM2.5)"
+msgstr "Maanpintainen metsäpalosavu (PM2.5)"
+
+msgid "Forecast fine particulate smoke from wildfires near ground level (ECCC FireWork)"
+msgstr "Metsäpalojen lähellä maanpintaa olevan hienojakoisen savun ennuste (ECCC FireWork)"
+
+msgid "Lightning density"
+msgstr "Salamatiheys"
+
+msgid "Lightning flash density (10 min)"
+msgstr "Salamapurkauksen tiheys (10 min)"
+
+msgid "Recent cloud-to-ground and cloud-to-cloud lightning flash density over Canada"
+msgstr "Viimeaikainen pilvi-maa- ja pilvi-pilvi-salamoiden tiheys Kanadassa"
+
+msgid "Active wildfire hotspots"
+msgstr "Aktiiviset metsäpalopesäkkeet"
+
+msgid "{count} within {radius} km (nearest {dist} km)"
+msgstr "{count} säteellä {radius} km (lähin {dist} km)"
+
+msgid "Environment and Climate Change Canada publishes the Air Quality Health Index (AQHI) from 1 (low risk) to 10+ (very high risk). Pollutant details come from Open-Meteo / CAMS."
+msgstr "Environment and Climate Change Canada julkaisee Air Quality Health Index (AQHI) -indeksin asteikolla 1 (matala riski) – 10+ (erittäin korkea riski). Epäpuhtauksien tiedot tulevat Open-Meteo / CAMS -palvelusta."

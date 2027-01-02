@@ -1509,6 +1509,8 @@ impl MapSection {
         let icon = match layer.kind {
             regenschirm_core::map_layers::MapLayerKind::Wind => "weather-windy-symbolic",
             regenschirm_core::map_layers::MapLayerKind::Precipitation => "weather-showers-symbolic",
+            regenschirm_core::map_layers::MapLayerKind::Smoke => "weather-fog-symbolic",
+            regenschirm_core::map_layers::MapLayerKind::Lightning => "weather-storm-symbolic",
             _ => "weather-clear-symbolic",
         };
         let button = layer_toggle(icon, &label, false);

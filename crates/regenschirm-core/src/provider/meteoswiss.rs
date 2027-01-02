@@ -852,6 +852,7 @@ fn parse_bafu_fire_danger(
         issued_date,
         days: vec![FireDangerDay { date: today.to_string(), level }],
         grassland: None,
+        nearby_fires: None,
     }))
 }
 

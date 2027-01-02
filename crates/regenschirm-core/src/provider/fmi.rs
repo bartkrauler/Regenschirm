@@ -786,6 +786,8 @@ fn parse_silam_air_quality(xml: &str) -> ApiResult<crate::air::AirResponse> {
             ozone,
             nitrogen_dioxide: no2,
             uv_index: None,
+            aqhi: None,
+            aqhi_station: None,
         },
         hourly: None,
         source: Some("fmi".to_string()),

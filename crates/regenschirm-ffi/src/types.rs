@@ -555,6 +555,8 @@ pub enum FfiMapLayerKind {
     Temperature,
     Wind,
     Precipitation,
+    Smoke,
+    Lightning,
 }
 
 impl From<MapLayerKind> for FfiMapLayerKind {
@@ -564,6 +566,8 @@ impl From<MapLayerKind> for FfiMapLayerKind {
             MapLayerKind::Temperature => Self::Temperature,
             MapLayerKind::Wind => Self::Wind,
             MapLayerKind::Precipitation => Self::Precipitation,
+            MapLayerKind::Smoke => Self::Smoke,
+            MapLayerKind::Lightning => Self::Lightning,
         }
     }
 }

@@ -2134,3 +2134,30 @@ msgstr ""
 
 msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
 msgstr ""
+
+msgid "Wildfire smoke (FireWork)"
+msgstr ""
+
+msgid "Surface wildfire smoke (PM2.5)"
+msgstr ""
+
+msgid "Forecast fine particulate smoke from wildfires near ground level (ECCC FireWork)"
+msgstr ""
+
+msgid "Lightning density"
+msgstr ""
+
+msgid "Lightning flash density (10 min)"
+msgstr ""
+
+msgid "Recent cloud-to-ground and cloud-to-cloud lightning flash density over Canada"
+msgstr ""
+
+msgid "Active wildfire hotspots"
+msgstr ""
+
+msgid "{count} within {radius} km (nearest {dist} km)"
+msgstr ""
+
+msgid "Environment and Climate Change Canada publishes the Air Quality Health Index (AQHI) from 1 (low risk) to 10+ (very high risk). Pollutant details come from Open-Meteo / CAMS."
+msgstr ""

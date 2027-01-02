@@ -1588,6 +1588,8 @@ private fun mapLayerIcon(kind: FfiMapLayerKind) = when (kind) {
     FfiMapLayerKind.TEMPERATURE -> Icons.Filled.DeviceThermostat
     FfiMapLayerKind.WIND -> Icons.Filled.Air
     FfiMapLayerKind.PRECIPITATION -> Icons.Filled.WaterDrop
+    FfiMapLayerKind.SMOKE -> Icons.Filled.Cloud
+    FfiMapLayerKind.LIGHTNING -> Icons.Filled.Bolt
     else -> Icons.Filled.Cloud
 }
 

@@ -2143,3 +2143,30 @@ msgstr "Under trægrænsen"
 
 msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
 msgstr "De regionale lavinevarslingstjenester udgiver daglige EAWS CAAML v6-bulletiner på den europæiske femtrinsskala fra 1 (lav) til 5 (ekstrem), med farevurderinger efter højde, lavineproblemer, snedækkets tilstand og tendens."
+
+msgid "Wildfire smoke (FireWork)"
+msgstr "Skovbrandsrøg (FireWork)"
+
+msgid "Surface wildfire smoke (PM2.5)"
+msgstr "Skovbrandsrøg ved jorden (PM2.5)"
+
+msgid "Forecast fine particulate smoke from wildfires near ground level (ECCC FireWork)"
+msgstr "Forventet røg fra fine partikler fra skovbrande tæt på jorden (ECCC FireWork)"
+
+msgid "Lightning density"
+msgstr "Lyntæthed"
+
+msgid "Lightning flash density (10 min)"
+msgstr "Lynudladningstæthed (10 min)"
+
+msgid "Recent cloud-to-ground and cloud-to-cloud lightning flash density over Canada"
+msgstr "Seneste tæthed af sky-til-jord- og sky-til-sky-lynnedslag over Canada"
+
+msgid "Active wildfire hotspots"
+msgstr "Aktive skovbrande"
+
+msgid "{count} within {radius} km (nearest {dist} km)"
+msgstr "{count} inden for {radius} km (nærmeste {dist} km)"
+
+msgid "Environment and Climate Change Canada publishes the Air Quality Health Index (AQHI) from 1 (low risk) to 10+ (very high risk). Pollutant details come from Open-Meteo / CAMS."
+msgstr "Environment and Climate Change Canada offentliggør Air Quality Health Index (AQHI) fra 1 (lav risiko) til 10+ (meget høj risiko). Oplysninger om forurenende stoffer kommer fra Open-Meteo / CAMS."

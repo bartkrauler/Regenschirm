@@ -1247,6 +1247,7 @@ fn finish_fire_danger(
         issued_date: today_str,
         days,
         grassland: None,
+        nearby_fires: None,
     })
 }
 

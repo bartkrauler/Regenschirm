@@ -33,6 +33,8 @@ pub enum MapLayerKind {
     Temperature,
     Wind,
     Precipitation,
+    Smoke,
+    Lightning,
 }
 
 /// How a layer's legend should be rendered by the frontends.
@@ -346,6 +348,49 @@ const ECCC_PRECIP_LEGEND: MapLayerLegend = MapLayerLegend {
     stops: ECCC_PRECIP_STOPS,
 };
 
+// ECCC GeoMet FireWork `PM2.5_1to250ugm3` legend stops (µg/m³).
+const ECCC_SMOKE_STOPS: &[LegendStop] = &[
+    LegendStop { color_hex: "#C8C8C8", label: "1" },
+    LegendStop { color_hex: "#0000FD", label: "5" },
+    LegendStop { color_hex: "#0076E4", label: "10" },
+    LegendStop { color_hex: "#00CBFE", label: "20" },
+    LegendStop { color_hex: "#6BDD7D", label: "40" },
+    LegendStop { color_hex: "#FEFE00", label: "60" },
+    LegendStop { color_hex: "#FAA700", label: "80" },
+    LegendStop { color_hex: "#FD6900", label: "100" },
+    LegendStop { color_hex: "#FD0000", label: "150" },
+    LegendStop { color_hex: "#7F0000", label: "200" },
+    LegendStop { color_hex: "#050000", label: "250" },
+];
+
+// ECCC GeoMet `Lightning` flash density legend stops (flash/km²/min).
+const ECCC_LIGHTNING_STOPS: &[LegendStop] = &[
+    LegendStop { color_hex: "#000085", label: "0.0" },
+    LegendStop { color_hex: "#004EFD", label: "0.4" },
+    LegendStop { color_hex: "#0CF8F1", label: "0.8" },
+    LegendStop { color_hex: "#7DFC80", label: "1.0" },
+    LegendStop { color_hex: "#E6E817", label: "1.2" },
+    LegendStop { color_hex: "#FD9000", label: "1.4" },
+    LegendStop { color_hex: "#FD2000", label: "1.6" },
+    LegendStop { color_hex: "#7F0000", label: "2.0" },
+];
+
+const ECCC_SMOKE_LEGEND: MapLayerLegend = MapLayerLegend {
+    style: MapLayerLegendStyle::ColorScale,
+    unit: "µg/m³",
+    period_key: "Surface wildfire smoke (PM2.5)",
+    description_key: "Forecast fine particulate smoke from wildfires near ground level (ECCC FireWork)",
+    stops: ECCC_SMOKE_STOPS,
+};
+
+const ECCC_LIGHTNING_LEGEND: MapLayerLegend = MapLayerLegend {
+    style: MapLayerLegendStyle::ColorScale,
+    unit: "flash/km²/min",
+    period_key: "Lightning flash density (10 min)",
+    description_key: "Recent cloud-to-ground and cloud-to-cloud lightning flash density over Canada",
+    stops: ECCC_LIGHTNING_STOPS,
+};
+
 const JMA_SATELLITE_LEGEND: MapLayerLegend = MapLayerLegend {
     style: MapLayerLegendStyle::ColorScale,
     unit: "°C",
@@ -549,6 +594,40 @@ pub const ECCC_PRECIP: MapLayer = MapLayer {
     coarse_step_hours: 0,
 };
 
+pub const ECCC_SMOKE: MapLayer = MapLayer {
+    id: "model-smoke",
+    title_key: "Wildfire smoke (FireWork)",
+    attribution: "ECCC GeoMet",
+    kind: MapLayerKind::Smoke,
+    legend: ECCC_SMOKE_LEGEND,
+    endpoint: ECCC_BASE,
+    layer: "RAQDPS.Sfc_PM2.5-WildfireSmokePlume",
+    style: "PM2.5_1to250ugm3",
+    mercator_bbox: false,
+    supports_time: true,
+    step_hours: 1,
+    max_hours: 48,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
+pub const ECCC_LIGHTNING: MapLayer = MapLayer {
+    id: "lightning-density",
+    title_key: "Lightning density",
+    attribution: "ECCC GeoMet",
+    kind: MapLayerKind::Lightning,
+    legend: ECCC_LIGHTNING_LEGEND,
+    endpoint: ECCC_BASE,
+    layer: "Lightning_2.5km_Density",
+    style: "Lightning",
+    mercator_bbox: false,
+    supports_time: false,
+    step_hours: 0,
+    max_hours: 0,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
 pub const JMA_SATELLITE: MapLayer = MapLayer {
     id: "satellite",
     title_key: "Satellite",
@@ -605,6 +684,7 @@ const fn ndfd_layer(
         MapLayerKind::Wind => ("model-wind", "Wind (NDFD)"),
         MapLayerKind::Precipitation => ("model-precip", "Precipitation (NDFD)"),
         MapLayerKind::Satellite => ("satellite", "Satellite"),
+        MapLayerKind::Smoke | MapLayerKind::Lightning => unreachable!(),
     };
     MapLayer {
         id,
@@ -673,8 +753,12 @@ fn nws_layers(lat: f64, lon: f64) -> &'static [MapLayer] {
 }
 
 const DWD_LAYERS: [MapLayer; 4] = [SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP];
-const ECCC_LAYERS_EAST: [MapLayer; 4] = [ECCC_SATELLITE_EAST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
-const ECCC_LAYERS_WEST: [MapLayer; 4] = [ECCC_SATELLITE_WEST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
+const ECCC_LAYERS_EAST: [MapLayer; 6] = [
+    ECCC_SATELLITE_EAST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP, ECCC_SMOKE, ECCC_LIGHTNING,
+];
+const ECCC_LAYERS_WEST: [MapLayer; 6] = [
+    ECCC_SATELLITE_WEST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP, ECCC_SMOKE, ECCC_LIGHTNING,
+];
 
 /// Layers the active provider can serve for this place.
 pub fn layers(lat: f64, lon: f64) -> &'static [MapLayer] {
@@ -1485,6 +1569,16 @@ mod tests {
         assert!(eccc.iter().any(|l| l.id == "model-temp" && l.max_hours == 38));
         assert!(eccc.iter().any(|l| l.id == "model-wind" && l.max_hours == 38));
         assert!(eccc.iter().any(|l| l.id == "model-precip" && l.max_hours == 38));
+        let east_smoke = eccc.iter().find(|l| l.id == "model-smoke").expect("FireWork smoke");
+        assert_eq!(east_smoke.kind, MapLayerKind::Smoke);
+        assert_eq!(east_smoke.layer, "RAQDPS.Sfc_PM2.5-WildfireSmokePlume");
+        assert_eq!(east_smoke.style, "PM2.5_1to250ugm3");
+        assert!(east_smoke.supports_time && east_smoke.step_hours == 1 && east_smoke.max_hours == 48);
+        let east_lightning = eccc.iter().find(|l| l.id == "lightning-density").expect("Lightning density");
+        assert_eq!(east_lightning.kind, MapLayerKind::Lightning);
+        assert_eq!(east_lightning.layer, "Lightning_2.5km_Density");
+        assert_eq!(east_lightning.style, "Lightning");
+        assert!(!east_lightning.supports_time && east_lightning.step_hours == 0 && east_lightning.max_hours == 0);
 
         let jma = layers(35.68, 139.69);
         assert_eq!(jma, &[JMA_SATELLITE]);
@@ -1495,12 +1589,28 @@ mod tests {
         let west_sat = west.iter().find(|l| l.id == "satellite").expect("GOES-West satellite");
         assert_eq!(west_sat.layer, "GOES-West_1km_DayVis-NightIR");
         assert!(!west_sat.supports_time);
+        assert!(west.iter().any(|l| l.id == "model-smoke" && l.kind == MapLayerKind::Smoke));
+        assert!(west.iter().any(|l| l.id == "lightning-density" && l.kind == MapLayerKind::Lightning));
 
         let sat_params = request(&ECCC_SATELLITE_EAST, "-9000000,5300000,-8700000,5600000", Some("2026-12-27T12:00:00Z"));
         let sat_get = |key: &str| sat_params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
         assert_eq!(sat_get("crs"), Some("EPSG:3857"));
         assert_eq!(sat_get("layers"), Some("GOES-East_1km_DayVis-NightIR"));
         assert_eq!(sat_get("time"), None);
+
+        let smoke_params = request(&ECCC_SMOKE, "51.1,11.2,53.8,15.6", Some("2027-01-02T12:00:00Z"));
+        let smoke_get = |key: &str| smoke_params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(smoke_get("crs"), Some("EPSG:4326"));
+        assert_eq!(smoke_get("layers"), Some("RAQDPS.Sfc_PM2.5-WildfireSmokePlume"));
+        assert_eq!(smoke_get("styles"), Some("PM2.5_1to250ugm3"));
+        assert_eq!(smoke_get("time"), Some("2027-01-02T12:00:00Z"));
+
+        let lightning_params = request(&ECCC_LIGHTNING, "51.1,11.2,53.8,15.6", Some("2027-01-02T12:00:00Z"));
+        let lightning_get = |key: &str| lightning_params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(lightning_get("crs"), Some("EPSG:4326"));
+        assert_eq!(lightning_get("layers"), Some("Lightning_2.5km_Density"));
+        assert_eq!(lightning_get("styles"), Some("Lightning"));
+        assert_eq!(lightning_get("time"), None);
 
         let west_sat_params = request(&ECCC_SATELLITE_WEST, "-9000000,5300000,-8700000,5600000", None);
         let west_sat_get = |key: &str| west_sat_params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
@@ -1943,6 +2053,7 @@ mod tests {
         let all = [
             SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP,
             ECCC_SATELLITE_EAST, ECCC_SATELLITE_WEST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP,
+            ECCC_SMOKE, ECCC_LIGHTNING,
             NWS_SATELLITE_GOES, NWS_SATELLITE_GLOBAL,
             NWS_CONUS_LAYERS[1], NWS_CONUS_LAYERS[2], NWS_CONUS_LAYERS[3],
             NWS_ALASKA_LAYERS[1], NWS_HAWAII_LAYERS[1],
@@ -1974,6 +2085,10 @@ mod tests {
         assert_eq!(DWD_PRECIP.legend.unit, "mm / 3 h");
         assert_eq!(ECCC_WIND.legend.style, MapLayerLegendStyle::WindArrows);
         assert_eq!(ECCC_PRECIP.legend.unit, "mm");
+        assert_eq!(ECCC_SMOKE.legend.unit, "µg/m³");
+        assert_eq!(ECCC_SMOKE.legend.stops.len(), 11);
+        assert_eq!(ECCC_LIGHTNING.legend.unit, "flash/km²/min");
+        assert_eq!(ECCC_LIGHTNING.legend.stops.len(), 8);
         assert_eq!(SATELLITE.legend.style, MapLayerLegendStyle::Qualitative);
         assert_eq!(JMA_SATELLITE.legend.unit, "°C");
         assert_eq!(JMA_SATELLITE.legend.style, MapLayerLegendStyle::ColorScale);

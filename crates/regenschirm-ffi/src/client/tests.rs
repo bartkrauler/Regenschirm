@@ -157,7 +157,7 @@ use super::map::station_detail_time;
 
         client.set_location(43.65, -79.38, "Toronto".into(), false, "America/Toronto".into());
         let eccc = client.list_map_layers();
-        assert_eq!(eccc.len(), 4);
+        assert_eq!(eccc.len(), 6);
         let eccc_sat = eccc.iter().find(|l| l.id == "satellite").unwrap();
         assert_eq!(eccc_sat.kind, FfiMapLayerKind::Satellite);
         assert!(!eccc_sat.supports_time);
@@ -165,6 +165,14 @@ use super::map::station_detail_time;
         assert_eq!(eccc_wind.legend.style, FfiMapLayerLegendStyle::WindArrows);
         assert!(!eccc_wind.legend.stops.is_empty());
         assert_eq!(eccc.iter().find(|l| l.id == "model-precip").unwrap().legend.unit, "mm");
+        let smoke = eccc.iter().find(|l| l.id == "model-smoke").unwrap();
+        assert_eq!(smoke.kind, FfiMapLayerKind::Smoke);
+        assert!(smoke.supports_time);
+        assert_eq!(smoke.legend.unit, "µg/m³");
+        let lightning = eccc.iter().find(|l| l.id == "lightning-density").unwrap();
+        assert_eq!(lightning.kind, FfiMapLayerKind::Lightning);
+        assert!(!lightning.supports_time);
+        assert_eq!(lightning.legend.unit, "flash/km²/min");
 
         client.set_location(40.71, -74.0, "New York".into(), false, "America/New_York".into());
         let nws = client.list_map_layers();
@@ -262,3 +270,63 @@ use super::map::station_detail_time;
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn aqhi_and_hotspot_detail_models_use_canadian_data() {
+        let dir = scratch("canada-details");
+        let (lat, lon) = (43.65, -79.38);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Toronto".into(), false, "America/Toronto".into());
+        let now = Utc::now();
+        client.with_state(|s| {
+            s.air = Some(AirResponse {
+                current: regenschirm_core::air::AirCurrent {
+                    european_aqi: Some(15.0),
+                    pm2_5: None,
+                    pm10: None,
+                    ozone: None,
+                    nitrogen_dioxide: None,
+                    uv_index: None,
+                    aqhi: Some(2.34),
+                    aqhi_station: Some("Toronto".into()),
+                },
+                hourly: None,
+                source: Some("eccc".into()),
+            });
+        });
+        let tile = client.snapshot_at(now);
+        let aqi_tile = tile.tiles.iter().find(|t| t.kind == FfiMetricKind::AirQuality).unwrap();
+        assert_eq!(aqi_tile.value, "AQHI 2 · Low");
+        let detail = client.metric_detail_at(FfiMetricKind::AirQuality, now).unwrap();
+        assert!(detail.current_rows.iter().any(|r| r.label == "Station" && r.value == "Toronto"));
+        let ranges: Vec<_> = detail.scale_bands.iter().map(|b| b.range.as_str()).collect();
+        assert_eq!(ranges, vec!["1–3", "4–6", "7–10", "10+"]);
+        assert_eq!(detail.source, "Environment and Climate Change Canada (AQHI)");
+
+        let today = regenschirm_core::provider::local_date(lat, lon, now);
+        client.with_state(|s| {
+            s.fire_danger = Some(Some(regenschirm_core::fire_danger::FireDangerReport {
+                station_name: "NRCan CWFIS".into(),
+                distance_km: 0.0,
+                issued_date: today.to_string(),
+                days: vec![regenschirm_core::fire_danger::FireDangerDay {
+                    date: today.to_string(),
+                    level: 4,
+                }],
+                grassland: None,
+                nearby_fires: Some(regenschirm_core::fire_danger::NearbyWildfires {
+                    count: 3,
+                    nearest_km: 12.4,
+                    radius_km: 100,
+                }),
+            }));
+        });
+        let detail = client.metric_detail_at(FfiMetricKind::FireDanger, now).unwrap();
+        assert!(detail.current_rows.iter().any(|r| {
+            r.label == tr("Active wildfire hotspots")
+                && r.value == tr_fmt(
+                    "{count} within {radius} km (nearest {dist} km)",
+                    &[("count", "3"), ("radius", "100"), ("dist", "12")],
+                )
+        }), "{:?}", detail.current_rows);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
