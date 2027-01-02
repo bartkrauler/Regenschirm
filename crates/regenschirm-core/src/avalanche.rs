@@ -180,30 +180,48 @@ fn strip_tags(input: &str) -> String {
     let mut chars = input.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '<' {
-            let mut tag = String::new();
-            for next in chars.by_ref() {
-                if next == '>' {
+            let starts_tag = chars.peek().is_some_and(|next| {
+                next.is_ascii_alphabetic() || *next == '/' || *next == '!'
+            });
+            let mut lookahead = chars.clone();
+            let mut closed = false;
+            while let Some(next) = lookahead.next() {
+                if next == '<' {
                     break;
                 }
-                tag.push(next);
+                if next == '>' {
+                    closed = true;
+                    break;
+                }
             }
-            let lower = tag.trim().to_ascii_lowercase();
-            let closing = lower.starts_with('/');
-            let name = lower
-                .trim_start_matches('/')
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .trim_end_matches('/');
-            if name == "br"
-                || (closing
-                    && matches!(
-                        name,
-                        "p" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-                            | "blockquote" | "ul" | "ol"
-                    ))
-            {
-                out.push('\n');
+            if starts_tag && closed {
+                let mut tag = String::new();
+                for next in chars.by_ref() {
+                    if next == '>' {
+                        break;
+                    }
+                    tag.push(next);
+                }
+                let lower = tag.trim().to_ascii_lowercase();
+                let closing = lower.starts_with('/');
+                let name = lower
+                    .trim_start_matches('/')
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches('/');
+                if name == "br"
+                    || (closing
+                        && matches!(
+                            name,
+                            "p" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                                | "blockquote" | "ul" | "ol"
+                        ))
+                {
+                    out.push('\n');
+                }
+            } else {
+                out.push('<');
             }
         } else {
             out.push(c);
@@ -933,7 +951,11 @@ fn landslide_section(
         let Some(date) = entry.valid_from.as_deref().map(date_prefix) else {
             continue;
         };
-        if date.is_empty() || date <= today {
+        let is_future = match entry.valid_from.as_deref().and_then(parse_nve_datetime) {
+            Some(from) => from > now_local,
+            None => date > today,
+        };
+        if date.is_empty() || !is_future {
             continue;
         }
         outlook_days
@@ -1252,6 +1274,35 @@ mod tests {
             with_lang(Lang::De, || format_aspects(ALL_ASPECTS)),
             "Alle Expositionen"
         );
+    }
+
+    #[test]
+    fn strip_html_preserves_literal_less_than_signs() {
+        assert_eq!(
+            strip_html("Stay on slopes < 30 degrees and avoid > 35 degree start zones."),
+            "Stay on slopes < 30 degrees and avoid > 35 degree start zones."
+        );
+        assert_eq!(
+            strip_html("<p>Stay on slopes < 30°.</p>"),
+            "Stay on slopes < 30°."
+        );
+        assert_eq!(
+            strip_html("<p>One</p><p><strong>Two</strong><br/>Three</p>"),
+            "One\nTwo\nThree"
+        );
+    }
+
+    #[test]
+    fn landslide_outlook_includes_escalation_later_today() {
+        let body = br#"[
+            {"ActivityLevel":"2","ValidFrom":"2026-10-20T07:00:00","ValidTo":"2026-10-21T06:59:59","MainText":"a"},
+            {"ActivityLevel":"3","ValidFrom":"2026-10-21T07:00:00","ValidTo":"2026-10-22T06:59:59","MainText":"b"}
+        ]"#;
+        let section = parse_nve_landslide(body, "2026-10-21", local_dt("2026-10-21T05:00:00"), 2)
+            .unwrap()
+            .unwrap();
+        assert_eq!(section.level, 2);
+        assert_eq!(section.outlook, vec![AvalancheDay { date: "2026-10-21".into(), level: 3 }]);
     }
 
     #[test]

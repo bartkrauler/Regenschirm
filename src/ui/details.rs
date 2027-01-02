@@ -883,7 +883,7 @@ fn avalanche_groups(
     } else {
         section.region.clone()
     };
-    main.set_title(&title);
+    main.set_title(&glib::markup_escape_text(&title));
     if !section.summary.is_empty() {
         main.set_description(Some(&glib::markup_escape_text(&section.summary)));
     }

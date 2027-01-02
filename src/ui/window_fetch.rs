@@ -160,11 +160,6 @@ impl Ctx {
             s.avalanche = Some(v);
             s.t_avalanche = Some(t);
         });
-        // Offline Alpine fallback: link-only advisory never needs the network.
-        if self.state.borrow().avalanche.is_none()
-            && let Some(link) = avalanche::alpine_link(lat, lon, chrono::Utc::now()) {
-                self.state.borrow_mut().avalanche = Some(link);
-            }
         cached!("aurora", regenschirm_core::aurora::AuroraReport, |s, v, t| {
             s.aurora = Some(v);
             s.t_aurora = Some(t);

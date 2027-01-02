@@ -547,8 +547,10 @@ private fun TileDetailOverlay(
                             Text(text = advice, style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    if (model.landslideHeadline.isNotBlank()) {
+                    if (model.landslideHeadline.isNotBlank() || model.landslideDetails.isNotEmpty()) {
                         item { Text(text = viewModel.tr("Landslide"), style = MaterialTheme.typography.titleSmall) }
+                    }
+                    if (model.landslideHeadline.isNotBlank()) {
                         item { Text(text = model.landslideHeadline, style = MaterialTheme.typography.bodySmall) }
                     }
                     if (model.landslideDetails.isNotEmpty()) {

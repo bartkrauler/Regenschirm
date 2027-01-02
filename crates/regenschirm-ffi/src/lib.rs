@@ -1675,7 +1675,8 @@ mod tests {
 
         // Alpine link-only uses a direct live link, neutral tone and no gauge.
         client.set_location(46.0207, 7.7491, "Zermatt".into(), false, "Europe/Zurich".into());
-        let snap = client.snapshot();
+        let winter = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 2, 15, 12, 0, 0).single().unwrap();
+        let snap = client.snapshot_at(winter);
         let tile = snap.tiles.iter().find(|t| t.kind == FfiMetricKind::Avalanche)
             .expect("link tile");
         assert_eq!(tile.title, "Avalanche");
@@ -1684,8 +1685,11 @@ mod tests {
         assert_eq!(tile.link_url.as_deref(), Some("https://www.slf.ch/"));
         assert_eq!(tile.scale_steps, None);
         assert!(tile.tone_hex.is_none());
-        let detail = client.metric_detail(FfiMetricKind::Avalanche).expect("link detail");
+        let detail = client.metric_detail_at(FfiMetricKind::Avalanche, winter).expect("link detail");
         assert_eq!(detail.external_url.as_deref(), Some("https://www.slf.ch/"));
+        let summer = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 7, 15, 12, 0, 0).single().unwrap();
+        let summer_snap = client.snapshot_at(summer);
+        assert!(!summer_snap.tiles.iter().any(|t| t.kind == FfiMetricKind::Avalanche));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

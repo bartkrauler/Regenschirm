@@ -262,22 +262,3 @@ use super::map::station_detail_time;
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn link_only_avalanche_tile_exposes_direct_url_without_gauge() {
-        let dir = scratch("avalanche-link");
-        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
-        client.set_location(47.4917, 11.0955, "Garmisch".into(), false, "Europe/Berlin".into());
-        client.with_state(|s| {
-            s.avalanche = Some(Some(AvalancheReport::LinkOnly {
-                service_name: "LfU Bayern".into(),
-                url: "https://www.lawinenwarndienst-bayern.de/".into(),
-            }));
-        });
-        let snap = client.snapshot();
-        let tile = snap.tiles.iter().find(|t| t.kind == FfiMetricKind::Avalanche)
-            .expect("link tile");
-        assert_eq!(tile.value, "LfU Bayern ↗");
-        assert_eq!(tile.scale_steps, None);
-        assert_eq!(tile.link_url.as_deref(), Some("https://www.lawinenwarndienst-bayern.de/"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }

@@ -1,7 +1,7 @@
 //! Offline invariant tests for the FFI client boundary. No network calls.
 
 use crate::{FfiAppSettings, RegenschirmClient};
-use chrono::{Duration, FixedOffset, Utc};
+use chrono::{Duration, FixedOffset, TimeZone, Utc};
 use regenschirm_core::api::{CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse};
 use regenschirm_core::cache::{weather_key, Cache};
 use regenschirm_core::i18n::{Lang, tr_lang};
@@ -98,7 +98,8 @@ fn link_only_avalanche_snapshot_is_neutral_and_links_directly() {
             },
         ));
     });
-    let snap = client.snapshot();
+    let winter = Utc.with_ymd_and_hms(2026, 2, 15, 12, 0, 0).single().unwrap();
+    let snap = client.snapshot_at(winter);
     assert!(snap.capabilities.avalanche);
     let tile = snap.tiles.iter().find(|t| t.kind == crate::FfiMetricKind::Avalanche)
         .expect("avalanche link tile");
@@ -106,6 +107,12 @@ fn link_only_avalanche_snapshot_is_neutral_and_links_directly() {
     assert!(tile.link_url.as_deref().is_some_and(|url| url.starts_with("https://")));
     assert!(tile.tone_hex.is_none());
     assert!(tile.scale_steps.is_none());
+    let summer = Utc.with_ymd_and_hms(2026, 7, 15, 12, 0, 0).single().unwrap();
+    let summer_snap = client.snapshot_at(summer);
+    assert!(
+        !summer_snap.tiles.iter().any(|t| t.kind == crate::FfiMetricKind::Avalanche),
+        "stale link-only advisory must not outlive the winter season"
+    );
 }
 
 #[test]

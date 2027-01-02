@@ -219,9 +219,11 @@ fun MetricDetailSheet(
                         Spacer(modifier = Modifier.height(2.dp))
                     }
                 }
-                if (model.landslideHeadline.isNotBlank()) {
+                if (model.landslideHeadline.isNotBlank() || model.landslideDetails.isNotEmpty()) {
                     SectionTitle(viewModel.tr("Landslide"))
-                    Text(text = model.landslideHeadline, style = MaterialTheme.typography.bodyMedium)
+                    if (model.landslideHeadline.isNotBlank()) {
+                        Text(text = model.landslideHeadline, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
                 if (model.landslideDetails.isNotEmpty()) {
                     StackedRows(model.landslideDetails)
