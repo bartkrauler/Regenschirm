@@ -34,6 +34,13 @@ pub struct FireDangerDay {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NearbyWildfires {
+    pub count: u32,
+    pub nearest_km: f64,
+    pub radius_km: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FireDangerReport {
     pub station_name: String,
     pub distance_km: f64,
@@ -43,6 +50,8 @@ pub struct FireDangerReport {
     /// Optional DWD grassland fire danger index (GLFI) alongside woodland (WBI).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grassland: Option<Box<FireDangerReport>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nearby_fires: Option<NearbyWildfires>,
 }
 
 impl FireDangerReport {
@@ -206,6 +215,7 @@ pub fn parse_forecast_csv(
         issued_date: termin.to_string(),
         days,
         grassland: None,
+        nearby_fires: None,
     }))
 }
 
@@ -254,6 +264,7 @@ fn merge_reports(
             issued_date: grass.issued_date.clone(),
             days: Vec::new(),
             grassland: Some(Box::new(grass)),
+            nearby_fires: None,
         })),
         (None, None) => Ok(None),
     }
@@ -357,6 +368,7 @@ mod tests {
             issued_date: "2026-07-10".into(),
             days: vec![FireDangerDay { date: "2026-07-10".into(), level: 2 }],
             grassland: None,
+            nearby_fires: None,
         };
         let merged = merge_reports(Ok(Some(wbi.clone())), Ok(Some(glfi.clone()))).unwrap().unwrap();
         assert_eq!(merged.today(today), Some(2));

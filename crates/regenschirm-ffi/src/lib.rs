@@ -189,6 +189,7 @@ mod tests {
                 level: 3,
             }],
             grassland: None,
+            nearby_fires: None,
         };
         let flood = regenschirm_core::flood::FloodReport {
             station: "Pegel".into(),

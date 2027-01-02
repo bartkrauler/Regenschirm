@@ -41,6 +41,9 @@ class WearFormattingTest {
     fun complicationLabelNamesTheMetricItShows() {
         assertEquals("UV 7" to "UV", uvAqiPollenLabel(7.4, 42.0, "Birch: high"))
         assertEquals("AQI 42" to "AQI", uvAqiPollenLabel(null, 42.0, "Birch: high"))
+        assertEquals("AQHI 7" to "AQHI", uvAqiPollenLabel(null, 75.0, "Birch: high", "7"))
+        assertEquals("AQHI 10" to "AQHI", uvAqiPollenLabel(null, 105.0, "Birch: high", "10"))
+        assertEquals("AQHI10+" to "AQHI", uvAqiPollenLabel(null, 105.0, "Birch: high", "10+"))
         assertEquals("Birch: high" to "Pollen", uvAqiPollenLabel(null, null, "Birch: high"))
         assertEquals("–" to "Pollen", uvAqiPollenLabel(null, null, null))
     }
@@ -57,6 +60,8 @@ class WearFormattingTest {
     @Test
     fun compactShortTextFitsTheSmallSlot() {
         assertEquals("UV 7", compactShortText("UV 7"))
+        assertEquals("AQHI10+", compactShortText("AQHI10+"))
+        assertEquals("AQHI 10", compactShortText("AQHI 10"))
         assertEquals("Birch", compactShortText("Birch: high"))
         assertEquals("Regen", compactShortText("Regen: hoch"))
     }

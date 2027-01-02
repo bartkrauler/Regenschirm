@@ -23,7 +23,7 @@ use crate::uv::DwdUvReport;
 use adw::prelude::*;
 
 pub use regenschirm_core::viewmodel::{
-    description_for_with_source, good_to_know_for, MetricKind,
+    aqhi_description, description_for_with_source, good_to_know_for, MetricKind,
 };
 
 /// All data needed to render a tile's popup, captured at tile-build time.
@@ -209,6 +209,34 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
                 current.add(&solar_row);
             }
         }
+        if detail.kind == MetricKind::AirQuality
+            && let Some(air) = &detail.air
+            && air.aqhi.is_some()
+            && let Some(station) = air.aqhi_station.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        {
+            let station_row = action_row();
+            station_row.set_title(station);
+            station_row.set_subtitle(&tr("Station"));
+            current.add(&station_row);
+        }
+        if detail.kind == MetricKind::FireDanger
+            && let Some(report) = &detail.fire_danger
+            && let Some(fires) = &report.nearby_fires
+            && fires.count > 0
+        {
+            let dist = units.number(fires.nearest_km, 0);
+            let fire_row = action_row();
+            fire_row.set_title(&tr_fmt(
+                "{count} within {radius} km (nearest {dist} km)",
+                &[
+                    ("count", &fires.count.to_string()),
+                    ("radius", &fires.radius_km.to_string()),
+                    ("dist", &dist),
+                ],
+            ));
+            fire_row.set_subtitle(&tr("Active wildfire hotspots"));
+            current.add(&fire_row);
+        }
     }
     page.add(&current);
 
@@ -291,11 +319,18 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
 
     let meaning = adw::PreferencesGroup::new();
     meaning.set_title(&tr("What does it mean?"));
-    meaning.add(&text_label(&description_for_with_source(
-        detail.kind,
-        detail.provider,
-        detail.pollen.as_ref().and_then(|p| p.source.as_deref()),
-    )));
+    let description = if detail.kind == MetricKind::AirQuality
+        && detail.air.as_ref().is_some_and(|air| air.aqhi.is_some())
+    {
+        aqhi_description()
+    } else {
+        description_for_with_source(
+            detail.kind,
+            detail.provider,
+            detail.pollen.as_ref().and_then(|p| p.source.as_deref()),
+        )
+    };
+    meaning.add(&text_label(&description));
     page.add(&meaning);
 
     let bands = if detail.kind == MetricKind::Avalanche
@@ -303,7 +338,7 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
     {
         landslide_scale()
     } else {
-        scale_for(detail.kind, units)
+        scale_for_detail(detail, units)
     };
     if !bands.is_empty() {
         let legend = adw::PreferencesGroup::new();
@@ -757,7 +792,7 @@ fn assessment(detail: &MetricDetail, units: Units) -> String {
     {
         landslide_scale()
     } else {
-        scale_for(detail.kind, units)
+        scale_for_detail(detail, units)
     };
     if let Some(b) = bands.iter().find(|b| b.contains(raw)) {
         return tr_fmt(
@@ -813,6 +848,56 @@ fn pressure_trend_sentence(analysis: &Analysis, units: Units) -> String {
         (Trend::Steady, _) => tr("The pressure has changed very little over about three hours."),
         _ => tr("The pressure trend is currently unavailable."),
     }
+}
+
+fn scale_for_detail(detail: &MetricDetail, units: Units) -> Vec<Band> {
+    if detail.kind == MetricKind::AirQuality
+        && detail.air.as_ref().is_some_and(|air| air.aqhi.is_some())
+    {
+        return aqhi_scale();
+    }
+    scale_for(detail.kind, units)
+}
+
+fn aqhi_scale() -> Vec<Band> {
+    vec![
+        band(
+            f64::NEG_INFINITY,
+            true,
+            Some(3.5),
+            false,
+            "1–3".into(),
+            tr("Low"),
+            css(tint::aqi(AqiLevel::Good)),
+        ),
+        band(
+            3.5,
+            true,
+            Some(6.5),
+            false,
+            "4–6".into(),
+            tr("Moderate"),
+            css(tint::aqi(AqiLevel::Moderate)),
+        ),
+        band(
+            6.5,
+            true,
+            Some(10.0),
+            true,
+            "7–10".into(),
+            tr("High"),
+            css(tint::aqi(AqiLevel::Poor)),
+        ),
+        band(
+            10.0,
+            false,
+            None,
+            false,
+            "10+".into(),
+            tr("Very high"),
+            css(tint::aqi(AqiLevel::ExtremelyPoor)),
+        ),
+    ]
 }
 
 /// Range bands used for both the legend and the assessment text; signal-only
@@ -1618,6 +1703,7 @@ mod tests {
             ("Precipitation", scale_for(MetricKind::Precipitation, u)),
             ("Sunshine", scale_for(MetricKind::Sunshine, u)),
             ("AirQuality", scale_for(MetricKind::AirQuality, u)),
+            ("AQHI", aqhi_scale()),
             ("UvIndex", scale_for(MetricKind::UvIndex, u)),
             ("PM2.5", pollutant_scale(&tint::PM2_5_LIMITS, u)),
             ("PM10", pollutant_scale(&tint::PM10_LIMITS, u)),
@@ -1642,7 +1728,8 @@ mod tests {
                 .chain(&tint::OZONE_LIMITS)
                 .chain(&tint::NITROGEN_DIOXIDE_LIMITS)
                 .chain(&UV_BOUNDS)
-                .chain(&AQI_BOUNDS);
+                .chain(&AQI_BOUNDS)
+                .chain(&[3.5, 6.5, 10.0]);
             let values = limits
                 .flat_map(|limit| [limit - 0.01, *limit, limit + 0.01])
                 .chain([
@@ -1656,6 +1743,15 @@ mod tests {
                     "expected one band in {name} at {value}, got {matches}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn aqhi_scale_matches_aqhi_level_boundaries() {
+        let bands = aqhi_scale();
+        for value in [1.0, 3.4, 3.5, 6.4, 6.5, 10.0, 10.1] {
+            let band = bands.iter().find(|b| b.contains(value)).expect("a band");
+            assert_eq!(band.meaning, tr(crate::air::aqhi_level(value).0), "AQHI {value}");
         }
     }
 

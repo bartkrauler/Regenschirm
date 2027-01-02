@@ -538,6 +538,8 @@ fn parse_air_quality_at(body: &str, now: DateTime<Utc>) -> ApiResult<crate::air:
             ozone,
             nitrogen_dioxide: no2,
             uv_index: None,
+            aqhi: None,
+            aqhi_station: None,
         },
         hourly: None,
         source: Some("metno".to_string()),

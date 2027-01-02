@@ -192,6 +192,11 @@ pub fn description(kind: MetricKind) -> String {
     })
 }
 
+/// Description for the official Canadian AQHI health-risk scale.
+pub fn aqhi_description() -> String {
+    tr("Environment and Climate Change Canada publishes the Air Quality Health Index (AQHI) from 1 (low risk) to 10+ (very high risk). Pollutant details come from Open-Meteo / CAMS.")
+}
+
 /// Provider-aware description: the pollen tile shows DWD's forecast index in
 /// Germany, measured MeteoSwiss concentrations in Switzerland, the Swedish
 /// Pollenrapporten forecast in Sweden and Open-Meteo / CAMS elsewhere in
@@ -461,6 +466,7 @@ pub fn source_text_for_sources(
             MetricKind::AirQuality => match air_source {
                 Some("fmi") => "FMI (SILAM)".to_string(),
                 Some("metno") => "MET Norway".to_string(),
+                Some("eccc") => "Environment and Climate Change Canada (AQHI)".to_string(),
                 _ => "Open-Meteo (CAMS)".to_string(),
             },
             MetricKind::Pollen => match pollen_source {
@@ -642,6 +648,22 @@ pub fn landslide_scale_bands() -> Vec<ScaleBand> {
     ]
 }
 
+/// Four-band Canadian AQHI health-risk scale (matches `air::aqhi_level`).
+pub fn aqhi_scale_bands() -> Vec<ScaleBand> {
+    use crate::tone::Tone;
+    let band = |range: &str, meaning: &str, tone: Tone| ScaleBand {
+        range: range.to_string(),
+        meaning: tr(meaning),
+        tone: Some(tone),
+    };
+    vec![
+        band("1–3", "Low", Tone::Green),
+        band("4–6", "Moderate", Tone::Orange),
+        band("7–10", "High", Tone::Red),
+        band("10+", "Very high", Tone::Violet),
+    ]
+}
+
 /// Generic detail model for every `MetricKind`; sections irrelevant to the
 /// requested kind stay empty.
 pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units, settings: &AppSettings, today: NaiveDate, hour: u32) -> MetricDetailModel {
@@ -699,6 +721,13 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
     }
     if kind == MetricKind::AirQuality
         && let Some(air) = input.air {
+            if air.aqhi.is_some() {
+                if let Some(station) = air.aqhi_station.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    m.current_rows.push((tr("Station"), station.to_string()));
+                }
+                m.scale_bands = aqhi_scale_bands();
+                m.description = aqhi_description();
+            }
             for (label, v) in [("PM2.5", air.pm2_5), ("PM10", air.pm10), ("Ozone", air.ozone), ("Nitrogen dioxide", air.nitrogen_dioxide)] {
                 if let Some(v) = v { m.pollutants.push((tr(label), units.concentration(v))); }
             }
@@ -754,6 +783,21 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                 );
             }
             m.fire_danger_days = rows;
+            if let Some(fires) = &report.nearby_fires
+                && fires.count > 0
+            {
+                m.current_rows.push((
+                    tr("Active wildfire hotspots"),
+                    tr_fmt(
+                        "{count} within {radius} km (nearest {dist} km)",
+                        &[
+                            ("count", &fires.count.to_string()),
+                            ("radius", &fires.radius_km.to_string()),
+                            ("dist", &units.number(fires.nearest_km, 0)),
+                        ],
+                    ),
+                ));
+            }
         }
     if kind == MetricKind::Flood
         && let Some(report) = input.flood {

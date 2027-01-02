@@ -5,7 +5,7 @@ use super::*;
 use crate::air::AqiLevel;
 use crate::api::{self, AlertsResponse, WeatherRecord};
 use crate::daily::PrecipKind;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_fmt};
 use crate::radar::Nowcast;
 use crate::settings::AppSettings;
 use crate::storms::StormNowcast;
@@ -285,6 +285,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
             ozone: None,
             nitrogen_dioxide: None,
             uv_index: Some(1.0),
+            aqhi: None,
+            aqhi_station: None,
         };
         let input = MetricInputs {
             value: "18.0 km/h".into(),
@@ -851,6 +853,130 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
     }
 
     #[test]
+    fn aqhi_detail_model_uses_eccc_source_station_and_scale() {
+        use crate::provider::ProviderId;
+        let air = crate::air::AirCurrent {
+            european_aqi: Some(15.0),
+            pm2_5: None,
+            pm10: None,
+            ozone: None,
+            nitrogen_dioxide: None,
+            uv_index: None,
+            aqhi: Some(2.34),
+            aqhi_station: Some("Toronto".into()),
+        };
+        let input = MetricInputs {
+            value: "AQHI 2 · Low".into(),
+            aurora: None,
+            gusts: None,
+            dew_point: None,
+            sun: None,
+            air: Some(&air),
+            air_source: Some("eccc"),
+            pressure: None,
+            pollen: None,
+            solar_wm2: None,
+            dwd_uv: None,
+            uv_peak_time: None,
+            biowetter: None,
+            fire_danger: None,
+            flood: None,
+            avalanche: None,
+            provider: Some(ProviderId::Eccc),
+        };
+        let today = NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+        let u = test_units();
+        let settings = AppSettings::default();
+        let m = metric_detail_model(MetricKind::AirQuality, &input, &u, &settings, today, 12);
+        assert_eq!(m.source, "Environment and Climate Change Canada (AQHI)");
+        assert!(m.description.contains("Air Quality Health Index"), "{}", m.description);
+        assert_eq!(
+            m.current_rows,
+            vec![
+                (tr("Current value"), "AQHI 2 · Low".to_string()),
+                (tr("Station"), "Toronto".to_string()),
+            ]
+        );
+        let ranges: Vec<_> = m.scale_bands.iter().map(|b| b.range.as_str()).collect();
+        assert_eq!(ranges, vec!["1–3", "4–6", "7–10", "10+"]);
+        assert_eq!(m.scale_bands[0].meaning, tr("Low"));
+        assert_eq!(m.scale_bands[3].meaning, tr("Very high"));
+
+        let fallback_air = crate::air::AirCurrent {
+            european_aqi: Some(25.0),
+            pm2_5: None,
+            pm10: None,
+            ozone: None,
+            nitrogen_dioxide: None,
+            uv_index: None,
+            aqhi: None,
+            aqhi_station: None,
+        };
+        let fallback_input = MetricInputs {
+            value: "25 · Fair".into(),
+            air: Some(&fallback_air),
+            air_source: Some("open-meteo"),
+            ..input
+        };
+        let fallback = metric_detail_model(MetricKind::AirQuality, &fallback_input, &u, &settings, today, 12);
+        assert_eq!(fallback.description, description(MetricKind::AirQuality));
+        assert_eq!(fallback.scale_bands.len(), 6);
+        assert_eq!(fallback.scale_bands[0].range, "≤ 20");
+        assert!(!fallback.current_rows.iter().any(|(label, _)| label == &tr("Station")));
+    }
+
+    #[test]
+    fn fire_danger_detail_includes_nearby_hotspots() {
+        use crate::fire_danger::{FireDangerDay, FireDangerReport, NearbyWildfires};
+        let report = FireDangerReport {
+            station_name: "NRCan CWFIS".into(),
+            distance_km: 0.0,
+            issued_date: "2027-01-02".into(),
+            days: vec![FireDangerDay { date: "2027-01-02".into(), level: 4 }],
+            grassland: None,
+            nearby_fires: Some(NearbyWildfires {
+                count: 3,
+                nearest_km: 12.4,
+                radius_km: 100,
+            }),
+        };
+        let input = MetricInputs {
+            value: "4 · High".into(),
+            aurora: None,
+            gusts: None,
+            dew_point: None,
+            sun: None,
+            air: None,
+            air_source: None,
+            pressure: None,
+            pollen: None,
+            solar_wm2: None,
+            dwd_uv: None,
+            uv_peak_time: None,
+            biowetter: None,
+            fire_danger: Some(&report),
+            flood: None,
+            avalanche: None,
+            provider: Some(crate::provider::ProviderId::Eccc),
+        };
+        let today = NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+        let u = test_units();
+        let settings = AppSettings::default();
+        let m = metric_detail_model(MetricKind::FireDanger, &input, &u, &settings, today, 12);
+        let expected = tr_fmt(
+            "{count} within {radius} km (nearest {dist} km)",
+            &[
+                ("count", "3"),
+                ("radius", "100"),
+                ("dist", &u.number(12.4, 0)),
+            ],
+        );
+        assert!(m.current_rows.iter().any(|(label, value)| {
+            label == &tr("Active wildfire hotspots") && value == &expected
+        }), "{:?}", m.current_rows);
+    }
+
+    #[test]
     fn fire_danger_detail_rows_filter_and_label_glfi() {
         use crate::fire_danger::{FireDangerDay, FireDangerReport};
         let grass = FireDangerReport {
@@ -862,6 +988,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
                 FireDangerDay { date: "2026-07-11".into(), level: 2 },
             ],
             grassland: None,
+            nearby_fires: None,
         };
         let mixed = FireDangerReport {
             station_name: "Berlin".into(),
@@ -872,6 +999,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
                 FireDangerDay { date: "2026-07-11".into(), level: 3 },
             ],
             grassland: Some(Box::new(grass.clone())),
+            nearby_fires: None,
         };
         let grass_only = FireDangerReport {
             station_name: "Berlin".into(),
@@ -879,6 +1007,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
             issued_date: "2026-07-10".into(),
             days: vec![],
             grassland: Some(Box::new(grass)),
+            nearby_fires: None,
         };
         let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
         let u = test_units();

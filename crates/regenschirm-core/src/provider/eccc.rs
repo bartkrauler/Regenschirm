@@ -11,7 +11,8 @@ use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
 };
-use crate::fire_danger::{FireDangerDay, FireDangerReport};
+use crate::air::{AirCurrent, AirResponse};
+use crate::fire_danger::{FireDangerDay, FireDangerReport, NearbyWildfires};
 use crate::pollen::distance_km;
 use crate::provider::{finite_f64, limit_radar_frames, ProviderId};
 use crate::provider::nws::compass_deg_pub;
@@ -501,6 +502,200 @@ fn uv_from_feature(feature: &Value, lat: f64, lon: f64) -> Option<OfficialUvRepo
         tomorrow,
         dayafter,
     })
+}
+
+// ---- Official Canadian AQHI (observations, forecasts fallback) ----
+
+const AQHI_BODY_LIMIT: u64 = 2 * 1024 * 1024;
+const AQHI_TTL: StdDuration = StdDuration::from_secs(15 * 60);
+const AQHI_MAX_DISTANCE_KM: f64 = 150.0;
+
+fn aqhi_bbox(lat: f64, lon: f64) -> String {
+    let dlat = AQHI_MAX_DISTANCE_KM / 111.0;
+    let dlon = AQHI_MAX_DISTANCE_KM / (111.0 * lat.to_radians().cos().abs().max(0.15));
+    let west = (lon - dlon).clamp(-180.0, 180.0);
+    let south = (lat - dlat).clamp(-90.0, 90.0);
+    let east = (lon + dlon).clamp(-180.0, 180.0);
+    let north = (lat + dlat).clamp(-90.0, 90.0);
+    format!("{west:.3},{south:.3},{east:.3},{north:.3}")
+}
+
+fn aqhi_request(
+    collection: &str,
+    lat: f64,
+    lon: f64,
+    mut params: Vec<(&'static str, String)>,
+) -> ApiResult<Value> {
+    let mut all = vec![
+        ("f", "json".to_string()),
+        ("bbox", aqhi_bbox(lat, lon)),
+    ];
+    all.append(&mut params);
+    let body = crate::provider::cached_get_bytes(
+        &format!("{BASE}/collections/{collection}/items"),
+        &all,
+        AQHI_BODY_LIMIT,
+        AQHI_TTL,
+    )?;
+    serde_json::from_slice(&body).map_err(|e| format!("parse failed: {e}"))
+}
+
+fn aqhi_station_name(p: &Value, french: bool) -> Option<String> {
+    let preferred = if french { "location_name_fr" } else { "location_name_en" };
+    let fallback = if french { "location_name_en" } else { "location_name_fr" };
+    [preferred, fallback].iter().find_map(|key| {
+        p.get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+    })
+}
+
+fn aqhi_coords(feature: &Value) -> Option<(f64, f64)> {
+    let coords = feature.get("geometry")?.get("coordinates")?.as_array()?;
+    let lon = coords.first()?.as_f64()?;
+    let lat = coords.get(1)?.as_f64()?;
+    (lat.is_finite() && lon.is_finite()).then_some((lat, lon))
+}
+
+fn aqhi_response(aqhi: f64, station_name: Option<String>) -> AirResponse {
+    AirResponse {
+        current: AirCurrent {
+            european_aqi: Some(crate::air::aqhi_to_european_aqi(aqhi)),
+            pm2_5: None,
+            pm10: None,
+            ozone: None,
+            nitrogen_dioxide: None,
+            uv_index: None,
+            aqhi: Some(aqhi),
+            aqhi_station: station_name,
+        },
+        hourly: None,
+        source: Some("eccc".to_string()),
+    }
+}
+
+/// Parse `aqhi-observations-realtime`: nearest station within 150 km whose
+/// latest observation is at most 6 hours old.
+pub fn parse_aqhi_observations(
+    val: &Value,
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    french: bool,
+) -> Option<AirResponse> {
+    let features = val.get("features")?.as_array()?;
+    let mut best: Option<(f64, f64, Option<String>)> = None;
+    for feature in features {
+        let p = props(feature);
+        if p.get("latest").and_then(Value::as_bool) == Some(false) {
+            continue;
+        }
+        let Some(aqhi) = p
+            .get("aqhi")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+        else {
+            continue;
+        };
+        let Some(observed) = p
+            .get("observation_datetime")
+            .and_then(Value::as_str)
+            .and_then(crate::api::parse_ts)
+            .map(|ts| ts.with_timezone(&Utc))
+        else {
+            continue;
+        };
+        if now.signed_duration_since(observed).num_seconds() > 6 * 3600 {
+            continue;
+        }
+        let Some((flat, flon)) = aqhi_coords(feature) else { continue };
+        let distance = distance_km(lat, lon, flat, flon);
+        if distance <= AQHI_MAX_DISTANCE_KM
+            && best.as_ref().is_none_or(|(closest, _, _)| distance < *closest)
+        {
+            best = Some((distance, aqhi, aqhi_station_name(p, french)));
+        }
+    }
+    best.map(|(_, aqhi, station)| aqhi_response(aqhi, station))
+}
+
+/// Parse `aqhi-forecasts-realtime`: nearest station within 150 km, using the
+/// forecast timestamp closest to `now` within +/- 12 hours.
+pub fn parse_aqhi_forecasts(
+    val: &Value,
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    french: bool,
+) -> Option<AirResponse> {
+    let features = val.get("features")?.as_array()?;
+    let mut best: Option<(f64, i64, f64, Option<String>)> = None;
+    for feature in features {
+        let p = props(feature);
+        let Some(aqhi) = p
+            .get("aqhi")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+        else {
+            continue;
+        };
+        let Some(forecast) = p
+            .get("forecast_datetime")
+            .and_then(Value::as_str)
+            .and_then(crate::api::parse_ts)
+            .map(|ts| ts.with_timezone(&Utc))
+        else {
+            continue;
+        };
+        let delta = now.signed_duration_since(forecast).num_seconds().abs();
+        if delta > 12 * 3600 {
+            continue;
+        }
+        let Some((flat, flon)) = aqhi_coords(feature) else { continue };
+        let distance = distance_km(lat, lon, flat, flon);
+        if distance > AQHI_MAX_DISTANCE_KM {
+            continue;
+        }
+        let better = match &best {
+            None => true,
+            Some((closest, closest_delta, _, _)) => {
+                distance < *closest || (distance == *closest && delta < *closest_delta)
+            }
+        };
+        if better {
+            best = Some((distance, delta, aqhi, aqhi_station_name(p, french)));
+        }
+    }
+    best.map(|(_, _, aqhi, station)| aqhi_response(aqhi, station))
+}
+
+pub fn air_quality(lat: f64, lon: f64) -> ApiResult<AirResponse> {
+    let now = Utc::now();
+    let fr = eccc_fr();
+    let observations = aqhi_request(
+        "aqhi-observations-realtime",
+        lat,
+        lon,
+        vec![("latest", "true".to_string()), ("limit", "50".to_string())],
+    );
+    if let Ok(val) = observations
+        && let Some(resp) = parse_aqhi_observations(&val, lat, lon, now, fr)
+    {
+        return Ok(resp);
+    }
+    let val = aqhi_request(
+        "aqhi-forecasts-realtime",
+        lat,
+        lon,
+        vec![
+            ("sortby", "-publication_datetime".to_string()),
+            ("limit", "40".to_string()),
+        ],
+    )?;
+    parse_aqhi_forecasts(&val, lat, lon, now, fr)
+        .ok_or_else(|| "no AQHI station within 150 km".to_string())
 }
 
 pub fn report(lat: f64, lon: f64) -> ApiResult<Option<TextReport>> {
@@ -1064,6 +1259,67 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
 const CWFIS_ZIP_URL: &str = "https://cwfis.cfs.nrcan.gc.ca/downloads/fire_danger/fdr_current.zip";
 const CWFIS_BODY_LIMIT: u64 = 4 * 1024 * 1024;
 const CWFIS_UNZIPPED_LIMIT: usize = 4 * 1024 * 1024;
+const CWFIS_HOTSPOTS_BASE: &str = "https://cwfis.cfs.nrcan.gc.ca/downloads/hotspots";
+const CWFIS_HOTSPOTS_TTL: StdDuration = StdDuration::from_secs(3 * 60 * 60);
+
+// shortcut: CWFIS/CWFIF GeoServer WMS/WFS returns 502/403, so use NRCan's daily hotspot CSVs instead; upgrade if a point WFS endpoint returns.
+fn fetch_cwfis_hotspots(today: NaiveDate) -> ApiResult<String> {
+    let mut last_err = None;
+    for date in [today, today - Duration::days(1)] {
+        let url = format!("{CWFIS_HOTSPOTS_BASE}/{}.csv", date.format("%Y%m%d"));
+        match super::http_cache::cached_get_bytes_optional(
+            &url,
+            &[],
+            CWFIS_BODY_LIMIT,
+            CWFIS_HOTSPOTS_TTL,
+        ) {
+            Ok(Some(bytes)) if !bytes.is_empty() => {
+                return Ok(String::from_utf8_lossy(&bytes).into_owned());
+            }
+            Ok(_) => {}
+            Err(error) => last_err = Some(error),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| "no CWFIS hotspot CSV available".to_string()))
+}
+
+/// Count today's CWFIS active wildfire hotspots within `radius_km` of the point.
+pub fn parse_cwfis_hotspots(
+    csv: &str,
+    lat: f64,
+    lon: f64,
+    radius_km: f64,
+) -> Option<NearbyWildfires> {
+    let mut count = 0u32;
+    let mut nearest = f64::INFINITY;
+    for line in csv.lines() {
+        let mut cols = line.trim().split(',');
+        let (Some(lat_col), Some(lon_col)) = (cols.next(), cols.next()) else {
+            continue;
+        };
+        let (Ok(flat), Ok(flon)) = (lat_col.trim().parse::<f64>(), lon_col.trim().parse::<f64>())
+        else {
+            continue;
+        };
+        if !flat.is_finite()
+            || !flon.is_finite()
+            || !(-90.0..=90.0).contains(&flat)
+            || !(-180.0..=180.0).contains(&flon)
+        {
+            continue;
+        }
+        let distance = distance_km(lat, lon, flat, flon);
+        if distance.is_finite() && distance <= radius_km {
+            count += 1;
+            nearest = nearest.min(distance);
+        }
+    }
+    (count > 0).then_some(NearbyWildfires {
+        count,
+        nearest_km: nearest,
+        radius_km: radius_km.round() as u32,
+    })
+}
 
 fn fetch_cwfis_zip() -> ApiResult<Vec<u8>> {
     crate::provider::cached_get_bytes_if(
@@ -1422,13 +1678,20 @@ fn parse_cwfis_fire_danger(
         issued_date: data.file_date.to_string(),
         days: vec![FireDangerDay { date: today.to_string(), level }],
         grassland: None,
+        nearby_fires: None,
     }))
 }
 
 pub fn fire_danger(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
     let bytes = fetch_cwfis_zip()?;
     let today = crate::provider::local_date(lat, lon, Utc::now());
-    parse_cwfis_fire_danger(&bytes, lat, lon, today)
+    let Some(mut report) = parse_cwfis_fire_danger(&bytes, lat, lon, today)? else {
+        return Ok(None);
+    };
+    report.nearby_fires = fetch_cwfis_hotspots(Utc::now().date_naive())
+        .ok()
+        .and_then(|csv| parse_cwfis_hotspots(&csv, lat, lon, 100.0));
+    Ok(Some(report))
 }
 
 pub fn cwfis_fire_danger_probe() -> ApiResult<String> {
@@ -1462,6 +1725,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     rain_nowcast: RainNowcastHandler::WithCoverage(super::eccc::rain_nowcast),
     flood: FloodHandler::SharedFlood,
     official_uv: Some(super::eccc::official_uv),
+    air_quality: Some(super::eccc::air_quality),
     report: ReportHandler::Simple(super::eccc::report),
     radar: RadarHandler::Coverage {
         frames: super::eccc::radar_frames,
@@ -2207,6 +2471,102 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod aqhi_and_hotspot_tests {
+    use super::*;
+
+    fn feature(lon: f64, lat: f64, aqhi: f64, time_key: &str, time: &str) -> Value {
+        serde_json::json!({
+            "geometry": { "type": "Point", "coordinates": [lon, lat] },
+            "properties": {
+                "aqhi": aqhi,
+                time_key: time,
+                "location_name_en": "Toronto",
+                "location_name_fr": "Toronto FR",
+                "latest": true,
+            }
+        })
+    }
+
+    #[test]
+    fn aqhi_bbox_covers_full_search_radius() {
+        for (lat, lon) in [(45.42, -75.70), (62.45, -114.37)] {
+            let bbox = aqhi_bbox(lat, lon);
+            let coords: Vec<f64> = bbox.split(',').map(|v| v.parse().unwrap()).collect();
+            let (west, south, east, north) = (coords[0], coords[1], coords[2], coords[3]);
+            for (dlat, dlon) in [(north, lon), (south, lon), (lat, east), (lat, west)] {
+                let d = distance_km(lat, lon, dlat, dlon);
+                assert!(d >= AQHI_MAX_DISTANCE_KM, "{lat},{lon}: {d} km < 150 km");
+            }
+        }
+    }
+
+    #[test]
+    fn aqhi_observations_pick_nearest_fresh_localized_station() {
+        let now = crate::api::parse_ts("2027-01-02T15:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let val = serde_json::json!({
+            "features": [
+                // Stale > 6 h at the exact point is skipped.
+                feature(-79.38, 43.65, 9.0, "observation_datetime", "2027-01-02T06:00:00Z"),
+                feature(-79.40, 43.70, 2.34, "observation_datetime", "2027-01-02T14:00:00Z"),
+                feature(-79.38, 43.65, -999.0, "observation_datetime", "2027-01-02T14:45:00Z"),
+                feature(-79.40, 44.50, 5.0, "observation_datetime", "2027-01-02T14:30:00Z"),
+                feature(-79.40, 46.00, 1.0, "observation_datetime", "2027-01-02T14:30:00Z"),
+            ]
+        });
+        let en = parse_aqhi_observations(&val, 43.65, -79.38, now, false).expect("station");
+        assert_eq!(en.current.aqhi, Some(2.34));
+        assert_eq!(en.current.european_aqi, Some(15.0));
+        assert_eq!(en.current.aqhi_station.as_deref(), Some("Toronto"));
+        assert_eq!(en.source.as_deref(), Some("eccc"));
+        let fr = parse_aqhi_observations(&val, 43.65, -79.38, now, true).expect("station");
+        assert_eq!(fr.current.aqhi_station.as_deref(), Some("Toronto FR"));
+
+        let empty = serde_json::json!({ "features": [
+            feature(-79.40, 43.70, 2.34, "observation_datetime", "2027-01-02T06:00:00Z"),
+            feature(-79.40, 46.00, 1.0, "observation_datetime", "2027-01-02T14:30:00Z"),
+        ]});
+        assert!(parse_aqhi_observations(&empty, 43.65, -79.38, now, false).is_none());
+    }
+
+    #[test]
+    fn aqhi_forecasts_pick_nearest_station_and_closest_hour() {
+        let now = crate::api::parse_ts("2027-01-02T15:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let val = serde_json::json!({
+            "features": [
+                feature(-79.40, 43.70, 3.0, "forecast_datetime", "2027-01-02T13:00:00Z"),
+                feature(-79.38, 43.65, -999.0, "forecast_datetime", "2027-01-02T15:00:00Z"),
+                feature(-79.40, 43.70, 4.0, "forecast_datetime", "2027-01-02T14:00:00Z"),
+                feature(-79.40, 44.00, 9.0, "forecast_datetime", "2027-01-02T15:00:00Z"),
+                feature(-79.40, 43.70, 8.0, "forecast_datetime", "2027-01-03T05:00:00Z"),
+                feature(-79.40, 46.00, 1.0, "forecast_datetime", "2027-01-02T15:00:00Z"),
+            ]
+        });
+        let resp = parse_aqhi_forecasts(&val, 43.65, -79.38, now, false).expect("forecast");
+        assert_eq!(resp.current.aqhi, Some(4.0));
+        assert_eq!(resp.current.aqhi_station.as_deref(), Some("Toronto"));
+    }
+
+    #[test]
+    fn cwfis_hotspots_count_within_radius_and_skip_malformed_rows() {
+        let csv = "lat,lon,rep_date,source,sensor,fwi,fuel,ros,sfc,tfc,bfc,hfi,estarea\n\
+                   43.65,-79.38,20270102,NRCan,NOAA-20,0,0,0,0,0,0,0,0\n\
+                   43.70,-79.40,20270102,NRCan,NOAA-20,0,0,0,0,0,0,0,0\n\
+                   NaN,NaN,20270102,NRCan,NOAA-20,0,0,0,0,0,0,0,0\n\
+                   malformed\n\
+                   95.00,-79.00,20270102,NRCan,NOAA-20,0,0,0,0,0,0,0,0\n\
+                   45.00,-79.00,20270102,NRCan,NOAA-20,0,0,0,0,0,0,0,0\n";
+        let fires = parse_cwfis_hotspots(csv, 43.65, -79.38, 100.0).expect("hotspots");
+        assert_eq!(fires.count, 2);
+        assert_eq!(fires.radius_km, 100);
+        assert!(fires.nearest_km < 0.01, "{}", fires.nearest_km);
+        assert!(parse_cwfis_hotspots("lat,lon\n45.0,-79.0\n", 43.65, -79.38, 100.0).is_none());
+    }
+}
 
 #[cfg(test)]
 mod station_marker_tests {

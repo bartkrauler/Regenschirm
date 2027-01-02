@@ -8,7 +8,7 @@
 
 use super::details::{self, MetricDetail, MetricKind};
 use super::{condition_text, gauges, section::Section, tint, weather_icon};
-use crate::air::{AirResponse, AqiLevel, UvLevel};
+use crate::air::{AirResponse, AqiLevel, UvLevel, aqhi_level, aqhi_to_european_aqi, format_aqhi_summary};
 use crate::api;
 use crate::avalanche::{self, AvalancheReport};
 use crate::biowetter::{self, BiowetterReport};
@@ -511,16 +511,23 @@ impl CurrentSection {
             });
         }
 
-        // Air quality + segmented EU-AQI bar (pollutants live inside its detail dialog).
-        let aqi = a.and_then(|a| a.european_aqi).map(|v| v.round());
-        if let Some(v) = aqi {
-            let lvl = AqiLevel::from_aqi(v);
-            let value = format!("{} · {}", units.number(v, 0), tr(lvl.key()));
-            let detail = make_detail(MetricKind::AirQuality, value.clone(), Some(v));
+        // Air quality: official Canadian AQHI when present, otherwise EU AQI.
+        let aqi_tile = if let Some(aqhi) = a.and_then(|a| a.aqhi) {
+            let (_, lvl) = aqhi_level(aqhi);
+            Some((format_aqhi_summary(aqhi), aqhi, lvl, aqhi_to_european_aqi(aqhi)))
+        } else {
+            a.and_then(|a| a.european_aqi).map(|raw| {
+                let v = raw.round();
+                let lvl = AqiLevel::from_aqi(v);
+                (format!("{} · {}", units.number(v, 0), tr(lvl.key())), v, lvl, v)
+            })
+        };
+        if let Some((value, raw, lvl, bar)) = aqi_tile {
+            let detail = make_detail(MetricKind::AirQuality, value.clone(), Some(raw));
             pin_or_place(MetricKind::AirQuality, &value, detail, &|parent, detail, units| {
                 let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 body.append(&value_column(&detail.value, None));
-                body.append(&gauges::aqi_bar(v));
+                body.append(&gauges::aqi_bar(bar));
                 bento_card(MetricKind::AirQuality, Some(tint::aqi(lvl)), &body, parent, detail, units)
             });
         }

@@ -83,6 +83,7 @@ private fun AirQualityContent(snapshot: FfiWidgetSnapshot?) {
             return@ExpressiveWidgetBox
         }
         val aqi = snapshot.aqi
+        val aqiText = snapshot.aqiValue ?: aqi?.toInt()?.toString() ?: "–"
         val label = snapshot.aqiLabel.orEmpty()
         if (compact) {
             Row(
@@ -97,7 +98,7 @@ private fun AirQualityContent(snapshot: FfiWidgetSnapshot?) {
                 )
                 Spacer(GlanceModifier.width(6.dp))
                 WidgetText(
-                    aqi?.toInt()?.toString() ?: "–",
+                    aqiText,
                     civilAlert = civil,
                     style = widgetTempStyle(24),
                     color = palette.onSurface,
@@ -145,7 +146,7 @@ private fun AirQualityContent(snapshot: FfiWidgetSnapshot?) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 WidgetText(
-                    aqi?.toInt()?.toString() ?: "–",
+                    aqiText,
                     civilAlert = civil,
                     style = widgetTempStyle(38),
                     color = palette.onSurface,

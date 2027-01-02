@@ -97,6 +97,7 @@ const STRINGS = {
         rainSoon: 'Regen in wenigen Min.', rainIn: 'Regen in ca. {m} Min.', untilAbout: 'bis ca. {time}',
         until: 'bis {time}', dryNext2h: 'Trocken (nächste 2 Std.)', warning: 'Wetterwarnung',
         aqiModerate: 'Mäßig', aqiPoor: 'Schlecht', aqiVeryPoor: 'Sehr schlecht', aqiExtreme: 'Extrem schlecht',
+        aqhiHigh: 'Hoch', aqhiVeryHigh: 'Sehr hoch',
         stormActive: 'Gewitter in der Nähe', stormSoon: 'Gewitter in wenigen Min.', stormIn: 'Gewitter in ca. {m} Min.',
         pollenMod: 'Mäßig', pollenModHigh: 'Mittel–Hoch', pollenHigh: 'Hoch',
     },
@@ -106,6 +107,7 @@ const STRINGS = {
         rainSoon: 'Rain in a few min', rainIn: 'Rain in ~{m} min', untilAbout: 'until ~{time}',
         until: 'until {time}', dryNext2h: 'Dry (next 2 h)', warning: 'Weather warning',
         aqiModerate: 'Moderate', aqiPoor: 'Poor', aqiVeryPoor: 'Very poor', aqiExtreme: 'Extremely poor',
+        aqhiHigh: 'High', aqhiVeryHigh: 'Very high',
         stormActive: 'Thunderstorm nearby', stormSoon: 'Thunderstorm in a few min', stormIn: 'Thunderstorm in ~{m} min',
         pollenMod: 'Moderate', pollenModHigh: 'Mod.–High', pollenHigh: 'High',
     },
@@ -115,6 +117,7 @@ const STRINGS = {
         rainSoon: 'Lluvia en unos minutos', rainIn: 'Lluvia en aprox. {m} min', untilAbout: 'hasta aprox. {time}',
         until: 'hasta {time}', dryNext2h: 'Seco (próximas 2 h)', warning: 'Aviso meteorológico',
         aqiModerate: 'Moderada', aqiPoor: 'Mala', aqiVeryPoor: 'Muy mala', aqiExtreme: 'Extremadamente mala',
+        aqhiHigh: 'Alto', aqhiVeryHigh: 'Muy alto',
         stormActive: 'Tormenta cerca', stormSoon: 'Tormenta en unos minutos', stormIn: 'Tormenta en aprox. {m} min',
         pollenMod: 'Moderada', pollenModHigh: 'Moderada–Alta', pollenHigh: 'Alta',
     },
@@ -124,6 +127,7 @@ const STRINGS = {
         rainSoon: 'Pluie dans quelques minutes', rainIn: 'Pluie dans env. {m} min', untilAbout: 'jusqu’à env. {time}',
         until: 'jusqu’à {time}', dryNext2h: 'Sec (2 prochaines heures)', warning: 'Alerte météo',
         aqiModerate: 'Modérée', aqiPoor: 'Mauvaise', aqiVeryPoor: 'Très mauvaise', aqiExtreme: 'Extrêmement mauvaise',
+        aqhiHigh: 'Élevé', aqhiVeryHigh: 'Très élevé',
         stormActive: 'Orage à proximité', stormSoon: 'Orage dans quelques minutes', stormIn: 'Orage dans env. {m} min',
         pollenMod: 'Modéré', pollenModHigh: 'Modéré–Élevé', pollenHigh: 'Élevé',
     },
@@ -133,6 +137,7 @@ const STRINGS = {
         rainSoon: 'Regn om några minuter', rainIn: 'Regn om ca {m} min', untilAbout: 'till ca {time}',
         until: 'till {time}', dryNext2h: 'Torrt (nästa 2 tim)', warning: 'Vädervarning',
         aqiModerate: 'Måttlig', aqiPoor: 'Dålig', aqiVeryPoor: 'Mycket dålig', aqiExtreme: 'Extremt dålig',
+        aqhiHigh: 'Hög', aqhiVeryHigh: 'Mycket hög',
         stormActive: 'Åskväder i närheten', stormSoon: 'Åskväder om några minuter', stormIn: 'Åskväder om ca {m} min',
         pollenMod: 'Måttlig', pollenModHigh: 'Måttlig–hög', pollenHigh: 'Hög',
     },
@@ -142,6 +147,7 @@ const STRINGS = {
         rainSoon: 'Regn om noen minutter', rainIn: 'Regn om ca. {m} min', untilAbout: 'til ca. {time}',
         until: 'til {time}', dryNext2h: 'Tørt (neste 2 timer)', warning: 'Værvarsel',
         aqiModerate: 'Moderat', aqiPoor: 'Dårlig', aqiVeryPoor: 'Svært dårlig', aqiExtreme: 'Ekstremt dårlig',
+        aqhiHigh: 'Høy', aqhiVeryHigh: 'Svært høy',
         stormActive: 'Torden i nærheten', stormSoon: 'Torden om noen minutter', stormIn: 'Torden om ca. {m} min',
         pollenMod: 'Moderat', pollenModHigh: 'Moderat–høy', pollenHigh: 'Høy',
     },
@@ -151,6 +157,7 @@ const STRINGS = {
         rainSoon: 'Regn om få minutter', rainIn: 'Regn om ca. {m} min', untilAbout: 'til ca. {time}',
         until: 'til {time}', dryNext2h: 'Tørt (næste 2 timer)', warning: 'Vejradvarsel',
         aqiModerate: 'Moderat', aqiPoor: 'Dårlig', aqiVeryPoor: 'Meget dårlig', aqiExtreme: 'Ekstremt dårlig',
+        aqhiHigh: 'Høj', aqhiVeryHigh: 'Meget høj',
         stormActive: 'Tordenvejr i nærheden', stormSoon: 'Tordenvejr om få minutter', stormIn: 'Tordenvejr om ca. {m} min',
         pollenMod: 'Moderat', pollenModHigh: 'Moderat–høj', pollenHigh: 'Høj',
     },
@@ -160,6 +167,7 @@ const STRINGS = {
         rainSoon: 'Sadetta muutaman minuutin kuluttua', rainIn: 'Sadetta noin {m} minuutin kuluttua', untilAbout: 'noin {time} asti',
         until: 'noin {time} asti', dryNext2h: 'Kuivaa (seuraavat 2 tuntia)', warning: 'Säävaroitus',
         aqiModerate: 'Kohtalainen', aqiPoor: 'Huono', aqiVeryPoor: 'Erittäin huono', aqiExtreme: 'Äärimmäisen huono',
+        aqhiHigh: 'Korkea', aqhiVeryHigh: 'Erittäin korkea',
         stormActive: 'Ukkosta lähellä', stormSoon: 'Ukkosta muutaman minuutin kuluttua', stormIn: 'Ukkosta noin {m} minuutin kuluttua',
         pollenMod: 'Kohtalainen', pollenModHigh: 'Kohtalainen–korkea', pollenHigh: 'Korkea',
     },
@@ -169,6 +177,7 @@ const STRINGS = {
         rainSoon: 'Deszcz za kilka minut', rainIn: 'Deszcz za ok. {m} min', untilAbout: 'do ok. {time}',
         until: 'do {time}', dryNext2h: 'Sucho (najbliższe 2 godz.)', warning: 'Ostrzeżenie pogodowe',
         aqiModerate: 'Umiarkowana', aqiPoor: 'Zła', aqiVeryPoor: 'Bardzo zła', aqiExtreme: 'Skrajnie zła',
+        aqhiHigh: 'Wysoki', aqhiVeryHigh: 'Bardzo wysoki',
         stormActive: 'Burza w pobliżu', stormSoon: 'Burza za kilka minut', stormIn: 'Burza za ok. {m} min',
         pollenMod: 'Umiarkowane', pollenModHigh: 'Umiarkowane–wysokie', pollenHigh: 'Wysokie',
     },
@@ -542,8 +551,26 @@ export function buildMetaLine(snapshot, nowMs, lang) {
     }
 
     let aqi = null;
+    const rawAqhi = snapshot?.aqhi;
     const rawAqi = snapshot?.aqi;
-    if (typeof rawAqi === 'number' && !Number.isNaN(rawAqi)) {
+    if (typeof rawAqhi === 'number' && Number.isFinite(rawAqhi) && rawAqhi >= 0) {
+        if (rawAqhi >= 3.5) {
+            const num = rawAqhi > 10 ? '10+' : String(Math.round(Math.max(1, rawAqhi)));
+            let bandKey;
+            let level;
+            if (rawAqhi < 6.5) {
+                bandKey = 'aqiModerate';
+                level = 'warn';
+            } else if (rawAqhi <= 10) {
+                bandKey = 'aqhiHigh';
+                level = 'high';
+            } else {
+                bandKey = 'aqhiVeryHigh';
+                level = 'danger';
+            }
+            aqi = {text: `AQHI ${num} · ${t(bandKey, lang)}`, level};
+        }
+    } else if (typeof rawAqi === 'number' && !Number.isNaN(rawAqi)) {
         const v = Math.round(rawAqi);
         if (v > 40) {
             let bandKey;

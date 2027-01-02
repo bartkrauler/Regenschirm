@@ -21,8 +21,9 @@ pub use formatting::{
     storm_nowcast_text, sunshine_label, visibility_clarity, visibility_label, weekday_short,
 };
 pub use metrics::{
-    MetricDetailModel, MetricInputs, MetricKind, ScaleBand, description, description_for,
-    description_for_with_source, good_to_know, good_to_know_for, landslide_scale_bands,
+    MetricDetailModel, MetricInputs, MetricKind, ScaleBand, aqhi_description, description,
+    description_for, description_for_with_source, good_to_know, good_to_know_for,
+    landslide_scale_bands,
     metric_detail_model, scale_bands, source_text_for, source_text_for_sources,
 };
 pub use precip_chart::{

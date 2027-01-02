@@ -180,6 +180,8 @@ fn viewmodel_handles_empty_single_hour_and_non_finite_records() {
             ozone: Some(value),
             nitrogen_dioxide: Some(value),
             uv_index: Some(value),
+            aqhi: None,
+            aqhi_station: None,
         };
         let pressure = Analysis {
             influence: Influence::Neutral,

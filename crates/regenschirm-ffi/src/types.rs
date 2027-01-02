@@ -555,6 +555,8 @@ pub enum FfiMapLayerKind {
     Temperature,
     Wind,
     Precipitation,
+    Smoke,
+    Lightning,
 }
 
 impl From<MapLayerKind> for FfiMapLayerKind {
@@ -564,6 +566,8 @@ impl From<MapLayerKind> for FfiMapLayerKind {
             MapLayerKind::Temperature => Self::Temperature,
             MapLayerKind::Wind => Self::Wind,
             MapLayerKind::Precipitation => Self::Precipitation,
+            MapLayerKind::Smoke => Self::Smoke,
+            MapLayerKind::Lightning => Self::Lightning,
         }
     }
 }
@@ -904,6 +908,7 @@ pub struct FfiWidgetSnapshot {
     pub hourly_summary: String,
     pub daily: Vec<FfiDailyRow>,
     pub aqi_label: Option<String>,
+    pub aqi_value: Option<String>,
     pub aqi_primary: Option<String>,
     pub aqi_tone_hex: Option<String>,
     pub radar_now: Option<FfiRadarOverlayImage>,

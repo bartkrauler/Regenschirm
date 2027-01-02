@@ -629,6 +629,11 @@ pub fn air_quality(lat: f64, lon: f64) -> ApiResult<crate::air::AirResponse> {
             if let Ok(om) = om {
                 resp.current.uv_index = om.current.uv_index;
                 resp.hourly = om.hourly;
+                resp.current.pm2_5 = resp.current.pm2_5.or(om.current.pm2_5);
+                resp.current.pm10 = resp.current.pm10.or(om.current.pm10);
+                resp.current.ozone = resp.current.ozone.or(om.current.ozone);
+                resp.current.nitrogen_dioxide =
+                    resp.current.nitrogen_dioxide.or(om.current.nitrogen_dioxide);
             }
             Ok(resp)
         }
