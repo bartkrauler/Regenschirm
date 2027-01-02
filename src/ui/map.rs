@@ -2318,7 +2318,6 @@ impl MapSection {
             self.road_toggle.set_visible(false);
         }
         self.update_model_legend();
-        self.update_wind_legend();
         self.refresh_storm_monitor();
         self.on_viewport_changed();
     }

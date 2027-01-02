@@ -122,6 +122,9 @@ pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
     if crate::advisory_data::avalanche_service(lat, lon).is_some() {
         caps.avalanche = true;
     }
+    if id == ProviderId::Eccc && !crate::wind_field::in_eccc_domain(lat, lon) {
+        caps.wind_particles = false;
+    }
     caps
 }
 

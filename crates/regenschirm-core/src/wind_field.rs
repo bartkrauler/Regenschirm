@@ -46,9 +46,18 @@ pub fn attribution_for_provider(id: ProviderId) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn in_eccc_domain(lat: f64, lon: f64) -> bool {
+    (ECCC_DOMAIN_SOUTH..=ECCC_DOMAIN_NORTH).contains(&lat)
+        && (ECCC_DOMAIN_WEST..=ECCC_DOMAIN_EAST).contains(&lon)
+}
+
 /// Attribution label for the wind provider at a coordinate.
 pub fn attribution_for(lat: f64, lon: f64) -> Option<&'static str> {
-    attribution_for_provider(crate::provider::resolve(lat, lon))
+    let id = crate::provider::resolve(lat, lon);
+    if id == ProviderId::Eccc && !in_eccc_domain(lat, lon) {
+        return None;
+    }
+    attribution_for_provider(id)
 }
 
 /// A decoded wind grid. Bounds are outer grid edges; cell centres sit half a
@@ -339,11 +348,10 @@ struct DecodedTiff {
     south: f64,
     west: f64,
     east: f64,
-    bands: usize,
     values: Vec<f64>,
 }
 
-fn decode_geotiff(bytes: &[u8]) -> ApiResult<DecodedTiff> {
+fn decode_geotiff(bytes: &[u8], expected_bands: usize) -> ApiResult<DecodedTiff> {
     let (le, magic_offset) = match bytes.get(..2) {
         Some(b"II") => (true, 2),
         Some(b"MM") => (false, 2),
@@ -393,10 +401,12 @@ fn decode_geotiff(bytes: &[u8]) -> ApiResult<DecodedTiff> {
     let height = height as usize;
 
     let bands = tiff.scalar_opt(277)?.unwrap_or(1);
-    if !matches!(bands, 1 | 2) {
-        return Err(format!("wind grid must have 1 or 2 samples per pixel, got {bands}"));
+    if bands != expected_bands as u64 {
+        return Err(format!(
+            "wind grid must have {expected_bands} samples per pixel, got {bands}"
+        ));
     }
-    let bands = bands as usize;
+    let bands = expected_bands;
     let bits = tiff.ints_opt(258)?.ok_or("GeoTIFF missing BitsPerSample")?;
     if bits.len() < bands
         || bits[..bands].iter().any(|&b| b != bits[0])
@@ -558,20 +568,13 @@ fn decode_geotiff(bytes: &[u8]) -> ApiResult<DecodedTiff> {
         south,
         west,
         east,
-        bands,
         values,
     })
 }
 
 /// Parse a two-band interleaved `(u, v)` wind GeoTIFF (DWD ICON).
 pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
-    let decoded = decode_geotiff(bytes)?;
-    if decoded.bands != 2 {
-        return Err(format!(
-            "wind grid must have 2 samples per pixel, got {}",
-            decoded.bands
-        ));
-    }
+    let decoded = decode_geotiff(bytes, 2)?;
     let cells = decoded.width * decoded.height;
     let mut u = Vec::with_capacity(cells);
     let mut v = Vec::with_capacity(cells);
@@ -594,11 +597,8 @@ pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
 /// Parse separate single-band speed (m/s) and meteorological wind-direction
 /// (degrees the wind blows from) GeoTIFFs (ECCC HRDPS).
 pub fn parse_speed_dir_geotiffs(speed_bytes: &[u8], dir_bytes: &[u8]) -> ApiResult<WindGrid> {
-    let speed = decode_geotiff(speed_bytes)?;
-    let dir = decode_geotiff(dir_bytes)?;
-    if speed.bands != 1 || dir.bands != 1 {
-        return Err("speed/direction GeoTIFFs must be single-band".into());
-    }
+    let speed = decode_geotiff(speed_bytes, 1)?;
+    let dir = decode_geotiff(dir_bytes, 1)?;
     if speed.width != dir.width || speed.height != dir.height {
         return Err("speed/direction GeoTIFF dimensions differ".into());
     }
@@ -1770,6 +1770,7 @@ mod tests {
         assert_eq!(attribution_for(52.52, 13.405), Some(ATTRIBUTION));
         assert_eq!(attribution_for(43.6532, -79.3832), Some(ECCC_ATTRIBUTION));
         assert_eq!(attribution_for(48.8566, 2.3522), None);
+        assert_eq!(attribution_for(82.5018, -62.3481), None);
     }
 
     fn eccc_fixture_pair() -> (Vec<u8>, Vec<u8>) {

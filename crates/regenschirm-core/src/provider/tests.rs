@@ -1173,6 +1173,7 @@ fn wind_particles_capability_covers_dwd_and_eccc() {
         assert!(!capabilities(id).wind_particles, "{id:?}");
     }
     assert!(!capabilities_for(48.8566, 2.3522).wind_particles);
+    assert!(!capabilities_for(82.5018, -62.3481).wind_particles);
 }
 
 #[test]
