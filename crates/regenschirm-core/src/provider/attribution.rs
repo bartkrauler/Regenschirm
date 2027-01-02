@@ -87,6 +87,8 @@ pub struct UsedSources {
     pub avalanche_nve: bool,
     /// The Norwegian landslide bulletin used the Kartverket municipality lookup.
     pub avalanche_kartverket: bool,
+    /// Attribution pair for a structured Alpine CAAML bulletin.
+    pub avalanche_alpine_source: Option<(&'static str, &'static str)>,
 }
 
 /// Attribution for a national CAP v1.2 warning feed at `(lat, lon)`, or None
@@ -173,6 +175,9 @@ pub fn active_attribution(
     }
     if used.avalanche_kartverket {
         out.push(("Kartverket (CC BY 4.0)", "https://www.kartverket.no"));
+    }
+    if let Some((name, url)) = used.avalanche_alpine_source {
+        out.push((name, url));
     }
     // Open-Meteo places only get a map when MeteoAlarm carried polygons; the
     // other providers' maps exist whenever their capabilities say so.

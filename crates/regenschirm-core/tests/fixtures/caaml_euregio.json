@@ -1,0 +1,125 @@
+{
+ "bulletins": [
+  {
+   "validTime": {
+    "startTime": "2027-01-01T16:00:00Z",
+    "endTime": "2027-01-02T16:00:00Z"
+   },
+   "regions": [
+    {
+     "name": "Glockturmgruppe",
+     "regionID": "AT-07-19"
+    },
+    {
+     "name": "Kalkkögel",
+     "regionID": "AT-07-14-04"
+    },
+    {
+     "name": "Grieskogelgruppe",
+     "regionID": "AT-07-09"
+    },
+    {
+     "name": "Serleskamm",
+     "regionID": "AT-07-14-05"
+    },
+    {
+     "name": "Kühtai - Geigenkamm",
+     "regionID": "AT-07-14-02"
+    },
+    {
+     "name": "Sellrain - Alpeiner Berge",
+     "regionID": "AT-07-14-03"
+    },
+    {
+     "name": "Kaunergrat",
+     "regionID": "AT-07-14-01"
+    },
+    {
+     "name": "Weißkugelgruppe",
+     "regionID": "AT-07-20"
+    },
+    {
+     "name": "Gurgler Gruppe",
+     "regionID": "AT-07-21"
+    },
+    {
+     "name": "Stubaier Alpen Mitte",
+     "regionID": "AT-07-22"
+    },
+    {
+     "name": "Samnaungruppe",
+     "regionID": "AT-07-13"
+    }
+   ],
+   "dangerRatings": [
+    {
+     "mainValue": "considerable",
+     "validTimePeriod": "all_day"
+    }
+   ],
+   "avalancheProblems": [
+    {
+     "problemType": "persistent_weak_layers",
+     "elevation": {
+      "lowerBound": "2400"
+     },
+     "validTimePeriod": "all_day",
+     "snowpackStability": "poor",
+     "frequency": "some",
+     "avalancheSize": 3,
+     "dangerRatingValue": "considerable",
+     "customData": {
+      "ALBINA": {
+       "avalancheType": "slab"
+      }
+     },
+     "aspects": [
+      "NE",
+      "N",
+      "NW"
+     ]
+    },
+    {
+     "problemType": "wind_slab",
+     "elevation": {
+      "lowerBound": "treeline"
+     },
+     "validTimePeriod": "all_day",
+     "snowpackStability": "poor",
+     "frequency": "some",
+     "avalancheSize": 2,
+     "dangerRatingValue": "considerable",
+     "customData": {
+      "ALBINA": {
+       "avalancheType": "slab"
+      }
+     },
+     "aspects": [
+      "E",
+      "NE",
+      "N",
+      "NW",
+      "SE"
+     ]
+    }
+   ],
+   "avalancheActivity": {
+    "highlights": "Triebschnee und schwacher Altschnee sind die Hauptgefahr.",
+    "comment": "Lawinen können im Altschnee ausgelöst werden und groß werden. Solche Gefahrenstellen liegen vor allem an steilen Nordwest-, Nord- und Nordosthängen oberhalb von rund 2400 m. Besonders heikel sind Übergänge von wenig zu viel Schnee. Die Gefahrenstellen sind kaum zu erkennen. Fernauslösungen sind vereinzelt möglich. <br/> <br/> Mit starkem bis stürmischem Südwestwind entstehen oberhalb der Waldgrenze weitere Triebschneeansammlungen. Diese können schon von einzelnen Wintersportlern leicht ausgelöst werden. Die frischeren Triebschneeansammlungen sind für Geübte gut erkennbar. Vorsicht vor allem in Rinnen, Mulden und hinter Geländekanten."
+   },
+   "snowpackStructure": {
+    "comment": "Bis zum Niederschlagsende fielen mit starkem bis stürmischem Südwestwind 10 bis 15 cm Schnee. Der Wind hat den Neuschnee intensiv verfrachtet. Die frischen Triebschneeansammlungen bleiben oberhalb der Waldgrenze störanfällig. <br/> <br/> Der untere Teil der Schneedecke ist kantig aufgebaut und schwach. Dies vor allem an Nordwest-, Nord- und Nordosthängen oberhalb von rund 2400 m, vereinzelt auch an Ost-, Süd- und Westhängen in hohen Lagen."
+   },
+   "tendency": [
+    {
+     "highlights": "Schwacher Altschnee ist die Hauptgefahr. Frischen Triebschnee beachten.",
+     "tendencyType": "steady",
+     "validTime": {
+      "startTime": "2027-01-02T16:00:00Z",
+      "endTime": "2027-01-03T16:00:00Z"
+     }
+    }
+   ]
+  }
+ ]
+}

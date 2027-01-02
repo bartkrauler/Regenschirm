@@ -1,0 +1,137 @@
+{
+ "bulletins": [
+  {
+   "validTime": {
+    "startTime": "2027-01-01T16:00:00Z",
+    "endTime": "2027-01-02T16:00:00Z"
+   },
+   "regions": [
+    {
+     "name": "Allgäuer Alpen West",
+     "regionID": "AT-08-02"
+    },
+    {
+     "name": "Lechtaler Alpen Vorarlberg",
+     "regionID": "AT-08-03-01"
+    },
+    {
+     "name": "Lechquellengebirge",
+     "regionID": "AT-08-03-02"
+    },
+    {
+     "name": "Verwallgruppe West",
+     "regionID": "AT-08-04"
+    },
+    {
+     "name": "Rätikon Ost",
+     "regionID": "AT-08-05-01"
+    },
+    {
+     "name": "Rätikon West",
+     "regionID": "AT-08-05-02"
+    },
+    {
+     "name": "Silvretta West",
+     "regionID": "AT-08-06"
+    }
+   ],
+   "dangerRatings": [
+    {
+     "mainValue": "moderate",
+     "elevation": {
+      "upperBound": "treeline"
+     },
+     "validTimePeriod": "all_day"
+    },
+    {
+     "mainValue": "considerable",
+     "elevation": {
+      "lowerBound": "treeline"
+     },
+     "validTimePeriod": "all_day"
+    },
+    {
+     "mainValue": "moderate",
+     "elevation": {
+      "lowerBound": "treeline"
+     },
+     "validTimePeriod": "earlier"
+    },
+    {
+     "mainValue": "low",
+     "validTimePeriod": "earlier"
+    },
+    {
+     "mainValue": "moderate",
+     "validTimePeriod": "later"
+    }
+   ],
+   "avalancheProblems": [
+    {
+     "problemType": "wind_slab",
+     "elevation": {
+      "lowerBound": "treeline"
+     },
+     "validTimePeriod": "all_day",
+     "snowpackStability": "poor",
+     "frequency": "many",
+     "avalancheSize": 2,
+     "dangerRatingValue": "considerable",
+     "customData": {
+      "ALBINA": {
+       "avalancheType": "slab"
+      }
+     },
+     "aspects": [
+      "N",
+      "NE",
+      "E",
+      "SE",
+      "S",
+      "SW",
+      "W",
+      "NW"
+     ]
+    },
+    {
+     "problemType": "persistent_weak_layers",
+     "elevation": {
+      "lowerBound": "2400"
+     },
+     "validTimePeriod": "all_day",
+     "snowpackStability": "fair",
+     "frequency": "few",
+     "avalancheSize": 2,
+     "dangerRatingValue": "moderate",
+     "customData": {
+      "ALBINA": {
+       "avalancheType": "slab"
+      }
+     },
+     "aspects": [
+      "N",
+      "NE",
+      "NW"
+     ]
+    }
+   ],
+   "avalancheActivity": {
+    "highlights": "Frische Triebschneeansammlungen sind störanfällig",
+    "comment": "Einzelne Wintersportler können Lawinen im Triebschnee auslösen. Die Gefahrenstellen liegen kammnah sowie kammfern in Rinnen, Mulden und hinter Geländekanten. Sie sind für Geübte gut zu erkennen. Lawinen können mittlere Größe erreichen. Touren und Variantenabfahrten erfordern eine defensive Routenwahl.\n\nAn wenigen Stellen sind auch noch Lawinen im Altschnee möglich. Einzelne Wintersportler können diese insbesondere am Übergang von schneearmen zu schneereichen Bereichen oberhalb von rund 2400 m in schattseitigen sehr steilen Hängen auslösen. Lawinen bleiben meist mittelgroß, in großen homogenen Hängen sind auch große Lawinen denkbar."
+   },
+   "snowpackStructure": {
+    "comment": "Über Neujahr fielen etwa 15 cm Schnee, bis Samstag kommen weitere rund 15 cm dazu. Der Neuschnee wurde bei Sturmböen von teils über 100 km/h aus südlichen und westlichen Richtungen verfrachtet und hat in allen Expositionen oberhalb der Waldgrenze störanfällige Triebschneeansammlungen gebildet. Unterhalb rund 2200--2400 m überdeckt der Neu- und Triebschnee stellenweise eine Regenkruste von Weihnachten, stellenweise ist diese freigeblasen. Die Schneedecke ist verbreitet vom Wind gezeichnet, die Überdeckung ist kleinräumig sehr variabel. Unter dem Neu- und Triebschnee der letzten Tage haben Schneefälle aus dem Dezember verbreitet kompakte, gut gesetzte Schichten im oberen Teil der Schneedecke ausgebildet. Oberhalb etwa 2400 m überdecken diese stellenweise noch störbare Schwachschichten in Bodennähe. Anzahl und Störanfälligkeit dieser Gefahrenstellen nahmen in letzter Zeit mehr und mehr ab."
+   },
+   "tendency": [
+    {
+     "highlights": "Frischer Triebschnee bleibt vorerst noch störanfällig.",
+     "tendencyType": "steady",
+     "validTime": {
+      "startTime": "2027-01-02T16:00:00Z",
+      "endTime": "2027-01-03T16:00:00Z"
+     }
+    }
+   ]
+  }
+ ]
+}

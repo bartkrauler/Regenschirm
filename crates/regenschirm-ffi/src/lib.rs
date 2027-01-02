@@ -1690,6 +1690,56 @@ mod tests {
         let summer = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 7, 15, 12, 0, 0).single().unwrap();
         let summer_snap = client.snapshot_at(summer);
         assert!(!summer_snap.tiles.iter().any(|t| t.kind == FfiMetricKind::Avalanche));
+
+        // Cached SLF CAAML bulletin renders as a detailed 5-step tile with
+        // Alpine attribution and a render-time localized problem subtitle.
+        let alpine = regenschirm_core::avalanche::AvalancheReport::Detailed(
+            regenschirm_core::avalanche::DetailedAvalancheReport {
+                avalanche: Some(regenschirm_core::avalanche::AvalancheSection {
+                    region: "Zermatt".into(),
+                    level: 3,
+                    summary: "Persistente Schwachschichten.".into(),
+                    elevations: vec![("Above treeline".into(), 3)],
+                    problems: vec![regenschirm_core::avalanche::AvalancheProblem {
+                        name: "wind_slab".into(),
+                        comment: "Triebschnee in Rinnen.".into(),
+                        elevations: vec!["Above treeline".into()],
+                        aspects: regenschirm_core::avalanche::ALL_ASPECTS.into(),
+                        likelihood: String::new(),
+                        size: "D2".into(),
+                    }],
+                    outlook: Vec::new(),
+                    advices: Vec::new(),
+                    bulletin_url: regenschirm_core::external_advisories::SLF_URL.into(),
+                }),
+                landslide: None,
+                source: regenschirm_core::avalanche::AvalancheSource::Alpine(0),
+                used_kartverket: false,
+            },
+        );
+        cache.save("avalanche", 46.0207, 7.7491, &Some(alpine));
+        let alpine_client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        alpine_client.update_settings(
+            FfiAppSettings::from(&AppSettings::default()),
+            "de".to_string(),
+            false,
+        );
+        let _ = alpine_client.set_location(46.0207, 7.7491, "Zermatt".into(), false, "Europe/Zurich".into());
+        let snap = alpine_client.snapshot_at(winter);
+        let tile = snap.tiles.iter().find(|t| t.kind == FfiMetricKind::Avalanche)
+            .expect("detailed alpine tile");
+        assert_eq!(tile.title, "Lawine");
+        assert_eq!(tile.value, "3 · Erheblich");
+        assert_eq!(tile.sub.as_deref(), Some("Triebschnee"));
+        assert_eq!(tile.scale_steps, Some(5));
+        assert!(tile.link_url.is_none());
+        assert_eq!(tile.tone_hex.as_deref(), Some("#f97316"));
+        assert!(snap.sources.iter().any(|s| s.name == "SLF / WSL (CC BY 4.0)"));
+        assert!(snap.sources.iter().any(|s| s.url == "https://www.slf.ch"));
+        let detail = alpine_client.metric_detail_at(FfiMetricKind::Avalanche, winter).expect("alpine detail");
+        assert_eq!(detail.source, "SLF / WSL");
+        assert_eq!(detail.avalanche_problems[0].label, "Triebschnee");
+        assert_eq!(detail.avalanche_elevations[0].label, "Über der Waldgrenze");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -2107,3 +2107,39 @@ msgstr "Avaa virallinen tiedote ↗"
 
 msgid "Elevation ratings"
 msgstr "Korkeusalueiden arviot"
+
+msgid "New snow"
+msgstr "Uusi lumi"
+
+msgid "Wind slab"
+msgstr "Tuulikerrostuma"
+
+msgid "Persistent weak layer"
+msgstr "Pysyvä heikko kerros"
+
+msgid "Wet snow"
+msgstr "Märkä lumi"
+
+msgid "Gliding snow"
+msgstr "Liukuva lumi"
+
+msgid "Cornices"
+msgstr "Lumikielekkeet"
+
+msgid "Favourable situation"
+msgstr "Suotuisa tilanne"
+
+msgid "No distinct avalanche problem"
+msgstr "Ei selkeää lumivyöryongelmaa"
+
+msgid "Treeline"
+msgstr "Puuraja"
+
+msgid "Above treeline"
+msgstr "Puurajan yläpuolella"
+
+msgid "Below treeline"
+msgstr "Puurajan alapuolella"
+
+msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
+msgstr "Alueelliset lumivyöryvaroituspalvelut julkaisevat päivittäin EAWS CAAML v6 -tiedotteita eurooppalaisella viisiportaisella asteikolla 1 (matala) – 5 (äärimmäinen), sisältäen vaaratasot korkeuden mukaan, lumivyöryongelmat, lumipeitteen tilan ja kehityksen."

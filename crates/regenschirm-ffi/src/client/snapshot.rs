@@ -311,7 +311,7 @@ impl ClientState {
                                 avalanche::landslide_level_label(ls.level),
                             ))
                         } else if let Some(problem) = av.problems.first() {
-                            Some(problem.name.clone())
+                            Some(avalanche::format_problem_name(&problem.name))
                         } else if !av.region.is_empty() {
                             Some(av.region.clone())
                         } else {
@@ -690,6 +690,9 @@ impl ClientState {
                     avalanche_kartverket: avalanche_report
                         .as_ref()
                         .is_some_and(|r| r.uses_kartverket()),
+                    avalanche_alpine_source: avalanche_report
+                        .as_ref()
+                        .and_then(|r| r.alpine_attribution()),
                 };
                 regenschirm_core::provider::active_attribution(id, used)
                     .into_iter()

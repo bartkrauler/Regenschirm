@@ -1,0 +1,127 @@
+{
+ "bulletins": [
+  {
+   "validTime": {
+    "startTime": "2027-01-01T16:00:00Z",
+    "endTime": "2027-01-02T16:00:00Z"
+   },
+   "regions": [
+    {
+     "name": "Reisseckgruppe",
+     "regionID": "AT-02-03-01-02"
+    },
+    {
+     "name": "Ankogel- Hochalmgruppe",
+     "regionID": "AT-02-03-01-01"
+    },
+    {
+     "name": "Hafnergruppe",
+     "regionID": "AT-02-03-02"
+    },
+    {
+     "name": "Kreuzeckgruppe",
+     "regionID": "AT-02-09"
+    },
+    {
+     "name": "Goldberggruppe Süd",
+     "regionID": "AT-02-01-02-01"
+    },
+    {
+     "name": "Glocknergruppe Pasterze",
+     "regionID": "AT-02-01-01"
+    },
+    {
+     "name": "Sadniggruppe",
+     "regionID": "AT-02-01-02-02"
+    },
+    {
+     "name": "Schobergruppe Ost",
+     "regionID": "AT-02-02"
+    }
+   ],
+   "dangerRatings": [
+    {
+     "mainValue": "moderate",
+     "elevation": {
+      "upperBound": "2000"
+     },
+     "validTimePeriod": "all_day"
+    },
+    {
+     "mainValue": "considerable",
+     "elevation": {
+      "lowerBound": "2000"
+     },
+     "validTimePeriod": "all_day"
+    }
+   ],
+   "avalancheProblems": [
+    {
+     "problemType": "wind_slab",
+     "elevation": {
+      "lowerBound": "2000"
+     },
+     "validTimePeriod": "all_day",
+     "snowpackStability": "very_poor",
+     "frequency": "some",
+     "avalancheSize": 2,
+     "dangerRatingValue": "considerable",
+     "customData": {
+      "ALBINA": {
+       "avalancheType": "slab"
+      }
+     },
+     "aspects": [
+      "E",
+      "NE",
+      "S",
+      "SW",
+      "W",
+      "N",
+      "NW",
+      "SE"
+     ]
+    },
+    {
+     "problemType": "persistent_weak_layers",
+     "elevation": {
+      "lowerBound": "2400"
+     },
+     "validTimePeriod": "all_day",
+     "snowpackStability": "very_poor",
+     "frequency": "some",
+     "avalancheSize": 3,
+     "dangerRatingValue": "considerable",
+     "customData": {
+      "ALBINA": {
+       "avalancheType": "slab"
+      }
+     },
+     "aspects": [
+      "NE",
+      "N",
+      "NW"
+     ]
+    }
+   ],
+   "highlights": "Spontane Lawinen sind vor allem in der Nacht möglich.",
+   "avalancheActivity": {
+    "highlights": "Vorsicht vor allem in schattseitigen Einzugsgebieten. Mit stürmischem Südwind entstehen im Verlaufe der Nacht vor allem dort umfangreiche Triebschneeansammlungen.",
+    "comment": "Mit Neuschnee und Sturm sind spontane Lawinen möglich. Dies vor allem im Verlaufe der Nacht. <br/> Lawinen können vor allem in oberflächennahen Schichten ausgelöst werden. Dies an Triebschneehängen an allen Expositionen. An Nordwest-, Nord- und Nordosthängen sind die Gefahrenstellen häufiger und größer. <br/> <br/> Zudem können Lawinen auch in bodennahe Schichten der Schneedecke durchreißen und groß werden. Dies vor allem an Nordwest-, Nord- und Nordosthängen oberhalb von rund 2400 m sowie an windgeschützten Ost- und Westhängen oberhalb von rund 2600 m. Ungünstig sind vor allem Felswandfüße, besonders in den Gebieten mit viel Wind. Fernauslösungen sind möglich."
+   },
+   "snowpackStructure": {
+    "comment": "Insgesamt fielen seit Donnerstag oberhalb von rund 1800 m 5 bis 15 cm Schnee. Es fallen weitere 5 bis 10 cm Schnee, lokal auch mehr. Der Sturm verfrachtet Neu- und Altschnee intensiv. Dies vor allem in der Nacht. <br/> <br/> Neu- und Triebschnee werden vor allem an West-, Nord- und Osthängen oberhalb von rund 2000 m auf eine ungünstige Altschneeoberfläche abgelagert. Unter den älteren Triebschneeansammlungen enthält die Altschneedecke in ihrem unteren Teil störanfällige Schwachschichten. Dies besonders an Nordwest-, Nord- und Nordosthängen oberhalb von rund 2400 m sowie an West-, Ost- und Südhängen oberhalb von rund 2600 m."
+   },
+   "tendency": [
+    {
+     "highlights": "Die spontane Lawinenaktivität nimmt ab.",
+     "tendencyType": "steady",
+     "validTime": {
+      "startTime": "2027-01-02T16:00:00Z",
+      "endTime": "2027-01-03T16:00:00Z"
+     }
+    }
+   ]
+  }
+ ]
+}

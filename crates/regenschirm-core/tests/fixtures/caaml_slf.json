@@ -1,0 +1,89 @@
+{
+ "bulletins": [
+  {
+   "validTime": {
+    "startTime": "2027-01-02T07:00:00Z",
+    "endTime": "2027-01-02T16:00:00Z"
+   },
+   "regions": [
+    {
+     "regionID": "CH-4222",
+     "name": "Zermatt"
+    }
+   ],
+   "dangerRatings": [
+    {
+     "mainValue": "considerable",
+     "validTimePeriod": "all_day",
+     "customData": {
+      "CH": {
+       "subdivision": "plus"
+      }
+     }
+    }
+   ],
+   "avalancheProblems": [
+    {
+     "comment": "Mit Neuschnee und starkem bis stürmischem Westwind entstanden verbreitet umfangreiche Triebschneeansammlungen. Zudem können stellenweise Lawinen auch im Altschnee ausgelöst werden. Schon einzelne Schneesportler können sehr leicht Lawinen auslösen. Mittlere und vereinzelt grosse spontane Lawinen sind zu erwarten. <br/> Viel Erfahrung in der Beurteilung der Lawinengefahr ist nötig.",
+     "dangerRatingValue": "considerable",
+     "validTimePeriod": "all_day",
+     "problemType": "persistent_weak_layers",
+     "elevation": {
+      "lowerBound": "2200"
+     },
+     "aspects": [
+      "N",
+      "NE",
+      "E",
+      "SE",
+      "S",
+      "SW",
+      "W",
+      "NW"
+     ],
+     "customData": {
+      "CH": {
+       "subdivision": "plus",
+       "coreZoneText": "Gefahrenstufe \"erheblich\" (3+) an allen Expositionen über 2200m.",
+       "problemID": "376"
+      }
+     }
+    },
+    {
+     "comment": "Mit Neuschnee und starkem bis stürmischem Westwind entstanden verbreitet umfangreiche Triebschneeansammlungen. Zudem können stellenweise Lawinen auch im Altschnee ausgelöst werden. Schon einzelne Schneesportler können sehr leicht Lawinen auslösen. Mittlere und vereinzelt grosse spontane Lawinen sind zu erwarten. <br/> Viel Erfahrung in der Beurteilung der Lawinengefahr ist nötig.",
+     "dangerRatingValue": "considerable",
+     "validTimePeriod": "all_day",
+     "problemType": "new_snow",
+     "elevation": {
+      "lowerBound": "2200"
+     },
+     "aspects": [
+      "N",
+      "NE",
+      "E",
+      "SE",
+      "S",
+      "SW",
+      "W",
+      "NW"
+     ],
+     "customData": {
+      "CH": {
+       "subdivision": "plus",
+       "coreZoneText": "Gefahrenstufe \"erheblich\" (3+) an allen Expositionen über 2200m.",
+       "problemID": "377"
+      }
+     }
+    }
+   ],
+   "snowpackStructure": {
+    "comment": "Neu- und Triebschnee liegen auf einer teils ungünstigen Schneedecke. Vor allem an West-, Nord- und Osthängen oberhalb von rund 2400 m befinden sich am Boden der Schneedecke kantig aufgebaute, weiche Schwachschichten. Besonders an schneearmen Stellen und an Übergängen von wenig zu viel Schnee können Lawinen in diesen Schichten anbrechen und die gesamte Schneedecke mitreissen. "
+   },
+   "tendency": [
+    {
+     "comment": "Weiterhin kritische Lawinensituation. Schon einzelne Wintersportler können an vielen Orten trockene Lawinen auslösen. Diese können auch in tieferen Schichten anreissen und gefährlich gross werden. Touren und Variantenabfahrten erfordern viel Erfahrung in der Beurteilung der Lawinengefahr und Zurückhaltung."
+    }
+   ]
+  }
+ ]
+}

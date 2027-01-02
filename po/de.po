@@ -2104,3 +2104,39 @@ msgstr "Offiziellen Bericht öffnen ↗"
 
 msgid "Elevation ratings"
 msgstr "Höhenbewertungen"
+
+msgid "New snow"
+msgstr "Neuschnee"
+
+msgid "Wind slab"
+msgstr "Triebschnee"
+
+msgid "Persistent weak layer"
+msgstr "Persistente Schwachschichten"
+
+msgid "Wet snow"
+msgstr "Nassschnee"
+
+msgid "Gliding snow"
+msgstr "Gleitschnee"
+
+msgid "Cornices"
+msgstr "Wechten"
+
+msgid "Favourable situation"
+msgstr "Günstige Situation"
+
+msgid "No distinct avalanche problem"
+msgstr "Kein ausgeprägtes Lawinenproblem"
+
+msgid "Treeline"
+msgstr "Waldgrenze"
+
+msgid "Above treeline"
+msgstr "Über der Waldgrenze"
+
+msgid "Below treeline"
+msgstr "Unter der Waldgrenze"
+
+msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
+msgstr "Die regionalen Lawinenwarndienste veröffentlichen täglich EAWS-CAAML-v6-Lageberichte auf der fünfstufigen europäischen Gefahrenskala von 1 (gering) bis 5 (sehr groß), mit Gefahrenstufen nach Höhenlage, Lawinenproblemen, Schneedeckenaufbau und Tendenz."

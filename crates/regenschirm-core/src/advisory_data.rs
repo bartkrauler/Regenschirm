@@ -30,9 +30,9 @@ pub(crate) const COUNTRY_IT: u8 = 2;
 pub(crate) const COUNTRY_DE: u8 = 3;
 pub(crate) const COUNTRY_LI: u8 = 5;
 
-struct Poly {
+pub(crate) struct Poly {
     /// `(min_lat, max_lat, min_lon, max_lon)`.
-    bbox: (f64, f64, f64, f64),
+    pub(crate) bbox: (f64, f64, f64, f64),
     rings: Vec<Vec<(f64, f64)>>,
 }
 
@@ -67,28 +67,36 @@ struct Data {
 }
 
 
-struct Cursor<'a> {
+pub(crate) struct Cursor<'a> {
     data: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Cursor<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+    pub(crate) fn new(data: &'a [u8]) -> Self {
+        Self { data, pos: 0 }
+    }
+
+    pub(crate) fn pos(&self) -> usize {
+        self.pos
+    }
+
+    pub(crate) fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         let end = self.pos.checked_add(n)?;
         let slice = self.data.get(self.pos..end)?;
         self.pos = end;
         Some(slice)
     }
 
-    fn u8(&mut self) -> Option<u8> {
+    pub(crate) fn u8(&mut self) -> Option<u8> {
         self.take(1).map(|b| b[0])
     }
 
-    fn u16(&mut self) -> Option<u16> {
+    pub(crate) fn u16(&mut self) -> Option<u16> {
         Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
     }
 
-    fn i32(&mut self) -> Option<i32> {
+    pub(crate) fn i32(&mut self) -> Option<i32> {
         Some(i32::from_le_bytes(self.take(4)?.try_into().ok()?))
     }
 }
@@ -99,7 +107,7 @@ fn read_point(cur: &mut Cursor) -> Option<(f64, f64)> {
     Some((lat, lon))
 }
 
-fn read_ring(cur: &mut Cursor) -> Option<Vec<(f64, f64)>> {
+pub(crate) fn read_ring(cur: &mut Cursor) -> Option<Vec<(f64, f64)>> {
     let n = cur.u16()? as usize;
     let mut ring = Vec::with_capacity(n);
     for _ in 0..n {
@@ -119,13 +127,13 @@ fn point_bbox(points: impl Iterator<Item = (f64, f64)>) -> (f64, f64, f64, f64) 
     bbox
 }
 
-fn poly_from_rings(rings: Vec<Vec<(f64, f64)>>) -> Poly {
+pub(crate) fn poly_from_rings(rings: Vec<Vec<(f64, f64)>>) -> Poly {
     let bbox = point_bbox(rings.iter().flatten().copied());
     Poly { bbox, rings }
 }
 
 fn parse(raw: &[u8]) -> Option<Data> {
-    let mut cur = Cursor { data: raw, pos: 0 };
+    let mut cur = Cursor::new(raw);
     if cur.take(4)? != b"ADV1" || cur.u16()? != 1 {
         return None;
     }
@@ -176,7 +184,7 @@ fn parse(raw: &[u8]) -> Option<Data> {
         let bbox = point_bbox(polys.iter().map(|p| p.bbox).flat_map(|b| [(b.0, b.2), (b.1, b.3)]));
         countries.push(Country { code, bbox, polys });
     }
-    if cur.pos != raw.len() {
+    if cur.pos() != raw.len() {
         return None;
     }
     Some(Data { regions, coastline, gauges, countries })
@@ -194,12 +202,12 @@ fn load() -> &'static Data {
     })
 }
 
-fn in_bbox(bbox: (f64, f64, f64, f64), lat: f64, lon: f64, pad_lat: f64, pad_lon: f64) -> bool {
+pub(crate) fn in_bbox(bbox: (f64, f64, f64, f64), lat: f64, lon: f64, pad_lat: f64, pad_lon: f64) -> bool {
     (bbox.0 - pad_lat..=bbox.1 + pad_lat).contains(&lat)
         && (bbox.2 - pad_lon..=bbox.3 + pad_lon).contains(&lon)
 }
 
-fn in_poly(poly: &Poly, lat: f64, lon: f64) -> bool {
+pub(crate) fn in_poly(poly: &Poly, lat: f64, lon: f64) -> bool {
     if !in_bbox(poly.bbox, lat, lon, 0.0, 0.0) {
         return false;
     }
@@ -258,7 +266,7 @@ pub(crate) fn avalanche_service(lat: f64, lon: f64) -> Option<u8> {
     None
 }
 
-fn dist_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+pub(crate) fn dist_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let dy = (lat1 - lat2) * 111.32;
     let dx = (lon1 - lon2) * 111.32 * ((lat1 + lat2) * 0.5).to_radians().cos();
     dx.hypot(dy)

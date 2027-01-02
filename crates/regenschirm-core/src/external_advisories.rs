@@ -35,11 +35,11 @@ pub const LAWINE_CARINTHIA_URL: &str = "https://lawinenwarndienst.ktn.gv.at/";
 pub const LAWINE_UPPER_AUSTRIA_URL: &str = "https://oberoesterreich.avalanche-warnings.eu/";
 pub const LAWINE_LOWER_AUSTRIA_URL: &str = "https://lawinenwarndienst-niederoesterreich.at/";
 
-fn avalanche_season(now: DateTime<Utc>) -> bool {
+pub(crate) fn in_avalanche_season(now: DateTime<Utc>) -> bool {
     matches!(now.month(), 11 | 12 | 1 | 2 | 3 | 4 | 5)
 }
 
-fn avalanche_advisory(service: u8) -> Option<(&'static str, &'static str)> {
+pub(crate) fn avalanche_advisory(service: u8) -> Option<(&'static str, &'static str)> {
     match service {
         0 => Some(("SLF", SLF_URL)),
         1 => Some(("LfU Bayern", LFU_BAVARIA_URL)),
@@ -50,6 +50,43 @@ fn avalanche_advisory(service: u8) -> Option<(&'static str, &'static str)> {
         6 => Some(("Lawinenwarndienst Salzburg", LAWINE_SALZBURG_URL)),
         7 => Some(("Lawinenwarndienst Steiermark", LAWINE_STEIERMARK_URL)),
         9 => Some(("Lawinenwarndienst Vorarlberg", LAWINE_VORARLBERG_URL)),
+        _ => None,
+    }
+}
+
+/// Licence attribution for a structured Alpine CAAML bulletin.
+pub(crate) fn alpine_attribution(service: u8) -> Option<(&'static str, &'static str)> {
+    match service {
+        0 => Some(("SLF / WSL (CC BY 4.0)", "https://www.slf.ch")),
+        1 => Some((
+            "LfU Bayern (CC BY 4.0)",
+            "https://www.lawinenwarndienst-bayern.de",
+        )),
+        2 | 8 => Some(("lawinen.report (CC BY 4.0)", "https://lawinen.report")),
+        3 => Some((
+            "Lawinenwarndienst Kärnten (CC BY 4.0)",
+            "https://lawinenwarndienst.ktn.gv.at",
+        )),
+        4 => Some((
+            "Lawinenwarndienst Niederösterreich",
+            "https://lawinenwarndienst-niederoesterreich.at",
+        )),
+        5 => Some((
+            "Lawinenwarndienst Oberösterreich",
+            "https://oberoesterreich.avalanche-warnings.eu",
+        )),
+        6 => Some((
+            "Lawinenwarndienst Salzburg",
+            "https://lawine.salzburg.at",
+        )),
+        7 => Some((
+            "Lawinenwarndienst Steiermark",
+            "https://lawine-steiermark.at",
+        )),
+        9 => Some((
+            "Lawinenwarndienst Vorarlberg",
+            "https://vorarlberg.at/lawine",
+        )),
         _ => None,
     }
 }
@@ -77,7 +114,7 @@ pub fn alpine_avalanche_advisory(
     lon: f64,
     now: DateTime<Utc>,
 ) -> Option<ExternalAdvisory> {
-    if !lat.is_finite() || !lon.is_finite() || !avalanche_season(now) {
+    if !lat.is_finite() || !lon.is_finite() || !in_avalanche_season(now) {
         return None;
     }
     let service = crate::advisory_data::avalanche_service(lat, lon)?;

@@ -1,0 +1,92 @@
+{
+ "bulletins": [
+  {
+   "validTime": {
+    "startTime": "2027-01-01T16:00:00Z",
+    "endTime": "2027-01-02T16:00:00Z"
+   },
+   "regions": [
+    {
+     "name": "Werdenfelser Alpen",
+     "regionID": "DE-BY-30"
+    },
+    {
+     "name": "Allgäuer Alpen Mitte",
+     "regionID": "DE-BY-12"
+    }
+   ],
+   "dangerRatings": [
+    {
+     "mainValue": "moderate",
+     "elevation": {
+      "upperBound": "1500"
+     },
+     "validTimePeriod": "all_day"
+    },
+    {
+     "mainValue": "considerable",
+     "elevation": {
+      "lowerBound": "1500"
+     },
+     "validTimePeriod": "all_day"
+    }
+   ],
+   "avalancheProblems": [
+    {
+     "problemType": "wind_slab",
+     "elevation": {
+      "lowerBound": "1500"
+     },
+     "validTimePeriod": "all_day",
+     "dangerRatingValue": "considerable",
+     "customData": {
+      "ALBINA": {
+       "avalancheType": "slab"
+      }
+     },
+     "aspects": [
+      "N",
+      "SE",
+      "NE",
+      "NW",
+      "E"
+     ]
+    },
+    {
+     "problemType": "persistent_weak_layers",
+     "elevation": {
+      "lowerBound": "1800"
+     },
+     "validTimePeriod": "all_day",
+     "dangerRatingValue": "moderate",
+     "customData": {
+      "ALBINA": {
+       "avalancheType": "slab"
+      }
+     },
+     "aspects": [
+      "N",
+      "NE",
+      "NW"
+     ]
+    }
+   ],
+   "avalancheActivity": {
+    "highlights": "Triebschnee ist für's geübte Auge gut zu erkennen.",
+    "comment": "Die Lawinengefahr ist oberhalb der Waldgrenze in den Expositionen Nordwest über Nord bis Südost erheblich, ansonsten mäßig.\nDas Hauptproblem ist Triebschnee, der bereits durch geringe Zusatzbelastung als mittlere Schneebrettlawine ausgelöst werden kann. Gefahrenstellen befinden sich im kammnahen und -fernen Steilgelände auch im Waldübergangsbereich, vor allem in eingewehten Rinnen und Mulden. \nZudem kann schattseitig Altschnee problematisch sein. Durch große Zusatzbelastung können sehr vereinzelt tiefliegende Schwachschichten gestört werden. Eine Schneebrettlawine kann im Ausnahmefall auch groß werden.\nAn noch nicht entladenen Steilhängen mit glattem Untergrund können sich einzelne kleinere Gleitschneelawinen von selbst lösen."
+   },
+   "snowpackStructure": {
+    "comment": "Lockerer Schnee wurde und wird vom stürmischen, teils orkanartigen Westwind umfangreich verfrachtet. Regional können ein paar Zentimeter Neuschnee fallen. Gebundener Schnee liegt teils störanfällig auf weichen Schichten oder auf älterem Triebschnee. Tiefer in der Schneedecke finden sich schattseitig oft kantige Kristalle, die bodennah recht groß sein können. Aufgrund des kompakten Schnees, der sie überlagert, lassen sie sich jedoch kaum stören. In mittleren Lagen ist die Schneedecke schwach feucht und zum Boden hin nass."
+   },
+   "tendency": [
+    {
+     "highlights": "Mit Schnee und Wind bleibt die Lawinengefahr gleich.",
+     "validTime": {
+      "startTime": "2027-01-02T16:00:00Z",
+      "endTime": "2027-01-03T16:00:00Z"
+     }
+    }
+   ]
+  }
+ ]
+}
