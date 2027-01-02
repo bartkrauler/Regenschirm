@@ -1760,6 +1760,9 @@ msgstr "Flom / Kyst"
 msgid "Frost"
 msgstr "Frost"
 
+msgid "Friction"
+msgstr "Friksjon"
+
 msgid "Other"
 msgstr "Annet"
 

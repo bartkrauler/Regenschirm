@@ -79,10 +79,11 @@ impl RegenschirmClient {
         east: f64,
         zoom: f64,
     ) -> Result<FfiRoadClusterList, FfiError> {
-        let clusters = regenschirm_core::road_weather::fetch_clusters_in_bbox(
+        let result = regenschirm_core::road_weather::fetch_clusters_with_attribution(
             north, south, west, east, zoom, Utc::now(),
         ).map_err(err)?;
-        let clusters = clusters
+        let clusters = result
+            .clusters
             .into_iter()
             .map(|cluster| FfiRoadCluster {
                 lat: cluster.lat,
@@ -94,7 +95,7 @@ impl RegenschirmClient {
             .collect();
         Ok(FfiRoadClusterList {
             clusters,
-            attribution: regenschirm_core::road_weather::ATTRIBUTION.to_string(),
+            attribution: result.attribution,
         })
     }
 
@@ -106,30 +107,61 @@ impl RegenschirmClient {
         self.with_client_lang(|| {
             let detail = regenschirm_core::road_weather::station_detail(&id, Utc::now())
                 .map_err(err)?;
-            Ok(detail.map(|detail| FfiRoadStationDetail {
-                name: detail.station.name.clone(),
-                road_type_label: detail.station.road_type.map(|t| t.label()),
-                surface_label: detail.station.surface.map(|s| s.label()),
-                elevation_m: detail.station.elevation_m,
-                current_condition: detail.current_condition.label(),
-                current_risk: detail.current_risk.into(),
-                hours: detail
-                    .hours
-                    .iter()
-                    .map(|hour| {
-                        let text = regenschirm_core::road_weather::format_hour(hour, &units);
-                        FfiRoadHour {
-                            time_text: text.time_text,
-                            road_temp_text: text.road_temp_text,
-                            air_temp_text: text.air_temp_text,
-                            dew_point_text: text.dew_point_text,
-                            condition_label: text.condition_label,
-                            risk: text.risk.into(),
-                            precip_text: text.precip_text,
-                        }
+            Ok(detail.map(|detail| {
+                let (
+                    observed_time_text,
+                    road_temp_text,
+                    air_temp_text,
+                    dew_point_text,
+                    friction_text,
+                    precip_text,
+                ) = detail
+                    .current
+                    .as_ref()
+                    .map(|obs| {
+                        let text =
+                            regenschirm_core::road_weather::format_observation(obs, &units);
+                        (
+                            Some(text.time_text).filter(|s| !s.is_empty()),
+                            text.road_temp_text,
+                            text.air_temp_text,
+                            text.dew_point_text,
+                            text.friction_text,
+                            Some(text.precip_text).filter(|s| !s.is_empty()),
+                        )
                     })
-                    .collect(),
-                attribution: regenschirm_core::road_weather::ATTRIBUTION.to_string(),
+                    .unwrap_or_default();
+                FfiRoadStationDetail {
+                    name: detail.station.name.clone(),
+                    road_type_label: detail.station.road_type.map(|t| t.label()),
+                    surface_label: detail.station.surface.map(|s| s.label()),
+                    elevation_m: detail.station.elevation_m,
+                    current_condition: detail.current_condition.label(),
+                    current_risk: detail.current_risk.into(),
+                    hours: detail
+                        .hours
+                        .iter()
+                        .map(|hour| {
+                            let text = regenschirm_core::road_weather::format_hour(hour, &units);
+                            FfiRoadHour {
+                                time_text: text.time_text,
+                                road_temp_text: text.road_temp_text,
+                                air_temp_text: text.air_temp_text,
+                                dew_point_text: text.dew_point_text,
+                                condition_label: text.condition_label,
+                                risk: text.risk.into(),
+                                precip_text: text.precip_text,
+                            }
+                        })
+                        .collect(),
+                    attribution: detail.attribution,
+                    observed_time_text,
+                    road_temp_text,
+                    air_temp_text,
+                    dew_point_text,
+                    friction_text,
+                    precip_text,
+                }
             }))
         })
     }

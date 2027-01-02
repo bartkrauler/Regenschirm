@@ -1757,6 +1757,9 @@ msgstr ""
 msgid "Frost"
 msgstr ""
 
+msgid "Friction"
+msgstr ""
+
 msgid "Other"
 msgstr ""
 

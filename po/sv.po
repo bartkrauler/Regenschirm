@@ -1760,6 +1760,9 @@ msgstr "Översvämning / Kust"
 msgid "Frost"
 msgstr "Frost"
 
+msgid "Friction"
+msgstr "Friktion"
+
 msgid "Other"
 msgstr "Övrigt"
 

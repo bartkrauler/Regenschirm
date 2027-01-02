@@ -1309,7 +1309,7 @@ fun RadarCard(
                     RoadLegendDot(Color(0xFFE01B24), tr("Ice risk"))
                 }
                 Text(
-                    text = "${tr("Road weather")} · ${roadAttribution.ifBlank { "DWD SWSMOS" }}",
+                    text = if (roadAttribution.isBlank()) tr("Road weather") else "${tr("Road weather")} · $roadAttribution",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp),
@@ -1467,6 +1467,12 @@ fun RadarCard(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
+                        detail.observedTimeText?.let { StationDetailRow(tr("Updated"), it) }
+                        detail.roadTempText?.let { StationDetailRow(tr("Road temperature"), it) }
+                        detail.airTempText?.let { StationDetailRow(tr("Temperature"), it) }
+                        detail.dewPointText?.let { StationDetailRow(tr("Dew point"), it) }
+                        detail.frictionText?.let { StationDetailRow(tr("Friction"), it) }
+                        detail.precipText?.takeIf { it.isNotBlank() }?.let { StationDetailRow(tr("Precipitation"), it) }
                         if (detail.hours.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(tr("Next 24 hours"), style = MaterialTheme.typography.titleSmall)
