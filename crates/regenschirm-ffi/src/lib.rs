@@ -586,6 +586,39 @@ mod tests {
         let precip = client.precip_type_legend();
         assert_eq!(precip.stops.len(), 6);
         assert!(precip.stops.iter().any(|s| s.label == "Freezing rain"));
+
+        let toronto = client.set_location(
+            43.6532,
+            -79.3832,
+            "Toronto".into(),
+            false,
+            "America/Toronto".into(),
+        );
+        assert!(toronto.capabilities.precip_type_radar);
+        assert!(client
+            .render_precip_type_frame(Some("2099-01-01T00:00:00Z".into()), 64)
+            .unwrap()
+            .is_none());
+        let ca_precip = client.precip_type_legend();
+        assert_eq!(ca_precip.stops.len(), 5);
+        assert!(ca_precip.stops.iter().any(|s| s.label == "Mixed rain/snow"));
+
+        let nyc = client.set_location(
+            40.7128,
+            -74.006,
+            "New York".into(),
+            false,
+            "America/New_York".into(),
+        );
+        assert!(nyc.capabilities.precip_type_radar);
+        assert!(client
+            .render_precip_type_frame(Some("2099-01-01T00:00:00Z".into()), 64)
+            .unwrap()
+            .is_none());
+        let us_precip = client.precip_type_legend();
+        assert_eq!(us_precip.stops.len(), 7);
+        assert!(us_precip.stops.iter().any(|s| s.label == "Convective rain"));
+
         let paris = client.set_location(
             48.8566,
             2.3522,

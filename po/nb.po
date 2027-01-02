@@ -2017,3 +2017,27 @@ msgstr "Vindstrøm på 10 m"
 
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr "Animerte partikler viser vindretning og vindhastighet 10 m over bakken"
+
+msgid "Mixed rain/snow"
+msgstr "Sludd / blandet regn og snø"
+
+msgid "Warm stratiform rain"
+msgstr "Varmt stratiformt regn"
+
+msgid "Cool stratiform rain"
+msgstr "Kjølig stratiformt regn"
+
+msgid "Convective rain"
+msgstr "Konvektivt regn"
+
+msgid "Tropical stratiform rain"
+msgstr "Tropisk stratiformt regn"
+
+msgid "Tropical convective rain"
+msgstr "Tropisk konvektivt regn"
+
+msgid "Precipitation type from ECCC GeoMet (past and current radar only)"
+msgstr "Nedbørstype fra ECCC GeoMet (bare tidligere og nåværende radar)"
+
+msgid "Precipitation type from NOAA MRMS (past and current radar only)"
+msgstr "Nedbørstype fra NOAA MRMS (bare tidligere og nåværende radar)"

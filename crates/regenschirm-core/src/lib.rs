@@ -30,6 +30,7 @@ pub mod location;
 pub mod map_layers;
 pub mod nina;
 pub mod pollen;
+pub mod precip_type;
 pub mod pressure;
 pub mod provider;
 pub mod radar;

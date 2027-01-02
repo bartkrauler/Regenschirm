@@ -2017,3 +2017,27 @@ msgstr "Tuulivirtaus 10 m korkeudella"
 
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr "Animoidut hiukkaset näyttävät tuulen suunnan ja nopeuden 10 m korkeudella maanpinnasta"
+
+msgid "Mixed rain/snow"
+msgstr "Räntä / vesi- ja lumisade"
+
+msgid "Warm stratiform rain"
+msgstr "Lämmin kerrossade"
+
+msgid "Cool stratiform rain"
+msgstr "Viileä kerrossade"
+
+msgid "Convective rain"
+msgstr "Konvektiivinen sade"
+
+msgid "Tropical stratiform rain"
+msgstr "Trooppinen kerrossade"
+
+msgid "Tropical convective rain"
+msgstr "Trooppinen konvektiivinen sade"
+
+msgid "Precipitation type from ECCC GeoMet (past and current radar only)"
+msgstr "Sademuoto ECCC GeoMetista (vain mennyt ja nykyinen tutka)"
+
+msgid "Precipitation type from NOAA MRMS (past and current radar only)"
+msgstr "Sademuoto NOAA MRMS:stä (vain mennyt ja nykyinen tutka)"

@@ -2017,3 +2017,27 @@ msgstr "Flux du vent à 10 m"
 
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr "Des particules animées indiquent la direction et la vitesse du vent à 10 m au-dessus du sol"
+
+msgid "Mixed rain/snow"
+msgstr "Pluie et neige mêlées"
+
+msgid "Warm stratiform rain"
+msgstr "Pluie stratiforme chaude"
+
+msgid "Cool stratiform rain"
+msgstr "Pluie stratiforme fraîche"
+
+msgid "Convective rain"
+msgstr "Pluie convective"
+
+msgid "Tropical stratiform rain"
+msgstr "Pluie stratiforme tropicale"
+
+msgid "Tropical convective rain"
+msgstr "Pluie convective tropicale"
+
+msgid "Precipitation type from ECCC GeoMet (past and current radar only)"
+msgstr "Type de précipitations d'ECCC GeoMet (radar passé et actuel uniquement)"
+
+msgid "Precipitation type from NOAA MRMS (past and current radar only)"
+msgstr "Type de précipitations de NOAA MRMS (radar passé et actuel uniquement)"
