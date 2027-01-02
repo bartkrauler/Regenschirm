@@ -269,27 +269,14 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
     }
 
     if detail.kind == MetricKind::Avalanche {
-        if let Some(report) = &detail.avalanche {
-            match report {
-                AvalancheReport::Detailed(detailed) => {
-                    if let Some(av) = &detailed.avalanche {
-                        for group in avalanche_groups(av, parent) {
-                            page.add(&group);
-                        }
-                    }
-                    if let Some(ls) = &detailed.landslide {
-                        for group in landslide_groups(ls, parent) {
-                            page.add(&group);
-                        }
-                    }
+        if let Some(AvalancheReport::Detailed(detailed)) = &detail.avalanche {
+            if let Some(av) = &detailed.avalanche {
+                for group in avalanche_groups(av, parent) {
+                    page.add(&group);
                 }
-                AvalancheReport::LinkOnly { service_name, url } => {
-                    let group = adw::PreferencesGroup::new();
-                    group.set_title(&tr("Avalanche"));
-                    let row = action_row();
-                    row.set_title(service_name);
-                    group.add(&row);
-                    group.add(&bulletin_row(parent, url));
+            }
+            if let Some(ls) = &detailed.landslide {
+                for group in landslide_groups(ls, parent) {
                     page.add(&group);
                 }
             }
@@ -705,21 +692,17 @@ fn pollen_level_text(level: Option<crate::pollen::PollenLevel>) -> String {
 
 fn source_text(detail: &MetricDetail) -> String {
     if detail.kind == MetricKind::Avalanche {
-        match detail.avalanche.as_ref() {
-            Some(AvalancheReport::LinkOnly { service_name, .. }) => return service_name.clone(),
-            Some(AvalancheReport::Detailed(d)) => {
-                return match d.source {
-                    avalanche::AvalancheSource::Canada => "Avalanche Canada".to_string(),
-                    avalanche::AvalancheSource::Norway => {
-                        if d.landslide.is_some() && d.used_kartverket {
-                            "NVE / Varsom · Kartverket".to_string()
-                        } else {
-                            "NVE / Varsom".to_string()
-                        }
+        if let Some(AvalancheReport::Detailed(d)) = detail.avalanche.as_ref() {
+            return match d.source {
+                avalanche::AvalancheSource::Canada => "Avalanche Canada".to_string(),
+                avalanche::AvalancheSource::Norway => {
+                    if d.landslide.is_some() && d.used_kartverket {
+                        "NVE / Varsom · Kartverket".to_string()
+                    } else {
+                        "NVE / Varsom".to_string()
                     }
-                };
-            }
-            None => {}
+                }
+            };
         }
     }
     regenschirm_core::viewmodel::source_text_for_sources(

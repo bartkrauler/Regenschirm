@@ -183,9 +183,8 @@ fn strip_tags(input: &str) -> String {
             let starts_tag = chars.peek().is_some_and(|next| {
                 next.is_ascii_alphabetic() || *next == '/' || *next == '!'
             });
-            let mut lookahead = chars.clone();
             let mut closed = false;
-            while let Some(next) = lookahead.next() {
+            for next in chars.clone() {
                 if next == '<' {
                     break;
                 }
