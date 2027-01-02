@@ -132,7 +132,6 @@ pub struct MapSection {
     road_area: gtk::DrawingArea,
     road_toggle: gtk::ToggleButton,
     road_credit: gtk::Label,
-    road_attribution: Rc<RefCell<String>>,
     road_available: Rc<Cell<bool>>,
     road_clusters: Rc<RefCell<Vec<RoadCluster>>>,
     road_hits: Rc<RefCell<Vec<(f64, f64, usize)>>>,
@@ -487,7 +486,6 @@ impl MapSection {
         let road_zoom_slot: Rc<RefCell<Option<Box<dyn Fn(f64, f64)>>>> =
             Rc::new(RefCell::new(None));
         let road_available = Rc::new(Cell::new(false));
-        let road_attribution: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
         let road_area = gtk::DrawingArea::new();
         road_area.set_hexpand(true);
         road_area.set_vexpand(true);
@@ -775,7 +773,6 @@ impl MapSection {
         road_credit.set_valign(gtk::Align::End);
         road_credit.set_margin_bottom(52);
         road_credit.set_visible(false);
-        road_credit.set_markup(&road_credit_markup(""));
         map_overlay.add_overlay(&road_credit);
         map_overlay.set_measure_overlay(&road_credit, false);
 
@@ -1203,7 +1200,6 @@ impl MapSection {
                 road_area: road_area.clone(),
                 road_toggle: road_toggle.clone(),
                 road_credit: road_credit.clone(),
-                road_attribution: road_attribution.clone(),
                 road_available: road_available.clone(),
                 road_clusters: road_clusters.clone(),
                 road_hits: road_hits.clone(),
@@ -1303,7 +1299,7 @@ impl MapSection {
             storms, warnings, warning_expiry_timer, storm_bucket, radar_available, marker_layer,
             stations_area, stations_toggle, stations_credit, stations_clusters, stations_hits,
             stations_gen, stations_timer, stations_zoom_slot,
-            road_area, road_toggle, road_credit, road_attribution, road_available, road_clusters, road_hits,
+            road_area, road_toggle, road_credit, road_available, road_clusters, road_hits,
             road_gen, road_timer, road_zoom_slot,
             storm_monitor_btn, storm_monitor_entries,
             slider, play_btn, time_btn, time_label, playing, autoplay, timer, grids, timestamps, units,
@@ -1987,11 +1983,8 @@ impl MapSection {
 
     fn set_road_visible(&self, on: bool) {
         self.road_area.set_visible(on);
-        self.road_credit
-            .set_visible(on && !self.road_attribution.borrow().is_empty());
+        self.road_credit.set_visible(false);
         if !on {
-            self.road_attribution.borrow_mut().clear();
-            self.road_credit.set_markup(&road_credit_markup(""));
             self.road_gen.set(self.road_gen.get().wrapping_add(1));
             if let Some(id) = self.road_timer.borrow_mut().take() {
                 id.remove();
@@ -2022,7 +2015,6 @@ impl MapSection {
         let area = self.road_area.clone();
         let gen_ref = self.road_gen.clone();
         let credit_ref = self.road_credit.clone();
-        let attribution_ref = self.road_attribution.clone();
         let toggle_ref = self.road_toggle.clone();
         glib::MainContext::default().spawn_local(async move {
             let result = gio::spawn_blocking(move || {
@@ -2037,7 +2029,6 @@ impl MapSection {
             match result {
                 Ok(Ok(result)) => {
                     *clusters_ref.borrow_mut() = result.clusters;
-                    *attribution_ref.borrow_mut() = result.attribution.clone();
                     credit_ref.set_markup(&road_credit_markup(&result.attribution));
                     credit_ref.set_visible(toggle_ref.is_active() && !result.attribution.is_empty());
                     area.queue_draw();
