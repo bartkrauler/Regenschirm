@@ -783,7 +783,7 @@ fn swiss_places_get_meteoswiss_with_meteoalarm_and_open_meteo_hourly() {
     let caps = capabilities_for(47.377, 8.542);
     assert!(caps.station && caps.warnings && caps.warning_map && caps.history && caps.pollen);
     assert_eq!(caps.forecast_days, 9);
-    assert!(!caps.radar && !caps.biowetter && !caps.map_layers);
+    assert!(caps.radar && !caps.biowetter && caps.map_layers);
     let names = |list: Vec<(&'static str, &'static str)>| {
         list.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
     };

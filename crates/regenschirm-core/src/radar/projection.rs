@@ -460,6 +460,92 @@ pub fn smhi_tm_to_mercator(rgba: &[u8], w: u32, h: u32, max_dim: u32) -> Option<
     Some(RadarOverlayImage { width: ow, height: oh, north, south, west, east, rgba: out })
 }
 
+/// MeteoSwiss ODIM_H5 radar composite bounds in LV95 (EPSG:2056) metres:
+/// 710 × 640 cells at 1 km, row 0 = north.
+pub const METEOSWISS_RADAR_E0: f64 = 2_255_000.0;
+pub const METEOSWISS_RADAR_E1: f64 = 2_965_000.0;
+pub const METEOSWISS_RADAR_N0: f64 = 840_000.0;
+pub const METEOSWISS_RADAR_N1: f64 = 1_480_000.0;
+
+/// Reproject a MeteoSwiss LV95 grid of decoded f64 values to a Web-Mercator
+/// RGBA overlay, colouring finite cells through `color`.
+pub fn meteoswiss_lv95_to_mercator(
+    values: &[f64],
+    w: u32,
+    h: u32,
+    max_dim: u32,
+    color: impl Fn(f64) -> Option<[u8; 4]>,
+) -> Option<RadarOverlayImage> {
+    if w == 0 || h == 0 || max_dim == 0 {
+        return None;
+    }
+    if values.len() < (w as usize).checked_mul(h as usize)? {
+        return None;
+    }
+    let mut bounds = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    let mut add = |e: f64, n: f64| {
+        let (lat, lon) = crate::provider::projection::lv95_to_wgs84(e, n);
+        let (mx, my) = mercator_xy(lat, lon);
+        bounds.0 = bounds.0.min(mx);
+        bounds.1 = bounds.1.max(mx);
+        bounds.2 = bounds.2.min(my);
+        bounds.3 = bounds.3.max(my);
+    };
+    for i in 0..=20 {
+        let f = i as f64 / 20.0;
+        let e = METEOSWISS_RADAR_E0 + f * (METEOSWISS_RADAR_E1 - METEOSWISS_RADAR_E0);
+        let n = METEOSWISS_RADAR_N0 + f * (METEOSWISS_RADAR_N1 - METEOSWISS_RADAR_N0);
+        add(e, METEOSWISS_RADAR_N0);
+        add(e, METEOSWISS_RADAR_N1);
+        add(METEOSWISS_RADAR_E0, n);
+        add(METEOSWISS_RADAR_E1, n);
+    }
+    let (min_x, max_x, min_y, max_y) = bounds;
+    let (range_x, range_y) = (max_x - min_x, max_y - min_y);
+    if range_x.partial_cmp(&0.0) != Some(Ordering::Greater)
+        || range_y.partial_cmp(&0.0) != Some(Ordering::Greater)
+    {
+        return None;
+    }
+    let longest = range_x.max(range_y);
+    let ow = ((max_dim as f64 * range_x / longest).round() as u32).clamp(1, max_dim);
+    let oh = ((max_dim as f64 * range_y / longest).round() as u32).clamp(1, max_dim);
+    let mut out = vec![0u8; (ow * oh) as usize * 4];
+    for py in 0..oh {
+        let my = min_y + (py as f64 + 0.5) / oh as f64 * range_y;
+        for px in 0..ow {
+            let mx = min_x + (px as f64 + 0.5) / ow as f64 * range_x;
+            let (lat, lon) = mercator_latlon(mx, my);
+            let (e, n) = crate::provider::projection::wgs84_to_lv95(lat, lon);
+            if !e.is_finite() || !n.is_finite() {
+                continue;
+            }
+            let sx = ((e - METEOSWISS_RADAR_E0)
+                / (METEOSWISS_RADAR_E1 - METEOSWISS_RADAR_E0)
+                * w as f64)
+                .floor() as i64;
+            let sy = ((METEOSWISS_RADAR_N1 - n)
+                / (METEOSWISS_RADAR_N1 - METEOSWISS_RADAR_N0)
+                * h as f64)
+                .floor() as i64;
+            if sx < 0 || sy < 0 || sx >= w as i64 || sy >= h as i64 {
+                continue;
+            }
+            let val = values[sy as usize * w as usize + sx as usize];
+            if !val.is_finite() {
+                continue;
+            }
+            if let Some(rgba) = color(val) {
+                let di = ((py * ow + px) * 4) as usize;
+                out[di..di + 4].copy_from_slice(&rgba);
+            }
+        }
+    }
+    let (north, west) = mercator_latlon(min_x, min_y);
+    let (south, east) = mercator_latlon(max_x, max_y);
+    Some(RadarOverlayImage { width: ow, height: oh, north, south, west, east, rgba: out })
+}
+
 /// Lat/lon bounds of an EPSG:3857 metre bbox (WMS requests).
 pub fn mercator_m_bbox_to_latlon(min_x_m: f64, min_y_m: f64, max_x_m: f64, max_y_m: f64)
     -> (f64, f64, f64, f64)

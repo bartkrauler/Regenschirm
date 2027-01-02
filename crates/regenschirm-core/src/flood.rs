@@ -815,23 +815,6 @@ struct BafuStation {
     water: String,
 }
 
-/// Convert Swiss LV95 (EPSG:2056) easting/northing to WGS84 with Swisstopo's
-/// official approximate formula (accurate to about a metre).
-fn lv95_to_wgs84(e: f64, n: f64) -> (f64, f64) {
-    let y = (e - 2_600_000.0) / 1_000_000.0;
-    let x = (n - 1_200_000.0) / 1_000_000.0;
-    let lon = (2.6779094 + 4.728982 * y + 0.791484 * y * x + 0.1306 * y * x * x
-        - 0.0436 * y * y * y)
-        * 100.0
-        / 36.0;
-    let lat = (16.9023892 + 3.238272 * x - 0.270978 * y * y - 0.002528 * x * x
-        - 0.0447 * y * y * x
-        - 0.0140 * x * x * x)
-        * 100.0
-        / 36.0;
-    (lat, lon)
-}
-
 fn bafu_station_id(value: &Value) -> Option<String> {
     let id = match value {
         Value::String(s) => s.clone(),
@@ -876,7 +859,7 @@ fn bafu_stations(
             if !e.is_finite() || !n.is_finite() {
                 return None;
             }
-            let (station_lat, station_lon) = lv95_to_wgs84(e, n);
+            let (station_lat, station_lon) = crate::provider::projection::lv95_to_wgs84(e, n);
             let distance =
                 crate::pollen::distance_km(lat, lon, station_lat, station_lon);
             if distance > SEARCH_RADIUS_KM as f64 {
@@ -1464,7 +1447,7 @@ mod tests {
 
     #[test]
     fn lv95_converts_bern_schoenau_to_wgs84() {
-        let (lat, lon) = lv95_to_wgs84(2_600_710.0, 1_198_000.0);
+        let (lat, lon) = crate::provider::projection::lv95_to_wgs84(2_600_710.0, 1_198_000.0);
         assert!((lat - 46.933).abs() < 0.002, "{lat}");
         assert!((lon - 7.448).abs() < 0.002, "{lon}");
     }

@@ -64,6 +64,23 @@ pub(crate) fn wgs84_to_lv95(lat: f64, lon: f64) -> (f64, f64) {
     (e, n)
 }
 
+/// Approximate Swiss LV95 (EPSG:2056) -> WGS84 with Swisstopo's official
+/// inverse formula (accurate to about a metre); returns `(lat, lon)` degrees.
+pub(crate) fn lv95_to_wgs84(e: f64, n: f64) -> (f64, f64) {
+    let y = (e - 2_600_000.0) / 1_000_000.0;
+    let x = (n - 1_200_000.0) / 1_000_000.0;
+    let lon = (2.6779094 + 4.728982 * y + 0.791484 * y * x + 0.1306 * y * x * x
+        - 0.0436 * y * y * y)
+        * 100.0
+        / 36.0;
+    let lat = (16.9023892 + 3.238272 * x - 0.270978 * y * y - 0.002528 * x * x
+        - 0.0447 * y * y * x
+        - 0.0140 * x * x * x)
+        * 100.0
+        / 36.0;
+    (lat, lon)
+}
+
 /// Forward Canada Atlas Lambert conformal conic (EPSG:3978) on GRS80:
 /// standard parallels 49°/77°N, origin 49°N, central meridian 95°W, false
 /// easting/northing 0. Returns `(x, y)` in metres.

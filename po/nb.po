@@ -2143,3 +2143,18 @@ msgstr "Under tregrensen"
 
 msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
 msgstr "De regionale snøskredvarslingstjenestene publiserer daglige EAWS CAAML v6-varsler på den europeiske femtrinnsskalaen fra 1 (lav) til 5 (ekstrem), med faregrader per høyde, skredproblemer, snødekke og utvikling."
+
+msgid "Hail probability (POH)"
+msgstr "Sannsynlighet for hagl (POH)"
+
+msgid "Hail size (MESHS)"
+msgstr "Haglstørrelse (MESHS)"
+
+msgid "5-minute radar composite"
+msgstr "5-minutters radarkomposit"
+
+msgid "Probability of hail at ground (POH)"
+msgstr "Sannsynlighet for hagl ved bakken (POH)"
+
+msgid "Maximum expected severe hail size (MESHS)"
+msgstr "Forventet maksimal størrelse på kraftig hagl (MESHS)"

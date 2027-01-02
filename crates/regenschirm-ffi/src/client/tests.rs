@@ -190,6 +190,31 @@ use super::map::station_detail_time;
     }
 
     #[test]
+    fn swiss_map_layers_export_hail_layers_with_legends() {
+        let dir = scratch("map-legends-ch");
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(47.377, 8.542, "Zurich".into(), false, "Europe/Zurich".into());
+        let layers = client.list_map_layers();
+        assert_eq!(layers.len(), 2);
+        let poh = layers.iter().find(|l| l.id == "hail-poh").expect("POH layer");
+        assert_eq!(poh.kind, FfiMapLayerKind::Precipitation);
+        assert_eq!(poh.attribution, "MeteoSwiss (OGD)");
+        assert_eq!(poh.legend.style, FfiMapLayerLegendStyle::ColorScale);
+        assert_eq!(poh.legend.unit, "%");
+        assert!(!poh.legend.period.is_empty() && !poh.legend.description.is_empty());
+        assert_eq!(poh.legend.stops.len(), 6);
+        assert!(poh.legend.stops.iter().all(|s| !s.color_hex.is_empty()));
+        let meshs = layers.iter().find(|l| l.id == "hail-meshs").expect("MESHS layer");
+        assert_eq!(meshs.kind, FfiMapLayerKind::Precipitation);
+        assert_eq!(meshs.attribution, "MeteoSwiss (OGD)");
+        assert_eq!(meshs.legend.style, FfiMapLayerLegendStyle::ColorScale);
+        assert_eq!(meshs.legend.unit, "mm");
+        assert!(!meshs.legend.period.is_empty() && !meshs.legend.description.is_empty());
+        assert_eq!(meshs.legend.stops.len(), 6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn station_detail_uses_the_stations_own_timezone() {
         let now = DateTime::parse_from_rfc3339("2026-12-28T00:30:00Z")
             .unwrap()

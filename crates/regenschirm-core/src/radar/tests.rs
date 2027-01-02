@@ -892,3 +892,51 @@ use chrono::{DateTime, Duration, FixedOffset, Utc};
             assert!(east - west > 0.5 && east - west < 10.0, "width {}", east - west);
         }
     }
+
+    #[test]
+    fn meteoswiss_lv95_to_mercator_covers_switzerland_and_paints_palette() {
+        let values = vec![2.5f64; 710 * 640];
+        let expected = color_rgba_for((2.5f64 / 0.12).round().clamp(1.0, i16::MAX as f64) as i16);
+        let img = meteoswiss_lv95_to_mercator(&values, 710, 640, 256, |rate| {
+            (rate > 0.0).then(|| {
+                color_rgba_for((rate / 0.12).round().clamp(1.0, i16::MAX as f64) as i16)
+            })
+        })
+        .expect("overlay");
+        assert!(img.width > 0 && img.height > 0 && img.width <= 256 && img.height <= 256);
+        assert!(img.south < 47.3769 && 47.3769 < img.north, "{}..{}", img.south, img.north);
+        assert!(img.west < 8.5417 && 8.5417 < img.east, "{}..{}", img.west, img.east);
+        let mut painted = 0usize;
+        for pixel in img.rgba.as_chunks::<4>().0 {
+            if pixel[3] != 0 {
+                painted += 1;
+                assert_eq!(pixel, &expected);
+            }
+        }
+        assert!(painted > 0, "positive rain must paint pixels");
+    }
+
+    #[test]
+    fn meteoswiss_lv95_to_mercator_keeps_zero_and_nan_transparent() {
+        let zero = vec![0.0f64; 710 * 640];
+        let zero_img = meteoswiss_lv95_to_mercator(&zero, 710, 640, 64, |rate| {
+            (rate > 0.0).then(|| color_rgba_for(1))
+        })
+        .expect("zero overlay");
+        assert!(zero_img.rgba.iter().all(|&b| b == 0));
+
+        let nan = vec![f64::NAN; 710 * 640];
+        let nan_img = meteoswiss_lv95_to_mercator(&nan, 710, 640, 64, |_| Some([255, 0, 0, 255]))
+            .expect("nan overlay");
+        assert!(nan_img.rgba.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn lv95_wgs84_roundtrip_matches_switzerland() {
+        for (lat, lon) in [(46.9480, 7.4474), (47.3769, 8.5417), (46.2044, 6.1432)] {
+            let (e, n) = crate::provider::projection::wgs84_to_lv95(lat, lon);
+            let (lat2, lon2) = crate::provider::projection::lv95_to_wgs84(e, n);
+            assert!((lat2 - lat).abs() < 0.002, "{lat} -> {lat2}");
+            assert!((lon2 - lon).abs() < 0.002, "{lon} -> {lon2}");
+        }
+    }

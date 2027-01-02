@@ -850,6 +850,21 @@ fn main() {
             Err(e) => Outcome::Fail(e),
         }
     });
+    run(&mut rows, "MeteoSwiss", "GET STAC ogd-radar-precip (1 frame)", || {
+        ok_or_fail(provider::meteoswiss::radar_probe(), |detail| detail)
+    });
+    run(&mut rows, "MeteoSwiss", "GET STAC ogd-radar-hail POH", || {
+        ok_or_fail(
+            map_layers::fetch("hail-poh", CH.0, CH.1, 50_000.0),
+            |img| format!("{} bytes", img.png.len()),
+        )
+    });
+    run(&mut rows, "MeteoSwiss", "GET STAC ogd-radar-hail MESHS", || {
+        ok_or_fail(
+            map_layers::fetch("hail-meshs", CH.0, CH.1, 50_000.0),
+            |img| format!("{} bytes", img.png.len()),
+        )
+    });
     run(&mut rows, "BAFU", "GET forest fire danger GeoJSON", || {
         match provider::meteoswiss::fire_danger(CH.0, CH.1) {
             Ok(Some(r)) => Outcome::Pass(format!("{} days", r.days.len())),

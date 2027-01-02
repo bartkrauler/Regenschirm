@@ -112,6 +112,7 @@ const ECCC_BASE: &str = "https://geo.weather.gc.ca/geomet";
 const GIBS_BASE: &str = "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi";
 const NOWCOAST_SAT_BASE: &str = "https://nowcoast.noaa.gov/geoserver/observations/satellite/wms";
 const NDFD_BASE: &str = "https://digital.weather.gov/ndfd/wms";
+const METEOSWISS_HAIL_BASE: &str = "https://data.geo.admin.ch/ch.meteoschweiz.ogd-radar-hail";
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
 const MAX_CAPABILITIES_SLOTS: usize = 512;
 const CAPABILITIES_TTL: StdDuration = StdDuration::from_secs(15 * 60);
@@ -290,6 +291,74 @@ const NDFD_PRECIP_STOPS: &[LegendStop] = &[
     LegendStop { color_hex: "#987BCD", label: "230" },
 ];
 
+const fn hex_nibble(c: u8) -> u8 {
+    match c {
+        b'0'..=b'9' => c - b'0',
+        b'a'..=b'f' => c - b'a' + 10,
+        b'A'..=b'F' => c - b'A' + 10,
+        _ => 0,
+    }
+}
+
+const fn hex_rgb(hex: &str) -> [u8; 3] {
+    let b = hex.as_bytes();
+    [
+        (hex_nibble(b[1]) << 4) | hex_nibble(b[2]),
+        (hex_nibble(b[3]) << 4) | hex_nibble(b[4]),
+        (hex_nibble(b[5]) << 4) | hex_nibble(b[6]),
+    ]
+}
+
+/// One threshold table drives both the legend stops and the pixel ramp so the
+/// two can never drift apart.
+macro_rules! swiss_hail_ramp {
+    ($stops:ident, $color:ident, $visible:expr, $(($threshold:expr, $hex:expr, $label:expr)),+ $(,)?) => {
+        const $stops: &[LegendStop] = &[
+            $(LegendStop { color_hex: $hex, label: $label },)+
+        ];
+        fn $color(value: f64) -> Option<[u8; 4]> {
+            let visible = $visible;
+            if !value.is_finite() || !visible(value) {
+                return None;
+            }
+            const RAMP: &[(f64, [u8; 3])] = &[
+                $(($threshold as f64, hex_rgb($hex)),)+
+            ];
+            let mut rgb = RAMP[0].1;
+            for &(threshold, color) in RAMP {
+                if value >= threshold {
+                    rgb = color;
+                }
+            }
+            Some([rgb[0], rgb[1], rgb[2], 205])
+        }
+    };
+}
+
+swiss_hail_ramp!(
+    METEOSWISS_HAIL_POH_STOPS,
+    meteoswiss_poh_rgba,
+    |v: f64| v >= 10.0,
+    (10, "#FFFFB2", "10"),
+    (20, "#FED976", "20"),
+    (40, "#FEB24C", "40"),
+    (60, "#FD8D3C", "60"),
+    (80, "#E31A1C", "80"),
+    (100, "#800026", "100"),
+);
+
+swiss_hail_ramp!(
+    METEOSWISS_HAIL_MESHS_STOPS,
+    meteoswiss_meshs_rgba,
+    |v: f64| v > 0.0,
+    (20, "#D1E5F0", "20"),
+    (30, "#92C5DE", "30"),
+    (40, "#4393C3", "40"),
+    (50, "#2166AC", "50"),
+    (60, "#B2182B", "60"),
+    (80, "#67001F", ">=80"),
+);
+
 const SATELLITE_LEGEND: MapLayerLegend = MapLayerLegend {
     style: MapLayerLegendStyle::Qualitative,
     unit: "",
@@ -403,6 +472,56 @@ const NDFD_PRECIP_LEGEND: MapLayerLegend = MapLayerLegend {
     description_key: "Forecast total precipitation over the preceding 6 hours",
     stops: NDFD_PRECIP_STOPS,
 };
+const METEOSWISS_HAIL_POH_LEGEND: MapLayerLegend = MapLayerLegend {
+    style: MapLayerLegendStyle::ColorScale,
+    unit: "%",
+    period_key: "5-minute radar composite",
+    description_key: "Probability of hail at ground (POH)",
+    stops: METEOSWISS_HAIL_POH_STOPS,
+};
+
+const METEOSWISS_HAIL_MESHS_LEGEND: MapLayerLegend = MapLayerLegend {
+    style: MapLayerLegendStyle::ColorScale,
+    unit: "mm",
+    period_key: "5-minute radar composite",
+    description_key: "Maximum expected severe hail size (MESHS)",
+    stops: METEOSWISS_HAIL_MESHS_STOPS,
+};
+
+pub const METEOSWISS_HAIL_POH: MapLayer = MapLayer {
+    id: "hail-poh",
+    title_key: "Hail probability (POH)",
+    attribution: "MeteoSwiss (OGD)",
+    kind: MapLayerKind::Precipitation,
+    legend: METEOSWISS_HAIL_POH_LEGEND,
+    endpoint: METEOSWISS_HAIL_BASE,
+    layer: "bzc",
+    style: "poh",
+    mercator_bbox: false,
+    supports_time: false,
+    step_hours: 0,
+    max_hours: 0,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
+pub const METEOSWISS_HAIL_MESHS: MapLayer = MapLayer {
+    id: "hail-meshs",
+    title_key: "Hail size (MESHS)",
+    attribution: "MeteoSwiss (OGD)",
+    kind: MapLayerKind::Precipitation,
+    legend: METEOSWISS_HAIL_MESHS_LEGEND,
+    endpoint: METEOSWISS_HAIL_BASE,
+    layer: "mzc",
+    style: "meshs",
+    mercator_bbox: false,
+    supports_time: false,
+    step_hours: 0,
+    max_hours: 0,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
 pub const SATELLITE: MapLayer = MapLayer {
     id: "satellite",
     title_key: "Satellite",
@@ -673,6 +792,7 @@ fn nws_layers(lat: f64, lon: f64) -> &'static [MapLayer] {
 }
 
 const DWD_LAYERS: [MapLayer; 4] = [SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP];
+const METEOSWISS_LAYERS: [MapLayer; 2] = [METEOSWISS_HAIL_POH, METEOSWISS_HAIL_MESHS];
 const ECCC_LAYERS_EAST: [MapLayer; 4] = [ECCC_SATELLITE_EAST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
 const ECCC_LAYERS_WEST: [MapLayer; 4] = [ECCC_SATELLITE_WEST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
 
@@ -685,6 +805,7 @@ pub fn layers(lat: f64, lon: f64) -> &'static [MapLayer] {
         ProviderId::Eccc => if lon < -105.0 { &ECCC_LAYERS_WEST } else { &ECCC_LAYERS_EAST },
         ProviderId::Jma => &JMA_LAYERS,
         ProviderId::Nws => nws_layers(lat, lon),
+        ProviderId::MeteoSwiss => &METEOSWISS_LAYERS,
         _ => &[],
     }
 }
@@ -1451,6 +1572,14 @@ pub fn fetch_at(
         .iter()
         .find(|layer| layer.id == id)
         .ok_or_else(|| "map layer not available".to_string())?;
+    if layer.endpoint == METEOSWISS_HAIL_BASE {
+        let color: fn(f64) -> Option<[u8; 4]> = match layer.layer {
+            "bzc" => meteoswiss_poh_rgba,
+            "mzc" => meteoswiss_meshs_rgba,
+            _ => return Err("map layer not available".to_string()),
+        };
+        return crate::provider::meteoswiss::fetch_hail_overlay(layer.layer, color);
+    }
     let radius_m = effective_radius_m(layer, radius_m);
     let (min_x, min_y, max_x, max_y, north, south, west, east) =
         crate::provider::wms_mercator_box(lat, lon, radius_m);
@@ -1552,6 +1681,57 @@ mod tests {
         assert_eq!(guam[2].layer, "ndfd.guam.windspd.gridbarbs");
 
         assert!(layers(48.2, 16.37).is_empty());
+    }
+
+    #[test]
+    fn meteoswiss_hail_layers_expose_legends_and_matching_colors() {
+        let ch = layers(47.377, 8.542);
+        let poh = ch.iter().find(|l| l.id == "hail-poh").expect("POH layer");
+        assert_eq!(poh.title_key, "Hail probability (POH)");
+        assert_eq!(poh.attribution, "MeteoSwiss (OGD)");
+        assert_eq!(poh.kind, MapLayerKind::Precipitation);
+        assert_eq!(poh.layer, "bzc");
+        assert_eq!(poh.style, "poh");
+        assert_eq!(poh.legend.style, MapLayerLegendStyle::ColorScale);
+        assert_eq!(poh.legend.unit, "%");
+        assert_eq!(poh.legend.period_key, "5-minute radar composite");
+        assert_eq!(poh.legend.description_key, "Probability of hail at ground (POH)");
+        assert_eq!(
+            poh.legend.stops.iter().map(|s| s.label).collect::<Vec<_>>(),
+            vec!["10", "20", "40", "60", "80", "100"],
+        );
+
+        let meshs = ch.iter().find(|l| l.id == "hail-meshs").expect("MESHS layer");
+        assert_eq!(meshs.title_key, "Hail size (MESHS)");
+        assert_eq!(meshs.attribution, "MeteoSwiss (OGD)");
+        assert_eq!(meshs.kind, MapLayerKind::Precipitation);
+        assert_eq!(meshs.layer, "mzc");
+        assert_eq!(meshs.style, "meshs");
+        assert_eq!(meshs.legend.style, MapLayerLegendStyle::ColorScale);
+        assert_eq!(meshs.legend.unit, "mm");
+        assert_eq!(meshs.legend.period_key, "5-minute radar composite");
+        assert_eq!(meshs.legend.description_key, "Maximum expected severe hail size (MESHS)");
+        assert_eq!(
+            meshs.legend.stops.iter().map(|s| s.label).collect::<Vec<_>>(),
+            vec!["20", "30", "40", "50", "60", ">=80"],
+        );
+
+        assert_eq!(meteoswiss_poh_rgba(9.9), None);
+        assert_eq!(meteoswiss_poh_rgba(f64::NAN), None);
+        let poh10 = meteoswiss_poh_rgba(10.0).expect("10 % colored");
+        assert_eq!(poh10[3], 205);
+        assert_eq!(&poh10[..3], &hex_rgb(poh.legend.stops[0].color_hex));
+        let poh100 = meteoswiss_poh_rgba(100.0).expect("100 % colored");
+        assert_eq!(&poh100[..3], &hex_rgb(poh.legend.stops[5].color_hex));
+
+        assert_eq!(meteoswiss_meshs_rgba(0.0), None);
+        assert_eq!(meteoswiss_meshs_rgba(-1.0), None);
+        assert_eq!(meteoswiss_meshs_rgba(f64::NAN), None);
+        let meshs_small = meteoswiss_meshs_rgba(0.1).expect("positive hail colored");
+        assert_eq!(meshs_small[3], 205);
+        assert_eq!(&meshs_small[..3], &hex_rgb(meshs.legend.stops[0].color_hex));
+        let meshs_large = meteoswiss_meshs_rgba(80.0).expect("80 mm colored");
+        assert_eq!(&meshs_large[..3], &hex_rgb(meshs.legend.stops[5].color_hex));
     }
 
     #[test]
@@ -1948,6 +2128,7 @@ mod tests {
             NWS_ALASKA_LAYERS[1], NWS_HAWAII_LAYERS[1],
             NWS_PUERTO_RICO_LAYERS[1], NWS_GUAM_LAYERS[1],
             JMA_SATELLITE,
+            METEOSWISS_HAIL_POH, METEOSWISS_HAIL_MESHS,
         ];
         for layer in all {
             assert!(!layer.title_key.is_empty());
