@@ -150,16 +150,19 @@ class UvAqiPollenComplicationService : SuspendingComplicationDataSourceService()
         }
         val uv = snapshot?.uvIndex
         val aqi = snapshot?.aqi
+        val aqiValue = snapshot?.aqiValue
         val tapIntent = complicationTapIntent()
         val ranged = when {
             uv != null -> Triple(uv.coerceIn(0.0, 12.0), 0f, 12f) to
                 ("UV ${uv.toInt()}" to "UV")
+            aqiValue != null -> Triple((aqi ?: 0.0).coerceIn(0.0, 120.0), 0f, 120f) to
+                ("AQHI $aqiValue" to "AQHI")
             aqi != null -> Triple(aqi.coerceIn(0.0, 120.0), 0f, 120f) to
                 ("AQI ${aqi.toInt()}" to "AQI")
             else -> null
         }
         // The short-text fallback must name whichever metric it actually shows.
-        val short = uvAqiPollenLabel(uv, aqi, snapshot?.pollenLabel)
+        val short = uvAqiPollenLabel(uv, aqi, snapshot?.pollenLabel, aqiValue)
         return when {
             request.complicationType == ComplicationType.RANGED_VALUE && ranged != null -> {
                 val (value, min, max) = ranged.first
@@ -225,8 +228,10 @@ internal fun uvAqiPollenLabel(
     uv: Double?,
     aqi: Double?,
     pollen: String?,
+    aqiValue: String? = null,
 ): Pair<String, String> = when {
     uv != null -> "UV ${uv.toInt()}" to "UV"
+    aqiValue != null -> "AQHI $aqiValue" to "AQHI"
     aqi != null -> "AQI ${aqi.toInt()}" to "AQI"
     else -> (pollen ?: "–") to "Pollen"
 }

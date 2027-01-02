@@ -42,7 +42,7 @@ class WidgetDataCacheTest {
         sunriseText = null, sunsetText = null, uvIndex = null,
         pollenLabel = null, aqi = null, hasActiveCivilAlert = false,
         civilAlertHeadline = null, next24h = emptyList(), hourlySummary = "",
-        daily = emptyList(), aqiLabel = null, aqiPrimary = null,
+        daily = emptyList(), aqiLabel = null, aqiValue = null, aqiPrimary = null,
         aqiToneHex = null, radarNow = null, radarFrames = emptyList(),
         currentSavedAt = savedAt,
     )

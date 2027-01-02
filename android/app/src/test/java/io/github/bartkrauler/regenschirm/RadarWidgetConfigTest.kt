@@ -88,6 +88,7 @@ class RadarWidgetConfigTest {
         hourlySummary = "",
         daily = emptyList(),
         aqiLabel = null,
+        aqiValue = null,
         aqiPrimary = null,
         aqiToneHex = null,
         radarNow = null,

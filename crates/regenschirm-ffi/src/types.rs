@@ -902,6 +902,7 @@ pub struct FfiWidgetSnapshot {
     pub hourly_summary: String,
     pub daily: Vec<FfiDailyRow>,
     pub aqi_label: Option<String>,
+    pub aqi_value: Option<String>,
     pub aqi_primary: Option<String>,
     pub aqi_tone_hex: Option<String>,
     pub radar_now: Option<FfiRadarOverlayImage>,

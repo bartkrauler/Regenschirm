@@ -135,22 +135,20 @@ impl AqiLevel {
 /// European AQI tone bands (low = good, moderate = moderate, high = poor, 10+ =
 /// extremely poor).
 pub fn aqhi_to_european_aqi(aqhi: f64) -> f64 {
-    if aqhi <= 3.5 {
-        15.0
-    } else if aqhi <= 6.5 {
-        50.0
-    } else if aqhi <= 10.0 {
-        75.0
-    } else {
-        105.0
+    match aqhi_level(aqhi).1 {
+        AqiLevel::Good => 15.0,
+        AqiLevel::Moderate => 50.0,
+        AqiLevel::Poor => 75.0,
+        _ => 105.0,
     }
 }
 
-/// Canadian AQHI health-risk band and its translated label key.
+/// Canadian AQHI health-risk band and its translated label key. Strict `<`
+/// bounds keep rounded display numbers (3.5 -> 4, 6.5 -> 7) in their bands.
 pub fn aqhi_level(aqhi: f64) -> (&'static str, AqiLevel) {
-    if aqhi <= 3.5 {
+    if aqhi < 3.5 {
         ("Low", AqiLevel::Good)
-    } else if aqhi <= 6.5 {
+    } else if aqhi < 6.5 {
         ("Moderate", AqiLevel::Moderate)
     } else if aqhi <= 10.0 {
         ("High", AqiLevel::Poor)
@@ -159,16 +157,21 @@ pub fn aqhi_level(aqhi: f64) -> (&'static str, AqiLevel) {
     }
 }
 
+/// Display number for an AQHI value (`1`–`10`, with `10+` above the scale).
+pub fn format_aqhi_number(aqhi: f64) -> String {
+    let value = if aqhi.is_finite() { aqhi } else { 1.0 };
+    if value > 10.0 {
+        "10+".to_string()
+    } else {
+        (value.max(1.0).round() as i64).to_string()
+    }
+}
+
 /// Tile summary for an official Canadian AQHI value (e.g. `AQHI 2 · Low`).
 pub fn format_aqhi_summary(aqhi: f64) -> String {
     let value = if aqhi.is_finite() { aqhi } else { 1.0 };
     let (label, _) = aqhi_level(value);
-    let number = if value > 10.0 {
-        "10+".to_string()
-    } else {
-        (value.max(1.0).round() as i64).to_string()
-    };
-    format!("AQHI {number} · {}", crate::i18n::tr(label))
+    format!("AQHI {} · {}", format_aqhi_number(value), crate::i18n::tr(label))
 }
 
 /// Compute an approximate European AQI (0–100+ EEA scale) from pollutant
@@ -273,10 +276,11 @@ mod tests {
     fn aqhi_bands_and_european_mapping() {
         let cases = [
             (1.2, 15.0, "Low", AqiLevel::Good),
-            (3.5, 15.0, "Low", AqiLevel::Good),
-            (3.6, 50.0, "Moderate", AqiLevel::Moderate),
+            (3.4, 15.0, "Low", AqiLevel::Good),
+            (3.5, 50.0, "Moderate", AqiLevel::Moderate),
             (5.0, 50.0, "Moderate", AqiLevel::Moderate),
-            (6.6, 75.0, "High", AqiLevel::Poor),
+            (6.4, 50.0, "Moderate", AqiLevel::Moderate),
+            (6.5, 75.0, "High", AqiLevel::Poor),
             (8.4, 75.0, "High", AqiLevel::Poor),
             (10.0, 75.0, "High", AqiLevel::Poor),
             (10.1, 105.0, "Very high", AqiLevel::ExtremelyPoor),
@@ -288,7 +292,9 @@ mod tests {
         }
         assert_eq!(format_aqhi_summary(1.2), "AQHI 1 · Low");
         assert_eq!(format_aqhi_summary(2.34), "AQHI 2 · Low");
+        assert_eq!(format_aqhi_summary(3.5), "AQHI 4 · Moderate");
         assert_eq!(format_aqhi_summary(5.0), "AQHI 5 · Moderate");
+        assert_eq!(format_aqhi_summary(6.5), "AQHI 7 · High");
         assert_eq!(format_aqhi_summary(8.4), "AQHI 8 · High");
         assert_eq!(format_aqhi_summary(11.2), "AQHI 10+ · Very high");
         assert_eq!(format_aqhi_summary(0.0), "AQHI 1 · Low");

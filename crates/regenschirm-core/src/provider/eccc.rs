@@ -511,10 +511,12 @@ const AQHI_TTL: StdDuration = StdDuration::from_secs(15 * 60);
 const AQHI_MAX_DISTANCE_KM: f64 = 150.0;
 
 fn aqhi_bbox(lat: f64, lon: f64) -> String {
-    let west = (lon - 1.0).clamp(-180.0, 180.0);
-    let south = (lat - 1.0).clamp(-90.0, 90.0);
-    let east = (lon + 1.0).clamp(-180.0, 180.0);
-    let north = (lat + 1.0).clamp(-90.0, 90.0);
+    let dlat = AQHI_MAX_DISTANCE_KM / 111.0;
+    let dlon = AQHI_MAX_DISTANCE_KM / (111.0 * lat.to_radians().cos().abs().max(0.15));
+    let west = (lon - dlon).clamp(-180.0, 180.0);
+    let south = (lat - dlat).clamp(-90.0, 90.0);
+    let east = (lon + dlon).clamp(-180.0, 180.0);
+    let north = (lat + dlat).clamp(-90.0, 90.0);
     format!("{west:.3},{south:.3},{east:.3},{north:.3}")
 }
 
@@ -2483,6 +2485,19 @@ mod aqhi_and_hotspot_tests {
                 "latest": true,
             }
         })
+    }
+
+    #[test]
+    fn aqhi_bbox_covers_full_search_radius() {
+        for (lat, lon) in [(45.42, -75.70), (62.45, -114.37)] {
+            let bbox = aqhi_bbox(lat, lon);
+            let coords: Vec<f64> = bbox.split(',').map(|v| v.parse().unwrap()).collect();
+            let (west, south, east, north) = (coords[0], coords[1], coords[2], coords[3]);
+            for (dlat, dlon) in [(north, lon), (south, lon), (lat, east), (lat, west)] {
+                let d = distance_km(lat, lon, dlat, dlon);
+                assert!(d >= AQHI_MAX_DISTANCE_KM, "{lat},{lon}: {d} km < 150 km");
+            }
+        }
     }
 
     #[test]

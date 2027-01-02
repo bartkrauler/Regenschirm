@@ -620,7 +620,7 @@ pub const ECCC_LIGHTNING: MapLayer = MapLayer {
     endpoint: ECCC_BASE,
     layer: "Lightning_2.5km_Density",
     style: "Lightning",
-    mercator_bbox: false,
+    mercator_bbox: true,
     supports_time: false,
     step_hours: 0,
     max_hours: 0,
@@ -1605,9 +1605,9 @@ mod tests {
         assert_eq!(smoke_get("styles"), Some("PM2.5_1to250ugm3"));
         assert_eq!(smoke_get("time"), Some("2027-01-02T12:00:00Z"));
 
-        let lightning_params = request(&ECCC_LIGHTNING, "51.1,11.2,53.8,15.6", Some("2027-01-02T12:00:00Z"));
+        let lightning_params = request(&ECCC_LIGHTNING, "-9000000,5300000,-8700000,5600000", Some("2027-01-02T12:00:00Z"));
         let lightning_get = |key: &str| lightning_params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
-        assert_eq!(lightning_get("crs"), Some("EPSG:4326"));
+        assert_eq!(lightning_get("crs"), Some("EPSG:3857"));
         assert_eq!(lightning_get("layers"), Some("Lightning_2.5km_Density"));
         assert_eq!(lightning_get("styles"), Some("Lightning"));
         assert_eq!(lightning_get("time"), None);

@@ -1481,20 +1481,8 @@ impl RegenschirmClient {
             )
         });
         let hourly_summary = self.hourly_overview(false);
-        let (aqi_label, aqi_primary, aqi_tone_hex) = self.with_state(|s| {
-            let Some(air) = s.air.as_ref() else { return (None, None, None) };
-            let primary = air.current.pm2_5
-                .map(|v| format!("{} · {}", tr("PM2.5"), s.units.concentration(v)))
-                .or_else(|| air.current.pm10.map(|v| format!("{} · {}", tr("PM10"), s.units.concentration(v))))
-                .or_else(|| air.current.ozone.map(|v| format!("{} · {}", tr("Ozone"), s.units.concentration(v))))
-                .or_else(|| air.current.nitrogen_dioxide.map(|v| format!("{} · {}", tr("Nitrogen dioxide"), s.units.concentration(v))));
-            if let Some(aqhi) = air.current.aqhi {
-                let (label, level) = regenschirm_core::air::aqhi_level(aqhi);
-                return (Some(tr(label)), primary, tone_hex(Some(tone::aqi(level))));
-            }
-            let Some(aqi) = air.current.european_aqi else { return (None, None, None) };
-            let level = AqiLevel::from_aqi(aqi);
-            (Some(tr(level.key())), primary, tone_hex(Some(tone::aqi(level))))
+        let (aqi_label, aqi_value, aqi_primary, aqi_tone_hex) = self.with_state(|s| {
+            widget_aqi_fields(s.air.as_ref(), &s.units)
         });
         FfiWidgetSnapshot {
             place: snap.place.clone(),
@@ -1520,7 +1508,7 @@ impl RegenschirmClient {
             next_24h: snap.hourly.iter().take(24).cloned().collect(),
             hourly_summary,
             daily: snap.daily.iter().take(10).cloned().collect(),
-            aqi_label, aqi_primary, aqi_tone_hex,
+            aqi_label, aqi_value, aqi_primary, aqi_tone_hex,
             radar_now,
             radar_frames,
             // Read after the fetch scope: reflects the data actually served
@@ -1543,6 +1531,33 @@ impl RegenschirmClient {
             .map(|ts| units::format_hhmm(&ts.format("%H:%M").to_string(), clock_12h))
             .unwrap_or(timestamp)
     }
+}
+
+/// Widget air-quality fields from the active air response: translated band
+/// label, display value (official AQHI number, never the synthetic EU-AQI
+/// mapping bucket), primary pollutant and tone colour.
+pub(crate) fn widget_aqi_fields(
+    air: Option<&AirResponse>,
+    units: &Units,
+) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+    let Some(air) = air else { return (None, None, None, None) };
+    let primary = air.current.pm2_5
+        .map(|v| format!("{} · {}", tr("PM2.5"), units.concentration(v)))
+        .or_else(|| air.current.pm10.map(|v| format!("{} · {}", tr("PM10"), units.concentration(v))))
+        .or_else(|| air.current.ozone.map(|v| format!("{} · {}", tr("Ozone"), units.concentration(v))))
+        .or_else(|| air.current.nitrogen_dioxide.map(|v| format!("{} · {}", tr("Nitrogen dioxide"), units.concentration(v))));
+    if let Some(aqhi) = air.current.aqhi {
+        let (label, level) = regenschirm_core::air::aqhi_level(aqhi);
+        return (
+            Some(tr(label)),
+            Some(regenschirm_core::air::format_aqhi_number(aqhi)),
+            primary,
+            tone_hex(Some(tone::aqi(level))),
+        );
+    }
+    let Some(aqi) = air.current.european_aqi else { return (None, None, None, None) };
+    let level = AqiLevel::from_aqi(aqi);
+    (Some(tr(level.key())), None, primary, tone_hex(Some(tone::aqi(level))))
 }
 
 /// Pick the overlay representing "now" from chronologically ordered widget

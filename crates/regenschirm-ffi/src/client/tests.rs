@@ -271,6 +271,41 @@ use super::map::station_detail_time;
     }
 
     #[test]
+    fn widget_aqi_fields_use_aqhi_number_and_hide_synthetic_eu_aqi() {
+        let units = Units::from_keys("c", "kmh", "hpa", "mm", "m", false, false);
+        let air = |aqhi: Option<f64>, european_aqi: Option<f64>| AirResponse {
+            current: regenschirm_core::air::AirCurrent {
+                european_aqi,
+                pm2_5: None,
+                pm10: None,
+                ozone: None,
+                nitrogen_dioxide: None,
+                uv_index: None,
+                aqhi,
+                aqhi_station: None,
+            },
+            hourly: None,
+            source: None,
+        };
+        let (label, value, _, _) = super::snapshot::widget_aqi_fields(
+            Some(&air(Some(2.34), Some(15.0))), &units,
+        );
+        assert_eq!(value.as_deref(), Some("2"));
+        assert_eq!(label.as_deref(), Some("Low"));
+
+        let (label, value, _, _) = super::snapshot::widget_aqi_fields(
+            Some(&air(Some(11.2), Some(105.0))), &units,
+        );
+        assert_eq!(value.as_deref(), Some("10+"));
+        assert_eq!(label.as_deref(), Some("Very high"));
+
+        let (_, value, _, _) = super::snapshot::widget_aqi_fields(
+            Some(&air(None, Some(42.0))), &units,
+        );
+        assert_eq!(value, None);
+    }
+
+    #[test]
     fn aqhi_and_hotspot_detail_models_use_canadian_data() {
         let dir = scratch("canada-details");
         let (lat, lon) = (43.65, -79.38);
