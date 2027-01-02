@@ -18,7 +18,7 @@
 //! river-level tile.
 
 use crate::api::{ApiResult, get_json_url_limited};
-use crate::provider::{ProviderId, cached_get_bytes, valid_path_id};
+use crate::provider::{ProviderId, cached_get_bytes, cached_get_bytes_if, valid_path_id};
 use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
 use serde_json::Value;
@@ -791,7 +791,7 @@ struct BafuDangerFeature {
     #[serde(default)]
     properties: BafuDangerProperties,
     #[serde(default)]
-    geometry: Option<BafuPointGeometry>,
+    geometry: Option<PointGeometry>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -803,7 +803,7 @@ struct BafuDangerProperties {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
-struct BafuPointGeometry {
+struct PointGeometry {
     #[serde(default)]
     coordinates: Vec<f64>,
 }
@@ -907,6 +907,8 @@ fn bafu_candidates(
 struct BafuGraphQlResponse {
     #[serde(default)]
     data: Option<BafuGraphData>,
+    #[serde(default)]
+    errors: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -938,30 +940,43 @@ struct BafuLiveRow {
 }
 
 fn fetch_bafu_dangers() -> ApiResult<Option<BafuDangerCollection>> {
-    let bytes = cached_get_bytes(
+    let Some(bytes) = cached_get_bytes_if(
         BAFU_GEFAHREN_URL,
         &[],
         BODY_LIMIT,
         StdDuration::from_secs(BAFU_CACHE_SECS),
-    )?;
-    let starts_with_json = bytes
-        .iter()
-        .copied()
-        .find(|b| !b.is_ascii_whitespace())
-        .is_some_and(|b| b == b'{');
-    if !starts_with_json {
+        |bytes| bytes.iter().copied().find(|b| !b.is_ascii_whitespace()).is_some_and(|b| b == b'{'),
+    )? else {
         return Ok(None);
-    }
+    };
     let collection: BafuDangerCollection =
         serde_json::from_slice(&bytes).map_err(|e| format!("parse failed: {e}"))?;
     Ok(Some(collection))
+}
+
+fn validate_bafu_live(response: BafuGraphQlResponse) -> ApiResult<BafuGraphQlResponse> {
+    if !response.errors.is_empty() {
+        let message = response
+            .errors
+            .first()
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("unknown error");
+        return Err(format!("BAFU GraphQL error: {message}"));
+    }
+    if response.data.is_none() {
+        return Err("BAFU GraphQL response missing data".to_string());
+    }
+    Ok(response)
 }
 
 fn fetch_bafu_live(id: &str) -> ApiResult<BafuGraphQlResponse> {
     let query = format!(
         "{{ water {{ observations {{ data_live(where: {{ stationNo: {{ _eq: \"{id}\" }} }}, limit: 20) {{ parameterName timestamp value }} }} }} }}"
     );
-    get_json_url_limited(BAFU_API_URL, &[("query", query)], BODY_LIMIT)
+    let response: BafuGraphQlResponse =
+        get_json_url_limited(BAFU_API_URL, &[("query", query)], BODY_LIMIT)?;
+    validate_bafu_live(response)
 }
 
 /// BAFU returns `data_live` rows unsorted; pick the newest fresh finite
@@ -1081,15 +1096,9 @@ struct EcccHydrometric {
 #[derive(Debug, Clone, Default, Deserialize)]
 struct EcccHydrometricFeature {
     #[serde(default)]
-    geometry: Option<EcccPointGeometry>,
+    geometry: Option<PointGeometry>,
     #[serde(default)]
     properties: EcccHydrometricProperties,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct EcccPointGeometry {
-    #[serde(default)]
-    coordinates: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1531,6 +1540,24 @@ mod tests {
         assert_eq!(report.level, 71.5);
         assert_eq!(report.unit, "m³/s");
         assert_eq!(report.updated, "2027-01-02T07:50:00Z");
+    }
+
+    #[test]
+    fn validate_bafu_live_rejects_errors_and_missing_data() {
+        let with_error: BafuGraphQlResponse =
+            serde_json::from_str(r#"{"data":null,"errors":[{"message":"field not found"}]}"#).unwrap();
+        let err = validate_bafu_live(with_error).unwrap_err();
+        assert!(err.contains("field not found"), "{err}");
+
+        let no_data: BafuGraphQlResponse = serde_json::from_str(r#"{"data":null}"#).unwrap();
+        assert_eq!(
+            validate_bafu_live(no_data).unwrap_err(),
+            "BAFU GraphQL response missing data"
+        );
+
+        let valid: BafuGraphQlResponse =
+            serde_json::from_str(r#"{"data":{"water":{"observations":{"data_live":[]}}}}"#).unwrap();
+        assert!(validate_bafu_live(valid).is_ok());
     }
 
     #[test]
