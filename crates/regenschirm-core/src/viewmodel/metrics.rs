@@ -228,7 +228,9 @@ pub fn description_for_with_source(
         return match provider {
             Some(crate::provider::ProviderId::Imgw) => tr("The nearest IMGW-PIB river gauge, shown only while the water level reaches the official warning threshold. The value is the water level at the gauge, not a forecast."),
             Some(crate::provider::ProviderId::Nws) => tr("The nearest NOAA NWPS river gauge, shown only while it reports an active flood category. The value is the water level at the gauge, not a forecast."),
-            Some(crate::provider::ProviderId::OpenMeteo) => tr("The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."),
+            Some(crate::provider::ProviderId::MeteoSwiss)
+            | Some(crate::provider::ProviderId::Eccc)
+            | Some(crate::provider::ProviderId::OpenMeteo) => tr("The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."),
             _ => description(kind),
         };
     }
@@ -241,7 +243,9 @@ pub fn good_to_know_for(kind: MetricKind, provider: Option<crate::provider::Prov
         return match provider {
             Some(crate::provider::ProviderId::Imgw) => tr("IMGW-PIB warning and alarm thresholds are official hydrological thresholds. Follow regional flood warnings and instructions in an emergency."),
             Some(crate::provider::ProviderId::Nws) => tr("NOAA flood categories and forecasts come from the National Water Prediction Service. Follow local emergency instructions in an emergency."),
-            Some(crate::provider::ProviderId::OpenMeteo) => tr("Flood warnings come from the national flood service. Follow regional flood warnings and instructions in an emergency."),
+            Some(crate::provider::ProviderId::MeteoSwiss)
+            | Some(crate::provider::ProviderId::Eccc)
+            | Some(crate::provider::ProviderId::OpenMeteo) => tr("Flood warnings come from the national flood service. Follow regional flood warnings and instructions in an emergency."),
             _ => good_to_know(kind),
         };
     }
@@ -436,6 +440,8 @@ pub fn source_text_for_sources(
             MetricKind::Flood => match id {
                 ProviderId::Imgw => "IMGW-PIB".to_string(),
                 ProviderId::Nws => "NOAA NWPS".to_string(),
+                ProviderId::MeteoSwiss => "FOEN / BAFU Hydrodata".to_string(),
+                ProviderId::Eccc => "Environment and Climate Change Canada".to_string(),
                 ProviderId::OpenMeteo => tr("Regional flood service"),
                 _ => "PEGELONLINE (WSV)".to_string(),
             },

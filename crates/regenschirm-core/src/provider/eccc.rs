@@ -6,7 +6,7 @@
 //! bilingual `{en, fr}` objects (or flat `_en`/`_fr` fields on alerts) and
 //! follows the UI language. Citypage responses are cached per 0.01° point.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
@@ -554,6 +554,46 @@ fn fetch_alert_features(lat: f64, lon: f64) -> ApiResult<Vec<Value>> {
     Ok(resp.get("features").and_then(|f| f.as_array()).cloned().unwrap_or_default())
 }
 
+/// True when an active (not expired) ECCC flood/inondation alert polygon
+/// covers the point.
+fn features_have_active_flood_alert(
+    features: &[Value],
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> bool {
+    features.iter().any(|feature| {
+        let polys = crate::warning_map::geojson_polygons(feature);
+        if polys.is_empty() || !crate::warning_map::point_in_polys(lat, lon, &polys) {
+            return false;
+        }
+        let p = props(feature);
+        if let Some(expires) = p.get("expiration_datetime").and_then(Value::as_str)
+            && let Some(ts) = crate::api::parse_ts(expires)
+            && ts.with_timezone(&Utc) <= now
+        {
+            return false;
+        }
+        [
+            "alert_name_en",
+            "alert_short_name_en",
+            "alert_name_fr",
+            "alert_short_name_fr",
+        ]
+        .iter()
+        .filter_map(|key| p.get(*key).and_then(Value::as_str))
+        .any(|name| {
+            let lower = name.to_ascii_lowercase();
+            lower.contains("flood") || lower.contains("inondation")
+        })
+    })
+}
+
+pub(crate) fn has_active_flood_alert(lat: f64, lon: f64) -> ApiResult<bool> {
+    let features = fetch_alert_features(lat, lon)?;
+    Ok(features_have_active_flood_alert(&features, lat, lon, Utc::now()))
+}
+
 /// Map ECCC risk colours (red/orange/yellow) to Regenschirm severities; if
 /// the colour is missing, fall back to warning/watch wording.
 fn alert_severity(props: &Value) -> &'static str {
@@ -1033,6 +1073,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     alerts: AlertsHandler::Native(super::eccc::alerts),
     warning_map: Some(WarningMapHandler::Coords(super::eccc::warning_map)),
     rain_nowcast: RainNowcastHandler::WithCoverage(super::eccc::rain_nowcast),
+    flood: FloodHandler::SharedFlood,
     official_uv: Some(super::eccc::official_uv),
     report: ReportHandler::Simple(super::eccc::report),
     radar: RadarHandler::Coverage {
@@ -1406,6 +1447,64 @@ mod tests {
         let alert = alert_from_feature(&features[0], 43.65, -79.38).unwrap();
         assert_eq!(alert.alert_source_label.as_deref(), Some("ECCC"));
         assert!(alert.onset.ends_with("-05:00"), "{}", alert.onset);
+    }
+
+    fn flood_alert_feature(name_key: &str, name: &str, expires: Option<&str>) -> Value {
+        let mut properties = serde_json::Map::new();
+        properties.insert(name_key.to_string(), Value::String(name.to_string()));
+        if let Some(expires) = expires {
+            properties.insert(
+                "expiration_datetime".to_string(),
+                Value::String(expires.to_string()),
+            );
+        }
+        serde_json::json!({
+            "type": "Feature",
+            "properties": Value::Object(properties),
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[-80.0, 43.0], [-79.0, 43.0], [-79.0, 44.0], [-80.0, 44.0], [-80.0, 43.0]]]
+            }
+        })
+    }
+
+    #[test]
+    fn flood_alert_gate_requires_active_flood_polygon_at_point() {
+        let now = crate::api::parse_ts("2026-12-14T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let future = Some("2026-12-14T13:00:00Z");
+        let active = vec![flood_alert_feature("alert_name_en", "Flood Warning", future)];
+        assert!(features_have_active_flood_alert(&active, 43.65, -79.38, now));
+        assert!(!features_have_active_flood_alert(&active, 44.5, -79.5, now));
+
+        let french = vec![flood_alert_feature(
+            "alert_short_name_fr",
+            "Avertissement d'inondation",
+            future,
+        )];
+        assert!(features_have_active_flood_alert(&french, 43.65, -79.38, now));
+
+        let upper = vec![flood_alert_feature("alert_name_en", "FLOOD WATCH", future)];
+        assert!(features_have_active_flood_alert(&upper, 43.65, -79.38, now));
+
+        let other = vec![flood_alert_feature(
+            "alert_name_en",
+            "Special weather statement",
+            future,
+        )];
+        assert!(!features_have_active_flood_alert(&other, 43.65, -79.38, now));
+
+        let expired = vec![flood_alert_feature(
+            "alert_name_en",
+            "Flood Warning",
+            Some("2026-12-14T12:00:00Z"),
+        )];
+        assert!(!features_have_active_flood_alert(&expired, 43.65, -79.38, now));
+
+        let mut polygonless = flood_alert_feature("alert_name_en", "Flood Warning", future);
+        polygonless["geometry"] = Value::Null;
+        assert!(!features_have_active_flood_alert(&[polygonless], 43.65, -79.38, now));
     }
 
     #[test]
