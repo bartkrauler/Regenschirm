@@ -5,8 +5,8 @@
 //! with a targeted scanner — no XML dependency), CAP weather warnings
 //! from the Atom feed (Finnish or English selected by UI language), and the
 //! 5-minute FMI rain-radar composite from the public S3 GeoTIFF bucket
-//! (ETRS-TM35FIN, decoded with a small LZW TIFF decoder; the evaluation-only
-//! WMS is not used). FMI CAP flood warnings gate the Syke river gauges.
+//! (ETRS-TM35FIN, decoded with the shared GeoTIFF decoder; the evaluation-only
+//! WMS is not used).
 
 use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, HistoryHandler, RadarHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
@@ -703,39 +703,6 @@ fn alerts_from_cap(feed: &str, lat: f64, lon: f64) -> Vec<crate::api::Alert> {
     alerts_from_cap_lang(feed, lat, lon, cap_prefer_for(crate::i18n::lang()))
 }
 
-/// True when an active, non-cancelled CAP entry with a flood-related event or
-/// headline covers the point with a polygon that has not expired.
-fn cap_has_active_flood_alert(xml: &str, lat: f64, lon: f64, now: DateTime<Utc>) -> bool {
-    parse_cap_feed(xml).into_iter().any(|(_, _, infos)| {
-        let polys = cap_polys(&infos);
-        if polys.is_empty() || !crate::warning_map::point_in_polys(lat, lon, &polys) {
-            return false;
-        }
-        infos.iter().any(|info| {
-            let active = match info.expires.as_deref() {
-                Some(expires) => crate::api::parse_ts(expires)
-                    .is_none_or(|ts| ts.with_timezone(&Utc) > now),
-                None => true,
-            };
-            if !active {
-                return false;
-            }
-            [info.event.as_deref(), info.headline.as_deref()]
-                .into_iter()
-                .flatten()
-                .any(|text| {
-                    let lower = text.to_lowercase();
-                    lower.contains("flood") || lower.contains("tulva") || lower.contains("vesistö")
-                })
-        })
-    })
-}
-
-pub(crate) fn has_active_flood_alert(lat: f64, lon: f64) -> ApiResult<bool> {
-    let feed = fetch_cap()?;
-    Ok(cap_has_active_flood_alert(&feed, lat, lon, Utc::now()))
-}
-
 pub fn alerts(lat: f64, lon: f64) -> ApiResult<crate::api::AlertsResponse> {
     let feed = fetch_cap()?;
     Ok(crate::api::AlertsResponse {
@@ -871,145 +838,6 @@ const FMI_RADAR_SUFFIX: &str = "_composite_cappi_600_rate_finradfast_qc.tif";
 const FMI_RADAR_FRAMES: usize = 12;
 const MAX_GEOTIFF_PIXELS: u64 = 4096 * 4096;
 
-fn le_u16(buf: &[u8], pos: usize) -> Option<u16> {
-    let bytes = buf.get(pos..pos.checked_add(2)?)?;
-    Some(u16::from_le_bytes([bytes[0], bytes[1]]))
-}
-
-fn le_u32(buf: &[u8], pos: usize) -> Option<u32> {
-    let bytes = buf.get(pos..pos.checked_add(4)?)?;
-    Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-}
-
-fn le_f64(buf: &[u8], pos: usize) -> Option<f64> {
-    let bytes = buf.get(pos..pos.checked_add(8)?)?;
-    Some(f64::from_le_bytes(bytes.try_into().ok()?))
-}
-
-fn tiff_type_size(typ: u16) -> Option<usize> {
-    match typ {
-        1 | 2 | 6 | 7 => Some(1),
-        3 | 8 => Some(2),
-        4 | 9 | 11 | 13 => Some(4),
-        5 | 10 | 12 => Some(8),
-        _ => None,
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct TiffEntry {
-    tag: u16,
-    typ: u16,
-    count: u32,
-    data_pos: usize,
-}
-
-/// TIFF 6.0 MSB-first LZW with early change (+1 code width), bounded by
-/// `expected` output bytes so a hostile file cannot inflate past the tile.
-fn decode_tiff_lzw(input: &[u8], expected: usize) -> Option<Vec<u8>> {
-    if expected == 0 {
-        return Some(Vec::new());
-    }
-    let total_bits = input.len().checked_mul(8)?;
-    let mut prefix = vec![0u16; 4096];
-    let mut suffix = vec![0u8; 4096];
-    let mut scratch = Vec::with_capacity(4096);
-    let mut out = Vec::with_capacity(expected.min(1_048_576));
-    let mut bit_pos = 0usize;
-    let mut code_size = 9u8;
-    let mut table_len = 258u16;
-    let mut prev: Option<u16> = None;
-    let read_code = |bit_pos: usize, width: u8| -> u16 {
-        let mut code = 0u16;
-        for i in 0..width as usize {
-            let pos = bit_pos + i;
-            let bit = input
-                .get(pos / 8)
-                .map_or(0, |byte| (byte >> (7 - pos % 8)) & 1);
-            code = (code << 1) | bit as u16;
-        }
-        code
-    };
-    loop {
-        if bit_pos.checked_add(code_size as usize)? > total_bits {
-            return None;
-        }
-        let code = read_code(bit_pos, code_size);
-        bit_pos += code_size as usize;
-        if code == 257 {
-            break;
-        }
-        if code == 256 {
-            table_len = 258;
-            code_size = 9;
-            prev = None;
-            continue;
-        }
-        if code >= 4096 {
-            return None;
-        }
-        scratch.clear();
-        let first_byte;
-        if code < table_len {
-            let mut cur = code;
-            if cur >= 256 {
-                while cur >= 256 {
-                    if cur >= table_len || cur >= 4096 {
-                        return None;
-                    }
-                    scratch.push(suffix[cur as usize]);
-                    cur = prefix[cur as usize];
-                }
-            }
-            first_byte = cur as u8;
-            scratch.push(first_byte);
-            if out.len().checked_add(scratch.len())? > expected {
-                return None;
-            }
-            for &byte in scratch.iter().rev() {
-                out.push(byte);
-            }
-        } else if code == table_len {
-            // KwKwK: the new entry is the previous string plus its first byte.
-            let p = prev?;
-            let mut cur = p;
-            if cur >= table_len || cur >= 4096 {
-                return None;
-            }
-            while cur >= 256 {
-                scratch.push(suffix[cur as usize]);
-                cur = prefix[cur as usize];
-                if cur >= table_len || cur >= 4096 {
-                    return None;
-                }
-            }
-            first_byte = cur as u8;
-            scratch.push(first_byte);
-            if out.len().checked_add(scratch.len() + 1)? > expected {
-                return None;
-            }
-            for &byte in scratch.iter().rev() {
-                out.push(byte);
-            }
-            out.push(first_byte);
-        } else {
-            return None;
-        }
-        if let Some(p) = prev
-            && table_len < 4096
-        {
-            prefix[table_len as usize] = p;
-            suffix[table_len as usize] = first_byte;
-            table_len += 1;
-            if table_len == (1 << code_size) - 1 && code_size < 12 {
-                code_size += 1;
-            }
-        }
-        prev = Some(code);
-    }
-    (out.len() == expected).then_some(out)
-}
-
 #[derive(Debug, Clone)]
 struct FmiRadarGeoTiff {
     width: u32,
@@ -1022,220 +850,16 @@ struct FmiRadarGeoTiff {
 }
 
 fn parse_fmi_radar_geotiff(bytes: &[u8]) -> Option<FmiRadarGeoTiff> {
-    if bytes.len() < 8 || &bytes[0..2] != b"II" || le_u16(bytes, 2)? != 42 {
-        return None;
-    }
-    let ifd = usize::try_from(le_u32(bytes, 4)?).ok()?;
-    let count = le_u16(bytes, ifd)? as usize;
-    let entries_end = ifd
-        .checked_add(2)?
-        .checked_add(count.checked_mul(12)?)?
-        .checked_add(4)?;
-    if entries_end > bytes.len() {
-        return None;
-    }
-    let mut entries: Vec<TiffEntry> = Vec::with_capacity(count);
-    for i in 0..count {
-        let off = ifd + 2 + i * 12;
-        let tag = le_u16(bytes, off)?;
-        let typ = le_u16(bytes, off + 2)?;
-        let cnt = le_u32(bytes, off + 4)?;
-        let size = tiff_type_size(typ)?;
-        let cnt_usize = usize::try_from(cnt).ok()?;
-        let total = cnt_usize.checked_mul(size)?;
-        let data_pos = if total <= 4 {
-            if off.checked_add(8)?.checked_add(total)? > bytes.len() {
-                return None;
-            }
-            off + 8
-        } else {
-            let ptr = usize::try_from(le_u32(bytes, off + 8)?).ok()?;
-            if ptr.checked_add(total)? > bytes.len() {
-                return None;
-            }
-            ptr
-        };
-        entries.push(TiffEntry { tag, typ, count: cnt, data_pos });
-    }
-    let entry = |tag: u16| entries.iter().find(|e| e.tag == tag).copied();
-    let u32s = |tag: u16| -> Option<Vec<u32>> {
-        let e = entry(tag)?;
-        let n = usize::try_from(e.count).ok()?;
-        let mut out = Vec::with_capacity(n);
-        match e.typ {
-            1 => {
-                for i in 0..n {
-                    out.push(*bytes.get(e.data_pos + i)? as u32);
-                }
-            }
-            3 => {
-                for i in 0..n {
-                    out.push(le_u16(bytes, e.data_pos + i * 2)? as u32);
-                }
-            }
-            4 => {
-                for i in 0..n {
-                    out.push(le_u32(bytes, e.data_pos + i * 4)?);
-                }
-            }
-            _ => return None,
-        }
-        Some(out)
-    };
-    let f64s = |tag: u16| -> Option<Vec<f64>> {
-        let e = entry(tag)?;
-        let n = usize::try_from(e.count).ok()?;
-        let mut out = Vec::with_capacity(n);
-        match e.typ {
-            12 => {
-                for i in 0..n {
-                    out.push(le_f64(bytes, e.data_pos + i * 8)?);
-                }
-            }
-            11 => {
-                for i in 0..n {
-                    let raw = bytes.get(e.data_pos + i * 4..e.data_pos + i * 4 + 4)?;
-                    out.push(f32::from_le_bytes(raw.try_into().ok()?) as f64);
-                }
-            }
-            _ => return None,
-        }
-        Some(out)
-    };
-
-    let width = *u32s(256)?.first()?;
-    let height = *u32s(257)?.first()?;
-    let bits = u32s(258)?;
-    if bits.is_empty() || bits.iter().any(|&b| b != 32) {
-        return None;
-    }
-    let samples = u32s(277).and_then(|v| v.first().copied()).unwrap_or(1);
-    if samples != 1 {
-        return None;
-    }
-    if let Some(format) = u32s(339)
-        && format.iter().any(|&f| f != 1 && f != 2)
-    {
-        return None;
-    }
-    if u32s(317).and_then(|v| v.first().copied()).unwrap_or(1) != 1 {
-        return None;
-    }
-    if u32s(284).and_then(|v| v.first().copied()).unwrap_or(1) != 1 {
-        return None;
-    }
-    let compression = u32s(259).and_then(|v| v.first().copied()).unwrap_or(1);
-    if !matches!(compression, 1 | 5) {
-        return None;
-    }
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let total_pixels = (width as u64).checked_mul(height as u64)?;
-    if total_pixels > MAX_GEOTIFF_PIXELS {
-        return None;
-    }
-    let total_usize = usize::try_from(total_pixels).ok()?;
-    let scale = f64s(33550)?;
-    let tie = f64s(33922)?;
-    if scale.len() < 2 || tie.len() < 5 {
-        return None;
-    }
-    let e0 = tie[3];
-    let n1 = tie[4];
-    let e1 = e0 + width as f64 * scale[0];
-    let n0 = n1 - height as f64 * scale[1];
-    if !e0.is_finite()
-        || !e1.is_finite()
-        || !n0.is_finite()
-        || !n1.is_finite()
-        || e1 <= e0
-        || n1 <= n0
-    {
-        return None;
-    }
-    let decode_chunk = |chunk: &[u8], expected: usize| -> Option<Vec<u8>> {
-        match compression {
-            1 => (chunk.len() == expected).then(|| chunk.to_vec()),
-            5 => decode_tiff_lzw(chunk, expected),
-            _ => None,
-        }
-    };
-    let mut rates = vec![0i32; total_usize];
-    let tiled = entry(324).is_some() || entry(322).is_some();
-    if tiled {
-        let tile_w = *u32s(322)?.first()?;
-        let tile_h = *u32s(323)?.first()?;
-        if tile_w == 0 || tile_h == 0 {
-            return None;
-        }
-        let tile_pixels = (tile_w as u64).checked_mul(tile_h as u64)?;
-        if tile_pixels > MAX_GEOTIFF_PIXELS {
-            return None;
-        }
-        let expected = usize::try_from(tile_pixels.checked_mul(4)?).ok()?;
-        let offsets = u32s(324)?;
-        let counts = u32s(325)?;
-        let across = (width as u64).div_ceil(tile_w as u64);
-        let down = (height as u64).div_ceil(tile_h as u64);
-        let needed = usize::try_from(across.checked_mul(down)?).ok()?;
-        if offsets.len() < needed || counts.len() < needed {
-            return None;
-        }
-        for ty in 0..down {
-            for tx in 0..across {
-                let idx = usize::try_from(ty * across + tx).ok()?;
-                let off = usize::try_from(offsets[idx]).ok()?;
-                let len = usize::try_from(counts[idx]).ok()?;
-                let chunk = bytes.get(off..off.checked_add(len)?)?;
-                let raw = decode_chunk(chunk, expected)?;
-                for row in 0..tile_h as u64 {
-                    let y = ty * tile_h as u64 + row;
-                    if y >= height as u64 {
-                        break;
-                    }
-                    for col in 0..tile_w as u64 {
-                        let x = tx * tile_w as u64 + col;
-                        if x >= width as u64 {
-                            break;
-                        }
-                        let si = usize::try_from((row * tile_w as u64 + col) * 4).ok()?;
-                        let raw4 = raw.get(si..si + 4)?;
-                        let value = i32::from_le_bytes(raw4.try_into().ok()?);
-                        rates[y as usize * width as usize + x as usize] = value;
-                    }
-                }
-            }
-        }
-    } else {
-        let offsets = u32s(273)?;
-        let counts = u32s(279)?;
-        let rows_per_strip = u32s(278)
-            .and_then(|v| v.first().copied())
-            .unwrap_or(height)
-            .max(1);
-        let strips = (height as u64).div_ceil(rows_per_strip as u64);
-        let needed = usize::try_from(strips).ok()?;
-        if offsets.len() < needed || counts.len() < needed {
-            return None;
-        }
-        for s in 0..needed {
-            let first_row = s as u64 * rows_per_strip as u64;
-            let rows = (height as u64 - first_row).min(rows_per_strip as u64);
-            let expected = usize::try_from(rows.checked_mul(width as u64)?.checked_mul(4)?).ok()?;
-            let off = usize::try_from(offsets[s]).ok()?;
-            let len = usize::try_from(counts[s]).ok()?;
-            let chunk = bytes.get(off..off.checked_add(len)?)?;
-            let raw = decode_chunk(chunk, expected)?;
-            let values = expected / 4;
-            let base = first_row as usize * width as usize;
-            for i in 0..values {
-                let raw4 = raw.get(i * 4..i * 4 + 4)?;
-                rates[base + i] = i32::from_le_bytes(raw4.try_into().ok()?);
-            }
-        }
-    }
-    Some(FmiRadarGeoTiff { width, height, e0, e1, n0, n1, rates })
+    let grid = crate::geotiff::decode_i32_geotiff(bytes, MAX_GEOTIFF_PIXELS).ok()?;
+    Some(FmiRadarGeoTiff {
+        width: grid.width as u32,
+        height: grid.height as u32,
+        e0: grid.west,
+        e1: grid.east,
+        n0: grid.south,
+        n1: grid.north,
+        rates: grid.values,
+    })
 }
 
 /// S3 ListObjectsV2 XML -> chronologically sorted `(YYYYMMDDHHMM, key)` pairs
@@ -1569,73 +1193,6 @@ mod tests {
         );
     }
 
-    fn flood_feed(event: &str, expires: &str, msg_type: &str) -> String {
-        format!(
-            r#"<feed><entry>
-<identifier>flood-test</identifier>
-<msgType>{msg_type}</msgType>
-<info>
-<language>en-GB</language>
-<event>{event}</event>
-<headline>{event}</headline>
-<severity>Moderate</severity>
-<expires>{expires}</expires>
-<area><areaDesc>Test</areaDesc><polygon>59,24 61,24 61,26 59,26</polygon></area>
-</info>
-</entry></feed>"#
-        )
-    }
-
-    #[test]
-    fn cap_flood_gate_matches_active_polygon_in_both_languages() {
-        let now = crate::api::parse_ts("2027-01-02T00:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
-        let future = "2099-01-02T00:00:00Z";
-        assert!(cap_has_active_flood_alert(
-            &flood_feed("Flood warning", future, "Alert"),
-            60.0,
-            25.0,
-            now,
-        ));
-        assert!(cap_has_active_flood_alert(
-            &flood_feed("Tulvavaroitus", future, "Alert"),
-            60.0,
-            25.0,
-            now,
-        ));
-        assert!(cap_has_active_flood_alert(
-            &flood_feed("Vesistötulva", future, "Alert"),
-            60.0,
-            25.0,
-            now,
-        ));
-        assert!(!cap_has_active_flood_alert(
-            &flood_feed("Flood warning", future, "Alert"),
-            50.0,
-            10.0,
-            now,
-        ));
-        assert!(!cap_has_active_flood_alert(
-            &flood_feed("Flood warning", "2000-01-01T00:00:00Z", "Alert"),
-            60.0,
-            25.0,
-            now,
-        ));
-        assert!(!cap_has_active_flood_alert(
-            &flood_feed("Flood warning", future, "Cancel"),
-            60.0,
-            25.0,
-            now,
-        ));
-        assert!(!cap_has_active_flood_alert(
-            &flood_feed("Wind warning", future, "Alert"),
-            60.0,
-            25.0,
-            now,
-        ));
-    }
-
     #[test]
     fn s3_listing_filters_and_sorts_geotiff_radar_keys() {
         let xml = r#"<ListBucketResult>
@@ -1657,104 +1214,24 @@ mod tests {
         assert_eq!(radar_stamp_iso("bad"), None);
     }
 
-    struct BitWriter {
-        bytes: Vec<u8>,
-        bit_len: usize,
+    fn le_u16(buf: &[u8], pos: usize) -> Option<u16> {
+        let bytes = buf.get(pos..pos.checked_add(2)?)?;
+        Some(u16::from_le_bytes([bytes[0], bytes[1]]))
     }
 
-    impl BitWriter {
-        fn new() -> Self {
-            Self { bytes: Vec::new(), bit_len: 0 }
-        }
-        fn write(&mut self, code: u16, width: u8) {
-            for i in (0..width).rev() {
-                if self.bit_len.is_multiple_of(8) {
-                    self.bytes.push(0);
-                }
-                if (code >> i) & 1 != 0 {
-                    let idx = self.bytes.len() - 1;
-                    self.bytes[idx] |= 1 << (7 - self.bit_len % 8);
-                }
-                self.bit_len += 1;
-            }
-        }
-        fn finish(self) -> Vec<u8> {
-            self.bytes
-        }
+    fn le_u32(buf: &[u8], pos: usize) -> Option<u32> {
+        let bytes = buf.get(pos..pos.checked_add(4)?)?;
+        Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 
-    /// Minimal TIFF 6.0 LZW encoder for round-trip tests (early-change widths).
-    fn encode_tiff_lzw(data: &[u8], clear_every: Option<usize>) -> Vec<u8> {
-        let mut writer = BitWriter::new();
-        let mut code_size = 9u8;
-        let mut next_code = 258u16;
-        let mut table: std::collections::HashMap<Vec<u8>, u16> =
-            std::collections::HashMap::new();
-        let mut emitted = 0usize;
-        writer.write(256, code_size);
-        if data.is_empty() {
-            writer.write(257, code_size);
-            return writer.finish();
+    fn tiff_type_size(typ: u16) -> Option<usize> {
+        match typ {
+            1 | 2 | 6 | 7 => Some(1),
+            3 | 8 => Some(2),
+            4 | 9 | 11 | 13 => Some(4),
+            5 | 10 | 12 => Some(8),
+            _ => None,
         }
-        let mut w = vec![data[0]];
-        for &b in &data[1..] {
-            let mut wb = w.clone();
-            wb.push(b);
-            if table.contains_key(&wb) {
-                w = wb;
-                continue;
-            }
-            let code = if w.len() == 1 { w[0] as u16 } else { table[&w] };
-            writer.write(code, code_size);
-            emitted += 1;
-            if next_code < 4096 {
-                table.insert(wb, next_code);
-                next_code += 1;
-                if next_code == (1 << code_size) && code_size < 12 {
-                    code_size += 1;
-                }
-            }
-            if clear_every.is_some_and(|limit| emitted >= limit) {
-                writer.write(256, code_size);
-                emitted = 0;
-                table.clear();
-                next_code = 258;
-                code_size = 9;
-            }
-            w = vec![b];
-        }
-        let code = if w.len() == 1 { w[0] as u16 } else { table[&w] };
-        writer.write(code, code_size);
-        writer.write(257, code_size);
-        writer.finish()
-    }
-
-    #[test]
-    fn tiff_lzw_round_trips_clear_kwkwk_and_width_growth() {
-        let kwkwk = vec![b'A'; 7];
-        let encoded = encode_tiff_lzw(&kwkwk, None);
-        assert_eq!(decode_tiff_lzw(&encoded, kwkwk.len()).unwrap(), kwkwk);
-
-        let data: Vec<u8> = (0..900)
-            .map(|i| ((i * 73 + (i / 7) * 19) % 251) as u8)
-            .collect();
-        let with_clear = encode_tiff_lzw(&data, Some(70));
-        assert_eq!(decode_tiff_lzw(&with_clear, data.len()).unwrap(), data);
-        let grown = encode_tiff_lzw(&data, None);
-        assert_eq!(decode_tiff_lzw(&grown, data.len()).unwrap(), data);
-
-        assert!(decode_tiff_lzw(&[], 4).is_none());
-        let small = encode_tiff_lzw(b"hello world", None);
-        assert!(decode_tiff_lzw(&small, 5).is_none());
-        assert!(decode_tiff_lzw(&small[..small.len() / 2], 11).is_none());
-        let mut invalid = BitWriter::new();
-        invalid.write(256, 9);
-        invalid.write(300, 9);
-        assert!(decode_tiff_lzw(&invalid.finish(), 1).is_none());
-        let mut no_prev = BitWriter::new();
-        no_prev.write(256, 9);
-        no_prev.write(258, 9);
-        assert!(decode_tiff_lzw(&no_prev.finish(), 1).is_none());
     }
 
     fn tiff_tag(tag: u16, typ: u16, payload: Vec<u8>) -> (u16, u16, u32, Vec<u8>) {
@@ -1791,7 +1268,7 @@ mod tests {
                             raw.extend_from_slice(&value.to_le_bytes());
                         }
                     }
-                    let chunk = if lzw { encode_tiff_lzw(&raw, None) } else { raw };
+                    let chunk = if lzw { crate::geotiff::encode_tiff_lzw(&raw, None) } else { raw };
                     offsets.push((8 + data.len()) as u32);
                     counts.push(chunk.len() as u32);
                     data.extend_from_slice(&chunk);
@@ -1799,7 +1276,7 @@ mod tests {
             }
         } else {
             let raw: Vec<u8> = rates.iter().flat_map(|v| v.to_le_bytes()).collect();
-            let chunk = if lzw { encode_tiff_lzw(&raw, None) } else { raw };
+            let chunk = if lzw { crate::geotiff::encode_tiff_lzw(&raw, None) } else { raw };
             offsets.push(8);
             counts.push(chunk.len() as u32);
             data.extend_from_slice(&chunk);
