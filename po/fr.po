@@ -1802,6 +1802,15 @@ msgstr "Vent (NDFD)"
 msgid "Precipitation (NDFD)"
 msgstr "Précipitations (NDFD)"
 
+msgid "Temperature (INCA)"
+msgstr "Température (INCA)"
+
+msgid "Wind (INCA)"
+msgstr "Vent (INCA)"
+
+msgid "Precipitation (INCA)"
+msgstr "Précipitations (INCA)"
+
 msgid "+{h} h"
 msgstr "+{h} h"
 
@@ -1870,6 +1879,15 @@ msgstr "Précipitations totales prévues sur les 3 heures précédentes (échell
 
 msgid "Forecast total precipitation over the preceding 6 hours"
 msgstr "Précipitations totales prévues sur les 6 heures précédentes"
+
+msgid "Forecast 10 m wind speed"
+msgstr "Vitesse du vent prévue à 10 m"
+
+msgid "15-minute precipitation total"
+msgstr "Cumul de précipitations 15 min"
+
+msgid "Forecast total precipitation over the preceding 15 minutes"
+msgstr "Précipitations totales prévues sur les 15 minutes précédentes"
 
 msgid "Accumulated since model run start"
 msgstr "Cumul depuis le début du cycle du modèle"

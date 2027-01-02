@@ -1802,6 +1802,15 @@ msgstr "Tuuli (NDFD)"
 msgid "Precipitation (NDFD)"
 msgstr "Sade (NDFD)"
 
+msgid "Temperature (INCA)"
+msgstr "Lämpötila (INCA)"
+
+msgid "Wind (INCA)"
+msgstr "Tuuli (INCA)"
+
+msgid "Precipitation (INCA)"
+msgstr "Sade (INCA)"
+
 msgid "+{h} h"
 msgstr "+{h} h"
 
@@ -1870,6 +1879,15 @@ msgstr "Ennustettu kokonaissademäärä edellisiltä 3 tunnilta (LAWA-asteikko)"
 
 msgid "Forecast total precipitation over the preceding 6 hours"
 msgstr "Ennustettu kokonaissademäärä edellisiltä 6 tunnilta"
+
+msgid "Forecast 10 m wind speed"
+msgstr "Ennustettu tuulennopeus 10 m korkeudella"
+
+msgid "15-minute precipitation total"
+msgstr "15 minuutin sademäärä"
+
+msgid "Forecast total precipitation over the preceding 15 minutes"
+msgstr "Ennustettu kokonaissademäärä edellisiltä 15 minuutilta"
 
 msgid "Accumulated since model run start"
 msgstr "Kertynyt malliajon alusta"

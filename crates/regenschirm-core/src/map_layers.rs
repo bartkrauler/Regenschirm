@@ -22,6 +22,7 @@
 use crate::api::{get_bytes_url, get_bytes_url_timeout, parse_ts, ApiResult};
 use crate::provider::ProviderId;
 use chrono::{DateTime, Duration, FixedOffset, Timelike, Utc};
+use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration as StdDuration, Instant as StdInstant};
@@ -112,6 +113,12 @@ const ECCC_BASE: &str = "https://geo.weather.gc.ca/geomet";
 const GIBS_BASE: &str = "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi";
 const NOWCOAST_SAT_BASE: &str = "https://nowcoast.noaa.gov/geoserver/observations/satellite/wms";
 const NDFD_BASE: &str = "https://digital.weather.gov/ndfd/wms";
+const GEOSPHERE_INCA_BASE: &str = "https://dataset.api.hub.geosphere.at/v1/grid/forecast/nowcast-v1-15min-1km";
+const GEOSPHERE_INCA_LAT_MIN: f64 = 45.55;
+const GEOSPHERE_INCA_LAT_MAX: f64 = 49.43;
+const GEOSPHERE_INCA_LON_MIN: f64 = 8.15;
+const GEOSPHERE_INCA_LON_MAX: f64 = 17.69;
+const GEOSPHERE_INCA_BODY_LIMIT: u64 = 8 * 1024 * 1024;
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
 const MAX_CAPABILITIES_SLOTS: usize = 512;
 const CAPABILITIES_TTL: StdDuration = StdDuration::from_secs(15 * 60);
@@ -290,6 +297,60 @@ const NDFD_PRECIP_STOPS: &[LegendStop] = &[
     LegendStop { color_hex: "#987BCD", label: "230" },
 ];
 
+macro_rules! geosphere_ramp {
+    ($stops:ident, $ramp:ident, [$(($value:expr, $hex:literal, $label:literal)),+ $(,)?]) => {
+        const $stops: &[LegendStop] = &[
+            $(LegendStop { color_hex: $hex, label: $label }),+
+        ];
+        const $ramp: &[(f64, &str)] = &[
+            $(($value, $hex)),+
+        ];
+    };
+}
+
+// GeoSphere INCA 1 km ramps; legend stops and rasterizer thresholds share one
+// table so the colors cannot drift apart.
+geosphere_ramp!(GEOSPHERE_TEMP_STOPS, GEOSPHERE_TEMP_RAMP, [
+    (-20.0, "#4B0082", "<-20"),
+    (-15.0, "#1E40AF", ""),
+    (-10.0, "#2563EB", "-10"),
+    (-5.0, "#0EA5E9", ""),
+    (0.0, "#22C55E", "0"),
+    (5.0, "#A3E635", ""),
+    (10.0, "#FDE047", "10"),
+    (15.0, "#FBBF24", ""),
+    (20.0, "#F97316", "20"),
+    (25.0, "#EF4444", ""),
+    (30.0, "#B91C1C", "30"),
+    (35.0, "#7F1D1D", ">=35"),
+]);
+
+geosphere_ramp!(GEOSPHERE_WIND_STOPS, GEOSPHERE_WIND_RAMP, [
+    (0.0, "#E0F2FE", "0"),
+    (10.0, "#7DD3FC", ""),
+    (20.0, "#38BDF8", "20"),
+    (30.0, "#22C55E", ""),
+    (40.0, "#A3E635", "40"),
+    (50.0, "#FDE047", ""),
+    (60.0, "#F59E0B", "60"),
+    (70.0, "#F97316", ""),
+    (80.0, "#EF4444", "80"),
+    (90.0, "#B91C1C", ""),
+    (100.0, "#7F1D1D", "100"),
+    (110.0, "#4C0519", ">=110"),
+]);
+
+geosphere_ramp!(GEOSPHERE_PRECIP_STOPS, GEOSPHERE_PRECIP_RAMP, [
+    (0.1, "#A7F3D0", "0.1"),
+    (0.5, "#4ADE80", "0.5"),
+    (1.0, "#FDE047", "1"),
+    (2.0, "#FACC15", "2"),
+    (5.0, "#FB923C", "5"),
+    (10.0, "#EF4444", "10"),
+    (20.0, "#A855F7", "20"),
+    (40.0, "#7E22CE", ">=40"),
+]);
+
 const SATELLITE_LEGEND: MapLayerLegend = MapLayerLegend {
     style: MapLayerLegendStyle::Qualitative,
     unit: "",
@@ -403,6 +464,82 @@ const NDFD_PRECIP_LEGEND: MapLayerLegend = MapLayerLegend {
     description_key: "Forecast total precipitation over the preceding 6 hours",
     stops: NDFD_PRECIP_STOPS,
 };
+
+const GEOSPHERE_TEMP_LEGEND: MapLayerLegend = MapLayerLegend {
+    style: MapLayerLegendStyle::ColorScale,
+    unit: "°C",
+    period_key: "2 m air temperature",
+    description_key: "Forecast air temperature at 2 m above ground",
+    stops: GEOSPHERE_TEMP_STOPS,
+};
+
+const GEOSPHERE_WIND_LEGEND: MapLayerLegend = MapLayerLegend {
+    style: MapLayerLegendStyle::ColorScale,
+    unit: "km/h",
+    period_key: "10 m wind",
+    description_key: "Forecast 10 m wind speed",
+    stops: GEOSPHERE_WIND_STOPS,
+};
+
+const GEOSPHERE_PRECIP_LEGEND: MapLayerLegend = MapLayerLegend {
+    style: MapLayerLegendStyle::ColorScale,
+    unit: "mm / 15 min",
+    period_key: "15-minute precipitation total",
+    description_key: "Forecast total precipitation over the preceding 15 minutes",
+    stops: GEOSPHERE_PRECIP_STOPS,
+};
+
+pub const GEOSPHERE_TEMP: MapLayer = MapLayer {
+    id: "model-temp",
+    title_key: "Temperature (INCA)",
+    attribution: "GeoSphere Austria (CC BY 4.0)",
+    kind: MapLayerKind::Temperature,
+    legend: GEOSPHERE_TEMP_LEGEND,
+    endpoint: GEOSPHERE_INCA_BASE,
+    layer: "t2m",
+    style: "inca-temp",
+    mercator_bbox: false,
+    supports_time: true,
+    step_hours: 1,
+    max_hours: 3,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
+pub const GEOSPHERE_WIND: MapLayer = MapLayer {
+    id: "model-wind",
+    title_key: "Wind (INCA)",
+    attribution: "GeoSphere Austria (CC BY 4.0)",
+    kind: MapLayerKind::Wind,
+    legend: GEOSPHERE_WIND_LEGEND,
+    endpoint: GEOSPHERE_INCA_BASE,
+    layer: "ff",
+    style: "inca-wind",
+    mercator_bbox: false,
+    supports_time: true,
+    step_hours: 1,
+    max_hours: 3,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
+pub const GEOSPHERE_PRECIP: MapLayer = MapLayer {
+    id: "model-precip",
+    title_key: "Precipitation (INCA)",
+    attribution: "GeoSphere Austria (CC BY 4.0)",
+    kind: MapLayerKind::Precipitation,
+    legend: GEOSPHERE_PRECIP_LEGEND,
+    endpoint: GEOSPHERE_INCA_BASE,
+    layer: "rr",
+    style: "inca-precip",
+    mercator_bbox: false,
+    supports_time: true,
+    step_hours: 1,
+    max_hours: 3,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
 pub const SATELLITE: MapLayer = MapLayer {
     id: "satellite",
     title_key: "Satellite",
@@ -675,6 +812,7 @@ fn nws_layers(lat: f64, lon: f64) -> &'static [MapLayer] {
 const DWD_LAYERS: [MapLayer; 4] = [SATELLITE, DWD_TEMP, DWD_WIND, DWD_PRECIP];
 const ECCC_LAYERS_EAST: [MapLayer; 4] = [ECCC_SATELLITE_EAST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
 const ECCC_LAYERS_WEST: [MapLayer; 4] = [ECCC_SATELLITE_WEST, ECCC_TEMP, ECCC_WIND, ECCC_PRECIP];
+const GEOSPHERE_LAYERS: [MapLayer; 3] = [GEOSPHERE_TEMP, GEOSPHERE_WIND, GEOSPHERE_PRECIP];
 
 /// Layers the active provider can serve for this place.
 pub fn layers(lat: f64, lon: f64) -> &'static [MapLayer] {
@@ -683,6 +821,7 @@ pub fn layers(lat: f64, lon: f64) -> &'static [MapLayer] {
         // Midpoint between GOES-East 75°W and GOES-West 137°W; both cover
         // Alberta/Saskatchewan.
         ProviderId::Eccc => if lon < -105.0 { &ECCC_LAYERS_WEST } else { &ECCC_LAYERS_EAST },
+        ProviderId::GeoSphere => &GEOSPHERE_LAYERS,
         ProviderId::Jma => &JMA_LAYERS,
         ProviderId::Nws => nws_layers(lat, lon),
         _ => &[],
@@ -878,6 +1017,25 @@ fn parse_time_values(content: &str, times: &mut Vec<DateTime<Utc>>) {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct GeosphereIncaMetadata {
+    #[serde(default)]
+    last_forecast_reftime: Option<String>,
+    #[serde(default)]
+    forecast_length: Option<i64>,
+}
+
+/// Parse the GeoSphere nowcast metadata JSON into 15-minute forecast slots.
+fn parse_geosphere_inca_capabilities(body: &str) -> Option<LayerTimeCapabilities> {
+    let meta: GeosphereIncaMetadata = serde_json::from_str(body).ok()?;
+    let reference = parse_ts(meta.last_forecast_reftime.as_deref()?)?.with_timezone(&Utc);
+    let length = meta.forecast_length.unwrap_or(13).clamp(1, 64);
+    let times = (0..length)
+        .map(|i| reference + Duration::minutes(15 * i))
+        .collect();
+    Some(LayerTimeCapabilities { times, reference_time: Some(reference) })
+}
+
 /// Parse the forecast `time` values and model `reference_time` for one layer
 /// from a WMS `GetCapabilities` XML response.
 pub fn parse_layer_time_capabilities(
@@ -960,6 +1118,10 @@ fn capabilities_request(layer: &MapLayer) -> Option<(String, Vec<(&'static str, 
     if !layer.supports_time {
         return None;
     }
+    // GeoSphere INCA publishes one JSON metadata document for all parameters.
+    if layer.endpoint == GEOSPHERE_INCA_BASE {
+        return Some((format!("{GEOSPHERE_INCA_BASE}/metadata"), Vec::new()));
+    }
     // NDFD serves a 1.7 MB monolithic WMS 1.1.1 XML with custom vtit and no per-layer endpoint.
     if layer.endpoint == NDFD_BASE {
         return None;
@@ -978,11 +1140,19 @@ fn capabilities_request(layer: &MapLayer) -> Option<(String, Vec<(&'static str, 
     Some((format!("{base}/{}/wms", layer.layer), params))
 }
 
+fn capabilities_cache_name(layer: &MapLayer) -> &'static str {
+    if layer.endpoint == GEOSPHERE_INCA_BASE {
+        "nowcast"
+    } else {
+        layer.layer
+    }
+}
+
 /// Fresh cached capabilities for a layer, if any; never hits the network.
 pub fn cached_layer_time_capabilities(layer: &MapLayer) -> Option<LayerTimeCapabilities> {
     let (url, _) = capabilities_request(layer)?;
     let cache = capabilities_cache().lock().unwrap_or_else(|e| e.into_inner());
-    let entry = cache.get(&capabilities_cache_key(&url, layer.layer))?;
+    let entry = cache.get(&capabilities_cache_key(&url, capabilities_cache_name(layer)))?;
     if capabilities_fresh(entry) {
         entry.caps.clone()
     } else {
@@ -997,7 +1167,7 @@ pub fn cache_layer_time_capabilities(layer: &MapLayer, caps: LayerTimeCapabiliti
     };
     let mut cache = capabilities_cache().lock().unwrap_or_else(|e| e.into_inner());
     cache.insert(
-        capabilities_cache_key(&url, layer.layer),
+        capabilities_cache_key(&url, capabilities_cache_name(layer)),
         CachedCapabilities {
             caps: Some(caps),
             fetched_at: StdInstant::now(),
@@ -1009,7 +1179,7 @@ pub fn cache_layer_time_capabilities(layer: &MapLayer, caps: LayerTimeCapabiliti
 /// results and short negative-cache entries for failed requests.
 pub fn fetch_layer_time_capabilities(layer: &MapLayer) -> Option<LayerTimeCapabilities> {
     let (url, params) = capabilities_request(layer)?;
-    fetch_layer_time_capabilities_from(&url, &params, layer.layer)
+    fetch_layer_time_capabilities_from(&url, &params, capabilities_cache_name(layer))
 }
 
 fn store_capabilities_result(
@@ -1053,7 +1223,13 @@ fn fetch_layer_time_capabilities_from(
     let caps = get_bytes_url_timeout(url, params, CAPABILITIES_BODY_LIMIT, CAPABILITIES_TIMEOUT)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
-        .and_then(|xml| parse_layer_time_capabilities(&xml, layer_name));
+        .and_then(|body| {
+            if url.starts_with(GEOSPHERE_INCA_BASE) {
+                parse_geosphere_inca_capabilities(&body)
+            } else {
+                parse_layer_time_capabilities(&body, layer_name)
+            }
+        });
     store_capabilities_result(key, caps, started)
 }
 
@@ -1425,11 +1601,271 @@ fn request(layer: &MapLayer, bbox: &str, time_iso: Option<&str>) -> Vec<(&'stati
 /// even when the user's radar-coverage setting is 500 km. Static layers keep
 /// the full radar radius so the satellite overlay aligns with the radar.
 fn effective_radius_m(layer: &MapLayer, radar_radius_m: f64) -> f64 {
-    if layer.supports_time {
+    if layer.endpoint == GEOSPHERE_INCA_BASE {
+        radar_radius_m.clamp(5_000.0, 45_000.0)
+    } else if layer.supports_time {
         radar_radius_m.clamp(1_000.0, 110_000.0)
     } else {
         radar_radius_m
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct GeosphereIncaGrid {
+    #[serde(default)]
+    timestamps: Vec<String>,
+    #[serde(default)]
+    features: Vec<GeosphereIncaFeature>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeosphereIncaFeature {
+    #[serde(default)]
+    geometry: Option<GeosphereIncaGeometry>,
+    #[serde(default)]
+    properties: GeosphereIncaProps,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeosphereIncaGeometry {
+    #[serde(default)]
+    coordinates: Vec<f64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct GeosphereIncaProps {
+    #[serde(default)]
+    parameters: HashMap<String, GeosphereIncaParam>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeosphereIncaParam {
+    #[serde(default)]
+    data: Vec<Option<f64>>,
+}
+
+fn parse_geosphere_inca_grid(body: &str, layer_param: &str) -> ApiResult<Vec<(f64, f64, f64)>> {
+    let resp: GeosphereIncaGrid = serde_json::from_str(body)
+        .map_err(|e| format!("parse failed: {e}"))?;
+    if resp.timestamps.is_empty() {
+        return Err("GeoSphere INCA response had no timestamps".to_string());
+    }
+    let mut points = Vec::new();
+    for feature in &resp.features {
+        let Some(coords) = feature.geometry.as_ref().map(|g| g.coordinates.as_slice()) else {
+            continue;
+        };
+        if coords.len() < 2 {
+            continue;
+        }
+        let (lon, lat) = (coords[0], coords[1]);
+        let Some(value) = feature
+            .properties
+            .parameters
+            .get(layer_param)
+            .and_then(|p| p.data.first())
+            .copied()
+            .flatten()
+        else {
+            continue;
+        };
+        if lon.is_finite() && lat.is_finite() && value.is_finite() {
+            points.push((lon, lat, value));
+        }
+    }
+    if points.is_empty() {
+        return Err("GeoSphere INCA response had no finite grid points".to_string());
+    }
+    Ok(points)
+}
+
+fn geosphere_inca_bbox(lat: f64, lon: f64, radius_m: f64) -> ApiResult<(f64, f64, f64, f64)> {
+    let (_, _, _, _, north, south, west, east) =
+        crate::provider::wms_mercator_box(lat, lon, radius_m);
+    let south = south.clamp(GEOSPHERE_INCA_LAT_MIN, GEOSPHERE_INCA_LAT_MAX);
+    let north = north.clamp(GEOSPHERE_INCA_LAT_MIN, GEOSPHERE_INCA_LAT_MAX);
+    let west = west.clamp(GEOSPHERE_INCA_LON_MIN, GEOSPHERE_INCA_LON_MAX);
+    let east = east.clamp(GEOSPHERE_INCA_LON_MIN, GEOSPHERE_INCA_LON_MAX);
+    if !north.is_finite()
+        || !south.is_finite()
+        || !west.is_finite()
+        || !east.is_finite()
+        || north <= south
+        || east <= west
+    {
+        return Err("GeoSphere INCA bbox is outside the dataset coverage".to_string());
+    }
+    Ok((south, west, north, east))
+}
+
+fn geosphere_inca_slot(layer: &MapLayer, time_iso: Option<&str>) -> String {
+    if let Some(ts) = time_iso.and_then(parse_ts) {
+        return ts.with_timezone(&Utc).format("%Y-%m-%dT%H:%M").to_string();
+    }
+    let now = Utc::now();
+    let target = fetch_layer_time_capabilities(layer)
+        .and_then(|caps| {
+            caps.times
+                .into_iter()
+                .min_by_key(|ts| ts.timestamp().abs_diff(now.timestamp()))
+        })
+        .unwrap_or_else(|| {
+            DateTime::<Utc>::from_timestamp(now.timestamp().div_euclid(900) * 900, 0)
+                .unwrap_or(now)
+        });
+    target.format("%Y-%m-%dT%H:%M").to_string()
+}
+
+fn inca_grid_dims(south: f64, west: f64, north: f64, east: f64) -> (u32, u32) {
+    let mid_lat = (south + north) / 2.0;
+    let nx = ((east - west) * 111.32 * mid_lat.to_radians().cos())
+        .round()
+        .clamp(16.0, 160.0) as u32;
+    let ny = ((north - south) * 111.32).round().clamp(16.0, 160.0) as u32;
+    (nx, ny)
+}
+
+fn hex_rgb(hex: &str) -> [u8; 3] {
+    let bytes = hex.as_bytes();
+    let channel = |start: usize| -> u8 {
+        std::str::from_utf8(bytes.get(start..start + 2).unwrap_or(&[]))
+            .ok()
+            .and_then(|s| u8::from_str_radix(s, 16).ok())
+            .unwrap_or(0)
+    };
+    [channel(1), channel(3), channel(5)]
+}
+
+fn ramp_color(ramp: &[(f64, &str)], value: f64, alpha: u8) -> [u8; 4] {
+    let Some(&(first_value, first_hex)) = ramp.first() else {
+        return [0, 0, 0, 0];
+    };
+    if value <= first_value {
+        let [r, g, b] = hex_rgb(first_hex);
+        return [r, g, b, alpha];
+    }
+    for pair in ramp.windows(2) {
+        let (v0, h0) = pair[0];
+        let (v1, h1) = pair[1];
+        if value <= v1 {
+            let t = if v1 > v0 { (value - v0) / (v1 - v0) } else { 0.0 };
+            let c0 = hex_rgb(h0);
+            let c1 = hex_rgb(h1);
+            let mix = |a: u8, b: u8| -> u8 {
+                (a as f64 + (b as f64 - a as f64) * t).round().clamp(0.0, 255.0) as u8
+            };
+            return [mix(c0[0], c1[0]), mix(c0[1], c1[1]), mix(c0[2], c1[2]), alpha];
+        }
+    }
+    let (_, last_hex) = ramp[ramp.len() - 1];
+    let [r, g, b] = hex_rgb(last_hex);
+    [r, g, b, alpha]
+}
+
+fn inca_color(kind: MapLayerKind, value: f64) -> [u8; 4] {
+    match kind {
+        MapLayerKind::Temperature => ramp_color(GEOSPHERE_TEMP_RAMP, value, 185),
+        // INCA `ff` is in m/s; the legend is in km/h.
+        MapLayerKind::Wind => ramp_color(GEOSPHERE_WIND_RAMP, value * 3.6, 185),
+        MapLayerKind::Precipitation => {
+            if value < 0.05 {
+                [0, 0, 0, 0]
+            } else {
+                ramp_color(GEOSPHERE_PRECIP_RAMP, value, 200)
+            }
+        }
+        MapLayerKind::Satellite => [0, 0, 0, 0],
+    }
+}
+
+fn rasterize_geosphere_inca(
+    points: &[(f64, f64, f64)],
+    south: f64,
+    west: f64,
+    north: f64,
+    east: f64,
+    kind: MapLayerKind,
+) -> (u32, u32, Vec<u8>) {
+    let (nx, ny) = inca_grid_dims(south, west, north, east);
+    let (nx, ny) = (nx as usize, ny as usize);
+    let mut sum = vec![0.0f64; nx * ny];
+    let mut count = vec![0u32; nx * ny];
+    for &(lon, lat, value) in points {
+        if !lon.is_finite() || !lat.is_finite() || !value.is_finite() {
+            continue;
+        }
+        let x = (((lon - west) / (east - west)) * nx as f64).floor() as isize;
+        let y = (((north - lat) / (north - south)) * ny as f64).floor() as isize;
+        let x = x.clamp(0, nx as isize - 1) as usize;
+        let y = y.clamp(0, ny as isize - 1) as usize;
+        let idx = y * nx + x;
+        sum[idx] += value;
+        count[idx] += 1;
+    }
+    let mut grid: Vec<Option<f64>> = (0..nx * ny)
+        .map(|i| (count[i] > 0).then(|| sum[i] / count[i] as f64))
+        .collect();
+    // One pass fills rotation-seam gaps from already-filled 4-neighbors.
+    let snapshot = grid.clone();
+    for y in 0..ny {
+        for x in 0..nx {
+            let idx = y * nx + x;
+            if snapshot[idx].is_some() {
+                continue;
+            }
+            let mut total = 0.0;
+            let mut neighbors = 0u32;
+            for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                let sx = x as isize + dx;
+                let sy = y as isize + dy;
+                if sx < 0 || sy < 0 || sx >= nx as isize || sy >= ny as isize {
+                    continue;
+                }
+                if let Some(v) = snapshot[sy as usize * nx + sx as usize] {
+                    total += v;
+                    neighbors += 1;
+                }
+            }
+            if neighbors > 0 {
+                grid[idx] = Some(total / neighbors as f64);
+            }
+        }
+    }
+    let mut rgba = Vec::with_capacity(nx * ny * 4);
+    for cell in grid {
+        rgba.extend_from_slice(&cell.map_or([0, 0, 0, 0], |v| inca_color(kind, v)));
+    }
+    (nx as u32, ny as u32, rgba)
+}
+
+fn fetch_geosphere_inca(
+    layer: &MapLayer,
+    lat: f64,
+    lon: f64,
+    radius_m: f64,
+    time_iso: Option<&str>,
+) -> ApiResult<MapLayerImage> {
+    let radius_m = effective_radius_m(layer, radius_m);
+    let (south, west, north, east) = geosphere_inca_bbox(lat, lon, radius_m)?;
+    let stamp = geosphere_inca_slot(layer, time_iso);
+    let bbox = format!("{south},{west},{north},{east}");
+    let body = get_bytes_url(
+        GEOSPHERE_INCA_BASE,
+        &[
+            ("bbox", bbox),
+            ("parameters", layer.layer.to_string()),
+            ("start", stamp.clone()),
+            ("end", stamp),
+            ("output_format", "geojson".to_string()),
+        ],
+        GEOSPHERE_INCA_BODY_LIMIT,
+    )?;
+    let text = String::from_utf8_lossy(&body);
+    let points = parse_geosphere_inca_grid(&text, layer.layer)?;
+    let (width, height, rgba) =
+        rasterize_geosphere_inca(&points, south, west, north, east, layer.kind);
+    let png = crate::radar::encode_png_rgba(width, height, &rgba)?;
+    Ok(MapLayerImage { png, north, south, west, east })
 }
 
 /// Fetch one layer around the place at its default/latest time.
@@ -1451,6 +1887,9 @@ pub fn fetch_at(
         .iter()
         .find(|layer| layer.id == id)
         .ok_or_else(|| "map layer not available".to_string())?;
+    if layer.endpoint == GEOSPHERE_INCA_BASE {
+        return fetch_geosphere_inca(layer, lat, lon, radius_m, time_iso);
+    }
     let radius_m = effective_radius_m(layer, radius_m);
     let (min_x, min_y, max_x, max_y, north, south, west, east) =
         crate::provider::wms_mercator_box(lat, lon, radius_m);
@@ -1551,7 +1990,11 @@ mod tests {
         assert_eq!(guam[1].layer, "ndfd.guam.t");
         assert_eq!(guam[2].layer, "ndfd.guam.windspd.gridbarbs");
 
-        assert!(layers(48.2, 16.37).is_empty());
+        let at = layers(48.21, 16.37);
+        assert_eq!(at.len(), 3);
+        assert_eq!(at[0].layer, "t2m");
+        assert_eq!(at[1].layer, "ff");
+        assert_eq!(at[2].layer, "rr");
     }
 
     #[test]
@@ -1948,6 +2391,7 @@ mod tests {
             NWS_ALASKA_LAYERS[1], NWS_HAWAII_LAYERS[1],
             NWS_PUERTO_RICO_LAYERS[1], NWS_GUAM_LAYERS[1],
             JMA_SATELLITE,
+            GEOSPHERE_TEMP, GEOSPHERE_WIND, GEOSPHERE_PRECIP,
         ];
         for layer in all {
             assert!(!layer.title_key.is_empty());
@@ -1998,6 +2442,165 @@ mod tests {
         assert_eq!(effective_radius_m(&DWD_TEMP, 100_000.0), 100_000.0);
         assert_eq!(effective_radius_m(&SATELLITE, 500_000.0), 500_000.0);
         assert_eq!(effective_radius_m(&SATELLITE, 150_000.0), 150_000.0);
+        assert_eq!(effective_radius_m(&GEOSPHERE_TEMP, 500_000.0), 45_000.0);
+        assert_eq!(effective_radius_m(&GEOSPHERE_TEMP, 30_000.0), 30_000.0);
+        assert_eq!(effective_radius_m(&GEOSPHERE_TEMP, 1_000.0), 5_000.0);
+    }
+
+    #[test]
+    fn geosphere_inca_layers_capabilities_and_bbox_clamping() {
+        let at = layers(48.21, 16.37);
+        assert_eq!(at.len(), 3);
+        let temp = at.iter().find(|l| l.id == "model-temp").unwrap();
+        assert_eq!(temp.title_key, "Temperature (INCA)");
+        assert_eq!(temp.attribution, "GeoSphere Austria (CC BY 4.0)");
+        assert_eq!(temp.layer, "t2m");
+        assert_eq!(temp.style, "inca-temp");
+        assert_eq!(temp.legend.unit, "°C");
+        assert_eq!(temp.legend.period_key, "2 m air temperature");
+        assert_eq!(temp.legend.description_key, "Forecast air temperature at 2 m above ground");
+        let wind = at.iter().find(|l| l.id == "model-wind").unwrap();
+        assert_eq!(wind.title_key, "Wind (INCA)");
+        assert_eq!(wind.layer, "ff");
+        assert_eq!(wind.style, "inca-wind");
+        assert_eq!(wind.legend.unit, "km/h");
+        assert_eq!(wind.legend.period_key, "10 m wind");
+        assert_eq!(wind.legend.description_key, "Forecast 10 m wind speed");
+        let precip = at.iter().find(|l| l.id == "model-precip").unwrap();
+        assert_eq!(precip.title_key, "Precipitation (INCA)");
+        assert_eq!(precip.layer, "rr");
+        assert_eq!(precip.style, "inca-precip");
+        assert_eq!(precip.legend.unit, "mm / 15 min");
+        assert_eq!(precip.legend.period_key, "15-minute precipitation total");
+        assert_eq!(
+            precip.legend.description_key,
+            "Forecast total precipitation over the preceding 15 minutes"
+        );
+        for layer in at {
+            assert_eq!(layer.endpoint, GEOSPHERE_INCA_BASE);
+            assert!(layer.supports_time && layer.step_hours == 1 && layer.max_hours == 3);
+            assert_eq!(capabilities_cache_name(layer), "nowcast");
+        }
+        let (url, params) = capabilities_request(&GEOSPHERE_TEMP).unwrap();
+        assert_eq!(url, format!("{GEOSPHERE_INCA_BASE}/metadata"));
+        assert!(params.is_empty());
+
+        let meta = r#"{"last_forecast_reftime":"2027-01-02T17:30+00:00","forecast_length":13}"#;
+        let caps = parse_geosphere_inca_capabilities(meta).expect("metadata");
+        assert_eq!(caps.times.len(), 13);
+        let start = parse_ts("2027-01-02T17:30:00Z").unwrap().with_timezone(&Utc);
+        assert_eq!(caps.reference_time, Some(start));
+        assert_eq!(caps.times[0], start);
+        assert_eq!(caps.times[1] - caps.times[0], Duration::minutes(15));
+        assert_eq!(*caps.times.last().unwrap(), start + Duration::minutes(180));
+        let default_caps = parse_geosphere_inca_capabilities(
+            r#"{"last_forecast_reftime":"2027-01-02T17:30+00:00"}"#,
+        )
+        .unwrap();
+        assert_eq!(default_caps.times.len(), 13);
+        assert!(parse_geosphere_inca_capabilities("{}").is_none());
+
+        // Eastern Burgenland border: east is clamped to the dataset bound.
+        let (south, west, north, east) = geosphere_inca_bbox(47.9, 17.5, 45_000.0).unwrap();
+        assert!((east - GEOSPHERE_INCA_LON_MAX).abs() < 1e-9, "east={east}");
+        assert!(west < east && south < north);
+        assert!((south..=north).contains(&47.9));
+        assert!(geosphere_inca_bbox(47.9, 25.0, 10_000.0).is_err());
+    }
+
+    #[test]
+    fn geosphere_inca_geojson_rasterizes_colors_holes_and_rejects_empty() {
+        let (south, west, north, east) = (48.0, 16.0, 48.2, 16.15);
+        let (grid_nx, grid_ny) = inca_grid_dims(south, west, north, east);
+        let cell_center = |x: u32, y: u32| {
+            let lon = west + (x as f64 + 0.5) / grid_nx as f64 * (east - west);
+            let lat = north - (y as f64 + 0.5) / grid_ny as f64 * (north - south);
+            (lon, lat)
+        };
+        let feature = |param: &str, x: u32, y: u32, value: f64| {
+            let (lon, lat) = cell_center(x, y);
+            let mut parameters = serde_json::Map::new();
+            parameters.insert(param.to_string(), serde_json::json!({"data": [value]}));
+            serde_json::json!({
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [lon, lat]},
+                "properties": {"parameters": parameters}
+            })
+        };
+        let grid_body = |features: Vec<serde_json::Value>| {
+            serde_json::json!({
+                "timestamps": ["2027-01-02T17:30+00:00"],
+                "features": features
+            })
+            .to_string()
+        };
+        let pixel = |rgba: &[u8], width: u32, x: u32, y: u32| -> [u8; 4] {
+            let idx = ((y * width + x) * 4) as usize;
+            [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]
+        };
+        let render = |body: &str, param: &str, kind: MapLayerKind| {
+            let points = parse_geosphere_inca_grid(body, param).unwrap();
+            let (w, h, rgba) = rasterize_geosphere_inca(
+                &points, south, west, north, east, kind,
+            );
+            let png = crate::radar::encode_png_rgba(w, h, &rgba).unwrap();
+            crate::radar::decode_png_rgba(&png).unwrap()
+        };
+
+        // Temperature: 20 °C and clamped -30 °C colors.
+        let temp_body = grid_body(vec![
+            feature("t2m", 2, 3, 20.0),
+            feature("t2m", 4, 6, -30.0),
+        ]);
+        let (tw, th, temp_rgba) = render(&temp_body, "t2m", MapLayerKind::Temperature);
+        assert_eq!((tw, th), (grid_nx, grid_ny));
+        assert_eq!(pixel(&temp_rgba, tw, 2, 3), [0xF9, 0x73, 0x16, 185]);
+        assert_eq!(pixel(&temp_rgba, tw, 4, 6), [0x4B, 0x00, 0x82, 185]);
+
+        // Wind: 50 m/s converts to 180 km/h (top of the km/h ramp).
+        let wind_body = grid_body(vec![
+            feature("ff", 1, 1, 50.0),
+            feature("ff", 2, 2, 0.0),
+        ]);
+        let (ww, _, wind_rgba) = render(&wind_body, "ff", MapLayerKind::Wind);
+        assert_eq!(pixel(&wind_rgba, ww, 1, 1), [0x4C, 0x05, 0x19, 185]);
+        assert_eq!(pixel(&wind_rgba, ww, 2, 2), [0xE0, 0xF2, 0xFE, 185]);
+
+        // Precipitation: rr < 0.05 transparent, wet pixels on the rain ramp.
+        let precip_body = grid_body(vec![
+            feature("rr", 1, 1, 0.01),
+            feature("rr", 2, 1, 0.049),
+            feature("rr", 3, 1, 0.05),
+            feature("rr", 4, 1, 1.0),
+            feature("rr", 5, 1, 10.0),
+        ]);
+        let (pw, _, precip_rgba) = render(&precip_body, "rr", MapLayerKind::Precipitation);
+        assert_eq!(pixel(&precip_rgba, pw, 1, 1), [0, 0, 0, 0]);
+        assert_eq!(pixel(&precip_rgba, pw, 2, 1), [0, 0, 0, 0]);
+        assert_eq!(pixel(&precip_rgba, pw, 3, 1), [0xA7, 0xF3, 0xD0, 200]);
+        assert_eq!(pixel(&precip_rgba, pw, 4, 1), [0xFD, 0xE0, 0x47, 200]);
+        assert_eq!(pixel(&precip_rgba, pw, 5, 1), [0xEF, 0x44, 0x44, 200]);
+
+        // Hole filling: an empty cell surrounded by four filled cells is averaged.
+        let hole_body = grid_body(vec![
+            feature("t2m", 5, 4, 20.0),
+            feature("t2m", 4, 5, 20.0),
+            feature("t2m", 6, 5, 20.0),
+            feature("t2m", 5, 6, 20.0),
+        ]);
+        let (hw, _, hole_rgba) = render(&hole_body, "t2m", MapLayerKind::Temperature);
+        assert_eq!(pixel(&hole_rgba, hw, 5, 5), [0xF9, 0x73, 0x16, 185]);
+        assert_eq!(pixel(&hole_rgba, hw, 1, 1), [0, 0, 0, 0]);
+
+        let empty = parse_geosphere_inca_grid(r#"{"timestamps":[],"features":[]}"#, "t2m")
+            .unwrap_err();
+        assert!(empty.contains("timestamp"), "{empty}");
+        let no_values = parse_geosphere_inca_grid(
+            r#"{"timestamps":["2027-01-02T17:30+00:00"],"features":[]}"#,
+            "t2m",
+        )
+        .unwrap_err();
+        assert!(no_values.contains("finite"), "{no_values}");
     }
 
     #[test]

@@ -1802,6 +1802,15 @@ msgstr "Vind (NDFD)"
 msgid "Precipitation (NDFD)"
 msgstr "Nederbörd (NDFD)"
 
+msgid "Temperature (INCA)"
+msgstr "Temperatur (INCA)"
+
+msgid "Wind (INCA)"
+msgstr "Vind (INCA)"
+
+msgid "Precipitation (INCA)"
+msgstr "Nederbörd (INCA)"
+
 msgid "+{h} h"
 msgstr "+{h} h"
 
@@ -1870,6 +1879,15 @@ msgstr "Prognostiserad total nederbörd under de föregående 3 timmarna (LAWA-s
 
 msgid "Forecast total precipitation over the preceding 6 hours"
 msgstr "Prognostiserad total nederbörd under de föregående 6 timmarna"
+
+msgid "Forecast 10 m wind speed"
+msgstr "Prognostiserad vindhastighet på 10 m"
+
+msgid "15-minute precipitation total"
+msgstr "15-minuters nederbörd"
+
+msgid "Forecast total precipitation over the preceding 15 minutes"
+msgstr "Prognostiserad total nederbörd under de föregående 15 minuterna"
 
 msgid "Accumulated since model run start"
 msgstr "Ackumulerat sedan modellkörningens start"

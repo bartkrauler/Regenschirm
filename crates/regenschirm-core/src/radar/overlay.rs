@@ -17,7 +17,7 @@ pub struct RadarOverlayImage {
 
 /// Encode straight RGBA8 pixels as a non-interlaced PNG using the existing
 /// flate2 dependency (filter 0 rows).
-pub(super) fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 {
         return Err("empty PNG".into());
     }

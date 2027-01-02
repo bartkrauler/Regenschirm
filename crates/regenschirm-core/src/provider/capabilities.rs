@@ -202,7 +202,7 @@ mod tests {
     fn static_capabilities_match_the_provider_matrix() {
         let expected = [
             "Dwd station=true days=10 radar=true rain=true warn=true map=true civil=true storms=true lightning=true history=true report=true pollen=true bio=true fire=true av=false layers=true flood=true road=true precip=true wind=true horizon=false",
-            "GeoSphere station=true days=3 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=true",
+            "GeoSphere station=true days=3 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=true flood=false road=false precip=false wind=false horizon=true",
             "Smhi station=true days=10 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=false report=false pollen=true bio=false fire=true av=false layers=false flood=false road=false precip=false wind=false horizon=false",
             "Nws station=true days=7 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=true report=true pollen=false bio=false fire=true av=false layers=true flood=true road=false precip=true wind=false horizon=false",
             "Eccc station=true days=7 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=true av=true layers=true flood=true road=false precip=true wind=false horizon=false",
