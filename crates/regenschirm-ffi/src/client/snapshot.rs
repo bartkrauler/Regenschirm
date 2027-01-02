@@ -196,14 +196,14 @@ impl ClientState {
                             Some(av.level as f64),
                             tone::avalanche(max_level).map(str::to_string),
                         ))
-                    } else if let Some(ls) = &d.landslide {
-                        Some((
-                            format!("{} · {}", ls.level, avalanche::landslide_level_label(ls.level)),
-                            Some(ls.level as f64),
-                            tone::landslide(ls.level).map(str::to_string),
-                        ))
                     } else {
-                        None
+                        d.landslide.as_ref().map(|ls| {
+                            (
+                                format!("{} · {}", ls.level, avalanche::landslide_level_label(ls.level)),
+                                Some(ls.level as f64),
+                                tone::landslide(ls.level).map(str::to_string),
+                            )
+                        })
                     }
                 }
                 None => None,
