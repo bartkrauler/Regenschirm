@@ -1440,6 +1440,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     air_quality: Some(super::fmi::air_quality),
     flood: FloodHandler::SharedFlood,
     station_markers: StationMarkersHandler::National(super::fmi::station_markers),
+    road_weather: true,
     ..ProviderSpec::new(
         super::ProviderId::Fmi,
         "fmi",

@@ -636,11 +636,9 @@ impl MapSection {
         let road_toggle = layer_toggle("weather-fog-symbolic", &tr("Road weather"), false);
         road_toggle.set_visible(false);
         road_toggle.set_tooltip_text(Some(&tr("Road weather")));
-        let wind_toggle = layer_toggle("weather-windy-symbolic", &tr("Wind flow (ICON)"), false);
+        let wind_toggle = layer_toggle("weather-windy-symbolic", &tr("Wind flow"), false);
         wind_toggle.set_visible(false);
-        wind_toggle.set_tooltip_text(Some(&format!(
-            "{} · {}", tr("Wind flow (ICON)"), wind_field::ATTRIBUTION,
-        )));
+        wind_toggle.set_tooltip_text(Some(&tr("Wind flow")));
 
         let layer_popover_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
         layer_popover_box.set_margin_top(6);
@@ -773,16 +771,6 @@ impl MapSection {
         road_credit.set_valign(gtk::Align::End);
         road_credit.set_margin_bottom(52);
         road_credit.set_visible(false);
-        {
-            let escaped = |text: String| glib::markup_escape_text(&text).to_string();
-            road_credit.set_markup(&format!(
-                "<span foreground=\"#2E7D32\">●</span> {}  <span foreground=\"#F59E0B\">●</span> {}  <span foreground=\"#E01B24\">●</span> {}  · {} · DWD SWSMOS",
-                escaped(tr("Normal")),
-                escaped(tr("Caution")),
-                escaped(tr("Ice risk")),
-                escaped(tr("Road weather")),
-            ));
-        }
         map_overlay.add_overlay(&road_credit);
         map_overlay.set_measure_overlay(&road_credit, false);
 
@@ -1092,7 +1080,7 @@ impl MapSection {
         section.content.append(&precip_note);
         let legend_wind = gtk::Box::new(gtk::Orientation::Vertical, 6);
         legend_wind.set_visible(false);
-        fill_wind_legend_content(&legend_wind, &units.get());
+        fill_wind_legend_content(&legend_wind, &units.get(), None);
         section.content.append(&legend_wind);
         storm_toggle.connect_toggled({
             let bolt = legend.storm.clone();
@@ -1993,7 +1981,7 @@ impl MapSection {
 
     fn set_road_visible(&self, on: bool) {
         self.road_area.set_visible(on);
-        self.road_credit.set_visible(on);
+        self.road_credit.set_visible(false);
         if !on {
             self.road_gen.set(self.road_gen.get().wrapping_add(1));
             if let Some(id) = self.road_timer.borrow_mut().take() {
@@ -2024,9 +2012,11 @@ impl MapSection {
         let clusters_ref = self.road_clusters.clone();
         let area = self.road_area.clone();
         let gen_ref = self.road_gen.clone();
+        let credit_ref = self.road_credit.clone();
+        let toggle_ref = self.road_toggle.clone();
         glib::MainContext::default().spawn_local(async move {
             let result = gio::spawn_blocking(move || {
-                road_weather::fetch_clusters_in_bbox(
+                road_weather::fetch_clusters_with_attribution(
                     north, south, west, east, zoom, chrono::Utc::now(),
                 )
             })
@@ -2035,8 +2025,10 @@ impl MapSection {
                 return;
             }
             match result {
-                Ok(Ok(clusters)) => {
-                    *clusters_ref.borrow_mut() = clusters;
+                Ok(Ok(result)) => {
+                    *clusters_ref.borrow_mut() = result.clusters;
+                    credit_ref.set_markup(&road_credit_markup(&result.attribution));
+                    credit_ref.set_visible(toggle_ref.is_active() && !result.attribution.is_empty());
                     area.queue_draw();
                 }
                 Ok(Err(error)) => eprintln!("regenschirm: road weather: {error}"),
@@ -2215,6 +2207,7 @@ impl MapSection {
             lon,
             self.units.get().comma,
         );
+        self.update_wind_legend();
         self.rebuild_layer_buttons(lat, lon);
         self.rebuild_timeline();
         self.recenter_btn.set_sensitive(true);
@@ -2443,8 +2436,21 @@ impl MapSection {
     /// Update the units used by map legends (called when the user changes them).
     pub fn set_units(&self, units: Units) {
         self.units.set(units);
-        fill_wind_legend_content(&self.legend_wind, &units);
+        self.update_wind_legend();
         self.update_model_legend();
+    }
+
+    fn update_wind_legend(&self) {
+        let attribution = self
+            .location
+            .get()
+            .and_then(|(lat, lon)| wind_field::attribution_for(lat, lon));
+        fill_wind_legend_content(&self.legend_wind, &self.units.get(), attribution);
+        let label = tr("Wind flow");
+        self.wind_toggle.set_tooltip_text(Some(&match attribution {
+            Some(attribution) => format!("{label} · {attribution}"),
+            None => label,
+        }));
     }
 
     fn set_wind_flow_active(&self, on: bool) {
@@ -2896,6 +2902,21 @@ fn road_risk_hex(risk: road_weather::IceRisk) -> String {
     )
 }
 
+fn road_credit_markup(attribution: &str) -> String {
+    let escaped = |text: &str| glib::markup_escape_text(text).to_string();
+    let mut markup = format!(
+        "<span foreground=\"#2E7D32\">●</span> {}  <span foreground=\"#F59E0B\">●</span> {}  <span foreground=\"#E01B24\">●</span> {}  · {}",
+        escaped(&tr("Normal")),
+        escaped(&tr("Caution")),
+        escaped(&tr("Ice risk")),
+        escaped(&tr("Road weather")),
+    );
+    if !attribution.is_empty() {
+        markup.push_str(&format!(" · {}", escaped(attribution)));
+    }
+    markup
+}
+
 fn clear_body(body: &gtk::Box) {
     while let Some(child) = body.first_child() {
         body.remove(&child);
@@ -2914,56 +2935,86 @@ fn fill_road_popover(body: &gtk::Box, detail: &RoadStationDetail, units: Units) 
     risk_label.set_halign(gtk::Align::Start);
     body.append(&risk_label);
 
-    if detail.hours.is_empty() {
-        return;
-    }
-    let heading = gtk::Label::new(Some(&tr("Next 24 hours")));
-    heading.add_css_class("heading");
-    heading.set_xalign(0.0);
-    heading.set_margin_top(6);
-    body.append(&heading);
-
-    let grid = gtk::Grid::new();
-    grid.set_column_spacing(10);
-    grid.set_row_spacing(2);
-    for (col, text) in [
-        tr("Time"),
-        tr("Road temperature"),
-        tr("Temperature"),
-        tr("Dew point"),
-        tr("Condition"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let label = gtk::Label::new(Some(&text));
-        label.add_css_class("caption");
-        label.add_css_class("dim-label");
-        label.set_xalign(0.0);
-        grid.attach(&label, col as i32, 0, 1, 1);
-    }
-    for (row, hour) in detail.hours.iter().take(24).enumerate() {
-        let text = road_weather::format_hour(hour, &units);
-        let cells = [
-            text.time_text,
-            text.road_temp_text.unwrap_or_else(|| "–".into()),
-            text.air_temp_text.unwrap_or_else(|| "–".into()),
-            text.dew_point_text.unwrap_or_else(|| "–".into()),
-            text.condition_label,
-        ];
-        for (col, value) in cells.into_iter().enumerate() {
-            let label = gtk::Label::new(Some(&value));
-            label.add_css_class("caption");
-            label.set_xalign(0.0);
-            grid.attach(&label, col as i32, row as i32 + 1, 1, 1);
+    if let Some(obs) = &detail.current {
+        let text = road_weather::format_observation(obs, &units);
+        if !text.time_text.is_empty() {
+            station_row(body, &tr("Updated"), &text.time_text);
+        }
+        if let Some(value) = &text.road_temp_text {
+            station_row(body, &tr("Road temperature"), value);
+        }
+        if let Some(value) = &text.air_temp_text {
+            station_row(body, &tr("Temperature"), value);
+        }
+        if let Some(value) = &text.dew_point_text {
+            station_row(body, &tr("Dew point"), value);
+        }
+        if let Some(value) = &text.friction_text {
+            station_row(body, &tr("Friction"), value);
+        }
+        if !text.precip_text.is_empty() {
+            station_row(body, &tr("Precipitation"), &text.precip_text);
         }
     }
-    let scroll = gtk::ScrolledWindow::new();
-    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scroll.set_min_content_height(120);
-    scroll.set_max_content_height(240);
-    scroll.set_child(Some(&grid));
-    body.append(&scroll);
+
+    if !detail.hours.is_empty() {
+        let heading = gtk::Label::new(Some(&tr("Next 24 hours")));
+        heading.add_css_class("heading");
+        heading.set_xalign(0.0);
+        heading.set_margin_top(6);
+        body.append(&heading);
+
+        let grid = gtk::Grid::new();
+        grid.set_column_spacing(10);
+        grid.set_row_spacing(2);
+        for (col, text) in [
+            tr("Time"),
+            tr("Road temperature"),
+            tr("Temperature"),
+            tr("Dew point"),
+            tr("Condition"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let label = gtk::Label::new(Some(&text));
+            label.add_css_class("caption");
+            label.add_css_class("dim-label");
+            label.set_xalign(0.0);
+            grid.attach(&label, col as i32, 0, 1, 1);
+        }
+        for (row, hour) in detail.hours.iter().take(24).enumerate() {
+            let text = road_weather::format_hour(hour, &units);
+            let cells = [
+                text.time_text,
+                text.road_temp_text.unwrap_or_else(|| "–".into()),
+                text.air_temp_text.unwrap_or_else(|| "–".into()),
+                text.dew_point_text.unwrap_or_else(|| "–".into()),
+                text.condition_label,
+            ];
+            for (col, value) in cells.into_iter().enumerate() {
+                let label = gtk::Label::new(Some(&value));
+                label.add_css_class("caption");
+                label.set_xalign(0.0);
+                grid.attach(&label, col as i32, row as i32 + 1, 1, 1);
+            }
+        }
+        let scroll = gtk::ScrolledWindow::new();
+        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroll.set_min_content_height(120);
+        scroll.set_max_content_height(240);
+        scroll.set_child(Some(&grid));
+        body.append(&scroll);
+    }
+
+    if !detail.attribution.is_empty() {
+        let credit = gtk::Label::new(Some(&detail.attribution));
+        credit.add_css_class("caption");
+        credit.add_css_class("dim-label");
+        credit.set_xalign(0.0);
+        credit.set_margin_top(6);
+        body.append(&credit);
+    }
 }
 
 fn show_storm_monitor(
@@ -3053,19 +3104,21 @@ fn fill_precip_legend_content(
     }
 }
 
-fn fill_wind_legend_content(box_: &gtk::Box, units: &Units) {
+fn fill_wind_legend_content(box_: &gtk::Box, units: &Units, attribution: Option<&str>) {
     while let Some(child) = box_.first_child() {
         box_.remove(&child);
     }
     let legend = wind_field::wind_flow_legend(units);
     box_.append(&model_legend_for(&legend, units.comma));
-    let credit = gtk::Label::new(Some(&format!(
-        "{} · {}", tr("Wind flow (ICON)"), wind_field::ATTRIBUTION,
-    )));
-    credit.add_css_class("caption");
-    credit.add_css_class("dim-label");
-    credit.set_xalign(0.0);
-    box_.append(&credit);
+    if let Some(attribution) = attribution {
+        let credit = gtk::Label::new(Some(&format!(
+            "{} · {}", tr("Wind flow"), attribution,
+        )));
+        credit.add_css_class("caption");
+        credit.add_css_class("dim-label");
+        credit.set_xalign(0.0);
+        box_.append(&credit);
+    }
 }
 
 fn fetch_station_detail(

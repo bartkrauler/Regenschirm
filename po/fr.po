@@ -1760,6 +1760,9 @@ msgstr "Inondation / Côte"
 msgid "Frost"
 msgstr "Gel"
 
+msgid "Friction"
+msgstr "Adhérence"
+
 msgid "Other"
 msgstr "Autre"
 
@@ -2009,8 +2012,8 @@ msgstr "Type de précipitations de DWD HymecNG (radar passé et actuel uniquemen
 msgid "Precipitation type is available for past & current radar only"
 msgstr "Le type de précipitations n'est disponible que pour le radar passé et actuel"
 
-msgid "Wind flow (ICON)"
-msgstr "Flux du vent (ICON)"
+msgid "Wind flow"
+msgstr "Flux du vent"
 
 msgid "10 m wind flow"
 msgstr "Flux du vent à 10 m"

@@ -1137,11 +1137,14 @@ fn station_cache_ttl_and_concurrency_guard() {
 }
 
 #[test]
-fn road_weather_capability_is_dwd_only() {
+fn road_weather_capability_covers_dwd_and_fmi() {
     assert!(capabilities(ProviderId::Dwd).road_weather);
     assert!(capabilities_for(52.52, 13.405).road_weather);
+    assert!(capabilities(ProviderId::Fmi).road_weather);
+    assert!(capabilities_for(60.1699, 24.9384).road_weather);
     assert!(!capabilities_for(48.8566, 2.3522).road_weather);
     assert!(!capabilities(ProviderId::OpenMeteo).road_weather);
+    assert!(!capabilities(ProviderId::Smhi).road_weather);
 }
 
 #[test]
@@ -1161,14 +1164,19 @@ fn precip_type_radar_capability_covers_dwd_eccc_and_nws() {
 }
 
 #[test]
-fn wind_particles_capability_is_dwd_only() {
-    let dwd = capabilities(ProviderId::Dwd);
-    assert!(dwd.wind_particles);
-    assert!(capabilities_for(52.52, 13.405).wind_particles);
-    for id in [ProviderId::OpenMeteo, ProviderId::MeteoSwiss, ProviderId::Smhi, ProviderId::Eccc] {
+fn wind_particles_capability_covers_dwd_and_eccc() {
+    for (id, (lat, lon)) in [
+        (ProviderId::Dwd, (52.52, 13.405)),
+        (ProviderId::Eccc, (43.65, -79.38)),
+    ] {
+        assert!(capabilities(id).wind_particles, "{id:?}");
+        assert!(capabilities_for(lat, lon).wind_particles, "{id:?}");
+    }
+    for id in [ProviderId::OpenMeteo, ProviderId::MeteoSwiss, ProviderId::Smhi] {
         assert!(!capabilities(id).wind_particles, "{id:?}");
     }
     assert!(!capabilities_for(48.8566, 2.3522).wind_particles);
+    assert!(!capabilities_for(82.5018, -62.3481).wind_particles);
 }
 
 #[test]

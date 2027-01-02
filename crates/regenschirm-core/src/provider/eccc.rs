@@ -1451,6 +1451,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 7,
     map_layers: true,
     precip_type_radar: true,
+    wind_particles: true,
     current: CurrentHandler::Native(super::eccc::current_weather),
     weather: WeatherHandler::Native(super::eccc::weather),
     history: HistoryHandler::Native(super::eccc::history_day),

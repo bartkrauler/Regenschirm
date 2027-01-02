@@ -1760,6 +1760,9 @@ msgstr "Flom / Kyst"
 msgid "Frost"
 msgstr "Frost"
 
+msgid "Friction"
+msgstr "Friksjon"
+
 msgid "Other"
 msgstr "Annet"
 
@@ -2009,8 +2012,8 @@ msgstr "Nedbørstype fra DWD HymecNG (bare tidligere og nåværende radar)"
 msgid "Precipitation type is available for past & current radar only"
 msgstr "Nedbørstype er bare tilgjengelig for tidligere og nåværende radar"
 
-msgid "Wind flow (ICON)"
-msgstr "Vindstrøm (ICON)"
+msgid "Wind flow"
+msgstr "Vindstrøm"
 
 msgid "10 m wind flow"
 msgstr "Vindstrøm på 10 m"
