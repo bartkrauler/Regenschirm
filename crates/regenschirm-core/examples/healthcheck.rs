@@ -787,6 +787,9 @@ fn main() {
             Err(e) => Outcome::Fail(e),
         }
     });
+    run(&mut rows, "NOAA / EPA", "GET Envirofacts UV daily", || {
+        uv_outcome(US.0, US.1, now, provider::nws::official_uv(US.0, US.1))
+    });
 
     // ---- Canada: ECCC ----
     run(&mut rows, "ECCC", "GET citypageweather-realtime", || {

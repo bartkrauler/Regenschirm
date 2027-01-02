@@ -118,8 +118,11 @@ pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
     if !caps.pollen && crate::pollen::is_europe_pollen_point(lat, lon) {
         caps.pollen = true;
     }
-    // Alpine avalanche regions are served as an offline link-only tile.
-    if crate::advisory_data::avalanche_service(lat, lon).is_some() {
+    // Alpine and US mountain avalanche regions are served as an offline
+    // link-only tile.
+    if crate::advisory_data::avalanche_service(lat, lon).is_some()
+        || crate::external_advisories::in_us_avalanche_zone(lat, lon)
+    {
         caps.avalanche = true;
     }
     caps
@@ -247,5 +250,8 @@ mod tests {
         assert!(capabilities_for(43.6532, -79.3832).avalanche); // Toronto (provider baseline)
         assert!(capabilities_for(50.1163, -122.9574).avalanche); // Whistler
         assert!(capabilities_for(69.6492, 18.9553).avalanche); // Tromsø
+        assert!(capabilities_for(39.6403, -106.3742).avalanche); // Vail
+        assert!(!capabilities_for(39.0473, -95.6752).avalanche); // Topeka
+        assert!(!capabilities(ProviderId::Nws).avalanche);
     }
 }

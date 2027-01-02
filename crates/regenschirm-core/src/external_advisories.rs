@@ -34,6 +34,8 @@ pub const LAWINE_STEIERMARK_URL: &str = "https://lawine-steiermark.at/";
 pub const LAWINE_CARINTHIA_URL: &str = "https://lawinenwarndienst.ktn.gv.at/";
 pub const LAWINE_UPPER_AUSTRIA_URL: &str = "https://oberoesterreich.avalanche-warnings.eu/";
 pub const LAWINE_LOWER_AUSTRIA_URL: &str = "https://lawinenwarndienst-niederoesterreich.at/";
+pub const AVALANCHE_ORG_URL: &str = "https://avalanche.org/";
+pub const NOAA_COOPS_URL: &str = "https://tidesandcurrents.noaa.gov/map/";
 
 pub(crate) fn in_avalanche_season(now: DateTime<Utc>) -> bool {
     matches!(now.month(), 11 | 12 | 1 | 2 | 3 | 4 | 5)
@@ -127,6 +129,236 @@ pub fn alpine_avalanche_advisory(
     ))
 }
 
+// Compact offline zones for US avalanche centers and NOAA CO-OPS coasts.
+const US_AVALANCHE_RINGS: &[&[(f64, f64)]] = &[
+    // Cascades (WA/OR)
+    &[
+        (43.55, -122.05),
+        (44.80, -122.20),
+        (45.45, -122.20),
+        (45.90, -122.15),
+        (46.80, -122.05),
+        (47.25, -122.00),
+        (47.61, -121.95),
+        (48.50, -122.10),
+        (48.98, -122.15),
+        (48.98, -120.85),
+        (48.20, -120.70),
+        (47.50, -120.80),
+        (46.50, -120.95),
+        (45.00, -121.05),
+        (43.55, -121.20),
+    ],
+    // Olympic Mountains
+    &[
+        (46.95, -124.70),
+        (48.35, -124.70),
+        (48.35, -122.95),
+        (46.95, -122.95),
+    ],
+    // Sierra Nevada & Shasta (CA/NV)
+    &[
+        (36.80, -119.40),
+        (37.50, -119.60),
+        (38.20, -120.30),
+        (38.60, -120.90),
+        (39.00, -120.90),
+        (39.60, -121.00),
+        (41.60, -122.45),
+        (41.60, -119.80),
+        (40.00, -118.80),
+        (37.80, -118.20),
+        (36.80, -118.50),
+    ],
+    // Northern Rockies (ID/MT/WY)
+    &[
+        (42.80, -117.10),
+        (49.00, -117.10),
+        (49.00, -109.80),
+        (42.80, -109.80),
+    ],
+    // Wasatch (UT)
+    &[
+        (39.50, -111.75),
+        (41.50, -111.75),
+        (41.50, -110.30),
+        (39.50, -110.30),
+    ],
+    // San Juan / Colorado Rockies & Sangre de Cristo (CO/NM)
+    &[
+        (35.90, -108.60),
+        (35.90, -105.10),
+        (36.80, -105.00),
+        (39.80, -105.20),
+        (39.90, -107.50),
+        (38.50, -108.60),
+    ],
+    // Southcentral Alaska (Anchorage / Turnagain / Valdez)
+    &[
+        (60.30, -150.20),
+        (61.80, -150.20),
+        (61.80, -145.50),
+        (60.30, -145.50),
+    ],
+    // Southeast Alaska (Juneau)
+    &[
+        (57.50, -136.00),
+        (59.50, -136.00),
+        (59.50, -133.00),
+        (57.50, -133.00),
+    ],
+    // White Mountains (NH/ME)
+    &[
+        (43.90, -72.00),
+        (45.00, -72.00),
+        (45.00, -70.80),
+        (43.90, -70.80),
+    ],
+];
+
+const US_COAST_LINES: &[&[(f64, f64)]] = &[
+    // Atlantic: Maine -> Florida Keys
+    &[
+        (44.80, -67.00),
+        (44.00, -69.00),
+        (43.00, -70.60),
+        (42.36, -71.05),
+        (41.50, -70.60),
+        (41.30, -71.90),
+        (40.80, -73.00),
+        (40.71, -74.01),
+        (40.00, -74.00),
+        (39.00, -74.80),
+        (38.00, -75.40),
+        (36.85, -76.29),
+        (35.20, -75.50),
+        (34.00, -77.90),
+        (32.78, -79.93),
+        (31.10, -81.30),
+        (30.30, -81.40),
+        (28.50, -80.50),
+        (27.00, -80.10),
+        (25.76, -80.19),
+        (25.00, -80.50),
+        (24.56, -81.78),
+    ],
+    // Gulf: Florida Keys -> Texas
+    &[
+        (24.56, -81.78),
+        (25.50, -81.80),
+        (27.00, -82.30),
+        (27.95, -82.60),
+        (29.00, -83.00),
+        (29.70, -84.00),
+        (30.20, -85.70),
+        (30.30, -87.20),
+        (30.30, -88.10),
+        (29.95, -90.07),
+        (29.20, -91.00),
+        (29.30, -94.80),
+        (27.80, -97.00),
+        (26.00, -97.15),
+    ],
+    // Pacific: San Diego -> Washington + Puget Sound
+    &[
+        (32.72, -117.16),
+        (34.05, -118.24),
+        (34.40, -119.70),
+        (36.60, -121.90),
+        (37.77, -122.42),
+        (39.40, -123.80),
+        (40.80, -124.20),
+        (43.40, -124.40),
+        (44.60, -124.10),
+        (46.20, -124.00),
+        (47.00, -122.90),
+        (47.61, -122.33),
+        (48.75, -122.50),
+    ],
+    // Alaska south/southeast: Ketchikan -> Juneau -> Valdez -> Anchorage -> Kodiak
+    &[
+        (55.34, -131.65),
+        (56.80, -133.00),
+        (58.30, -134.42),
+        (59.50, -139.00),
+        (60.50, -145.50),
+        (61.13, -146.35),
+        (60.90, -148.50),
+        (61.22, -149.90),
+        (60.55, -151.26),
+        (59.00, -152.50),
+        (57.79, -152.41),
+    ],
+];
+
+pub(crate) fn in_us_avalanche_zone(lat: f64, lon: f64) -> bool {
+    if !lat.is_finite() || !lon.is_finite() {
+        return false;
+    }
+    if crate::provider::resolve(lat, lon) != crate::provider::ProviderId::Nws {
+        return false;
+    }
+    US_AVALANCHE_RINGS
+        .iter()
+        .any(|ring| crate::storms::point_in_ring(lat, lon, ring))
+}
+
+pub fn us_avalanche_advisory(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+) -> Option<ExternalAdvisory> {
+    if !in_avalanche_season(now) || !in_us_avalanche_zone(lat, lon) {
+        return None;
+    }
+    Some(advisory(
+        AdvisoryKind::Avalanche,
+        "Official avalanche bulletin",
+        "avalanche.org",
+        AVALANCHE_ORG_URL,
+    ))
+}
+
+fn point_to_polyline_km(lat: f64, lon: f64, line: &[(f64, f64)]) -> f64 {
+    let cos_lat = lat.to_radians().cos().abs().max(1e-6);
+    let mut best = f64::INFINITY;
+    for pair in line.windows(2) {
+        let (ay, ax) = pair[0];
+        let (by, bx) = pair[1];
+        let dx = (bx - ax) * cos_lat;
+        let dy = by - ay;
+        let px = (lon - ax) * cos_lat;
+        let py = lat - ay;
+        let denom = dx * dx + dy * dy;
+        let t = if denom <= f64::EPSILON {
+            0.0
+        } else {
+            ((px * dx + py * dy) / denom).clamp(0.0, 1.0)
+        };
+        let (cx, cy) = (px - t * dx, py - t * dy);
+        best = best.min((cx * cx + cy * cy).sqrt());
+    }
+    best * 111.32
+}
+
+pub(crate) fn in_us_coastal_zone(lat: f64, lon: f64) -> bool {
+    if !lat.is_finite() || !lon.is_finite() {
+        return false;
+    }
+    if crate::provider::resolve(lat, lon) != crate::provider::ProviderId::Nws {
+        return false;
+    }
+    if ((18.8..=22.4).contains(&lat) && (-160.5..=-154.7).contains(&lon))
+        || ((17.6..=18.6).contains(&lat) && (-67.4..=-64.5).contains(&lon))
+        || ((13.2..=15.4).contains(&lat) && (144.6..=145.9).contains(&lon))
+    {
+        return true;
+    }
+    US_COAST_LINES
+        .iter()
+        .any(|line| point_to_polyline_km(lat, lon, line) <= 45.0)
+}
+
 /// Official advisories relevant to a coordinate and date.
 pub fn advisories_for(lat: f64, lon: f64, _now: DateTime<Utc>) -> Vec<ExternalAdvisory> {
     if !lat.is_finite() || !lon.is_finite() {
@@ -149,6 +381,14 @@ pub fn advisories_for(lat: f64, lon: f64, _now: DateTime<Utc>) -> Vec<ExternalAd
             "Official storm surge forecast",
             &provider,
             url,
+        ));
+    }
+    if in_us_coastal_zone(lat, lon) {
+        out.push(advisory(
+            AdvisoryKind::StormSurge,
+            "Official storm surge forecast",
+            "NOAA CO-OPS",
+            NOAA_COOPS_URL,
         ));
     }
     out
@@ -544,5 +784,106 @@ mod tests {
         assert!(advisories_for(f64::NAN, 10.0, winter()).is_empty());
         assert!(advisories_for(54.0, f64::INFINITY, winter()).is_empty());
         assert!(alpine_avalanche_advisory(f64::NAN, 10.0, winter()).is_none());
+        assert!(!in_us_avalanche_zone(f64::NAN, -106.0));
+        assert!(!in_us_coastal_zone(40.0, f64::INFINITY));
+    }
+
+    #[test]
+    fn us_coastal_cities_link_to_noaa_coops_and_inland_places_do_not() {
+        for (name, lat, lon) in [
+            ("Miami", 25.7617, -80.1918),
+            ("Key West", 24.5551, -81.7800),
+            ("Tampa", 27.9506, -82.4572),
+            ("New Orleans", 29.9511, -90.0715),
+            ("Galveston", 29.3013, -94.7977),
+            ("Charleston", 32.7765, -79.9311),
+            ("Norfolk", 36.8508, -76.2859),
+            ("New York", 40.7128, -74.0060),
+            ("Boston", 42.3601, -71.0589),
+            ("San Diego", 32.7157, -117.1611),
+            ("Los Angeles", 34.0522, -118.2437),
+            ("San Francisco", 37.7749, -122.4194),
+            ("Seattle", 47.6062, -122.3321),
+            ("Anchorage", 61.2181, -149.9003),
+            ("Juneau", 58.3019, -134.4197),
+            ("Honolulu", 21.3069, -157.8583),
+            ("San Juan", 18.4655, -66.1057),
+            ("Guam", 13.4443, 144.7937),
+        ] {
+            let list = single(lat, lon, winter());
+            let surge: Vec<_> = list
+                .iter()
+                .filter(|a| {
+                    a.kind == AdvisoryKind::StormSurge
+                        && a.provider == "NOAA CO-OPS"
+                        && a.url == NOAA_COOPS_URL
+                })
+                .collect();
+            assert_eq!(surge.len(), 1, "{name}: {list:?}");
+        }
+        for (name, lat, lon) in [
+            ("Topeka", 39.0473, -95.6752),
+            ("Denver", 39.7392, -104.9903),
+            ("Dallas", 32.7767, -96.7970),
+            ("Atlanta", 33.7490, -84.3880),
+            ("Phoenix", 33.4484, -112.0740),
+            ("Las Vegas", 36.1699, -115.1398),
+            ("Salt Lake City", 40.7608, -111.8910),
+            ("Minneapolis", 44.9778, -93.2650),
+            ("Chicago", 41.8781, -87.6298),
+            ("Pittsburgh", 40.4406, -79.9959),
+            ("Vail", 39.6403, -106.3742),
+        ] {
+            assert!(
+                !single(lat, lon, winter())
+                    .iter()
+                    .any(|a| a.kind == AdvisoryKind::StormSurge && a.provider == "NOAA CO-OPS"),
+                "{name} unexpectedly linked NOAA CO-OPS"
+            );
+        }
+    }
+
+    #[test]
+    fn us_avalanche_centers_link_to_avalanche_org_in_winter_only() {
+        for (name, lat, lon) in [
+            ("Vail", 39.6403, -106.3742),
+            ("Aspen", 39.1911, -106.8175),
+            ("Jackson", 43.4799, -110.7624),
+            ("Park City", 40.6461, -111.4980),
+            ("Lake Tahoe", 39.0968, -120.0324),
+            ("Mammoth Lakes", 37.6485, -118.9721),
+            ("Mt. Hood", 45.3735, -121.6959),
+            ("Mt. Rainier", 46.8523, -121.7603),
+            ("Mt. Washington", 44.2706, -71.3033),
+            ("Girdwood", 60.9420, -149.1690),
+        ] {
+            let winter_adv = us_avalanche_advisory(lat, lon, winter());
+            assert_eq!(
+                winter_adv.as_ref().map(|a| (
+                    a.kind,
+                    a.provider.as_str(),
+                    a.url,
+                )),
+                Some((AdvisoryKind::Avalanche, "avalanche.org", AVALANCHE_ORG_URL)),
+                "{name}"
+            );
+            assert!(us_avalanche_advisory(lat, lon, summer()).is_none(), "{name}");
+        }
+        for (name, lat, lon) in [
+            ("Topeka", 39.0473, -95.6752),
+            ("Denver", 39.7392, -104.9903),
+            ("Seattle", 47.6062, -122.3321),
+            ("Portland OR", 45.5152, -122.6784),
+            ("Sacramento", 38.5816, -121.4944),
+            ("Fresno", 36.7378, -119.7871),
+            ("New York", 40.7128, -74.0060),
+            ("Miami", 25.7617, -80.1918),
+            ("Phoenix", 33.4484, -112.0740),
+            ("Boston", 42.3601, -71.0589),
+            ("Whistler BC", 50.1163, -122.9574),
+            ("Banff AB", 51.1784, -115.5708),
+        ] {
+            assert!(us_avalanche_advisory(lat, lon, winter()).is_none(), "{name}");
+        }
     }
 }
