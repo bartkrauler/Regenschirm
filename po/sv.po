@@ -2018,6 +2018,15 @@ msgstr "Vindflöde på 10 m"
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr "Animerade partiklar visar vindriktning och vindhastighet 10 m över marken"
 
+msgid "FOEN (BAFU) publishes the Swiss forest fire danger warning on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "FOEN (BAFU) publicerar den schweiziska varningen för skogsbrandfara på en femgradig skala från 1 (mycket låg) till 5 (mycket hög)."
+
+msgid "Natural Resources Canada (CWFIS) publishes the daily Canadian fire danger rating on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "Natural Resources Canada (CWFIS) publicerar den dagliga kanadensiska bedömningen av brandfara på en femgradig skala från 1 (mycket låg) till 5 (mycket hög)."
+
+msgid "NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "NOAA SPC:s brandväderprognoser och NWS brandfara-index översätts till en femgradig skala från 1 (mycket låg) till 5 (mycket hög)."
+
 msgid "Mixed rain/snow"
 msgstr "Snöblandat regn"
 

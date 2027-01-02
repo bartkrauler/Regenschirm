@@ -6,11 +6,12 @@
 //! bilingual `{en, fr}` objects (or flat `_en`/`_fr` fields on alerts) and
 //! follows the UI language. Citypage responses are cached per 0.01° point.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FireDangerHandler, FloodHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
 };
+use crate::fire_danger::{FireDangerDay, FireDangerReport};
 use crate::pollen::distance_km;
 use crate::provider::{finite_f64, limit_radar_frames, ProviderId};
 use crate::provider::nws::compass_deg_pub;
@@ -23,6 +24,7 @@ use crate::warning_map::{WarningArea, WarningMap};
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Timelike, Utc};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::io::Read;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration as StdDuration, Instant};
 
@@ -1056,6 +1058,388 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
     Ok(stations)
 }
 
+// ---- NRCan CWFIS forest fire danger (zipped shapefile) ----
+
+// shortcut: uses static 43 KB fdr_current.zip shapefile because cwfis.cfs.nrcan.gc.ca/geoserver returned 502; upgrade if NRCan restores a point WFS/WMS endpoint.
+const CWFIS_ZIP_URL: &str = "https://cwfis.cfs.nrcan.gc.ca/downloads/fire_danger/fdr_current.zip";
+const CWFIS_BODY_LIMIT: u64 = 4 * 1024 * 1024;
+const CWFIS_UNZIPPED_LIMIT: usize = 4 * 1024 * 1024;
+
+fn fetch_cwfis_zip() -> ApiResult<Vec<u8>> {
+    crate::provider::cached_get_bytes_if(
+        CWFIS_ZIP_URL,
+        &[],
+        CWFIS_BODY_LIMIT,
+        StdDuration::from_secs(60 * 60),
+        |b| b.starts_with(b"PK"),
+    )?
+    .ok_or_else(|| "CWFIS response is not a ZIP archive".into())
+}
+
+struct CwfisZip {
+    file_date: NaiveDate,
+    shp: Vec<u8>,
+    dbf: Vec<u8>,
+}
+
+struct ZipEntry {
+    name: String,
+    method: u16,
+    comp_size: usize,
+    local_offset: usize,
+}
+
+fn parse_zip_entries(zip: &[u8]) -> ApiResult<Vec<ZipEntry>> {
+    if zip.len() < 22 {
+        return Err("ZIP truncated".into());
+    }
+    let search_start = zip.len().saturating_sub(65_557);
+    let rel = zip[search_start..]
+        .windows(4)
+        .rposition(|w| w == b"PK\x05\x06")
+        .ok_or("ZIP has no end-of-central-directory")?;
+    let eocd = search_start + rel;
+    if eocd + 22 > zip.len() {
+        return Err("ZIP EOCD truncated".into());
+    }
+    let count = u16::from_le_bytes(zip[eocd + 10..eocd + 12].try_into().expect("slice")) as usize;
+    let cd_size =
+        u32::from_le_bytes(zip[eocd + 12..eocd + 16].try_into().expect("slice")) as usize;
+    let cd_offset =
+        u32::from_le_bytes(zip[eocd + 16..eocd + 20].try_into().expect("slice")) as usize;
+    cd_offset
+        .checked_add(cd_size)
+        .filter(|&end| end <= zip.len())
+        .ok_or("ZIP central directory out of bounds")?;
+    let mut entries = Vec::with_capacity(count.min(64));
+    let mut pos = cd_offset;
+    for _ in 0..count {
+        if pos.checked_add(46).is_none_or(|end| end > zip.len()) {
+            return Err("ZIP central directory truncated".into());
+        }
+        if &zip[pos..pos + 4] != b"PK\x01\x02" {
+            return Err("ZIP central directory entry invalid".into());
+        }
+        let method = u16::from_le_bytes(zip[pos + 10..pos + 12].try_into().expect("slice"));
+        let comp_size =
+            u32::from_le_bytes(zip[pos + 20..pos + 24].try_into().expect("slice")) as usize;
+        let name_len =
+            u16::from_le_bytes(zip[pos + 28..pos + 30].try_into().expect("slice")) as usize;
+        let extra_len =
+            u16::from_le_bytes(zip[pos + 30..pos + 32].try_into().expect("slice")) as usize;
+        let comment_len =
+            u16::from_le_bytes(zip[pos + 32..pos + 34].try_into().expect("slice")) as usize;
+        let local_offset =
+            u32::from_le_bytes(zip[pos + 42..pos + 46].try_into().expect("slice")) as usize;
+        let name_start = pos + 46;
+        let name_end = name_start
+            .checked_add(name_len)
+            .filter(|&end| end <= zip.len())
+            .ok_or("ZIP entry name truncated")?;
+        let entry_end = name_end
+            .checked_add(extra_len)
+            .and_then(|end| end.checked_add(comment_len))
+            .filter(|&end| end <= zip.len())
+            .ok_or("ZIP central directory entry truncated")?;
+        entries.push(ZipEntry {
+            name: String::from_utf8_lossy(&zip[name_start..name_end]).into_owned(),
+            method,
+            comp_size,
+            local_offset,
+        });
+        pos = entry_end;
+    }
+    Ok(entries)
+}
+
+fn extract_zip_member(zip: &[u8], entry: &ZipEntry) -> ApiResult<Vec<u8>> {
+    let header = entry.local_offset;
+    if header.checked_add(30).is_none_or(|end| end > zip.len()) {
+        return Err("ZIP local header truncated".into());
+    }
+    if &zip[header..header + 4] != b"PK\x03\x04" {
+        return Err("ZIP local header invalid".into());
+    }
+    let name_len =
+        u16::from_le_bytes(zip[header + 26..header + 28].try_into().expect("slice")) as usize;
+    let extra_len =
+        u16::from_le_bytes(zip[header + 28..header + 30].try_into().expect("slice")) as usize;
+    let data_start = header
+        .checked_add(30)
+        .and_then(|pos| pos.checked_add(name_len))
+        .and_then(|pos| pos.checked_add(extra_len))
+        .filter(|&end| end <= zip.len())
+        .ok_or("ZIP local header out of bounds")?;
+    let data_end = data_start
+        .checked_add(entry.comp_size)
+        .filter(|&end| end <= zip.len())
+        .ok_or("ZIP member data out of bounds")?;
+    let raw = &zip[data_start..data_end];
+    match entry.method {
+        0 => {
+            if raw.len() > CWFIS_UNZIPPED_LIMIT {
+                return Err("ZIP member exceeds size limit".into());
+            }
+            Ok(raw.to_vec())
+        }
+        8 => {
+            let mut out = Vec::new();
+            flate2::read::DeflateDecoder::new(raw)
+                .take(CWFIS_UNZIPPED_LIMIT as u64 + 1)
+                .read_to_end(&mut out)
+                .map_err(|e| format!("ZIP deflate: {e}"))?;
+            if out.len() > CWFIS_UNZIPPED_LIMIT {
+                return Err("ZIP member exceeds size limit".into());
+            }
+            Ok(out)
+        }
+        method => Err(format!("unsupported ZIP compression method {method}")),
+    }
+}
+
+fn cwfis_date_from_name(name: &str) -> Option<NaiveDate> {
+    let stem = name.rsplit('/').next().unwrap_or(name);
+    stem.split(|c: char| !c.is_ascii_alphanumeric())
+        .find(|token| token.len() == 8 && token.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|token| NaiveDate::parse_from_str(token, "%Y%m%d").ok())
+}
+
+fn parse_cwfis_zip_members(zip: &[u8]) -> ApiResult<CwfisZip> {
+    let entries = parse_zip_entries(zip)?;
+    let shp_entry = entries
+        .iter()
+        .find(|entry| entry.name.to_ascii_lowercase().ends_with(".shp"))
+        .ok_or("CWFIS ZIP has no .shp member")?;
+    let dbf_entry = entries
+        .iter()
+        .find(|entry| entry.name.to_ascii_lowercase().ends_with(".dbf"))
+        .ok_or("CWFIS ZIP has no .dbf member")?;
+    let file_date =
+        cwfis_date_from_name(&shp_entry.name).ok_or("CWFIS shapefile name has no date")?;
+    Ok(CwfisZip {
+        file_date,
+        shp: extract_zip_member(zip, shp_entry)?,
+        dbf: extract_zip_member(zip, dbf_entry)?,
+    })
+}
+
+fn parse_dbf_gridcodes(dbf: &[u8]) -> ApiResult<Vec<Option<u8>>> {
+    if dbf.len() < 32 {
+        return Err("DBF header truncated".into());
+    }
+    let nrec = u32::from_le_bytes(dbf[4..8].try_into().expect("slice")) as usize;
+    let hlen = u16::from_le_bytes(dbf[8..10].try_into().expect("slice")) as usize;
+    let rlen = u16::from_le_bytes(dbf[10..12].try_into().expect("slice")) as usize;
+    if hlen < 33 || hlen > dbf.len() || rlen == 0 {
+        return Err("DBF header invalid".into());
+    }
+    nrec.checked_mul(rlen)
+        .and_then(|size| hlen.checked_add(size))
+        .filter(|&end| end <= dbf.len())
+        .ok_or("DBF records truncated")?;
+    let mut field_off = 1usize;
+    let mut grid: Option<(usize, usize)> = None;
+    let mut pos = 32usize;
+    loop {
+        if pos >= hlen {
+            return Err("DBF field descriptors unterminated".into());
+        }
+        if dbf[pos] == 0x0D {
+            break;
+        }
+        if pos + 32 > hlen {
+            return Err("DBF field descriptor truncated".into());
+        }
+        let desc = &dbf[pos..pos + 32];
+        let name_end = desc[..11].iter().position(|&b| b == 0).unwrap_or(11);
+        let name = String::from_utf8_lossy(&desc[..name_end]);
+        let len = desc[16] as usize;
+        if name.eq_ignore_ascii_case("GRIDCODE") {
+            grid = Some((field_off, len));
+        }
+        field_off = field_off.checked_add(len).ok_or("DBF record size overflow")?;
+        pos += 32;
+    }
+    let (off, len) = grid.ok_or("DBF has no GRIDCODE field")?;
+    if len == 0 || off.checked_add(len).is_none_or(|end| end > rlen) {
+        return Err("DBF GRIDCODE field out of bounds".into());
+    }
+    let mut out = Vec::with_capacity(nrec);
+    for i in 0..nrec {
+        let start = hlen + i * rlen;
+        let rec = &dbf[start..start + rlen];
+        if rec.first() == Some(&b'*') {
+            out.push(None);
+            continue;
+        }
+        let field = &rec[off..off + len];
+        let text = String::from_utf8_lossy(field);
+        out.push(
+            text.trim_matches(|c: char| c.is_whitespace() || c == '\0')
+                .parse::<u8>()
+                .ok(),
+        );
+    }
+    Ok(out)
+}
+
+fn shp_polygon_contains(rec: &[u8], x: f64, y: f64) -> ApiResult<bool> {
+    if rec.len() < 44 {
+        return Err("SHP polygon record truncated".into());
+    }
+    let num_parts =
+        u32::from_le_bytes(rec[36..40].try_into().expect("slice")) as usize;
+    let num_points =
+        u32::from_le_bytes(rec[40..44].try_into().expect("slice")) as usize;
+    let parts_bytes = num_parts.checked_mul(4).ok_or("SHP part count overflow")?;
+    let points_bytes = num_points.checked_mul(16).ok_or("SHP point count overflow")?;
+    let points_start = 44usize.checked_add(parts_bytes).ok_or("SHP polygon overflow")?;
+    let end = points_start
+        .checked_add(points_bytes)
+        .ok_or("SHP polygon overflow")?;
+    if end > rec.len() {
+        return Err("SHP polygon record truncated".into());
+    }
+    if num_parts == 0 || num_points == 0 {
+        return Ok(false);
+    }
+    let mut parts = Vec::with_capacity(num_parts);
+    for i in 0..num_parts {
+        let idx = u32::from_le_bytes(rec[44 + i * 4..48 + i * 4].try_into().expect("slice")) as usize;
+        parts.push(idx);
+    }
+    let mut points = Vec::with_capacity(num_points);
+    for i in 0..num_points {
+        let base = points_start + i * 16;
+        let px = f64::from_le_bytes(rec[base..base + 8].try_into().expect("slice"));
+        let py = f64::from_le_bytes(rec[base + 8..base + 16].try_into().expect("slice"));
+        points.push((px, py));
+    }
+    for (i, &start) in parts.iter().enumerate() {
+        let end_part = parts.get(i + 1).copied().unwrap_or(num_points);
+        if start > end_part || end_part > num_points {
+            return Err("SHP part index out of bounds".into());
+        }
+    }
+    let mut inside = false;
+    for (i, &start) in parts.iter().enumerate() {
+        let end_part = parts.get(i + 1).copied().unwrap_or(num_points);
+        if end_part - start < 2 {
+            continue;
+        }
+        for j in start..end_part {
+            let (x1, y1) = points[j];
+            let next = if j + 1 == end_part { start } else { j + 1 };
+            let (x2, y2) = points[next];
+            if (y1 > y) != (y2 > y) {
+                let x_int = x1 + (y - y1) * (x2 - x1) / (y2 - y1);
+                if x < x_int {
+                    inside = !inside;
+                }
+            }
+        }
+    }
+    Ok(inside)
+}
+
+fn shp_highest_level(
+    shp: &[u8],
+    gridcodes: &[Option<u8>],
+    x: f64,
+    y: f64,
+) -> ApiResult<Option<u8>> {
+    if shp.len() < 100 {
+        return Err("SHP header truncated".into());
+    }
+    let header_type = i32::from_le_bytes(shp[32..36].try_into().expect("slice"));
+    if header_type != 5 {
+        return Err(format!("SHP is not Polygon (shape type {header_type})"));
+    }
+    let mut best: Option<u8> = None;
+    let mut pos = 100usize;
+    let mut index = 0usize;
+    while pos < shp.len() {
+        if pos + 8 > shp.len() {
+            return Err("SHP record header truncated".into());
+        }
+        let content_words =
+            u32::from_be_bytes(shp[pos + 4..pos + 8].try_into().expect("slice")) as usize;
+        let content_len = content_words.checked_mul(2).ok_or("SHP record size overflow")?;
+        let start = pos + 8;
+        let end = start
+            .checked_add(content_len)
+            .filter(|&end| end <= shp.len())
+            .ok_or("SHP record truncated")?;
+        let rec = &shp[start..end];
+        if rec.len() < 4 {
+            return Err("SHP record truncated".into());
+        }
+        let shape_type = i32::from_le_bytes(rec[0..4].try_into().expect("slice"));
+        if shape_type == 5 {
+            let code = gridcodes.get(index).copied().flatten();
+            if let Some(code) = code.filter(|c| {
+                (1..=5).contains(c) && best.is_none_or(|current| *c > current)
+            }) {
+                if rec.len() < 44 {
+                    return Err("SHP polygon record truncated".into());
+                }
+                let xmin = f64::from_le_bytes(rec[4..12].try_into().expect("slice"));
+                let ymin = f64::from_le_bytes(rec[12..20].try_into().expect("slice"));
+                let xmax = f64::from_le_bytes(rec[20..28].try_into().expect("slice"));
+                let ymax = f64::from_le_bytes(rec[28..36].try_into().expect("slice"));
+                if (xmin..=xmax).contains(&x)
+                    && (ymin..=ymax).contains(&y)
+                    && shp_polygon_contains(rec, x, y)?
+                {
+                    best = Some(best.map_or(code, |current| current.max(code)));
+                }
+            }
+        }
+        index += 1;
+        pos = end;
+    }
+    Ok(best)
+}
+
+fn parse_cwfis_fire_danger(
+    zip: &[u8],
+    lat: f64,
+    lon: f64,
+    today: NaiveDate,
+) -> ApiResult<Option<FireDangerReport>> {
+    let data = parse_cwfis_zip_members(zip)?;
+    if (today - data.file_date).num_days().abs() > 3 {
+        return Ok(None);
+    }
+    let gridcodes = parse_dbf_gridcodes(&data.dbf)?;
+    let (x, y) = super::projection::lcc3978_forward(lat, lon);
+    let Some(level) = shp_highest_level(&data.shp, &gridcodes, x, y)? else {
+        return Ok(None);
+    };
+    Ok(Some(FireDangerReport {
+        station_name: "NRCan CWFIS".into(),
+        distance_km: 0.0,
+        issued_date: data.file_date.to_string(),
+        days: vec![FireDangerDay { date: today.to_string(), level }],
+        grassland: None,
+    }))
+}
+
+pub fn fire_danger(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
+    let bytes = fetch_cwfis_zip()?;
+    let today = crate::provider::local_date(lat, lon, Utc::now());
+    parse_cwfis_fire_danger(&bytes, lat, lon, today)
+}
+
+pub fn cwfis_fire_danger_probe() -> ApiResult<String> {
+    let bytes = fetch_cwfis_zip()?;
+    let data = parse_cwfis_zip_members(&bytes)?;
+    let gridcodes = parse_dbf_gridcodes(&data.dbf)?;
+    let (x, y) = super::projection::lcc3978_forward(43.6532, -79.3832);
+    let _ = shp_highest_level(&data.shp, &gridcodes, x, y)?;
+    Ok(format!("{} records, file date {}", gridcodes.len(), data.file_date))
+}
+
 pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["CA"],
     tz: TzRule::Custom(super::time::eccc_offset),
@@ -1071,6 +1455,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     weather: WeatherHandler::Native(super::eccc::weather),
     history: HistoryHandler::Native(super::eccc::history_day),
     alerts: AlertsHandler::Native(super::eccc::alerts),
+    fire_danger: FireDangerHandler::Simple(super::eccc::fire_danger),
     warning_map: Some(WarningMapHandler::Coords(super::eccc::warning_map)),
     rain_nowcast: RainNowcastHandler::WithCoverage(super::eccc::rain_nowcast),
     flood: FloodHandler::SharedFlood,
@@ -1582,6 +1967,241 @@ mod tests {
         let map_fr = warning_map_from_features(alerts["features"].as_array().unwrap(), 43.65, -79.38, true);
         assert_eq!(map_en.areas[0].event, "special weather statement");
         assert_eq!(map_fr.areas[0].event, "bulletin météorologique spécial");
+    }
+
+    fn build_zip(entries: &[(&str, &[u8], u16, bool)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        let mut count = 0u16;
+        for &(name, data, method, descriptor) in entries {
+            let local_offset = out.len() as u32;
+            let compressed = match method {
+                0 => data.to_vec(),
+                8 => {
+                    let mut enc =
+                        flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+                    enc.write_all(data).unwrap();
+                    enc.finish().unwrap()
+                }
+                _ => unreachable!(),
+            };
+            let flags: u16 = if descriptor { 0x08 } else { 0 };
+            out.extend_from_slice(b"PK\x03\x04");
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&flags.to_le_bytes());
+            out.extend_from_slice(&method.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            let (cs, us) = if descriptor {
+                (0u32, 0u32)
+            } else {
+                (compressed.len() as u32, data.len() as u32)
+            };
+            out.extend_from_slice(&cs.to_le_bytes());
+            out.extend_from_slice(&us.to_le_bytes());
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&compressed);
+            if descriptor {
+                out.extend_from_slice(b"PK\x07\x08");
+                out.extend_from_slice(&0u32.to_le_bytes());
+                out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+                out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            }
+            central.extend_from_slice(b"PK\x01\x02");
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&flags.to_le_bytes());
+            central.extend_from_slice(&method.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&local_offset.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+            count += 1;
+        }
+        let cd_offset = out.len() as u32;
+        let cd_size = central.len() as u32;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(b"PK\x05\x06");
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    type Ring = Vec<(f64, f64)>;
+
+    fn make_shp(records: &[Vec<Ring>]) -> Vec<u8> {
+        let mut shp = vec![0u8; 100];
+        shp[32..36].copy_from_slice(&5i32.to_le_bytes());
+        for (idx, rings) in records.iter().enumerate() {
+            let mut points = Vec::new();
+            let mut parts = Vec::new();
+            let (mut xmin, mut ymin) = (f64::INFINITY, f64::INFINITY);
+            let (mut xmax, mut ymax) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for ring in rings {
+                parts.push(points.len() as u32);
+                for &(x, y) in ring {
+                    xmin = xmin.min(x);
+                    ymin = ymin.min(y);
+                    xmax = xmax.max(x);
+                    ymax = ymax.max(y);
+                    points.push((x, y));
+                }
+            }
+            let mut content = Vec::new();
+            content.extend_from_slice(&5i32.to_le_bytes());
+            for v in [xmin, ymin, xmax, ymax] {
+                content.extend_from_slice(&v.to_le_bytes());
+            }
+            content.extend_from_slice(&(parts.len() as u32).to_le_bytes());
+            content.extend_from_slice(&(points.len() as u32).to_le_bytes());
+            for part in &parts {
+                content.extend_from_slice(&part.to_le_bytes());
+            }
+            for (x, y) in &points {
+                content.extend_from_slice(&x.to_le_bytes());
+                content.extend_from_slice(&y.to_le_bytes());
+            }
+            shp.extend_from_slice(&((idx + 1) as u32).to_be_bytes());
+            shp.extend_from_slice(&((content.len() / 2) as u32).to_be_bytes());
+            shp.extend_from_slice(&content);
+        }
+        let len_words = (shp.len() / 2) as u32;
+        shp[24..28].copy_from_slice(&len_words.to_be_bytes());
+        shp
+    }
+
+    fn make_dbf(codes: &[Option<u8>]) -> Vec<u8> {
+        let hlen: u16 = 65;
+        let field_len = 2usize;
+        let rlen: u16 = (1 + field_len) as u16;
+        let mut dbf = vec![0u8; 32];
+        dbf[0] = 0x03;
+        dbf[4..8].copy_from_slice(&(codes.len() as u32).to_le_bytes());
+        dbf[8..10].copy_from_slice(&hlen.to_le_bytes());
+        dbf[10..12].copy_from_slice(&rlen.to_le_bytes());
+        let mut desc = vec![0u8; 32];
+        desc[..8].copy_from_slice(b"GRIDCODE");
+        desc[11] = b'N';
+        desc[16] = field_len as u8;
+        dbf.extend_from_slice(&desc);
+        dbf.push(0x0D);
+        for code in codes {
+            match code {
+                Some(v) => {
+                    dbf.push(b' ');
+                    dbf.extend_from_slice(format!("{v:>field_len$}").as_bytes());
+                }
+                None => {
+                    dbf.push(b'*');
+                    dbf.extend_from_slice(b"  ");
+                }
+            }
+        }
+        dbf
+    }
+
+    fn square(cx: f64, cy: f64, half: f64) -> Ring {
+        vec![
+            (cx - half, cy - half),
+            (cx + half, cy - half),
+            (cx + half, cy + half),
+            (cx - half, cy + half),
+            (cx - half, cy - half),
+        ]
+    }
+
+    fn cwfis_zip(file_date: &str, shp: &[u8], dbf: &[u8]) -> Vec<u8> {
+        let shp_name = format!("fdr_scribe_{file_date}.shp");
+        let dbf_name = format!("fdr_scribe_{file_date}.dbf");
+        build_zip(&[
+            (&shp_name, shp, 8, true),
+            (&dbf_name, dbf, 0, false),
+        ])
+    }
+
+    #[test]
+    fn cwfis_zip_shapefile_hits_highest_gridcode_and_ignores_holes() {
+        let (lat, lon) = (45.4215, -75.6972);
+        let (cx, cy) = crate::provider::projection::lcc3978_forward(lat, lon);
+        let shp = make_shp(&[
+            vec![square(cx, cy, 10_000.0), square(cx, cy, 2_000.0)],
+            vec![square(cx, cy, 5_000.0)],
+            vec![square(cx, cy, 8_000.0)],
+            vec![square(cx, cy, 9_000.0)],
+        ]);
+        let dbf = make_dbf(&[Some(2), Some(4), Some(0), None]);
+        let zip = cwfis_zip("20260710", &shp, &dbf);
+        let members = parse_cwfis_zip_members(&zip).expect("zip members");
+        assert_eq!(members.file_date, NaiveDate::from_ymd_opt(2026, 7, 10).unwrap());
+        let gridcodes = parse_dbf_gridcodes(&members.dbf).unwrap();
+        assert_eq!(gridcodes, vec![Some(2), Some(4), Some(0), None]);
+
+        let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        let report = parse_cwfis_fire_danger(&zip, lat, lon, today)
+            .unwrap()
+            .expect("report");
+        assert_eq!(report.station_name, "NRCan CWFIS");
+        assert_eq!(report.issued_date, "2026-07-10");
+        assert_eq!(report.days, vec![FireDangerDay { date: "2026-07-10".into(), level: 4 }]);
+
+        // Deleted DBF row and GRIDCODE 0 are ignored; point inside only the hole misses.
+        let hole_only = cwfis_zip(
+            "20260710",
+            &make_shp(&[vec![square(cx, cy, 10_000.0), square(cx, cy, 2_000.0)]]),
+            &make_dbf(&[Some(2)]),
+        );
+        let members = parse_cwfis_zip_members(&hole_only).unwrap();
+        let codes = parse_dbf_gridcodes(&members.dbf).unwrap();
+        assert_eq!(shp_highest_level(&members.shp, &codes, cx, cy).unwrap(), None);
+        assert_eq!(
+            shp_highest_level(&members.shp, &codes, cx + 5_000.0, cy).unwrap(),
+            Some(2)
+        );
+        assert!(parse_cwfis_fire_danger(&hole_only, lat, lon, today).unwrap().is_none());
+    }
+
+    #[test]
+    fn cwfis_rejects_stale_and_corrupt_zips() {
+        let (lat, lon) = (45.4215, -75.6972);
+        let (cx, cy) = crate::provider::projection::lcc3978_forward(lat, lon);
+        let zip = cwfis_zip(
+            "20260710",
+            &make_shp(&[vec![square(cx, cy, 5_000.0)]]),
+            &make_dbf(&[Some(3)]),
+        );
+        let fresh = NaiveDate::from_ymd_opt(2026, 7, 13).unwrap();
+        assert!(parse_cwfis_fire_danger(&zip, lat, lon, fresh).unwrap().is_some());
+        let stale = NaiveDate::from_ymd_opt(2026, 7, 14).unwrap();
+        assert!(parse_cwfis_fire_danger(&zip, lat, lon, stale).unwrap().is_none());
+
+        let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        assert!(parse_cwfis_fire_danger(b"not a zip", lat, lon, today).is_err());
+        assert!(parse_cwfis_fire_danger(&zip[..zip.len() / 2], lat, lon, today).is_err());
+
+        let oversized = vec![0u8; CWFIS_UNZIPPED_LIMIT + 1];
+        let big_zip = build_zip(&[
+            ("fdr_scribe_20260710.shp", &oversized, 8, false),
+            ("fdr_scribe_20260710.dbf", &make_dbf(&[Some(1)]), 0, false),
+        ]);
+        assert!(parse_cwfis_fire_danger(&big_zip, lat, lon, today).is_err());
     }
 }
 

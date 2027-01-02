@@ -221,6 +221,9 @@ pub fn description_for_with_source(
         match provider {
             Some(crate::provider::ProviderId::Dhmz) => return tr("DHMZ publishes a daily forest fire danger index for Croatia on a five-level scale from 1 (very low) to 5 (very high)."),
             Some(crate::provider::ProviderId::Smhi) => return tr("SMHI publishes the Swedish forest fire danger index (FWIF) on a five-level scale from 1 (very low) to 5 (very high)."),
+            Some(crate::provider::ProviderId::MeteoSwiss) => return tr("FOEN (BAFU) publishes the Swiss forest fire danger warning on a five-level scale from 1 (very low) to 5 (very high)."),
+            Some(crate::provider::ProviderId::Eccc) => return tr("Natural Resources Canada (CWFIS) publishes the daily Canadian fire danger rating on a five-level scale from 1 (very low) to 5 (very high)."),
+            Some(crate::provider::ProviderId::Nws) => return tr("NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high)."),
             _ => {}
         }
     }
@@ -444,6 +447,12 @@ pub fn source_text_for_sources(
                 ProviderId::Eccc => "Environment and Climate Change Canada".to_string(),
                 ProviderId::OpenMeteo => tr("Regional flood service"),
                 _ => "PEGELONLINE (WSV)".to_string(),
+            },
+            MetricKind::FireDanger => match id {
+                ProviderId::MeteoSwiss => "FOEN / BAFU".to_string(),
+                ProviderId::Eccc => "NRCan CWFIS".to_string(),
+                ProviderId::Nws => "NOAA SPC / NWS".to_string(),
+                _ => provider_name.to_string(),
             },
             MetricKind::Aurora => "NOAA SWPC".to_string(),
             _ if id.spec().current_open_meteo_by_design() => "Open-Meteo".to_string(),

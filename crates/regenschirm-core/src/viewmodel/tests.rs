@@ -99,12 +99,22 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 
     #[test]
     fn fire_danger_description_matches_provider() {
-        let dhmz = super::description_for(
-            MetricKind::FireDanger,
-            Some(crate::provider::ProviderId::Dhmz),
-        );
+        use crate::provider::ProviderId;
+        let dhmz = super::description_for(MetricKind::FireDanger, Some(ProviderId::Dhmz));
         assert!(dhmz.contains("DHMZ"), "{dhmz}");
         assert!(!dhmz.contains("DWD"), "{dhmz}");
+
+        let cases = [
+            (ProviderId::MeteoSwiss, "FOEN (BAFU)", "FOEN / BAFU"),
+            (ProviderId::Eccc, "Natural Resources Canada (CWFIS)", "NRCan CWFIS"),
+            (ProviderId::Nws, "NOAA SPC", "NOAA SPC / NWS"),
+        ];
+        for (id, needle, source) in cases {
+            let desc = super::description_for(MetricKind::FireDanger, Some(id));
+            assert!(desc.contains(needle), "{id:?}: {desc}");
+            assert!(!desc.contains("DWD"), "{id:?}: {desc}");
+            assert_eq!(super::source_text_for(MetricKind::FireDanger, false, Some(id)), source);
+        }
     }
 
     #[test]

@@ -2018,6 +2018,15 @@ msgstr "Flux du vent à 10 m"
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr "Des particules animées indiquent la direction et la vitesse du vent à 10 m au-dessus du sol"
 
+msgid "FOEN (BAFU) publishes the Swiss forest fire danger warning on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "L'OFEV (BAFU) publie l'avertissement suisse de danger d'incendie de forêt sur une échelle de cinq niveaux, de 1 (très faible) à 5 (très élevé)."
+
+msgid "Natural Resources Canada (CWFIS) publishes the daily Canadian fire danger rating on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "Ressources naturelles Canada (CWFIS) publie l'évaluation quotidienne du danger d'incendie au Canada sur une échelle de cinq niveaux, de 1 (très faible) à 5 (très élevé)."
+
+msgid "NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "Les perspectives météorologiques d'incendie du NOAA SPC et les indices de danger d'incendie du NWS sont convertis sur une échelle de cinq niveaux, de 1 (très faible) à 5 (très élevé)."
+
 msgid "Mixed rain/snow"
 msgstr "Pluie et neige mêlées"
 
