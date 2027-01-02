@@ -386,7 +386,7 @@ fun RadarCard(
         mutableStateOf(mapShowWarnings && hasWarnings)
     }
     var showPrecipType by remember(hasPrecipType) { mutableStateOf(false) }
-    var precipLegend by remember(hasPrecipType) { mutableStateOf<FfiMapLayerLegend?>(null) }
+    var precipLegend by remember(hasPrecipType, lat, lon) { mutableStateOf<FfiMapLayerLegend?>(null) }
     var showWindFlow by remember(hasWindFlow) { mutableStateOf(false) }
     var windLegend by remember(hasWindFlow) { mutableStateOf<FfiMapLayerLegend?>(null) }
     var windBands by remember(hasWindFlow) { mutableStateOf<List<FfiWindSpeedBand>>(emptyList()) }
@@ -406,7 +406,7 @@ fun RadarCard(
             selectedLayer = null
         }
     }
-    LaunchedEffect(hasPrecipType, dataVersion) {
+    LaunchedEffect(hasPrecipType, lat, lon, dataVersion) {
         if (hasPrecipType) {
             precipLegend = withContext(Dispatchers.IO) { viewModel.precipTypeLegend() }
         }
@@ -537,12 +537,13 @@ fun RadarCard(
     val latestSlots by rememberUpdatedState(slots)
     val latestCurrentSlot by rememberUpdatedState(currentSlot)
 
-    // Precipitation-type overlay: HymecNG only covers past/current radar slots;
+    // Precipitation-type overlay only covers past/current radar slots;
     // future nowcast/model slots keep the normal radar palette and show a note.
     val precipCache = remember(lat, lon, radarCoverage) { BoundedLruCache<String, RadarFrameImage>(16) }
     var precipOverlay by remember(lat, lon, radarCoverage) { mutableStateOf<RadarFrameImage?>(null) }
     var precipOverlayKey by remember(lat, lon, radarCoverage) { mutableStateOf<String?>(null) }
     var precipOverlayFallback by remember(lat, lon, radarCoverage) { mutableStateOf(false) }
+    var precipAttribution by remember(lat, lon) { mutableStateOf("") }
     var precipLoadingSlot by remember(lat, lon, radarCoverage) { mutableStateOf<String?>(null) }
     val precipSlotTime = currentSlot?.timestamp
     val latestPrecipSlotTime by rememberUpdatedState(precipSlotTime)
@@ -683,17 +684,22 @@ fun RadarCard(
                         overlay.width.toInt(),
                         overlay.height.toInt(),
                     ) ?: return@withContext null
-                    RadarFrameImage(
-                        bitmap = bitmap,
-                        north = overlay.north, east = overlay.east,
-                        south = overlay.south, west = overlay.west,
-                    ) to frame.fallback
+                    Triple(
+                        RadarFrameImage(
+                            bitmap = bitmap,
+                            north = overlay.north, east = overlay.east,
+                            south = overlay.south, west = overlay.west,
+                        ),
+                        frame.fallback,
+                        frame.attribution,
+                    )
                 }
             } finally {
                 if (precipLoadingSlot == slotTime) precipLoadingSlot = null
             }
             if (loaded != null) {
-                val (image, fallback) = loaded
+                val (image, fallback, attribution) = loaded
+                if (attribution.isNotBlank()) precipAttribution = attribution
                 if (!fallback) precipCache.put(slotTime, image)
                 if (slotTime == latestPrecipSlotTime) {
                     precipOverlay = image
@@ -1253,12 +1259,14 @@ fun RadarCard(
             if (precipOverlayShown) {
                 precipLegend?.let { legend ->
                     ModelLayerLegend(legend, tr = tr)
-                    Text(
-                        text = "DWD HymecNG",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
+                    precipAttribution.takeIf { it.isNotBlank() }?.let { attribution ->
+                        Text(
+                            text = attribution,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
             }
             if (precipTypeFallback) {

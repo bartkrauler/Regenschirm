@@ -2017,3 +2017,27 @@ msgstr "Przepływ wiatru na 10 m"
 
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr "Animowane cząsteczki pokazują kierunek i prędkość wiatru 10 m nad ziemią"
+
+msgid "Mixed rain/snow"
+msgstr "Deszcz ze śniegiem"
+
+msgid "Warm stratiform rain"
+msgstr "Ciepły deszcz warstwowy"
+
+msgid "Cool stratiform rain"
+msgstr "Chłodny deszcz warstwowy"
+
+msgid "Convective rain"
+msgstr "Deszcz konwekcyjny"
+
+msgid "Tropical stratiform rain"
+msgstr "Tropikalny deszcz warstwowy"
+
+msgid "Tropical convective rain"
+msgstr "Tropikalny deszcz konwekcyjny"
+
+msgid "Precipitation type from ECCC GeoMet (past and current radar only)"
+msgstr "Rodzaj opadów z ECCC GeoMet (tylko przeszły i bieżący radar)"
+
+msgid "Precipitation type from NOAA MRMS (past and current radar only)"
+msgstr "Rodzaj opadów z NOAA MRMS (tylko przeszły i bieżący radar)"

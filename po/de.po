@@ -2014,3 +2014,27 @@ msgstr "Windströmung in 10 m"
 
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr "Animierte Partikel zeigen Windrichtung und -geschwindigkeit in 10 m Höhe"
+
+msgid "Mixed rain/snow"
+msgstr "Schneeregen"
+
+msgid "Warm stratiform rain"
+msgstr "Warmer Schichtregen"
+
+msgid "Cool stratiform rain"
+msgstr "Kühler Schichtregen"
+
+msgid "Convective rain"
+msgstr "Konvektiver Regen"
+
+msgid "Tropical stratiform rain"
+msgstr "Tropischer Schichtregen"
+
+msgid "Tropical convective rain"
+msgstr "Tropischer konvektiver Regen"
+
+msgid "Precipitation type from ECCC GeoMet (past and current radar only)"
+msgstr "Niederschlagsart aus ECCC GeoMet (nur vergangenes und aktuelles Radar)"
+
+msgid "Precipitation type from NOAA MRMS (past and current radar only)"
+msgstr "Niederschlagsart aus NOAA MRMS (nur vergangenes und aktuelles Radar)"

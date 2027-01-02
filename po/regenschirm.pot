@@ -2009,3 +2009,27 @@ msgstr ""
 
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr ""
+
+msgid "Mixed rain/snow"
+msgstr ""
+
+msgid "Warm stratiform rain"
+msgstr ""
+
+msgid "Cool stratiform rain"
+msgstr ""
+
+msgid "Convective rain"
+msgstr ""
+
+msgid "Tropical stratiform rain"
+msgstr ""
+
+msgid "Tropical convective rain"
+msgstr ""
+
+msgid "Precipitation type from ECCC GeoMet (past and current radar only)"
+msgstr ""
+
+msgid "Precipitation type from NOAA MRMS (past and current radar only)"
+msgstr ""
