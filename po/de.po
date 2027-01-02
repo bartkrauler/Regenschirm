@@ -2014,3 +2014,12 @@ msgstr "Windströmung in 10 m"
 
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr "Animierte Partikel zeigen Windrichtung und -geschwindigkeit in 10 m Höhe"
+
+msgid "FOEN (BAFU) publishes the Swiss forest fire danger warning on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "Das BAFU (FOEN) veröffentlicht die schweizerische Waldbrandgefahrenwarnung auf einer fünfstufigen Skala von 1 (sehr gering) bis 5 (sehr hoch)."
+
+msgid "Natural Resources Canada (CWFIS) publishes the daily Canadian fire danger rating on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "Natural Resources Canada (CWFIS) veröffentlicht die tägliche kanadische Waldbrandgefahreneinschätzung auf einer fünfstufigen Skala von 1 (sehr gering) bis 5 (sehr hoch)."
+
+msgid "NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "Die Feuerwetterausblicke des NOAA SPC und die Feuergefahrenindizes des NWS werden auf eine fünfstufige Skala von 1 (sehr gering) bis 5 (sehr hoch) abgebildet."

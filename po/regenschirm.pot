@@ -2009,3 +2009,12 @@ msgstr ""
 
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr ""
+
+msgid "FOEN (BAFU) publishes the Swiss forest fire danger warning on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr ""
+
+msgid "Natural Resources Canada (CWFIS) publishes the daily Canadian fire danger rating on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr ""
+
+msgid "NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high)."
+msgstr ""

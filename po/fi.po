@@ -2017,3 +2017,12 @@ msgstr "Tuulivirtaus 10 m korkeudella"
 
 msgid "Animated particles show wind direction and speed at 10 m above ground"
 msgstr "Animoidut hiukkaset näyttävät tuulen suunnan ja nopeuden 10 m korkeudella maanpinnasta"
+
+msgid "FOEN (BAFU) publishes the Swiss forest fire danger warning on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "FOEN (BAFU) julkaisee Sveitsin metsäpalovaaravaroituksen viisiportaisella asteikolla 1 (erittäin alhainen) – 5 (erittäin korkea)."
+
+msgid "Natural Resources Canada (CWFIS) publishes the daily Canadian fire danger rating on a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "Natural Resources Canada (CWFIS) julkaisee Kanadan päivittäisen metsäpalovaara-arvion viisiportaisella asteikolla 1 (erittäin alhainen) – 5 (erittäin korkea)."
+
+msgid "NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high)."
+msgstr "NOAA SPC:n metsäpalosääennusteet ja NWS:n metsäpalovaaraindeksit muunnetaan viisiportaiselle asteikolle 1 (erittäin alhainen) – 5 (erittäin korkea)."

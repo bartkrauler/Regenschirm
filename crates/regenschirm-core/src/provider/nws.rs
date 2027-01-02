@@ -9,24 +9,26 @@
 //! shortcut: history delegates to the Open-Meteo ERA5 archive (NCEI
 //! station inventories are too heavy for a mobile client).
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FloodHandler, HistoryHandler, RadarHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FireDangerHandler, FloodHandler, HistoryHandler, RadarHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource, get_bytes_url, get_json_url_limited,
 };
+use crate::fire_danger::{FireDangerDay, FireDangerReport};
 use crate::provider::{ProviderId, limit_radar_frames, trusted_provider_url, valid_path_id};
 use crate::radar::{
     RadarFrameData, RadarFrames, WIDGET_FALLBACK_6_10MIN, WidgetRadarRequest,
 };
 use crate::report::TextReport;
 use crate::warning_map::{WarningArea, WarningMap};
-use chrono::{DateTime, Duration, Timelike, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Timelike, Utc};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 const BASE: &str = "https://api.weather.gov";
+const SPC_FIRE_URL: &str = "https://mapservices.weather.noaa.gov/vector/rest/services/fire_weather/SPC_firewx/MapServer/identify";
 const BODY_LIMIT: u64 = 12 * 1024 * 1024;
 /// Upper bound for one expanded grid series (hours), so a crafted answer with
 /// many long durations cannot exhaust memory.
@@ -464,6 +466,10 @@ struct GridProps {
     pop: Option<GridSeries>,
     #[serde(default, rename = "quantitativePrecipitation")]
     qpf: Option<GridSeries>,
+    #[serde(default, rename = "grasslandFireDangerIndex")]
+    grassland_fire_danger_index: Option<GridSeries>,
+    #[serde(default, rename = "redFlagThreatIndex")]
+    red_flag_threat_index: Option<GridSeries>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -622,9 +628,14 @@ pub fn weather(lat: f64, lon: f64) -> ApiResult<WeatherResponse> {
     } else {
         pts.forecast_grid.clone()
     };
-    let grid_text = get_bytes_url(&grid_url, &[], BODY_LIMIT)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .ok();
+    let grid_text = crate::provider::cached_get_bytes(
+        &grid_url,
+        &[],
+        BODY_LIMIT,
+        std::time::Duration::from_secs(300),
+    )
+    .map(|b| String::from_utf8_lossy(&b).into_owned())
+    .ok();
     Ok(WeatherResponse { weather: parse_hourly(&hourly_text, grid_text.as_deref(), lat, lon)?, fallback: false, days4_10_open_meteo: false, daily: Vec::new(), hourly_open_meteo: false, confidence: Vec::new(), confidence_open_meteo: false, })
 }
 
@@ -960,6 +971,238 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
     Ok(stations)
 }
 
+// ---- fire weather danger (NOAA SPC outlook + NWS gridpoint indices) ----
+
+fn spc_outlook_level(attrs: &serde_json::Value) -> Option<u8> {
+    let raw = attrs
+        .get("Outlook")
+        .or_else(|| attrs.get("dn"))
+        .or_else(|| attrs.get("DN"))?;
+    let value = match raw {
+        serde_json::Value::Number(n) => n.as_f64()?,
+        serde_json::Value::String(s) => s.trim().parse::<f64>().ok()?,
+        _ => return None,
+    };
+    if !value.is_finite() {
+        return None;
+    }
+    match value.round() as i64 {
+        5 => Some(3),
+        8 => Some(4),
+        10 => Some(5),
+        _ => None,
+    }
+}
+
+fn spc_valid_date(attrs: &serde_json::Value) -> Option<String> {
+    let raw = attrs
+        .get("Valid Date Time")
+        .or_else(|| attrs.get("valid"))
+        .and_then(|v| v.as_str())?
+        .trim();
+    if raw.len() >= 8 && raw.as_bytes()[..8].iter().all(|b| b.is_ascii_digit()) {
+        let date = NaiveDate::parse_from_str(&raw[..8], "%Y%m%d").ok()?;
+        return Some(date.to_string());
+    }
+    NaiveDate::parse_from_str(raw.get(..10)?, "%Y-%m-%d")
+        .ok()
+        .map(|date| date.to_string())
+}
+
+fn parse_spc_fire_outlook(body: &[u8]) -> ApiResult<BTreeMap<String, u8>> {
+    let value: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|e| format!("SPC fire outlook parse: {e}"))?;
+    if let Some(error) = value.get("error") {
+        return Err(format!("SPC fire outlook error: {error}"));
+    }
+    let mut out: BTreeMap<String, u8> = BTreeMap::new();
+    let results = value
+        .get("results")
+        .and_then(|r| r.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    for result in results {
+        let Some(attrs) = result.get("attributes") else { continue };
+        let Some(level) = spc_outlook_level(attrs) else { continue };
+        let Some(date) = spc_valid_date(attrs) else { continue };
+        out.entry(date)
+            .and_modify(|current| *current = (*current).max(level))
+            .or_insert(level);
+    }
+    Ok(out)
+}
+
+fn fetch_spc_fire_outlook(lat: f64, lon: f64) -> ApiResult<BTreeMap<String, u8>> {
+    let params = [
+        ("geometry", format!("{lon:.4},{lat:.4}")),
+        ("geometryType", "esriGeometryPoint".to_string()),
+        ("sr", "4326".to_string()),
+        ("layers", "all:1,2,4,5,7,8,10,11,13,14".to_string()),
+        ("tolerance", "0".to_string()),
+        (
+            "mapExtent",
+            format!(
+                "{:.2},{:.2},{:.2},{:.2}",
+                lon - 1.0,
+                lat - 1.0,
+                lon + 1.0,
+                lat + 1.0
+            ),
+        ),
+        ("imageDisplay", "600,400,96".to_string()),
+        ("returnGeometry", "false".to_string()),
+        ("f", "json".to_string()),
+    ];
+    let body = crate::provider::cached_get_bytes(
+        SPC_FIRE_URL,
+        &params,
+        BODY_LIMIT,
+        std::time::Duration::from_secs(15 * 60),
+    )?;
+    parse_spc_fire_outlook(&body)
+}
+
+fn grassland_level(value: f64) -> Option<u8> {
+    if !value.is_finite() || value < 1.0 {
+        return None;
+    }
+    Some((value.round() as u8).clamp(1, 5))
+}
+
+fn red_flag_level(value: f64) -> Option<u8> {
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    Some(if value <= 2.0 {
+        2
+    } else if value <= 4.0 {
+        3
+    } else if value <= 6.0 {
+        4
+    } else {
+        5
+    })
+}
+
+fn merge_grid_series(
+    series: Option<&GridSeries>,
+    lat: f64,
+    lon: f64,
+    level_of: fn(f64) -> Option<u8>,
+    out: &mut BTreeMap<String, u8>,
+) {
+    let Some(series) = series else { return };
+    for (hour, value) in expand_series(series, false) {
+        let Some(level) = level_of(value) else { continue };
+        let Some(utc) = DateTime::<Utc>::from_timestamp(hour, 0) else { continue };
+        let date = crate::provider::to_local_dt(utc, ProviderId::Nws, lat, lon)
+            .date_naive()
+            .to_string();
+        out.entry(date)
+            .and_modify(|current| *current = (*current).max(level))
+            .or_insert(level);
+    }
+}
+
+fn merge_grid_fire_levels(
+    props: &GridProps,
+    lat: f64,
+    lon: f64,
+    out: &mut BTreeMap<String, u8>,
+) {
+    merge_grid_series(
+        props.grassland_fire_danger_index.as_ref(),
+        lat,
+        lon,
+        grassland_level,
+        out,
+    );
+    merge_grid_series(
+        props.red_flag_threat_index.as_ref(),
+        lat,
+        lon,
+        red_flag_level,
+        out,
+    );
+}
+
+fn fetch_grid_fire_props(lat: f64, lon: f64) -> ApiResult<GridProps> {
+    let pts = points(lat, lon)?;
+    let grid_url = if pts.forecast_grid.is_empty() {
+        format!("{BASE}/gridpoints/{}/{},{}", pts.grid_id, pts.grid_x, pts.grid_y)
+    } else {
+        pts.forecast_grid.clone()
+    };
+    let body = crate::provider::cached_get_bytes(
+        &grid_url,
+        &[],
+        BODY_LIMIT,
+        std::time::Duration::from_secs(300),
+    )?;
+    let resp: GridResp =
+        serde_json::from_slice(&body).map_err(|e| format!("NWS grid parse failed: {e}"))?;
+    Ok(resp.properties)
+}
+
+fn finish_fire_danger(
+    levels: BTreeMap<String, u8>,
+    today: NaiveDate,
+) -> Option<FireDangerReport> {
+    let today_str = today.to_string();
+    let days: Vec<FireDangerDay> = levels
+        .into_iter()
+        .filter(|(date, _)| date.as_str() >= today_str.as_str())
+        .take(5)
+        .map(|(date, level)| FireDangerDay { date, level })
+        .collect();
+    if days.is_empty() {
+        return None;
+    }
+    Some(FireDangerReport {
+        station_name: "NOAA SPC / NWS".into(),
+        distance_km: 0.0,
+        issued_date: today_str,
+        days,
+        grassland: None,
+    })
+}
+
+fn combine_fire_danger(
+    spc: ApiResult<BTreeMap<String, u8>>,
+    grid: ApiResult<GridProps>,
+    lat: f64,
+    lon: f64,
+    today: NaiveDate,
+) -> ApiResult<Option<FireDangerReport>> {
+    match (spc, grid) {
+        (Err(spc_err), Err(grid_err)) => Err(format!(
+            "SPC fire outlook: {spc_err}; NWS grid: {grid_err}"
+        )),
+        (spc, grid) => {
+            let mut levels: BTreeMap<String, u8> = BTreeMap::new();
+            if let Ok(map) = spc {
+                for (date, level) in map {
+                    levels
+                        .entry(date)
+                        .and_modify(|current| *current = (*current).max(level))
+                        .or_insert(level);
+                }
+            }
+            if let Ok(props) = grid {
+                merge_grid_fire_levels(&props, lat, lon, &mut levels);
+            }
+            Ok(finish_fire_danger(levels, today))
+        }
+    }
+}
+
+pub fn fire_danger(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
+    let today = crate::provider::local_date(lat, lon, Utc::now());
+    let spc = fetch_spc_fire_outlook(lat, lon);
+    let grid = fetch_grid_fire_props(lat, lon);
+    combine_fire_danger(spc, grid, lat, lon, today)
+}
+
 pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["US", "PR", "VI", "GU", "MP"],
     tz: TzRule::Custom(super::time::nws_offset),
@@ -974,6 +1217,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     weather: WeatherHandler::Native(super::nws::weather),
     history: HistoryHandler::OpenMeteoByDesign,
     alerts: AlertsHandler::Native(super::nws::alerts),
+    fire_danger: FireDangerHandler::Simple(super::nws::fire_danger),
     warning_map: Some(WarningMapHandler::Coords(super::nws::warning_map)),
     report: ReportHandler::Simple(super::nws::report),
     flood: FloodHandler::SharedFlood,
@@ -1178,6 +1422,114 @@ mod tests {
         let alert = alert_from_feature(&resp.features[0], 39.07, -95.8).unwrap();
         assert_eq!(alert.alert_source_label.as_deref(), Some("NWS"));
         assert!(alert.onset.ends_with("-06:00"), "{}", alert.onset);
+    }
+
+    #[test]
+    fn parses_spc_fire_outlook_levels_and_dates() {
+        let json = r#"{"results":[
+            {"attributes":{"Outlook":"5","Valid Date Time":"202701021200"}},
+            {"attributes":{"Outlook":8,"Valid Date Time":"202701021200"}},
+            {"attributes":{"dn":10,"valid":"202701031200"}},
+            {"attributes":{"Outlook":"0","Valid Date Time":"202701031200"}},
+            {"attributes":{"Outlook":5}}
+        ]}"#;
+        let levels = parse_spc_fire_outlook(json.as_bytes()).unwrap();
+        assert_eq!(levels.get("2027-01-02"), Some(&4));
+        assert_eq!(levels.get("2027-01-03"), Some(&5));
+        assert_eq!(levels.len(), 2);
+        let err = parse_spc_fire_outlook(r#"{"error":{"code":400,"message":"bad layers"}}"#.as_bytes())
+            .unwrap_err();
+        assert!(err.contains("bad layers"), "{err}");
+        for (raw, want) in [(serde_json::json!(5), Some(3)), (serde_json::json!("8"), Some(4)), (serde_json::json!(10), Some(5)), (serde_json::json!(3), None)] {
+            let attrs = serde_json::json!({ "Outlook": raw });
+            assert_eq!(spc_outlook_level(&attrs), want);
+        }
+    }
+
+    #[test]
+    fn maps_nws_grid_fire_indices() {
+        assert_eq!(grassland_level(1.0), Some(1));
+        assert_eq!(grassland_level(2.4), Some(2));
+        assert_eq!(grassland_level(4.6), Some(5));
+        assert_eq!(grassland_level(8.0), Some(5));
+        assert_eq!(grassland_level(0.9), None);
+        assert_eq!(grassland_level(f64::NAN), None);
+        for (raw, want) in [(1.0, Some(2)), (2.0, Some(2)), (3.0, Some(3)), (4.0, Some(3)), (5.0, Some(4)), (6.0, Some(4)), (7.0, Some(5)), (10.0, Some(5)), (0.0, None), (-1.0, None)] {
+            assert_eq!(red_flag_level(raw), want, "red flag {raw}");
+        }
+
+        let props: GridProps = serde_json::from_str(r#"{
+            "grasslandFireDangerIndex":{"values":[
+                {"validTime":"2026-07-10T12:00:00+00:00/PT3H","value":0},
+                {"validTime":"2026-07-10T15:00:00+00:00/PT1H","value":2},
+                {"validTime":"2026-07-11T12:00:00+00:00/PT1H","value":7}
+            ]},
+            "redFlagThreatIndex":{"values":[
+                {"validTime":"2026-07-10T12:00:00+00:00/PT1H","value":1},
+                {"validTime":"2026-07-10T13:00:00+00:00/PT1H","value":7},
+                {"validTime":"2026-07-11T12:00:00+00:00/PT1H","value":3},
+                {"validTime":"2026-07-12T12:00:00+00:00/PT1H","value":0}
+            ]}
+        }"#).unwrap();
+        let (lat, lon) = (39.0473, -95.6752);
+        let mut levels = BTreeMap::new();
+        merge_grid_fire_levels(&props, lat, lon, &mut levels);
+        assert_eq!(levels.get("2026-07-10"), Some(&5));
+        assert_eq!(levels.get("2026-07-11"), Some(&5));
+        assert!(!levels.contains_key("2026-07-12"));
+    }
+
+    #[test]
+    fn combined_fire_danger_merges_drops_past_and_tolerates_one_failure() {
+        let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        let (lat, lon) = (39.0473, -95.6752);
+        let grid_json = r#"{
+            "grasslandFireDangerIndex":{"values":[
+                {"validTime":"2026-07-09T12:00:00+00:00/PT1H","value":4},
+                {"validTime":"2026-07-10T12:00:00+00:00/PT1H","value":5},
+                {"validTime":"2026-07-11T12:00:00+00:00/PT1H","value":2}
+            ]}
+        }"#;
+        let grid = || serde_json::from_str::<GridProps>(grid_json).unwrap();
+        let spc = || {
+            let mut map = BTreeMap::new();
+            map.insert("2026-07-09".to_string(), 3);
+            map.insert("2026-07-10".to_string(), 3);
+            map.insert("2026-07-11".to_string(), 4);
+            map
+        };
+        let report = combine_fire_danger(Ok(spc()), Ok(grid()), lat, lon, today)
+            .unwrap()
+            .expect("report");
+        assert_eq!(report.station_name, "NOAA SPC / NWS");
+        assert_eq!(report.days, vec![
+            FireDangerDay { date: "2026-07-10".into(), level: 5 },
+            FireDangerDay { date: "2026-07-11".into(), level: 4 },
+        ]);
+
+        let grid_only = combine_fire_danger(Err("spc down".into()), Ok(grid()), lat, lon, today)
+            .unwrap()
+            .expect("grid only");
+        assert_eq!(grid_only.days.len(), 2);
+        let spc_only = combine_fire_danger(Ok(spc()), Err("grid down".into()), lat, lon, today)
+            .unwrap()
+            .expect("spc only");
+        assert_eq!(spc_only.days.len(), 2);
+        assert!(combine_fire_danger(Err("a".into()), Err("b".into()), lat, lon, today).is_err());
+        assert!(combine_fire_danger(Ok(BTreeMap::new()), Ok(GridProps::default()), lat, lon, today)
+            .unwrap()
+            .is_none());
+
+        let mut many = BTreeMap::new();
+        for day in 10..=16 {
+            many.insert(format!("2026-07-{day}"), 3);
+        }
+        let capped = finish_fire_danger(many, today).unwrap();
+        assert_eq!(capped.days.len(), 5);
+        assert_eq!(capped.days.last().unwrap().date, "2026-07-14");
+        let mut past = BTreeMap::new();
+        past.insert("2026-07-09".to_string(), 3);
+        assert!(finish_fire_danger(past, today).is_none());
     }
 }
 

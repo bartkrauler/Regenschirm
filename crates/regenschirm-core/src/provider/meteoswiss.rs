@@ -15,12 +15,13 @@
 //! species-independent thresholds; upgrade if MeteoSwiss publishes official
 //! thresholds for the automatic measurements.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, StationMarkersHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FireDangerHandler, HistoryHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherSource, WeatherResponse,
     get_bytes_url, get_bytes_url_optional, get_json_url_limited,
 };
 use crate::cache::Cache;
+use crate::fire_danger::{FireDangerDay, FireDangerReport};
 use crate::pollen::{PollenKind, PollenLevel, PollenReport, PollenSeries};
 use crate::provider::{ProviderId, trusted_provider_url};
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
@@ -34,6 +35,7 @@ const STAC_ITEMS: &str =
 const LF_BASE: &str = "https://data.geo.admin.ch/ch.meteoschweiz.ogd-local-forecasting";
 const SMN_BASE: &str = "https://data.geo.admin.ch/ch.meteoschweiz.ogd-smn";
 const POLLEN_BASE: &str = "https://data.geo.admin.ch/ch.meteoschweiz.ogd-pollen";
+const BAFU_FIRE_URL: &str = "https://data.geo.admin.ch/ch.bafu.gefahren-waldbrand_warnung/gefahren-waldbrand_warnung/gefahren-waldbrand_warnung_2056.geojson";
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
 /// The historical SwissMetNet daily file is ~3.8 MB.
 const BIG_BODY_LIMIT: u64 = 8 * 1024 * 1024;
@@ -783,6 +785,88 @@ pub fn pollen(lat: f64, lon: f64) -> ApiResult<Option<PollenReport>> {
     Ok(None)
 }
 
+// ---- BAFU forest fire danger (LV95 GeoJSON polygons) ----
+
+fn bafu_level(v: &serde_json::Value) -> Option<u8> {
+    let n = match v {
+        serde_json::Value::Number(n) => n.as_u64()?,
+        serde_json::Value::String(s) => s.trim().parse::<u64>().ok()?,
+        _ => return None,
+    };
+    (1..=5).contains(&n).then_some(n as u8)
+}
+
+fn bafu_region_name(p: &serde_json::Value, lang: crate::i18n::Lang) -> String {
+    use crate::i18n::Lang;
+    let name = |key: &str| p.get(key).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+    let preferred = match lang {
+        Lang::De => "name_de",
+        Lang::Fr => "name_fr",
+        _ => "name_en",
+    };
+    name(preferred)
+        .or_else(|| name("name_en"))
+        .or_else(|| name("name_de"))
+        .unwrap_or("BAFU")
+        .to_string()
+}
+
+fn parse_bafu_fire_danger(
+    bytes: &[u8],
+    lat: f64,
+    lon: f64,
+    today: NaiveDate,
+    lang: crate::i18n::Lang,
+) -> ApiResult<Option<FireDangerReport>> {
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Ok(None);
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("BAFU fire danger parse: {e}"))?;
+    let (e, n) = super::projection::wgs84_to_lv95(lat, lon);
+    let mut best: Option<(u8, String, String)> = None;
+    if let Some(features) = value.get("features").and_then(|f| f.as_array()) {
+        for feature in features {
+            let Some(p) = feature.get("properties") else { continue };
+            let Some(level) = p.get("level").and_then(bafu_level) else { continue };
+            let polys = crate::warning_map::geojson_polygons_projected(feature);
+            if polys.is_empty() || !crate::warning_map::point_in_polys(n, e, &polys) {
+                continue;
+            }
+            if best.as_ref().is_some_and(|(current, _, _)| level <= *current) {
+                continue;
+            }
+            let station_name = bafu_region_name(p, lang);
+            let issued_date = p
+                .get("valid_from")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.get(..10))
+                .filter(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok())
+                .map(str::to_string)
+                .unwrap_or_else(|| today.to_string());
+            best = Some((level, station_name, issued_date));
+        }
+    }
+    Ok(best.map(|(level, station_name, issued_date)| FireDangerReport {
+        station_name,
+        distance_km: 0.0,
+        issued_date,
+        days: vec![FireDangerDay { date: today.to_string(), level }],
+        grassland: None,
+    }))
+}
+
+pub fn fire_danger(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
+    let bytes = super::cached_get_bytes(
+        BAFU_FIRE_URL,
+        &[],
+        BODY_LIMIT,
+        Duration::from_secs(30 * 60),
+    )?;
+    let today = crate::provider::local_date(lat, lon, Utc::now());
+    parse_bafu_fire_danger(&bytes, lat, lon, today, crate::i18n::lang())
+}
+
 /// SwissMetNet stations as map markers.
 pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64) -> ApiResult<Vec<crate::stations::StationMarker>> {
     Ok(smn_stations()?
@@ -810,6 +894,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     weather: WeatherHandler::MeteoSwiss,
     history: HistoryHandler::MeteoSwiss,
     alerts: AlertsHandler::MeteoAlarm,
+    fire_danger: FireDangerHandler::Simple(super::meteoswiss::fire_danger),
     pollen: Some(super::meteoswiss::pollen),
     station_markers: StationMarkersHandler::Bbox(super::meteoswiss::station_markers_in_bbox),
     ..ProviderSpec::new(super::ProviderId::MeteoSwiss, "meteoswiss", "MeteoSwiss")
@@ -1003,5 +1088,86 @@ mod tests {
         assert!(fresh.series.iter().any(|(k, _)| *k == PollenKind::Buche));
         // Off-season stale rows are hidden rather than shown as today.
         assert!(parse_pollen_daily(&text, "Bern", NaiveDate::from_ymd_opt(2025, 12, 14).unwrap()).is_none());
+    }
+
+    fn bafu_feature(
+        center_lat: f64,
+        center_lon: f64,
+        half_m: f64,
+        level: u64,
+        names: (&str, &str, &str),
+        valid_from: Option<&str>,
+    ) -> serde_json::Value {
+        let (e, n) = crate::provider::projection::wgs84_to_lv95(center_lat, center_lon);
+        let ring = vec![
+            serde_json::json!([e - half_m, n - half_m]),
+            serde_json::json!([e + half_m, n - half_m]),
+            serde_json::json!([e + half_m, n + half_m]),
+            serde_json::json!([e - half_m, n + half_m]),
+            serde_json::json!([e - half_m, n - half_m]),
+        ];
+        let mut props = serde_json::json!({
+            "level": level,
+            "name_de": names.0,
+            "name_fr": names.1,
+            "name_en": names.2,
+        });
+        if let Some(v) = valid_from {
+            props["valid_from"] = serde_json::json!(v);
+        }
+        serde_json::json!({
+            "type": "Feature",
+            "geometry": { "type": "Polygon", "coordinates": [ring] },
+            "properties": props,
+        })
+    }
+
+    #[test]
+    fn bafu_geojson_polygon_hit_picks_highest_and_localizes() {
+        let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        let (lat, lon) = (46.9480, 7.4474);
+        let low = bafu_feature(lat, lon, 500.0, 2, ("Low-DE", "Low-FR", "Low-EN"), Some("2026-07-09T12:00:00+02:00"));
+        let high = bafu_feature(lat, lon, 500.0, 4, ("High-DE", "High-FR", "High-EN"), Some("2026-07-09T12:00:00+02:00"));
+        let json = serde_json::json!({ "features": [low, high] }).to_string();
+        let report = parse_bafu_fire_danger(json.as_bytes(), lat, lon, today, crate::i18n::Lang::De)
+            .unwrap()
+            .expect("report");
+        assert_eq!(report.station_name, "High-DE");
+        assert_eq!(report.issued_date, "2026-07-09");
+        assert_eq!(report.days, vec![FireDangerDay { date: "2026-07-10".into(), level: 4 }]);
+
+        let feature = bafu_feature(lat, lon, 500.0, 3, ("Name-DE", "Nom-FR", "Name-EN"), None);
+        let json = serde_json::json!({ "features": [feature] }).to_string();
+        let fr = parse_bafu_fire_danger(json.as_bytes(), lat, lon, today, crate::i18n::Lang::Fr)
+            .unwrap()
+            .expect("report");
+        assert_eq!(fr.station_name, "Nom-FR");
+        assert_eq!(fr.issued_date, "2026-07-10");
+        let en = parse_bafu_fire_danger(json.as_bytes(), lat, lon, today, crate::i18n::Lang::En)
+            .unwrap()
+            .expect("report");
+        assert_eq!(en.station_name, "Name-EN");
+    }
+
+    #[test]
+    fn bafu_geojson_ignores_invalid_levels_and_outside_points() {
+        let today = NaiveDate::from_ymd_opt(2026, 7, 10).unwrap();
+        let (lat, lon) = (46.9480, 7.4474);
+        let zero = bafu_feature(lat, lon, 500.0, 0, ("x", "x", "x"), None);
+        let six = bafu_feature(lat, lon, 500.0, 6, ("x", "x", "x"), None);
+        let json = serde_json::json!({ "features": [zero, six] }).to_string();
+        assert!(parse_bafu_fire_danger(json.as_bytes(), lat, lon, today, crate::i18n::Lang::En)
+            .unwrap()
+            .is_none());
+
+        let feature = bafu_feature(lat, lon, 500.0, 3, ("x", "x", "x"), None);
+        let json = serde_json::json!({ "features": [feature] }).to_string();
+        assert!(parse_bafu_fire_danger(json.as_bytes(), 47.3769, 8.5417, today, crate::i18n::Lang::En)
+            .unwrap()
+            .is_none());
+
+        assert!(parse_bafu_fire_danger(b"<html>maintenance</html>", lat, lon, today, crate::i18n::Lang::En)
+            .unwrap()
+            .is_none());
     }
 }

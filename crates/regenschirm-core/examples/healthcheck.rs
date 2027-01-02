@@ -777,6 +777,13 @@ fn main() {
     run(&mut rows, "NOAA NWPS", "GET gauges bbox (flood categories)", || {
         flood_outcome(flood::report(US.0, US.1), "endpoint ok (no active flood category)")
     });
+    run(&mut rows, "NOAA SPC / NWS", "GET fire weather outlook + grid indices", || {
+        match provider::nws::fire_danger(US.0, US.1) {
+            Ok(Some(r)) => Outcome::Pass(format!("{} days", r.days.len())),
+            Ok(None) => Outcome::Warn("no current fire danger data".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
 
     // ---- Canada: ECCC ----
     run(&mut rows, "ECCC", "GET citypageweather-realtime", || {
@@ -806,6 +813,9 @@ fn main() {
     run(&mut rows, "ECCC", "WMS radar extrapolation (1 PNG)", || {
         eccc_radar_probe(now, true)
     });
+    run(&mut rows, "NRCan CWFIS", "GET fdr_current.zip shapefile", || {
+        ok_or_fail(provider::eccc::cwfis_fire_danger_probe(), |detail| detail)
+    });
 
     // ---- Switzerland: MeteoSwiss ----
     run(&mut rows, "MeteoSwiss", "GET STAC + local forecast CSVs", || {
@@ -825,6 +835,13 @@ fn main() {
         match provider::meteoswiss::pollen(CH.0, CH.1) {
             Ok(Some(r)) => Outcome::Pass(format!("{} species", r.series.len())),
             Ok(None) => Outcome::Warn("off-season: no recent pollen rows".to_string()),
+            Err(e) => Outcome::Fail(e),
+        }
+    });
+    run(&mut rows, "BAFU", "GET forest fire danger GeoJSON", || {
+        match provider::meteoswiss::fire_danger(CH.0, CH.1) {
+            Ok(Some(r)) => Outcome::Pass(format!("{} days", r.days.len())),
+            Ok(None) => Outcome::Warn("no current fire danger data".to_string()),
             Err(e) => Outcome::Fail(e),
         }
     });

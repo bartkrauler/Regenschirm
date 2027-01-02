@@ -205,6 +205,22 @@ mod tests {
     }
 
     #[test]
+    fn fire_danger_descriptions_are_localized_in_every_language() {
+        let ids = [
+            "FOEN (BAFU) publishes the Swiss forest fire danger warning on a five-level scale from 1 (very low) to 5 (very high).",
+            "Natural Resources Canada (CWFIS) publishes the daily Canadian fire danger rating on a five-level scale from 1 (very low) to 5 (very high).",
+            "NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high).",
+        ];
+        for lang in [Lang::De, Lang::Es, Lang::Fr, Lang::Sv, Lang::Nb, Lang::Da, Lang::Fi, Lang::Pl] {
+            for id in ids {
+                let translated = tr_lang(lang, id);
+                assert_ne!(translated, id, "{lang:?} missing translation for {id}");
+                assert!(!translated.trim().is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn column_headings_are_localized_in_every_language() {
         let expected = [
             (Lang::De, "Regen", "Min", "Max"),

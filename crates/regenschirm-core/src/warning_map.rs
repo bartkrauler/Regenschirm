@@ -131,14 +131,47 @@ impl WarningMap {
 /// Bounding-box warning polygons from a GeoJSON `Feature` or a bare geometry
 /// (`Polygon` / `MultiPolygon`), shared by the non-DWD providers.
 pub fn geojson_polygons(value: &serde_json::Value) -> Vec<WarningPoly> {
+    geojson_polygons_inner(value, parse_rings)
+}
+
+/// Like [`geojson_polygons`], but accepts projected coordinates such as Swiss
+/// LV95 `[easting, northing]` pairs (stored as `(northing, easting)`).
+pub fn geojson_polygons_projected(value: &serde_json::Value) -> Vec<WarningPoly> {
+    geojson_polygons_inner(value, projected_rings)
+}
+
+fn projected_rings(v: &serde_json::Value) -> Option<Vec<Vec<(f64, f64)>>> {
+    let rings_raw = v.as_array()?;
+    let mut rings = Vec::with_capacity(rings_raw.len());
+    for ring_val in rings_raw {
+        let pts: Vec<(f64, f64)> = ring_val
+            .as_array()?
+            .iter()
+            .filter_map(|coord| {
+                let arr = coord.as_array()?;
+                let east = arr.first()?.as_f64()?;
+                let north = arr.get(1)?.as_f64()?;
+                (east.is_finite() && north.is_finite()).then_some((north, east))
+            })
+            .collect();
+        if pts.len() >= 3 {
+            rings.push(pts);
+        }
+    }
+    (!rings.is_empty()).then_some(rings)
+}
+
+type RingsParser = fn(&serde_json::Value) -> Option<Vec<Vec<(f64, f64)>>>;
+
+fn geojson_polygons_inner(value: &serde_json::Value, parse: RingsParser) -> Vec<WarningPoly> {
     let geom = value.get("geometry").unwrap_or(value);
     let kind = geom.get("type").and_then(|t| t.as_str()).unwrap_or("");
     let Some(coords) = geom.get("coordinates") else { return Vec::new() };
     let polygons: Vec<Vec<Vec<(f64, f64)>>> = match kind {
-        "Polygon" => parse_rings(coords).into_iter().collect(),
+        "Polygon" => parse(coords).into_iter().collect(),
         "MultiPolygon" => coords
             .as_array()
-            .map(|arr| arr.iter().filter_map(parse_rings).collect())
+            .map(|arr| arr.iter().filter_map(parse).collect())
             .unwrap_or_default(),
         _ => Vec::new(),
     };
