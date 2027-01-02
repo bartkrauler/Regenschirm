@@ -6,7 +6,7 @@
 //! bilingual `{en, fr}` objects (or flat `_en`/`_fr` fields on alerts) and
 //! follows the UI language. Citypage responses are cached per 0.01° point.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FireDangerHandler, FloodHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, AvalancheHandler, CurrentHandler, FireDangerHandler, FloodHandler, HistoryHandler, RadarHandler, RainNowcastHandler, ReportHandler, StationMarkersHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherRecord, WeatherResponse,
     WeatherSource, get_json_url_limited,
@@ -1456,6 +1456,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     history: HistoryHandler::Native(super::eccc::history_day),
     alerts: AlertsHandler::Native(super::eccc::alerts),
     fire_danger: FireDangerHandler::Simple(super::eccc::fire_danger),
+    avalanche: AvalancheHandler::Simple(crate::avalanche::fetch_canada),
     warning_map: Some(WarningMapHandler::Coords(super::eccc::warning_map)),
     rain_nowcast: RainNowcastHandler::WithCoverage(super::eccc::rain_nowcast),
     flood: FloodHandler::SharedFlood,

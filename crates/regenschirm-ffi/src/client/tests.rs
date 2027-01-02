@@ -237,3 +237,28 @@ use super::map::station_detail_time;
         // Empty frames -> None.
         assert!(super::snapshot::pick_now_overlay(&[], now).is_none());
     }
+
+    #[test]
+    fn finish_cached_saves_and_reloads_avalanche_negative_result() {
+        let dir = scratch("avalanche-negative");
+        let (lat, lon) = (52.52, 13.405);
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        let generation = client.with_state(|s| s.generation);
+        let cache = client.with_state(|s| s.cache.clone());
+        client.finish_cached(
+            lat, lon, generation, |_| true, "avalanche", ttl::AVALANCHE_TTL_SECS,
+            Ok(None::<AvalancheReport>),
+            |s, resp| s.avalanche = Some(resp.clone()),
+            |resp| cache.save("avalanche", lat, lon, resp),
+        ).unwrap();
+        assert!(client.with_state(|s| matches!(s.avalanche, Some(None))));
+        assert!(!client.stale_sources().avalanche);
+
+        let reloaded = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        reloaded.set_location(lat, lon, "Berlin".into(), false, "Europe/Berlin".into());
+        assert!(reloaded.with_state(|s| matches!(s.avalanche, Some(None))));
+        assert!(!reloaded.stale_sources().avalanche);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+

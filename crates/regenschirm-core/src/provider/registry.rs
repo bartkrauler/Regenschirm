@@ -6,6 +6,7 @@
 //! index.
 
 use crate::api::{AlertsResponse, ApiResult, CurrentResponse, WeatherResponse};
+use crate::avalanche::AvalancheReport;
 use crate::biowetter::BiowetterReport;
 use crate::cache::Cache;
 use crate::fire_danger::FireDangerReport;
@@ -147,6 +148,13 @@ pub(crate) enum FireDangerHandler {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum AvalancheHandler {
+    None,
+    Simple(fn(f64, f64) -> ApiResult<Option<AvalancheReport>>),
+    WithCache(fn(&Cache, f64, f64) -> ApiResult<Option<AvalancheReport>>),
+}
+
+#[derive(Clone, Copy)]
 pub(crate) enum ReportHandler {
     None,
     Simple(fn(f64, f64) -> ApiResult<Option<DwdReport>>),
@@ -210,6 +218,7 @@ pub(crate) struct ProviderSpec {
     pub pollen_fallback_on_err: bool,
     pub biowetter: Option<BiowetterFn>,
     pub fire_danger: FireDangerHandler,
+    pub avalanche: AvalancheHandler,
     pub report: ReportHandler,
     pub flood: FloodHandler,
     pub station_markers: StationMarkersHandler,
@@ -254,6 +263,7 @@ impl ProviderSpec {
             pollen_fallback_on_err: false,
             biowetter: None,
             fire_danger: FireDangerHandler::None,
+            avalanche: AvalancheHandler::None,
             report: ReportHandler::None,
             flood: FloodHandler::None,
             station_markers: StationMarkersHandler::None,

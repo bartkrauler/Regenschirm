@@ -325,6 +325,19 @@ impl RegenschirmClient {
         )
     }
 
+    pub fn fetch_avalanche(&self) -> Result<(), FfiError> {
+        let (lat, lon, _, generation) = self.loc_gen()?;
+        let cache = self.with_state(|s| s.cache.clone());
+        let result = self.with_client_lang(|| {
+            regenschirm_core::provider::avalanche(&cache, lat, lon)
+        });
+        self.finish_cached(
+            lat, lon, generation, |_| true, "avalanche", ttl::AVALANCHE_TTL_SECS, result,
+            |s, resp| s.avalanche = Some(resp.clone()),
+            |resp| cache.save("avalanche", lat, lon, resp),
+        )
+    }
+
     pub fn fetch_aurora(&self) -> Result<(), FfiError> {
         let (lat, lon, _, generation) = self.loc_gen()?;
         let cloud_cover = self.with_state(|s| {

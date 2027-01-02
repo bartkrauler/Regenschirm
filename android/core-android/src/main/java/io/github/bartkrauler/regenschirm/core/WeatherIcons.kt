@@ -47,6 +47,7 @@ fun metricIconRes(kind: FfiMetricKind): Int = when (kind) {
     FfiMetricKind.FIRE_DANGER -> R.drawable.ic_fire_danger
     FfiMetricKind.FLOOD -> R.drawable.ic_flood
     FfiMetricKind.AURORA -> R.drawable.ic_aurora
+    FfiMetricKind.AVALANCHE -> R.drawable.ic_avalanche
 }
 
 /** Bright Sky condition key -> msgid (same mapping as Linux `condition_text`). */

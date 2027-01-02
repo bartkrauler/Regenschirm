@@ -253,7 +253,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 
     #[test]
     fn metric_kind_keys_round_trip() {
-        assert_eq!(MetricKind::ALL.len(), 16);
+        assert_eq!(MetricKind::ALL.len(), 17);
+        assert!(MetricKind::Avalanche.note().is_some());
         for kind in MetricKind::ALL {
             assert_eq!(MetricKind::from_key(kind.as_key()), Some(kind));
         }
@@ -301,6 +302,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
             biowetter: None,
             fire_danger: None,
             flood: None,
+            avalanche: None,
             provider: None,
         };
         let today = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
@@ -746,6 +748,109 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
     }
 
     #[test]
+    fn avalanche_detail_model_handles_detailed_landslide_only_and_link() {
+        use crate::avalanche::{
+            AvalancheDay, AvalancheProblem, AvalancheReport, AvalancheSection, AvalancheSource,
+            DetailedAvalancheReport, LandslideSection,
+        };
+        let today = NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+        let u = test_units();
+        let settings = AppSettings::default();
+        let make_input = |avalanche| MetricInputs {
+            value: "3 · Considerable".into(),
+            aurora: None,
+            gusts: None,
+            dew_point: None,
+            sun: None,
+            air: None,
+            air_source: None,
+            pressure: None,
+            pollen: None,
+            solar_wm2: None,
+            dwd_uv: None,
+            uv_peak_time: None,
+            biowetter: None,
+            fire_danger: None,
+            flood: None,
+            avalanche,
+            provider: Some(crate::provider::ProviderId::Eccc),
+        };
+        let detailed = AvalancheReport::Detailed(DetailedAvalancheReport {
+            avalanche: Some(AvalancheSection {
+                region: "Sea-to-Sky".into(),
+                level: 3,
+                summary: "Summary".into(),
+                elevations: vec![("Alpine".into(), 3)],
+                problems: vec![AvalancheProblem {
+                    name: "Storm Slab".into(),
+                    comment: "Wind slabs.".into(),
+                    elevations: vec!["Alpine".into()],
+                    aspects: "N, NE".into(),
+                    likelihood: "Possible".into(),
+                    size: "Small - Large".into(),
+                }],
+                outlook: vec![AvalancheDay { date: "2027-01-03".into(), level: 2 }],
+                advices: vec!["Be careful.".into()],
+                bulletin_url: "https://avalanche.ca/x".into(),
+            }),
+            landslide: Some(LandslideSection {
+                level: 2,
+                danger_type: "Debris flows".into(),
+                headline: "Yellow warning".into(),
+                warning_text: "Heavy rain.".into(),
+                advice_text: String::new(),
+                consequence_text: String::new(),
+                outlook: vec![AvalancheDay { date: "2027-01-03".into(), level: 3 }],
+                bulletin_url: "https://varsom.no/x".into(),
+            }),
+            source: AvalancheSource::Norway,
+            used_kartverket: true,
+        });
+        let m = metric_detail_model(MetricKind::Avalanche, &make_input(Some(&detailed)), &u, &settings, today, 12);
+        assert_eq!(m.title, "Avalanche");
+        assert_eq!(m.scale_bands.len(), 5);
+        assert_eq!(m.avalanche_elevations, vec![("Alpine".to_string(), "3 · Considerable".to_string())]);
+        assert_eq!(m.avalanche_problems[0].0, "Storm Slab");
+        assert!(m.avalanche_problems[0].1.contains("N, NE"));
+        assert!(m.avalanche_problems[0].1.contains("Wind slabs."));
+        assert_eq!(m.avalanche_outlook[0].1, "2 · Moderate");
+        assert_eq!(m.avalanche_summary, "Summary");
+        assert_eq!(m.avalanche_advices, vec!["Be careful.".to_string()]);
+        assert_eq!(m.landslide_headline, "Yellow warning");
+        assert!(m.landslide_details.iter().any(|(l, _)| l == &tr("Danger type")));
+        assert_eq!(m.external_url.as_deref(), Some("https://avalanche.ca/x"));
+        assert_eq!(m.source, "NVE / Varsom · Kartverket");
+
+        let landslide_only = AvalancheReport::Detailed(DetailedAvalancheReport {
+            avalanche: None,
+            landslide: Some(LandslideSection {
+                level: 3,
+                danger_type: "Debris flows".into(),
+                headline: "Orange warning".into(),
+                warning_text: String::new(),
+                advice_text: String::new(),
+                consequence_text: String::new(),
+                outlook: Vec::new(),
+                bulletin_url: "https://varsom.no/y".into(),
+            }),
+            source: AvalancheSource::Norway,
+            used_kartverket: false,
+        });
+        let m = metric_detail_model(MetricKind::Avalanche, &make_input(Some(&landslide_only)), &u, &settings, today, 12);
+        assert_eq!(m.title, "Landslide");
+        assert_eq!(m.scale_bands.len(), 4);
+        assert_eq!(m.source, "NVE / Varsom");
+
+        let link = AvalancheReport::LinkOnly {
+            service_name: "SLF".into(),
+            url: "https://www.slf.ch/".into(),
+        };
+        let m = metric_detail_model(MetricKind::Avalanche, &make_input(Some(&link)), &u, &settings, today, 12);
+        assert_eq!(m.external_url.as_deref(), Some("https://www.slf.ch/"));
+        assert_eq!(m.source, "SLF");
+    }
+
+    #[test]
     fn fire_danger_detail_rows_filter_and_label_glfi() {
         use crate::fire_danger::{FireDangerDay, FireDangerReport};
         let grass = FireDangerReport {
@@ -794,6 +899,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
             biowetter: None,
             fire_danger,
             flood: None,
+            avalanche: None,
             provider: None,
         };
         let m = metric_detail_model(MetricKind::FireDanger, &make_input(Some(&mixed)), &u, &settings, today, 12);

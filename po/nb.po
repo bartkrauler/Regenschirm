@@ -2050,3 +2050,60 @@ msgstr "Nedbørstype fra ECCC GeoMet (bare tidligere og nåværende radar)"
 
 msgid "Precipitation type from NOAA MRMS (past and current radar only)"
 msgstr "Nedbørstype fra NOAA MRMS (bare tidligere og nåværende radar)"
+
+msgid "Avalanche"
+msgstr "Snøskred"
+
+msgid "Landslide"
+msgstr "Jordskred"
+
+msgid "Considerable"
+msgstr "Betydelig"
+
+msgid "All aspects"
+msgstr "Alle eksposisjoner"
+
+msgid "Only appears in covered mountain regions when a bulletin is active."
+msgstr "Vises bare i dekkede fjellområder når et varsel er aktivt."
+
+msgid "Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook."
+msgstr "Avalanche Canada publiserer daglige regionale snøskredfaregrader på en femtrinns skala fra 1 (lav) til 5 (ekstrem), med skredproblemer og et kort utsyn."
+
+msgid "NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4)."
+msgstr "NVE / Varsom publiserer daglige snøskredfaregrader på en femtrinns skala fra 1 (lav) til 5 (ekstrem) og jordskredvarsler fra gult til rødt (nivå 2 til 4)."
+
+msgid "In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."
+msgstr "I alpine regioner lenker Regenschirm direkte til den offisielle regionale snøskredtjenesten i vintersesongen uten nettverksforespørsel."
+
+msgid "An avalanche bulletin describes regional danger, not conditions on a specific slope. Check local terrain, weather and avalanche forecasts before going into the mountains."
+msgstr "Et snøskredvarsel beskriver den regionale faren, ikke forholdene på en bestemt skråning. Sjekk terreng, vær og skredvarsler før du drar til fjells."
+
+msgid "Regional avalanche service"
+msgstr "Regional snøskredtjeneste"
+
+msgid "Region"
+msgstr "Region"
+
+msgid "Danger type"
+msgstr "Faretype"
+
+msgid "Warning"
+msgstr "Varsel"
+
+msgid "Advice"
+msgstr "Råd"
+
+msgid "Consequences"
+msgstr "Konsekvenser"
+
+msgid "Avalanche problems"
+msgstr "Skredproblemer"
+
+msgid "Terrain and travel advice"
+msgstr "Terreng- og ferdselråd"
+
+msgid "Open official bulletin ↗"
+msgstr "Åpne offisielt varsel ↗"
+
+msgid "Elevation ratings"
+msgstr "Høydegraderinger"

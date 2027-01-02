@@ -34,11 +34,12 @@ pub enum MetricKind {
     FireDanger,
     Flood,
     Aurora,
+    Avalanche,
 }
 
 impl MetricKind {
     /// Canonical order for settings lists and metric pickers.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Wind,
         Self::Humidity,
         Self::Pressure,
@@ -54,6 +55,7 @@ impl MetricKind {
         Self::FireDanger,
         Self::Flood,
         Self::Aurora,
+        Self::Avalanche,
         Self::Moon,
     ];
 
@@ -76,6 +78,7 @@ impl MetricKind {
             Self::FireDanger => "fire-danger",
             Self::Flood => "flood",
             Self::Aurora => "aurora",
+            Self::Avalanche => "avalanche",
         }
     }
 
@@ -101,6 +104,7 @@ impl MetricKind {
             Self::FireDanger => "fire-danger-symbolic",
             Self::Flood => "warning-symbolic",
             Self::Aurora => "aurora-symbolic",
+            Self::Avalanche => "avalanche-symbolic",
         }
     }
 
@@ -128,6 +132,7 @@ fn kind_title_key(kind: MetricKind) -> &'static str {
         MetricKind::FireDanger => "Forest fire danger",
         MetricKind::Flood => "River level",
         MetricKind::Aurora => "Aurora",
+        MetricKind::Avalanche => "Avalanche",
     }
 }
 
@@ -180,6 +185,9 @@ pub fn description(kind: MetricKind) -> String {
         }
         MetricKind::Aurora => {
             "The aurora score combines NOAA's OVATION probability (or the Kp index) with darkness at your location and the expected cloud cover. It is an orientation for spotting aurora, not a guarantee."
+        }
+        MetricKind::Avalanche => {
+            "In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."
         }
     })
 }
@@ -235,6 +243,13 @@ pub fn description_for_with_source(
             | Some(crate::provider::ProviderId::Eccc)
             | Some(crate::provider::ProviderId::OpenMeteo) => tr("The nearest river gauge, shown only while an official flood warning or high-water threshold applies in your area. The value is the water level at the gauge, not a forecast."),
             _ => description(kind),
+        };
+    }
+    if kind == MetricKind::Avalanche {
+        return match provider {
+            Some(crate::provider::ProviderId::Eccc) => tr("Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook."),
+            Some(crate::provider::ProviderId::MetNo) => tr("NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4)."),
+            _ => tr("In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."),
         };
     }
     description(kind)
@@ -305,6 +320,9 @@ pub fn good_to_know(kind: MetricKind) -> String {
         MetricKind::Aurora => {
             "Aurora needs a dark sky and a clear view towards the pole. City lights and a bright moon can still hide a display even when the score is high."
         }
+        MetricKind::Avalanche => {
+            "An avalanche bulletin describes regional danger, not conditions on a specific slope. Check local terrain, weather and avalanche forecasts before going into the mountains."
+        }
     })
 }
 
@@ -316,7 +334,8 @@ impl MetricKind {
             | Self::CloudCover | Self::Precipitation | Self::Sunshine => 0,
             Self::Sun | Self::Moon => 1,
             Self::AirQuality | Self::UvIndex => 2,
-            Self::Pollen | Self::Biowetter | Self::FireDanger | Self::Flood | Self::Aurora => 3,
+            Self::Pollen | Self::Biowetter | Self::FireDanger | Self::Flood | Self::Aurora
+            | Self::Avalanche => 3,
         }
     }
 
@@ -336,6 +355,7 @@ impl MetricKind {
             Self::Biowetter => Some(tr("Only appears when a hazard is forecast.")),
             Self::Pollen => Some(tr("Uses your personal pollen filter.")),
             Self::Aurora => Some(tr("Only appears when aurora may be visible.")),
+            Self::Avalanche => Some(tr("Only appears in covered mountain regions when a bulletin is active.")),
             _ => None,
         }
     }
@@ -364,6 +384,14 @@ pub struct MetricDetailModel {
     pub biowetter_recomms: Vec<String>,
     pub biowetter_outlook: Vec<String>,
     pub fire_danger_days: Vec<(String, String)>,
+    pub avalanche_elevations: Vec<(String, String)>,
+    pub avalanche_problems: Vec<(String, String)>,
+    pub avalanche_outlook: Vec<(String, String)>,
+    pub avalanche_summary: String,
+    pub avalanche_advices: Vec<String>,
+    pub landslide_headline: String,
+    pub landslide_details: Vec<(String, String)>,
+    pub external_url: Option<String>,
     pub description: String,
     pub scale_bands: Vec<ScaleBand>,
     pub good_to_know: String,
@@ -388,6 +416,7 @@ pub struct MetricInputs<'a> {
     pub biowetter: Option<&'a BiowetterReport>,
     pub fire_danger: Option<&'a FireDangerReport>,
     pub flood: Option<&'a crate::flood::FloodReport>,
+    pub avalanche: Option<&'a crate::avalanche::AvalancheReport>,
     /// Active weather provider (None = legacy DWD behaviour).
     pub provider: Option<crate::provider::ProviderId>,
 }
@@ -455,6 +484,11 @@ pub fn source_text_for_sources(
                 _ => provider_name.to_string(),
             },
             MetricKind::Aurora => "NOAA SWPC".to_string(),
+            MetricKind::Avalanche => match id {
+                ProviderId::Eccc => "Avalanche Canada".to_string(),
+                ProviderId::MetNo => "NVE / Varsom".to_string(),
+                _ => tr("Regional avalanche service"),
+            },
             _ if id.spec().current_open_meteo_by_design() => "Open-Meteo".to_string(),
             _ => provider_name.to_string(),
         };
@@ -473,6 +507,7 @@ pub fn source_text_for_sources(
         MetricKind::Pollen | MetricKind::Biowetter | MetricKind::FireDanger => tr("Deutscher Wetterdienst (DWD)"),
         MetricKind::Flood => "PEGELONLINE (WSV)".to_string(),
         MetricKind::Aurora => "NOAA SWPC".to_string(),
+        MetricKind::Avalanche => tr("Regional avalanche service"),
         _ => tr("Deutscher Wetterdienst (DWD) via Bright Sky"),
     }
 }
@@ -565,8 +600,41 @@ pub fn scale_bands(kind: MetricKind, units: &Units) -> Vec<ScaleBand> {
             band("4".into(), "High", Some(Tone::Orange)),
             band("5".into(), "Very high", Some(Tone::Red)),
         ],
+        MetricKind::Avalanche => avalanche_scale_bands(),
         _ => Vec::new(),
     }
+}
+
+fn avalanche_scale_bands() -> Vec<ScaleBand> {
+    use crate::tone::Tone;
+    let band = |level: &str, meaning: &str, tone: Tone| ScaleBand {
+        range: level.to_string(),
+        meaning: tr(meaning),
+        tone: Some(tone),
+    };
+    vec![
+        band("1", "Low", Tone::Green),
+        band("2", "Moderate", Tone::Yellow),
+        band("3", "Considerable", Tone::Orange),
+        band("4", "High", Tone::Red),
+        band("5", "Extreme", Tone::Violet),
+    ]
+}
+
+/// Four-step NVE landslide warning scale (green, yellow, orange, red).
+pub fn landslide_scale_bands() -> Vec<ScaleBand> {
+    use crate::tone::Tone;
+    let band = |level: &str, meaning: &str, tone: Tone| ScaleBand {
+        range: level.to_string(),
+        meaning: tr(meaning),
+        tone: Some(tone),
+    };
+    vec![
+        band("1", "Low", Tone::Green),
+        band("2", "Moderate", Tone::Yellow),
+        band("3", "Considerable", Tone::Orange),
+        band("4", "High", Tone::Red),
+    ]
 }
 
 /// Generic detail model for every `MetricKind`; sections irrelevant to the
@@ -689,6 +757,116 @@ pub fn metric_detail_model(kind: MetricKind, input: &MetricInputs, units: &Units
                 (tr("Level"), report.format_level(units)),
                 (tr("Updated"), report.updated.clone()),
             ];
+        }
+    if kind == MetricKind::Avalanche
+        && let Some(report) = input.avalanche {
+            let day_label = |date: &str| {
+                NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                    .map(|d| weekday_short(d.weekday()))
+                    .unwrap_or_else(|_| date.to_string())
+            };
+            match report {
+                crate::avalanche::AvalancheReport::LinkOnly { service_name, url } => {
+                    m.source = service_name.clone();
+                    m.external_url = Some(url.clone());
+                }
+                crate::avalanche::AvalancheReport::Detailed(detailed) => {
+                    if detailed.avalanche.is_none() && detailed.landslide.is_some() {
+                        m.title = tr("Landslide");
+                        m.scale_bands = landslide_scale_bands();
+                    }
+                    m.source = match detailed.source {
+                        crate::avalanche::AvalancheSource::Canada => "Avalanche Canada".to_string(),
+                        crate::avalanche::AvalancheSource::Norway => {
+                            if detailed.landslide.is_some() && detailed.used_kartverket {
+                                "NVE / Varsom · Kartverket".to_string()
+                            } else {
+                                "NVE / Varsom".to_string()
+                            }
+                        }
+                    };
+                    if let Some(avalanche) = &detailed.avalanche {
+                        if m.external_url.is_none() && !avalanche.bulletin_url.is_empty() {
+                            m.external_url = Some(avalanche.bulletin_url.clone());
+                        }
+                        if !avalanche.region.is_empty() {
+                            m.current_rows.push((tr("Region"), avalanche.region.clone()));
+                        }
+                        m.avalanche_summary = avalanche.summary.clone();
+                        m.avalanche_advices = avalanche.advices.clone();
+                        m.avalanche_elevations = avalanche
+                            .elevations
+                            .iter()
+                            .map(|(name, level)| {
+                                (name.clone(), format!("{level} · {}", crate::avalanche::level_label(*level)))
+                            })
+                            .collect();
+                        m.avalanche_problems = avalanche
+                            .problems
+                            .iter()
+                            .map(|problem| {
+                                let mut parts = Vec::new();
+                                if !problem.elevations.is_empty() {
+                                    parts.push(problem.elevations.join(", "));
+                                }
+                                if !problem.aspects.is_empty() {
+                                    parts.push(crate::avalanche::format_aspects(&problem.aspects));
+                                }
+                                if !problem.likelihood.is_empty() {
+                                    parts.push(problem.likelihood.clone());
+                                }
+                                if !problem.size.is_empty() {
+                                    parts.push(problem.size.clone());
+                                }
+                                let mut value = parts.join(" · ");
+                                if !problem.comment.is_empty() {
+                                    if !value.is_empty() {
+                                        value.push('\n');
+                                    }
+                                    value.push_str(&problem.comment);
+                                }
+                                (problem.name.clone(), value)
+                            })
+                            .collect();
+                        m.avalanche_outlook = avalanche
+                            .outlook
+                            .iter()
+                            .map(|day| {
+                                (
+                                    day_label(&day.date),
+                                    format!("{} · {}", day.level, crate::avalanche::level_label(day.level)),
+                                )
+                            })
+                            .collect();
+                    }
+                    if let Some(landslide) = &detailed.landslide {
+                        if m.external_url.is_none() && !landslide.bulletin_url.is_empty() {
+                            m.external_url = Some(landslide.bulletin_url.clone());
+                        }
+                        m.landslide_headline = landslide.headline.clone();
+                        let mut rows = Vec::new();
+                        if !landslide.danger_type.is_empty() {
+                            rows.push((tr("Danger type"), landslide.danger_type.clone()));
+                        }
+                        if !landslide.warning_text.is_empty() {
+                            rows.push((tr("Warning"), landslide.warning_text.clone()));
+                        }
+                        if !landslide.advice_text.is_empty() {
+                            rows.push((tr("Advice"), landslide.advice_text.clone()));
+                        }
+                        if !landslide.consequence_text.is_empty() {
+                            rows.push((tr("Consequences"), landslide.consequence_text.clone()));
+                        }
+                        for day in &landslide.outlook {
+                            rows.push((
+                                day_label(&day.date),
+                                format!("{} · {}", day.level, crate::avalanche::landslide_level_label(day.level)),
+                            ));
+                        }
+                        m.landslide_details = rows;
+                    }
+                }
+            }
         }
     if kind == MetricKind::Aurora
         && let Some(report) = input.aurora {

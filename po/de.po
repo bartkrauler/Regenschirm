@@ -2047,3 +2047,60 @@ msgstr "Niederschlagsart aus ECCC GeoMet (nur vergangenes und aktuelles Radar)"
 
 msgid "Precipitation type from NOAA MRMS (past and current radar only)"
 msgstr "Niederschlagsart aus NOAA MRMS (nur vergangenes und aktuelles Radar)"
+
+msgid "Avalanche"
+msgstr "Lawine"
+
+msgid "Landslide"
+msgstr "Erdrutsch"
+
+msgid "Considerable"
+msgstr "Erheblich"
+
+msgid "All aspects"
+msgstr "Alle Expositionen"
+
+msgid "Only appears in covered mountain regions when a bulletin is active."
+msgstr "Erscheint nur in abgedeckten Bergregionen, wenn ein Lagebericht aktiv ist."
+
+msgid "Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook."
+msgstr "Avalanche Canada veröffentlicht tägliche regionale Lawinengefahrenstufen auf einer fünfstufigen Skala von 1 (gering) bis 5 (extrem), mit Lawinenproblemen und einem kurzen Ausblick."
+
+msgid "NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4)."
+msgstr "NVE / Varsom veröffentlicht tägliche Lawinengefahrenstufen auf einer fünfstufigen Skala von 1 (gering) bis 5 (extrem) und Erdrutschwarnungen von Gelb bis Rot (Stufen 2 bis 4)."
+
+msgid "In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."
+msgstr "In alpinen Regionen verlinkt Regenschirm in der Wintersaison direkt auf den offiziellen regionalen Lawinendienst, ohne Netzwerkanfrage."
+
+msgid "An avalanche bulletin describes regional danger, not conditions on a specific slope. Check local terrain, weather and avalanche forecasts before going into the mountains."
+msgstr "Ein Lawinenlagebericht beschreibt die regionale Gefahr, nicht die Bedingungen an einem einzelnen Hang. Prüfe Gelände, Wetter und Lawinenprognosen, bevor du in die Berge gehst."
+
+msgid "Regional avalanche service"
+msgstr "Regionaler Lawinendienst"
+
+msgid "Region"
+msgstr "Region"
+
+msgid "Danger type"
+msgstr "Gefahrenart"
+
+msgid "Warning"
+msgstr "Warnung"
+
+msgid "Advice"
+msgstr "Empfehlung"
+
+msgid "Consequences"
+msgstr "Folgen"
+
+msgid "Avalanche problems"
+msgstr "Lawinenprobleme"
+
+msgid "Terrain and travel advice"
+msgstr "Gelände- und Reisehinweise"
+
+msgid "Open official bulletin ↗"
+msgstr "Offiziellen Bericht öffnen ↗"
+
+msgid "Elevation ratings"
+msgstr "Höhenbewertungen"

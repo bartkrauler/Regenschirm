@@ -8,6 +8,7 @@
 
 mod air;
 mod api;
+mod avalanche;
 mod background;
 mod biowetter;
 mod flood;

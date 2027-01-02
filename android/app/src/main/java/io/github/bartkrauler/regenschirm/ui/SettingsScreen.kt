@@ -99,6 +99,7 @@ private val tileGroups: List<Pair<String, List<Pair<FfiMetricKind, String>>>> = 
         FfiMetricKind.FIRE_DANGER to "fire-danger",
         FfiMetricKind.FLOOD to "flood",
         FfiMetricKind.AURORA to "aurora",
+        FfiMetricKind.AVALANCHE to "avalanche",
     ),
 )
 
@@ -120,6 +121,7 @@ private val kindTitleMsgids: Map<FfiMetricKind, String> = mapOf(
     FfiMetricKind.FIRE_DANGER to "Forest fire danger",
     FfiMetricKind.FLOOD to "River level",
     FfiMetricKind.AURORA to "Aurora",
+    FfiMetricKind.AVALANCHE to "Avalanche",
 )
 
 private val kindNotes: Map<FfiMetricKind, String> = mapOf(
@@ -128,6 +130,7 @@ private val kindNotes: Map<FfiMetricKind, String> = mapOf(
     FfiMetricKind.POLLEN to "Uses your personal pollen filter.",
     FfiMetricKind.FLOOD to "Only appears when the nearest gauge reports high water.",
     FfiMetricKind.AURORA to "Only appears when aurora may be visible.",
+    FfiMetricKind.AVALANCHE to "Only appears in covered mountain regions when a bulletin is active.",
 )
 
 private val alertFilterCategories: List<Pair<String, String>> = listOf(

@@ -14,6 +14,7 @@ pub mod air;
 pub mod alerts;
 pub mod api;
 pub mod aurora;
+pub mod avalanche;
 pub mod climate;
 pub mod compare;
 pub mod confidence;

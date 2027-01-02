@@ -74,7 +74,7 @@ mod tests;
 pub use attribution::{active_attribution, alert_attribution_for, attribution, UsedSources};
 pub use capabilities::{capabilities, capabilities_for, Capabilities};
 pub use fetch::{
-    air_quality, alerts, alerts_cached, biowetter, cached_alerts,
+    air_quality, alerts, alerts_cached, avalanche, biowetter, cached_alerts,
     cached_alerts_refilters_at_point, current_weather, fire_danger, flood, history_day,
     official_uv, pollen, radar_frames, rain_nowcast, report, storms, storms_local,
     supports_official_uv, warning_map, warning_map_cached, warning_region_changed,

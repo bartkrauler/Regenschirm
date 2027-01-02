@@ -2041,3 +2041,60 @@ msgstr ""
 
 msgid "Precipitation type from NOAA MRMS (past and current radar only)"
 msgstr ""
+
+msgid "Avalanche"
+msgstr ""
+
+msgid "Landslide"
+msgstr ""
+
+msgid "Considerable"
+msgstr ""
+
+msgid "All aspects"
+msgstr ""
+
+msgid "Only appears in covered mountain regions when a bulletin is active."
+msgstr ""
+
+msgid "Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook."
+msgstr ""
+
+msgid "NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4)."
+msgstr ""
+
+msgid "In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."
+msgstr ""
+
+msgid "An avalanche bulletin describes regional danger, not conditions on a specific slope. Check local terrain, weather and avalanche forecasts before going into the mountains."
+msgstr ""
+
+msgid "Regional avalanche service"
+msgstr ""
+
+msgid "Region"
+msgstr ""
+
+msgid "Danger type"
+msgstr ""
+
+msgid "Warning"
+msgstr ""
+
+msgid "Advice"
+msgstr ""
+
+msgid "Consequences"
+msgstr ""
+
+msgid "Avalanche problems"
+msgstr ""
+
+msgid "Terrain and travel advice"
+msgstr ""
+
+msgid "Open official bulletin ↗"
+msgstr ""
+
+msgid "Elevation ratings"
+msgstr ""

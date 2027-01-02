@@ -1570,6 +1570,130 @@ mod tests {
     }
 
     #[test]
+    fn avalanche_tiles_credits_and_detail_load_from_cache() {
+        let _guard = lock();
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "regenschirm-ffi-avalanche-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (lat, lon) = (50.1163, -122.9574);
+        let cache = Cache::new(dir.clone());
+        let detailed = regenschirm_core::avalanche::AvalancheReport::Detailed(
+            regenschirm_core::avalanche::DetailedAvalancheReport {
+                avalanche: Some(regenschirm_core::avalanche::AvalancheSection {
+                    region: "Sea-to-Sky".into(),
+                    level: 3,
+                    summary: "Assess the snowpack.".into(),
+                    elevations: vec![("Alpine".into(), 3), ("Treeline".into(), 2)],
+                    problems: vec![regenschirm_core::avalanche::AvalancheProblem {
+                        name: "Storm Slab".into(),
+                        comment: "Wind slabs in lee areas.".into(),
+                        elevations: vec!["Alpine".into()],
+                        aspects: "N, NE".into(),
+                        likelihood: "Possible".into(),
+                        size: "Small - Large".into(),
+                    }],
+                    outlook: vec![regenschirm_core::avalanche::AvalancheDay {
+                        date: "2027-01-03".into(),
+                        level: 2,
+                    }],
+                    advices: vec!["Make conservative terrain choices.".into()],
+                    bulletin_url: "https://avalanche.ca/forecasts/sample".into(),
+                }),
+                landslide: None,
+                source: regenschirm_core::avalanche::AvalancheSource::Canada,
+                used_kartverket: false,
+            },
+        );
+        cache.save("avalanche", lat, lon, &Some(detailed));
+        let client = RegenschirmClient::new(dir.to_string_lossy().into_owned());
+        client.update_settings(
+            FfiAppSettings::from(&AppSettings::default()),
+            "en".to_string(),
+            false,
+        );
+        let snap = client.set_location(lat, lon, "Whistler".into(), false, "America/Vancouver".into());
+        assert!(snap.capabilities.avalanche);
+        assert!(!client.stale_sources().avalanche);
+        let tile = snap.tiles.iter().find(|t| t.kind == FfiMetricKind::Avalanche)
+            .expect("avalanche tile");
+        assert_eq!(tile.title, "Avalanche");
+        assert_eq!(tile.value, "3 · Considerable");
+        assert_eq!(tile.sub.as_deref(), Some("Storm Slab"));
+        assert_eq!(tile.scale_steps, Some(5));
+        assert!(tile.link_url.is_none());
+        assert_eq!(tile.tone_hex.as_deref(), Some("#f97316"));
+        assert!(snap.sources.iter().any(|s| s.name == "Avalanche Canada"));
+        let detail = client.metric_detail(FfiMetricKind::Avalanche).expect("detail");
+        assert_eq!(detail.title, "Avalanche");
+        assert_eq!(detail.avalanche_elevations.len(), 2);
+        assert_eq!(detail.avalanche_problems[0].label, "Storm Slab");
+        assert_eq!(detail.avalanche_outlook.len(), 1);
+        assert_eq!(detail.avalanche_summary, "Assess the snowpack.");
+        assert_eq!(detail.avalanche_advices.len(), 1);
+        assert_eq!(detail.external_url.as_deref(), Some("https://avalanche.ca/forecasts/sample"));
+        assert!(detail.current_rows.iter().any(|r| r.label == "Region" && r.value == "Sea-to-Sky"));
+
+        // Landslide-only report gets its own title, 4-step scale and credits.
+        let landslide = regenschirm_core::avalanche::AvalancheReport::Detailed(
+            regenschirm_core::avalanche::DetailedAvalancheReport {
+                avalanche: None,
+                landslide: Some(regenschirm_core::avalanche::LandslideSection {
+                    level: 3,
+                    danger_type: "Debris flows".into(),
+                    headline: "Landslide warning".into(),
+                    warning_text: "Heavy rain.".into(),
+                    advice_text: "Stay clear.".into(),
+                    consequence_text: "Roads may close.".into(),
+                    outlook: Vec::new(),
+                    bulletin_url: "https://www.varsom.no/flom-og-jordskred/varsling".into(),
+                }),
+                source: regenschirm_core::avalanche::AvalancheSource::Norway,
+                used_kartverket: true,
+            },
+        );
+        client.with_state(|s| s.avalanche = Some(Some(landslide)));
+        let snap = client.snapshot();
+        let tile = snap.tiles.iter().find(|t| t.kind == FfiMetricKind::Avalanche)
+            .expect("landslide tile");
+        assert_eq!(tile.title, "Landslide");
+        assert_eq!(tile.value, "3 · Considerable");
+        assert_eq!(tile.sub.as_deref(), Some("Debris flows"));
+        assert_eq!(tile.scale_steps, Some(4));
+        assert_eq!(tile.tone_hex.as_deref(), Some("#f97316"));
+        assert!(snap.sources.iter().any(|s| s.name.contains("NVE / Varsom")));
+        assert!(snap.sources.iter().any(|s| s.name.contains("Kartverket")));
+        let detail = client.metric_detail(FfiMetricKind::Avalanche).expect("landslide detail");
+        assert_eq!(detail.title, "Landslide");
+        assert_eq!(detail.scale_bands.len(), 4);
+        assert_eq!(detail.landslide_headline, "Landslide warning");
+        assert!(!detail.landslide_details.is_empty());
+
+        // Alpine link-only uses a direct live link, neutral tone and no gauge.
+        client.set_location(46.0207, 7.7491, "Zermatt".into(), false, "Europe/Zurich".into());
+        let winter = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 2, 15, 12, 0, 0).single().unwrap();
+        let snap = client.snapshot_at(winter);
+        let tile = snap.tiles.iter().find(|t| t.kind == FfiMetricKind::Avalanche)
+            .expect("link tile");
+        assert_eq!(tile.title, "Avalanche");
+        assert_eq!(tile.value, "SLF ↗");
+        assert_eq!(tile.sub.as_deref(), Some("Official avalanche bulletin"));
+        assert_eq!(tile.link_url.as_deref(), Some("https://www.slf.ch/"));
+        assert_eq!(tile.scale_steps, None);
+        assert!(tile.tone_hex.is_none());
+        let detail = client.metric_detail_at(FfiMetricKind::Avalanche, winter).expect("link detail");
+        assert_eq!(detail.external_url.as_deref(), Some("https://www.slf.ch/"));
+        let summer = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 7, 15, 12, 0, 0).single().unwrap();
+        let summer_snap = client.snapshot_at(summer);
+        assert!(!summer_snap.tiles.iter().any(|t| t.kind == FfiMetricKind::Avalanche));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn tile_toggles_go_through_core() {
         let _guard = lock();
         let settings = default_settings();

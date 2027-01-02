@@ -81,6 +81,12 @@ pub struct UsedSources {
     pub pollen: bool,
     /// That pollen report came from the Open-Meteo / CAMS fallback.
     pub pollen_open_meteo: bool,
+    /// An Avalanche Canada bulletin was loaded.
+    pub avalanche_canada: bool,
+    /// An NVE / Varsom avalanche or landslide bulletin was loaded.
+    pub avalanche_nve: bool,
+    /// The Norwegian landslide bulletin used the Kartverket municipality lookup.
+    pub avalanche_kartverket: bool,
 }
 
 /// Attribution for a national CAP v1.2 warning feed at `(lat, lon)`, or None
@@ -158,6 +164,15 @@ pub fn active_attribution(
             // Fallback for callers that only set the flood flag.
             out.push(("PEGELONLINE (WSV, DL-DE-Zero-2.0)", "https://www.pegelonline.wsv.de"));
         }
+    }
+    if used.avalanche_canada {
+        out.push(("Avalanche Canada", "https://avalanche.ca"));
+    }
+    if used.avalanche_nve {
+        out.push(("NVE / Varsom (NLOD)", "https://www.varsom.no"));
+    }
+    if used.avalanche_kartverket {
+        out.push(("Kartverket (CC BY 4.0)", "https://www.kartverket.no"));
     }
     // Open-Meteo places only get a map when MeteoAlarm carried polygons; the
     // other providers' maps exist whenever their capabilities say so.

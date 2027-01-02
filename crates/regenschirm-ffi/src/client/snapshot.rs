@@ -58,8 +58,13 @@ impl ClientState {
         self.storms.as_ref().and_then(|d| d.nowcast(lat, lon, Utc::now(), offset))
     }
 
+    pub(crate) fn effective_avalanche(&self, now: chrono::DateTime<Utc>) -> Option<AvalancheReport> {
+        let loaded = self.avalanche.as_ref().and_then(|value| value.as_ref());
+        avalanche::effective_avalanche(loaded, self.lat, self.lon, now)
+    }
+
     /// (value, raw, tone class) for one tile kind; `None` value = tile absent.
-    fn tile_value(&self, kind: MetricKind) -> (Option<String>, Option<f64>, Option<String>) {
+    fn tile_value(&self, kind: MetricKind, now_utc: chrono::DateTime<Utc>) -> (Option<String>, Option<f64>, Option<String>) {
         let u = &self.units;
         let cur = self.current.as_ref().map(|c| &c.weather);
         match kind {
@@ -175,11 +180,39 @@ impl ClientState {
             MetricKind::Aurora => self.aurora.as_ref().filter(|r| r.relevant())
                 .map(|r| (u.percent(r.score as f64), Some(r.score as f64),
                     tone::aurora(r.score).map(str::to_string))),
+            MetricKind::Avalanche => match self.effective_avalanche(now_utc) {
+                Some(AvalancheReport::LinkOnly { service_name, .. }) =>
+                    Some((format!("{service_name} ↗"), None, None)),
+                Some(AvalancheReport::Detailed(d)) => {
+                    if let Some(av) = &d.avalanche {
+                        let max_level = d
+                            .landslide
+                            .as_ref()
+                            .map(|l| l.level)
+                            .unwrap_or(0)
+                            .max(av.level);
+                        Some((
+                            format!("{} · {}", av.level, avalanche::level_label(av.level)),
+                            Some(av.level as f64),
+                            tone::avalanche(max_level).map(str::to_string),
+                        ))
+                    } else {
+                        d.landslide.as_ref().map(|ls| {
+                            (
+                                format!("{} · {}", ls.level, avalanche::landslide_level_label(ls.level)),
+                                Some(ls.level as f64),
+                                tone::landslide(ls.level).map(str::to_string),
+                            )
+                        })
+                    }
+                }
+                None => None,
+            },
         }.map(|(v, r, t)| (Some(v), r, t)).unwrap_or((None, None, None))
     }
 
     /// Secondary line under a tile value, mirroring the Linux bento cards.
-    fn tile_sub(&self, kind: MetricKind) -> Option<String> {
+    fn tile_sub(&self, kind: MetricKind, now_utc: chrono::DateTime<Utc>) -> Option<String> {
         let u = &self.units;
         let cur = self.current.as_ref().map(|c| &c.weather);
         match kind {
@@ -265,14 +298,47 @@ impl ClientState {
                     .map(|k| format!("Kp {:.1}", k))
                     .or_else(|| r.probability.map(|p| u.percent(p)))
             }),
+            MetricKind::Avalanche => match self.effective_avalanche(now_utc) {
+                Some(AvalancheReport::LinkOnly { .. }) =>
+                    Some(tr("Official avalanche bulletin")),
+                Some(AvalancheReport::Detailed(d)) => {
+                    if let Some(av) = &d.avalanche {
+                        if let Some(ls) = d.landslide.as_ref().filter(|l| l.level >= 2) {
+                            Some(format!(
+                                "{}: {} · {}",
+                                tr("Landslide"),
+                                ls.level,
+                                avalanche::landslide_level_label(ls.level),
+                            ))
+                        } else if let Some(problem) = av.problems.first() {
+                            Some(problem.name.clone())
+                        } else if !av.region.is_empty() {
+                            Some(av.region.clone())
+                        } else {
+                            None
+                        }
+                    } else if let Some(ls) = &d.landslide {
+                        if !ls.danger_type.is_empty() {
+                            Some(ls.danger_type.clone())
+                        } else if !ls.headline.is_empty() {
+                            Some(ls.headline.clone())
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            },
             _ => None,
         }
     }
 
-    fn tiles(&self) -> Vec<FfiMetricTile> {
+    fn tiles(&self, now_utc: chrono::DateTime<Utc>) -> Vec<FfiMetricTile> {
         MetricKind::ALL.iter().filter(|k| !self.settings.hidden_tiles.contains(&k.as_key().to_string()))
             .filter_map(|&kind| {
-                let (value, raw, class) = self.tile_value(kind);
+                let (value, raw, class) = self.tile_value(kind, now_utc);
                 value.map(|v| {
                     let (tone_hex, tone_alpha) = if kind == MetricKind::CloudCover {
                         (raw.map(tone::cloud_tint_hex), Some(0.18f32))
@@ -280,16 +346,38 @@ impl ClientState {
                         let tone = class.as_deref().and_then(Tone::from_class);
                         (tone.map(|t| t.hex_color().to_string()), tone.map(|t| t.tint_alpha()))
                     };
+                    let avalanche_report = (kind == MetricKind::Avalanche)
+                        .then(|| self.effective_avalanche(now_utc))
+                        .flatten();
+                    let title = if avalanche_report.as_ref().is_some_and(|r| r.is_landslide_only()) {
+                        tr("Landslide")
+                    } else {
+                        kind.title()
+                    };
+                    let (link_url, scale_steps) = match avalanche_report.as_ref() {
+                        Some(AvalancheReport::LinkOnly { url, .. }) => (Some(url.clone()), None),
+                        Some(AvalancheReport::Detailed(d)) if d.avalanche.is_some() => {
+                            (None, Some(5))
+                        }
+                        Some(AvalancheReport::Detailed(d)) if d.landslide.is_some() => {
+                            (None, Some(4))
+                        }
+                        _ => (None, None),
+                    };
                     FfiMetricTile {
-                        kind: kind.into(), title: kind.title(), value: v,
-                        sub: self.tile_sub(kind), raw,
-                        tone_hex, tone_alpha,
+                        kind: kind.into(), title, value: v,
+                        sub: self.tile_sub(kind, now_utc), raw,
+                        tone_hex, tone_alpha, link_url, scale_steps,
                     }
                 })
             }).collect()
     }
 
     pub(crate) fn snapshot_inner(&self) -> FfiDashboardSnapshot {
+        self.snapshot_inner_at(Utc::now())
+    }
+
+    fn snapshot_inner_at(&self, now_utc: chrono::DateTime<Utc>) -> FfiDashboardSnapshot {
         let u = &self.units;
         let cur = self.current.as_ref();
         let w = cur.map(|c| &c.weather);
@@ -297,7 +385,6 @@ impl ClientState {
         let rain = self.rain_nowcast();
         let storm = self.storm_nowcast();
         let de = regenschirm_core::i18n::lang().is_german();
-        let now_utc = Utc::now();
         let has_active_civil_alert = self
             .alerts
             .as_ref()
@@ -417,7 +504,7 @@ impl ClientState {
                 }).collect(),
             }).collect()
         }).unwrap_or_default();
-        let tiles = self.tiles();
+        let tiles = self.tiles(now_utc);
         let pinned_keys = &self.settings.pinned_tiles;
         let pinned: Vec<FfiMetricTile> = tiles.iter()
             .filter(|t| {
@@ -460,7 +547,7 @@ impl ClientState {
             now: now_utc,
             units: u,
         }).map(FfiBriefing::from);
-        let (pollen_label, _, _) = self.tile_value(MetricKind::Pollen);
+        let (pollen_label, _, _) = self.tile_value(MetricKind::Pollen, now_utc);
         let state_hint = self.place_state.as_deref().or(self.report_state.as_deref());
         let place = location::format_place(
             &self.place,
@@ -555,6 +642,7 @@ impl ClientState {
             sources: {
                 let id = self.lat.zip(self.lon)
                     .map(|(la, lo)| regenschirm_core::provider::resolve(la, lo));
+                let avalanche_report = self.effective_avalanche(now_utc);
                 let used = regenschirm_core::provider::UsedSources {
                     air: self.air.is_some(),
                     pressure: self.pressure.is_some(),
@@ -593,6 +681,15 @@ impl ClientState {
                         .and_then(|o| o.as_ref())
                         .and_then(|r| r.source.as_deref())
                         == Some("open-meteo"),
+                    avalanche_canada: avalanche_report
+                        .as_ref()
+                        .is_some_and(|r| r.uses_avalanche_canada()),
+                    avalanche_nve: avalanche_report
+                        .as_ref()
+                        .is_some_and(|r| r.uses_nve()),
+                    avalanche_kartverket: avalanche_report
+                        .as_ref()
+                        .is_some_and(|r| r.uses_kartverket()),
                 };
                 regenschirm_core::provider::active_attribution(id, used)
                     .into_iter()
@@ -602,6 +699,95 @@ impl ClientState {
                     .collect()
             },
         }
+    }
+}
+
+impl RegenschirmClient {
+    fn metric_detail_inner(
+        &self,
+        kind: FfiMetricKind,
+        now_utc: chrono::DateTime<Utc>,
+    ) -> Option<FfiMetricDetailModel> {
+        let kind: MetricKind = kind.into();
+        self.with_state(|s| {
+            let (value, _, _) = s.tile_value(kind, now_utc);
+            let value = if kind == MetricKind::Moon {
+                let phase_name = s.sun.as_ref()
+                    .and_then(|sun| sun.moon_phase.as_deref())
+                    .map(|p| tr(sun::moon_phase_key(p)))
+                    .unwrap_or_else(|| value.clone().unwrap_or_default());
+                match s.tile_sub(MetricKind::Moon, now_utc) {
+                    Some(sub) => format!("{phase_name} · {sub}"),
+                    None => phase_name,
+                }
+            } else {
+                value.unwrap_or_default()
+            };
+            let uv_peak = s.air.as_ref().and_then(|a| a.today_uv_peak()).map(|(_, t)| t);
+            let avalanche_report = s.effective_avalanche(now_utc);
+            let input = viewmodel::MetricInputs {
+                value,
+                aurora: s.aurora.as_ref(),
+                gusts: s.current.as_ref().and_then(|c| c.weather.wind_gust_speed_10),
+                dew_point: s.current.as_ref().and_then(|c| c.weather.dew_point),
+                sun: s.sun.as_ref(),
+                air: s.air.as_ref().map(|a| &a.current),
+                air_source: s.air.as_ref().and_then(|a| a.source.as_deref()),
+                pressure: s.pressure.as_ref(),
+                pollen: s.pollen.as_ref().and_then(|o| o.as_ref()),
+                // Bright Sky reports solar_60 in kWh/m²; the detail shows W/m².
+                solar_wm2: s.current.as_ref().and_then(|c| c.weather.solar_60)
+                    .filter(|v| v.is_finite() && *v >= 0.0)
+                    .map(|kwh| kwh * 1000.0),
+                dwd_uv: s.uv.as_ref().and_then(|o| o.as_ref()),
+                uv_peak_time: uv_peak.as_deref(),
+                biowetter: s.biowetter.as_ref().and_then(|o| o.as_ref()),
+                fire_danger: s.fire_danger.as_ref().and_then(|o| o.as_ref()),
+                flood: s.flood.as_ref().and_then(|o| o.as_ref()),
+                avalanche: avalanche_report.as_ref(),
+                provider: s.lat.zip(s.lon).map(|(la, lo)| regenschirm_core::provider::resolve(la, lo)),
+            };
+            let now = now_utc.with_timezone(&chrono::Local);
+            let m = viewmodel::metric_detail_model(kind, &input, &s.units, &s.settings, now.date_naive(), now.hour());
+            let lv = |rows: &Vec<(String, String)>| rows.iter().map(|(l, v)| FfiLabelValue { label: l.clone(), value: v.clone() }).collect();
+            Some(FfiMetricDetailModel {
+                kind: m.kind.into(), title: m.title, value: m.value,
+                current_rows: lv(&m.current_rows), pollutants: lv(&m.pollutants),
+                dwd_uv_days: lv(&m.dwd_uv_days), pollen_rows: lv(&m.pollen_rows),
+                pollen_kinds: m.pollen_kinds,
+                biowetter_today: m.biowetter_today, biowetter_recomms: m.biowetter_recomms,
+                biowetter_outlook: m.biowetter_outlook, fire_danger_days: lv(&m.fire_danger_days),
+                avalanche_elevations: lv(&m.avalanche_elevations),
+                avalanche_problems: lv(&m.avalanche_problems),
+                avalanche_outlook: lv(&m.avalanche_outlook),
+                avalanche_summary: m.avalanche_summary,
+                avalanche_advices: m.avalanche_advices,
+                landslide_headline: m.landslide_headline,
+                landslide_details: lv(&m.landslide_details),
+                external_url: m.external_url,
+                description: m.description,
+                scale_bands: m.scale_bands.into_iter().map(|b| FfiScaleBand {
+                    range: b.range, meaning: b.meaning,
+                    tone_hex: b.tone.map(|t| t.hex_color().to_string()),
+                }).collect(),
+                good_to_know: m.good_to_know, source: m.source,
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+impl RegenschirmClient {
+    pub(crate) fn snapshot_at(&self, now: chrono::DateTime<Utc>) -> FfiDashboardSnapshot {
+        self.with_state(|s| s.snapshot_inner_at(now))
+    }
+
+    pub(crate) fn metric_detail_at(
+        &self,
+        kind: FfiMetricKind,
+        now: chrono::DateTime<Utc>,
+    ) -> Option<FfiMetricDetailModel> {
+        self.metric_detail_inner(kind, now)
     }
 }
 
@@ -789,61 +975,7 @@ impl RegenschirmClient {
     }
 
     pub fn metric_detail(&self, kind: FfiMetricKind) -> Option<FfiMetricDetailModel> {
-        let kind: MetricKind = kind.into();
-        self.with_state(|s| {
-            let (value, _, _) = s.tile_value(kind);
-            let value = if kind == MetricKind::Moon {
-                let phase_name = s.sun.as_ref()
-                    .and_then(|sun| sun.moon_phase.as_deref())
-                    .map(|p| tr(sun::moon_phase_key(p)))
-                    .unwrap_or_else(|| value.clone().unwrap_or_default());
-                match s.tile_sub(MetricKind::Moon) {
-                    Some(sub) => format!("{phase_name} · {sub}"),
-                    None => phase_name,
-                }
-            } else {
-                value.unwrap_or_default()
-            };
-            let uv_peak = s.air.as_ref().and_then(|a| a.today_uv_peak()).map(|(_, t)| t);
-            let input = viewmodel::MetricInputs {
-                value,
-                aurora: s.aurora.as_ref(),
-                gusts: s.current.as_ref().and_then(|c| c.weather.wind_gust_speed_10),
-                dew_point: s.current.as_ref().and_then(|c| c.weather.dew_point),
-                sun: s.sun.as_ref(),
-                air: s.air.as_ref().map(|a| &a.current),
-                air_source: s.air.as_ref().and_then(|a| a.source.as_deref()),
-                pressure: s.pressure.as_ref(),
-                pollen: s.pollen.as_ref().and_then(|o| o.as_ref()),
-                // Bright Sky reports solar_60 in kWh/m²; the detail shows W/m².
-                solar_wm2: s.current.as_ref().and_then(|c| c.weather.solar_60)
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .map(|kwh| kwh * 1000.0),
-                dwd_uv: s.uv.as_ref().and_then(|o| o.as_ref()),
-                uv_peak_time: uv_peak.as_deref(),
-                biowetter: s.biowetter.as_ref().and_then(|o| o.as_ref()),
-                fire_danger: s.fire_danger.as_ref().and_then(|o| o.as_ref()),
-                flood: s.flood.as_ref().and_then(|o| o.as_ref()),
-                provider: s.lat.zip(s.lon).map(|(la, lo)| regenschirm_core::provider::resolve(la, lo)),
-            };
-            let now = chrono::Local::now();
-            let m = viewmodel::metric_detail_model(kind, &input, &s.units, &s.settings, now.date_naive(), now.hour());
-            let lv = |rows: &Vec<(String, String)>| rows.iter().map(|(l, v)| FfiLabelValue { label: l.clone(), value: v.clone() }).collect();
-            Some(FfiMetricDetailModel {
-                kind: m.kind.into(), title: m.title, value: m.value,
-                current_rows: lv(&m.current_rows), pollutants: lv(&m.pollutants),
-                dwd_uv_days: lv(&m.dwd_uv_days), pollen_rows: lv(&m.pollen_rows),
-                pollen_kinds: m.pollen_kinds,
-                biowetter_today: m.biowetter_today, biowetter_recomms: m.biowetter_recomms,
-                biowetter_outlook: m.biowetter_outlook, fire_danger_days: lv(&m.fire_danger_days),
-                description: m.description,
-                scale_bands: m.scale_bands.into_iter().map(|b| FfiScaleBand {
-                    range: b.range, meaning: b.meaning,
-                    tone_hex: b.tone.map(|t| t.hex_color().to_string()),
-                }).collect(),
-                good_to_know: m.good_to_know, source: m.source,
-            })
-        })
+        self.metric_detail_inner(kind, Utc::now())
     }
 
     /// Fritsch-Carlson tangents for the next-48h temperature curve (core viewmodel).

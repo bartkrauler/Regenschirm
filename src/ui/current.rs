@@ -10,6 +10,7 @@ use super::details::{self, MetricDetail, MetricKind};
 use super::{condition_text, gauges, section::Section, tint, weather_icon};
 use crate::air::{AirResponse, AqiLevel, UvLevel};
 use crate::api;
+use crate::avalanche::{self, AvalancheReport};
 use crate::biowetter::{self, BiowetterReport};
 use crate::fire_danger::{self, FireDangerReport};
 use crate::i18n::{tr, tr_fmt};
@@ -248,7 +249,11 @@ impl CurrentSection {
         else {
             return;
         };
-        details::show(&parent, &detail, units);
+        if let Some(url) = detail_link_url(&detail) {
+            launch_uri(&parent, &url);
+        } else {
+            details::show(&parent, &detail, units);
+        }
     }
 
     pub fn clear_tiles(&self) {
@@ -271,6 +276,7 @@ impl CurrentSection {
         fire: Option<&FireDangerReport>,
         flood: Option<&crate::flood::FloodReport>,
         aurora: Option<&regenschirm_core::aurora::AuroraReport>,
+        avalanche: Option<&AvalancheReport>,
         climate_line: Option<&str>,
         today: Option<(f64, f64)>,
         place_today: chrono::NaiveDate,
@@ -340,6 +346,7 @@ impl CurrentSection {
                 fire_danger: (kind == MetricKind::FireDanger).then(|| fire.cloned()).flatten(),
                 flood: (kind == MetricKind::Flood).then(|| flood.cloned()).flatten(),
                 aurora: (kind == MetricKind::Aurora).then(|| aurora.cloned()).flatten(),
+                avalanche: (kind == MetricKind::Avalanche).then(|| avalanche.cloned()).flatten(),
                 place_today: Some(today_local),
                 provider: self.provider.get(),
                 settings: Some(settings.clone()),
@@ -361,13 +368,23 @@ impl CurrentSection {
             if pinned.contains(&kind) {
                 let Some(parent) = parent.as_ref() else { return; };
                 let weak = parent.downgrade();
-                let full = format!("{} · {}. {}", kind.title(), chip_text, tr("Show details"));
+                let title = report_title(kind, detail.avalanche.as_ref());
+                let action = if detail_link_url(&detail).is_some() {
+                    tr("Open official bulletin ↗")
+                } else {
+                    tr("Show details")
+                };
+                let full = format!("{title} · {chip_text}. {action}");
                 let chip = super::pinned_chip(kind.icon(), chip_text);
                 chip.set_tooltip_text(Some(&full));
                 chip.update_property(&[gtk::accessible::Property::Label(&full)]);
                 chip.connect_clicked(move |_| {
                     if let Some(parent) = weak.upgrade() {
-                        details::show(&parent, &detail, units);
+                        if let Some(url) = detail_link_url(&detail) {
+                            launch_uri(&parent, &url);
+                        } else {
+                            details::show(&parent, &detail, units);
+                        }
                     }
                 });
                 attach_pin_menu(&chip, kind, settings);
@@ -691,6 +708,74 @@ impl CurrentSection {
             }
         }
 
+        // Avalanche / landslide bulletin (CA, NO) or Alpine link-only tile.
+        if let Some(report) = avalanche {
+            const AVALANCHE_STEPS: [(f64, f64, f64); 5] = [
+                (0.13, 0.77, 0.37), (0.98, 0.75, 0.14),
+                (0.98, 0.45, 0.09), (0.94, 0.27, 0.27), (0.55, 0.36, 0.96),
+            ];
+            const LANDSLIDE_STEPS: [(f64, f64, f64); 4] = [
+                (0.13, 0.77, 0.37), (0.98, 0.75, 0.14),
+                (0.98, 0.45, 0.09), (0.94, 0.27, 0.27),
+            ];
+            match report {
+                AvalancheReport::LinkOnly { service_name, .. } => {
+                    let value = format!("{service_name} ↗");
+                    let sub = tr("Official avalanche bulletin");
+                    let detail = make_detail(MetricKind::Avalanche, value.clone(), None);
+                    pin_or_place(MetricKind::Avalanche, &value, detail, &|parent, detail, units| {
+                        let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                        body.append(&value_column(&detail.value, Some(&sub)));
+                        bento_card(MetricKind::Avalanche, None, &body, parent, detail, units)
+                    });
+                }
+                AvalancheReport::Detailed(detailed) => {
+                    if let Some(av) = &detailed.avalanche {
+                        let level = av.level;
+                        let value = format!("{level} · {}", avalanche::level_label(level));
+                        let sub = if let Some(ls) = detailed.landslide.as_ref().filter(|l| l.level >= 2) {
+                            Some(format!(
+                                "{}: {} · {}",
+                                tr("Landslide"),
+                                ls.level,
+                                avalanche::landslide_level_label(ls.level),
+                            ))
+                        } else if let Some(problem) = av.problems.first() {
+                            Some(problem.name.clone())
+                        } else if !av.region.is_empty() {
+                            Some(av.region.clone())
+                        } else {
+                            None
+                        };
+                        let max_level = detailed
+                            .landslide
+                            .as_ref()
+                            .map(|l| l.level)
+                            .unwrap_or(0)
+                            .max(level);
+                        let detail = make_detail(MetricKind::Avalanche, value.clone(), Some(level as f64));
+                        pin_or_place(MetricKind::Avalanche, &value, detail, &|parent, detail, units| {
+                            let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                            body.append(&value_column(&detail.value, sub.as_deref()));
+                            body.append(&gauges::step_scale(level as usize, &AVALANCHE_STEPS));
+                            bento_card(MetricKind::Avalanche, tint::avalanche(max_level), &body, parent, detail, units)
+                        });
+                    } else if let Some(ls) = &detailed.landslide {
+                        let level = ls.level;
+                        let value = format!("{level} · {}", avalanche::landslide_level_label(level));
+                        let sub = if ls.danger_type.is_empty() { None } else { Some(ls.danger_type.clone()) };
+                        let detail = make_detail(MetricKind::Avalanche, value.clone(), Some(level as f64));
+                        pin_or_place(MetricKind::Avalanche, &value, detail, &|parent, detail, units| {
+                            let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                            body.append(&value_column(&detail.value, sub.as_deref()));
+                            body.append(&gauges::step_scale(level as usize, &LANDSLIDE_STEPS));
+                            bento_card(MetricKind::Avalanche, tint::landslide(level), &body, parent, detail, units)
+                        });
+                    }
+                }
+            }
+        }
+
         // River level: only present while the nearest gauge is high.
         if let Some(report) = flood {
             let text = report.format_level(units);
@@ -860,18 +945,47 @@ fn bento_card(
     units: Units,
 ) -> gtk::Button {
     let (card, inner) = super::tile_shell(tint);
-    inner.append(&super::tile_header(kind.icon(), &kind.title(), tint));
+    let title = report_title(kind, detail.avalanche.as_ref());
+    inner.append(&super::tile_header(kind.icon(), &title, tint));
     inner.append(body);
-    let accessible = format!("{}: {}. {}", kind.title(), detail.value, tr("Show details"));
+    let action = if detail_link_url(&detail).is_some() {
+        tr("Open official bulletin ↗")
+    } else {
+        tr("Show details")
+    };
+    let accessible = format!("{title}: {}. {}", detail.value, action);
     card.update_property(&[gtk::accessible::Property::Label(&accessible)]);
-    card.set_tooltip_text(Some(&tr("Show details")));
+    card.set_tooltip_text(Some(&action));
     let parent = parent.downgrade();
     card.connect_clicked(move |_| {
         if let Some(parent) = parent.upgrade() {
-            details::show(&parent, &detail, units);
+            if let Some(url) = detail_link_url(&detail) {
+                launch_uri(&parent, &url);
+            } else {
+                details::show(&parent, &detail, units);
+            }
         }
     });
     card
+}
+
+fn report_title(kind: MetricKind, report: Option<&AvalancheReport>) -> String {
+    if kind == MetricKind::Avalanche && report.is_some_and(|r| r.is_landslide_only()) {
+        tr("Landslide")
+    } else {
+        kind.title()
+    }
+}
+
+fn detail_link_url(detail: &MetricDetail) -> Option<String> {
+    match detail.avalanche.as_ref()? {
+        AvalancheReport::LinkOnly { url, .. } => Some(url.clone()),
+        AvalancheReport::Detailed(_) => None,
+    }
+}
+
+fn launch_uri(parent: &adw::ApplicationWindow, url: &str) {
+    gtk::UriLauncher::new(url).launch(Some(parent), gio::Cancellable::NONE, |_| {});
 }
 
 fn pressure_short_sub(p: &pressure::Analysis) -> Option<String> {
@@ -1001,6 +1115,7 @@ fn moon_detail(parts: &MoonParts, settings: &Settings) -> MetricDetail {
         fire_danger: None,
         flood: None,
         aurora: None,
+        avalanche: None,
         place_today: None,
         provider: None,
         settings: Some(settings.clone()),

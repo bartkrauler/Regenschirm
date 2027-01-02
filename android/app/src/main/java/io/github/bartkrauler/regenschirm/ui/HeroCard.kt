@@ -46,6 +46,7 @@ import uniffi.regenschirm_ffi.FfiBriefingLevel
 import uniffi.regenschirm_ffi.FfiBriefingTarget
 import uniffi.regenschirm_ffi.FfiDashboardSnapshot
 import uniffi.regenschirm_ffi.FfiMetricKind
+import uniffi.regenschirm_ffi.FfiMetricTile
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -54,7 +55,7 @@ fun HeroCard(
     tr: (String) -> String,
     trFmt: (String, Pair<String, String>) -> String,
     onBriefingClick: (FfiBriefingTarget) -> Unit,
-    onTileClick: (FfiMetricKind) -> Unit,
+    onTileClick: (FfiMetricTile) -> Unit,
     onTileTogglePin: (FfiMetricKind) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -215,7 +216,7 @@ fun HeroCard(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .combinedClickable(
-                                onClick = { onTileClick(tile.kind) },
+                                onClick = { onTileClick(tile) },
                                 onLongClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onTileTogglePin(tile.kind)

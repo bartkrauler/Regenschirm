@@ -16,6 +16,7 @@ use super::window_location::widget_place;
 use super::window_render::log_fetch;
 use crate::air;
 use crate::api;
+use crate::avalanche;
 use crate::biowetter;
 use crate::fire_danger;
 use crate::flood;
@@ -155,6 +156,10 @@ impl Ctx {
             s.flood = Some(v);
             s.t_flood = Some(t);
         });
+        cached!("avalanche", avalanche::AvalancheReport, |s, v, t| {
+            s.avalanche = Some(v);
+            s.t_avalanche = Some(t);
+        });
         cached!("aurora", regenschirm_core::aurora::AuroraReport, |s, v, t| {
             s.aurora = Some(v);
             s.t_aurora = Some(t);
@@ -210,6 +215,7 @@ impl Ctx {
         if caps.biowetter { self.fetch_biowetter(true); }
         if caps.fire_danger { self.fetch_fire_danger(true); }
         if caps.flood { self.fetch_flood(true); }
+        if caps.avalanche { self.fetch_avalanche(true); }
         self.fetch_climate(false);
         if caps.report { self.fetch_report(false); }
     }
@@ -249,7 +255,7 @@ impl Ctx {
             stale(s.t_aurora, AURORA_TTL_SECS),
             stale(s.t_climate, CLIMATE_TTL_SECS),
         );
-        let (air, uv_stale, sun, pressure, pollen_stale, bio_stale, fire_stale, flood_stale, rep_stale) = (
+        let (air, uv_stale, sun, pressure, pollen_stale, bio_stale, fire_stale, flood_stale, avalanche_stale, rep_stale) = (
             stale(s.t_air, AIR_TTL_SECS),
             stale(s.t_uv, UV_TTL_SECS),
             stale(s.t_sun, SUN_TTL_SECS) || sun_old,
@@ -258,6 +264,7 @@ impl Ctx {
             stale(s.t_biowetter, BIOWETTER_TTL_SECS),
             stale(s.t_fire_danger, FIRE_DANGER_TTL_SECS),
             stale(s.t_flood, FLOOD_TTL_SECS),
+            stale(s.t_avalanche, AVALANCHE_TTL_SECS),
             stale(s.t_report, REPORT_TTL_SECS),
         );
         drop(s);
@@ -282,6 +289,7 @@ impl Ctx {
         if bio_stale { self.fetch_biowetter(false); }
         if fire_stale { self.fetch_fire_danger(false); }
         if flood_stale { self.fetch_flood(false); }
+        if avalanche_stale && self.capabilities().avalanche { self.fetch_avalanche(false); }
         if aurora_stale { self.fetch_aurora(false); }
         if climate_stale { self.fetch_climate(false); }
         if rep_stale { self.fetch_report(false); }
@@ -1151,6 +1159,20 @@ impl Ctx {
             |lat, lon| regenschirm_core::provider::flood(lat, lon),
             |s, value| s.flood = value,
             |s, time| s.t_flood = time,
+        );
+    }
+
+    fn fetch_avalanche(&self, force: bool) {
+        self.fetch_simple(
+            |g| &g.avalanche,
+            |g| &g.avalanche_flying,
+            force,
+            "avalanche",
+            AVALANCHE_TTL_SECS,
+            |s| s.avalanche.is_some() && is_fresh(s.t_avalanche, AVALANCHE_TTL_SECS),
+            |lat, lon| regenschirm_core::provider::avalanche(crate::cache::instance(), lat, lon),
+            |s, value| s.avalanche = value,
+            |s, time| s.t_avalanche = time,
         );
     }
 

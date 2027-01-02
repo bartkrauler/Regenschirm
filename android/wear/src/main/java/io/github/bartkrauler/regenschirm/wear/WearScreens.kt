@@ -500,6 +500,73 @@ private fun TileDetailOverlay(
                             Text(text = line, style = MaterialTheme.typography.bodySmall)
                         }
                     }
+                    if (model.avalancheSummary.isNotBlank()) {
+                        item { Text(text = viewModel.tr("Avalanche"), style = MaterialTheme.typography.titleSmall) }
+                        item { Text(text = model.avalancheSummary, style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (model.avalancheElevations.isNotEmpty()) {
+                        item { Text(text = viewModel.tr("Elevation ratings"), style = MaterialTheme.typography.titleSmall) }
+                        items(model.avalancheElevations) { row ->
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = row.label,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(text = row.value, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (model.avalancheProblems.isNotEmpty()) {
+                        item { Text(text = viewModel.tr("Avalanche problems"), style = MaterialTheme.typography.titleSmall) }
+                        items(model.avalancheProblems) { row ->
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(text = row.label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                                if (row.value.isNotBlank()) {
+                                    Text(text = row.value, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                    if (model.avalancheOutlook.isNotEmpty()) {
+                        item { Text(text = viewModel.tr("Outlook"), style = MaterialTheme.typography.titleSmall) }
+                        items(model.avalancheOutlook) { row ->
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = row.label,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(text = row.value, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (model.avalancheAdvices.isNotEmpty()) {
+                        item { Text(text = viewModel.tr("Terrain and travel advice"), style = MaterialTheme.typography.titleSmall) }
+                        items(model.avalancheAdvices) { advice ->
+                            Text(text = advice, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (model.landslideHeadline.isNotBlank() || model.landslideDetails.isNotEmpty()) {
+                        item { Text(text = viewModel.tr("Landslide"), style = MaterialTheme.typography.titleSmall) }
+                    }
+                    if (model.landslideHeadline.isNotBlank()) {
+                        item { Text(text = model.landslideHeadline, style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (model.landslideDetails.isNotEmpty()) {
+                        items(model.landslideDetails) { row ->
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = row.label,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                if (row.value.isNotBlank()) {
+                                    Text(text = row.value, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
                     if (model.scaleBands.isNotEmpty()) {
                         item { Text(text = viewModel.tr("Colors and limits"), style = MaterialTheme.typography.titleSmall) }
                         items(model.scaleBands) { band ->
@@ -520,6 +587,15 @@ private fun TileDetailOverlay(
                         item {
                             Text(
                                 text = model.source,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    model.externalUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                        item {
+                            Text(
+                                text = url,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

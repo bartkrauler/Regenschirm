@@ -20,8 +20,8 @@
 //! `provider/tests.rs` asserts the key provider combinations.
 
 use super::registry::{
-    AlertsHandler, FireDangerHandler, FloodHandler, HistoryHandler, ProviderSpec, RadarHandler,
-    RainNowcastHandler, ReportHandler,
+    AlertsHandler, AvalancheHandler, FireDangerHandler, FloodHandler, HistoryHandler, ProviderSpec,
+    RadarHandler, RainNowcastHandler, ReportHandler,
 };
 use super::{cap_feed, geo, meteoalarm, resolve, ProviderId};
 
@@ -57,6 +57,8 @@ pub struct Capabilities {
     pub biowetter: bool,
     /// Official forest-fire danger index is available.
     pub fire_danger: bool,
+    /// Official avalanche or landslide bulletin (or Alpine link) is available.
+    pub avalanche: bool,
     /// The provider's WMS serves raster map layers as PNG (DWD satellite).
     pub map_layers: bool,
     /// River-gauge flood context is available via the flood facade.
@@ -116,6 +118,10 @@ pub fn capabilities_for(lat: f64, lon: f64) -> Capabilities {
     if !caps.pollen && crate::pollen::is_europe_pollen_point(lat, lon) {
         caps.pollen = true;
     }
+    // Alpine avalanche regions are served as an offline link-only tile.
+    if crate::advisory_data::avalanche_service(lat, lon).is_some() {
+        caps.avalanche = true;
+    }
     caps
 }
 
@@ -163,6 +169,7 @@ impl ProviderSpec {
             pollen: self.pollen.is_some(),
             biowetter: self.biowetter.is_some(),
             fire_danger: !matches!(self.fire_danger, FireDangerHandler::None),
+            avalanche: !matches!(self.avalanche, AvalancheHandler::None),
             map_layers: self.map_layers,
             flood: matches!(
                 self.flood,
@@ -182,10 +189,10 @@ mod tests {
 
     fn line(caps: Capabilities) -> String {
         format!(
-            "station={} days={} radar={} rain={} warn={} map={} civil={} storms={} lightning={} history={} report={} pollen={} bio={} fire={} layers={} flood={} road={} precip={} wind={} horizon={}",
+            "station={} days={} radar={} rain={} warn={} map={} civil={} storms={} lightning={} history={} report={} pollen={} bio={} fire={} av={} layers={} flood={} road={} precip={} wind={} horizon={}",
             caps.station, caps.forecast_days, caps.radar, caps.rain_nowcast, caps.warnings,
             caps.warning_map, caps.civil_alerts, caps.storms, caps.lightning_map, caps.history,
-            caps.report, caps.pollen, caps.biowetter, caps.fire_danger, caps.map_layers,
+            caps.report, caps.pollen, caps.biowetter, caps.fire_danger, caps.avalanche, caps.map_layers,
             caps.flood, caps.road_weather, caps.precip_type_radar, caps.wind_particles,
             caps.horizon_extend
         )
@@ -194,41 +201,51 @@ mod tests {
     #[test]
     fn static_capabilities_match_the_provider_matrix() {
         let expected = [
-            "Dwd station=true days=10 radar=true rain=true warn=true map=true civil=true storms=true lightning=true history=true report=true pollen=true bio=true fire=true layers=true flood=true road=true precip=true wind=true horizon=false",
-            "GeoSphere station=true days=3 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=true",
-            "Smhi station=true days=10 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=false report=false pollen=true bio=false fire=true layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Nws station=true days=7 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=true report=true pollen=false bio=false fire=true layers=true flood=true road=false precip=true wind=false horizon=false",
-            "Eccc station=true days=7 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=true layers=true flood=true road=false precip=true wind=false horizon=false",
-            "MetNo station=false days=9 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Dmi station=true days=3 radar=false rain=false warn=false map=false civil=false storms=true lightning=true history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=true",
-            "Fmi station=true days=10 radar=false rain=false warn=true map=true civil=false storms=true lightning=true history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "MeteoSwiss station=true days=9 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=true bio=false fire=true layers=false flood=true road=false precip=false wind=false horizon=false",
-            "MetEireann station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Imgw station=true days=10 radar=false rain=false warn=true map=false civil=false storms=false lightning=false history=false report=false pollen=false bio=false fire=false layers=false flood=true road=false precip=false wind=false horizon=false",
-            "Lhmt station=true days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "MeteoLux station=true days=5 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Hko station=true days=9 radar=false rain=false warn=true map=false civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Nea station=true days=10 radar=true rain=true warn=false map=false civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Chmi station=true days=10 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Dhmz station=true days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=false pollen=false bio=true fire=true layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Arso station=true days=5 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=true",
-            "Imo station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Rmi station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Ilmateenistus station=true days=10 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Anm station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Dpc station=true days=5 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Jma station=true days=8 radar=true rain=true warn=true map=false civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false layers=true flood=false road=false precip=false wind=false horizon=false",
-            "HungaroMet station=false days=10 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Knmi station=false days=10 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Ipma station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Lvgmc station=true days=8 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Bmkg station=false days=3 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=true",
-            "Ims station=false days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "OpenMeteo station=false days=10 radar=false rain=false warn=false map=false civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Dwd station=true days=10 radar=true rain=true warn=true map=true civil=true storms=true lightning=true history=true report=true pollen=true bio=true fire=true av=false layers=true flood=true road=true precip=true wind=true horizon=false",
+            "GeoSphere station=true days=3 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=true",
+            "Smhi station=true days=10 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=false report=false pollen=true bio=false fire=true av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Nws station=true days=7 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=true report=true pollen=false bio=false fire=true av=false layers=true flood=true road=false precip=true wind=false horizon=false",
+            "Eccc station=true days=7 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=true av=true layers=true flood=true road=false precip=true wind=false horizon=false",
+            "MetNo station=false days=9 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false av=true layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Dmi station=true days=3 radar=false rain=false warn=false map=false civil=false storms=true lightning=true history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=true",
+            "Fmi station=true days=10 radar=false rain=false warn=true map=true civil=false storms=true lightning=true history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "MeteoSwiss station=true days=9 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=true bio=false fire=true av=false layers=false flood=true road=false precip=false wind=false horizon=false",
+            "MetEireann station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Imgw station=true days=10 radar=false rain=false warn=true map=false civil=false storms=false lightning=false history=false report=false pollen=false bio=false fire=false av=false layers=false flood=true road=false precip=false wind=false horizon=false",
+            "Lhmt station=true days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "MeteoLux station=true days=5 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Hko station=true days=9 radar=false rain=false warn=true map=false civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Nea station=true days=10 radar=true rain=true warn=false map=false civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Chmi station=true days=10 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Dhmz station=true days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=false pollen=false bio=true fire=true av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Arso station=true days=5 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=true",
+            "Imo station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Rmi station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Ilmateenistus station=true days=10 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Anm station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Dpc station=true days=5 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Jma station=true days=8 radar=true rain=true warn=true map=false civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false av=false layers=true flood=false road=false precip=false wind=false horizon=false",
+            "HungaroMet station=false days=10 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Knmi station=false days=10 radar=true rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Ipma station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Lvgmc station=true days=8 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "Bmkg station=false days=3 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=true",
+            "Ims station=false days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
+            "OpenMeteo station=false days=10 radar=false rain=false warn=false map=false civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false av=false layers=false flood=false road=false precip=false wind=false horizon=false",
         ];
         assert_eq!(ProviderId::ALL.len(), expected.len());
         for (id, want) in ProviderId::ALL.iter().zip(expected) {
             assert_eq!(format!("{id:?} {}", line(capabilities(*id))), want, "{id:?}");
         }
+    }
+
+    #[test]
+    fn avalanche_capability_covers_alpine_lowland_canada_and_norway() {
+        assert!(capabilities_for(47.4917, 11.0955).avalanche); // Garmisch (Alpine)
+        assert!(capabilities_for(46.0207, 7.7491).avalanche); // Zermatt (SLF)
+        assert!(!capabilities_for(52.52, 13.405).avalanche); // Berlin (lowland)
+        assert!(capabilities_for(43.6532, -79.3832).avalanche); // Toronto (provider baseline)
+        assert!(capabilities_for(50.1163, -122.9574).avalanche); // Whistler
+        assert!(capabilities_for(69.6492, 18.9553).avalanche); // Tromsø
     }
 }

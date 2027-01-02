@@ -548,7 +548,7 @@ impl Ctx {
             s.current = None; s.weather = None; s.alerts = None;
             s.air = None; s.uv = None; s.sun = None; s.pressure = None;
             s.pollen = None; s.biowetter = None; s.fire_danger = None; s.flood = None;
-            s.aurora = None; s.climate = None;
+            s.avalanche = None; s.aurora = None; s.climate = None;
             s.report = None; s.report_state = None;
             s.rain_nowcast = None; s.rain_samples = None; s.storm_nowcast = None;
             s.t_current = None; s.t_weather = None; s.t_alerts = None; s.t_radar = None;
@@ -557,7 +557,7 @@ impl Ctx {
             s.t_warning_map = None; s.t_warning_map_ok = None;
             s.t_air = None; s.t_uv = None; s.t_sun = None; s.t_pressure = None;
             s.t_pollen = None; s.t_biowetter = None; s.t_fire_danger = None;
-            s.t_flood = None; s.t_aurora = None; s.t_climate = None; s.t_report = None;
+            s.t_flood = None; s.t_avalanche = None; s.t_aurora = None; s.t_climate = None; s.t_report = None;
             s.t_aurora_ok = None; s.t_report_ok = None;
             s.air_error_shown = false; s.sun_error_shown = false;
             s.offline_toast_shown = false;

@@ -404,7 +404,8 @@ class WeatherViewModel internal constructor(
             val anyStale = stale.current || stale.weather || stale.alerts || stale.radar ||
                 stale.storms || stale.warningMap || stale.air || stale.uv || stale.sun ||
                 stale.pressure || stale.pollen || stale.biowetter || stale.fireDanger ||
-                stale.flood || stale.report || stale.aurora || stale.climate
+                stale.flood || stale.report || stale.aurora || stale.climate ||
+                stale.avalanche
             if (anyStale && _state.value.snapshot != null) {
                 fetchAll(generation.get(), stale)
             } else if (automatic && _state.value.snapshot?.let { it.automatic && !it.placeResolved } == true) {
@@ -610,6 +611,7 @@ class WeatherViewModel internal constructor(
                             if (due { it.biowetter }) add(async(Dispatchers.IO) { runCatching { client.fetchBiowetter() } })
                             if (due { it.fireDanger }) add(async(Dispatchers.IO) { runCatching { client.fetchFireDanger() } })
                             if (due { it.flood }) add(async(Dispatchers.IO) { runCatching { client.fetchFlood() } })
+                            if (due { it.avalanche }) add(async(Dispatchers.IO) { runCatching { client.fetchAvalanche() } })
                             if (due { it.aurora }) add(async(Dispatchers.IO) { runCatching { client.fetchAurora() } })
                             if (due { it.climate }) add(async(Dispatchers.IO) { runCatching { client.fetchClimate() } })
                             if (due { it.report } || reportChanged) {

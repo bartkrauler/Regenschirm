@@ -12,7 +12,7 @@
 //!
 //! shortcut: history delegates to the Open-Meteo ERA5 archive (`frost.met.no` requires registration / a `client_id`, matching `nws.rs`).
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, HistoryHandler, RainNowcastHandler, ReportHandler, WarningMapHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, AvalancheHandler, CurrentHandler, HistoryHandler, RainNowcastHandler, ReportHandler, WarningMapHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, WeatherRecord, WeatherResponse,
     WeatherSource,
@@ -641,6 +641,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     warning_map: Some(WarningMapHandler::Coords(super::metno::warning_map)),
     rain_nowcast: RainNowcastHandler::Simple(super::metno::rain_nowcast),
     air_quality: Some(super::metno::air_quality),
+    avalanche: AvalancheHandler::WithCache(crate::avalanche::fetch_norway),
     report: ReportHandler::Simple(super::metno::report),
     ..ProviderSpec::new(super::ProviderId::MetNo, "metno", "MET Norway")
 };

@@ -83,6 +83,7 @@
         "install -Dm644 data/icons/hicolor/scalable/apps/io.github.bartkrauler.Regenschirm.svg /app/share/icons/hicolor/scalable/apps/io.github.bartkrauler.Regenschirm.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/air-quality-symbolic.svg /app/share/icons/hicolor/scalable/actions/air-quality-symbolic.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/aurora-symbolic.svg /app/share/icons/hicolor/scalable/actions/aurora-symbolic.svg",
+        "install -Dm644 data/icons/hicolor/scalable/actions/avalanche-symbolic.svg /app/share/icons/hicolor/scalable/actions/avalanche-symbolic.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/bioweather-symbolic.svg /app/share/icons/hicolor/scalable/actions/bioweather-symbolic.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/cloud-symbolic.svg /app/share/icons/hicolor/scalable/actions/cloud-symbolic.svg",
         "install -Dm644 data/icons/hicolor/scalable/actions/fire-danger-symbolic.svg /app/share/icons/hicolor/scalable/actions/fire-danger-symbolic.svg",

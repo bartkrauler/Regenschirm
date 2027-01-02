@@ -2050,3 +2050,60 @@ msgstr "Type de précipitations d'ECCC GeoMet (radar passé et actuel uniquement
 
 msgid "Precipitation type from NOAA MRMS (past and current radar only)"
 msgstr "Type de précipitations de NOAA MRMS (radar passé et actuel uniquement)"
+
+msgid "Avalanche"
+msgstr "Avalanche"
+
+msgid "Landslide"
+msgstr "Glissement de terrain"
+
+msgid "Considerable"
+msgstr "Marqué"
+
+msgid "All aspects"
+msgstr "Toutes les orientations"
+
+msgid "Only appears in covered mountain regions when a bulletin is active."
+msgstr "N'apparaît que dans les régions de montagne couvertes lorsqu'un bulletin est actif."
+
+msgid "Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook."
+msgstr "Avalanche Canada publie des niveaux de danger d'avalanche régionaux quotidiens sur une échelle de cinq niveaux de 1 (faible) à 5 (extrême), avec les problèmes d'avalanche et un court aperçu."
+
+msgid "NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4)."
+msgstr "NVE / Varsom publie des niveaux de danger d'avalanche quotidiens sur une échelle de cinq niveaux de 1 (faible) à 5 (extrême) et des avertissements de glissement de terrain du jaune au rouge (niveaux 2 à 4)."
+
+msgid "In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."
+msgstr "Dans les régions alpines, Regenschirm renvoie directement au service régional officiel des avalanches pendant la saison hivernale, sans aucune requête réseau."
+
+msgid "An avalanche bulletin describes regional danger, not conditions on a specific slope. Check local terrain, weather and avalanche forecasts before going into the mountains."
+msgstr "Un bulletin d'avalanches décrit le danger régional, pas les conditions d'une pente précise. Vérifiez le terrain, la météo et les prévisions d'avalanches avant de partir en montagne."
+
+msgid "Regional avalanche service"
+msgstr "Service régional des avalanches"
+
+msgid "Region"
+msgstr "Région"
+
+msgid "Danger type"
+msgstr "Type de danger"
+
+msgid "Warning"
+msgstr "Avertissement"
+
+msgid "Advice"
+msgstr "Conseil"
+
+msgid "Consequences"
+msgstr "Conséquences"
+
+msgid "Avalanche problems"
+msgstr "Problèmes d'avalanche"
+
+msgid "Terrain and travel advice"
+msgstr "Conseils de terrain et de déplacement"
+
+msgid "Open official bulletin ↗"
+msgstr "Ouvrir le bulletin officiel ↗"
+
+msgid "Elevation ratings"
+msgstr "Évaluations par altitude"

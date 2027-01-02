@@ -2051,3 +2051,60 @@ msgstr "Tipo de precipitación de ECCC GeoMet (solo radar pasado y actual)"
 
 msgid "Precipitation type from NOAA MRMS (past and current radar only)"
 msgstr "Tipo de precipitación de NOAA MRMS (solo radar pasado y actual)"
+
+msgid "Avalanche"
+msgstr "Avalancha"
+
+msgid "Landslide"
+msgstr "Deslizamiento"
+
+msgid "Considerable"
+msgstr "Considerable"
+
+msgid "All aspects"
+msgstr "Todas las orientaciones"
+
+msgid "Only appears in covered mountain regions when a bulletin is active."
+msgstr "Solo aparece en regiones de montaña cubiertas cuando hay un boletín activo."
+
+msgid "Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook."
+msgstr "Avalanche Canada publica niveles diarios de peligro de aludes regionales en una escala de cinco niveles de 1 (bajo) a 5 (extremo), con problemas de aludes y un breve pronóstico."
+
+msgid "NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4)."
+msgstr "NVE / Varsom publica niveles diarios de peligro de aludes en una escala de cinco niveles de 1 (bajo) a 5 (extremo) y avisos de deslizamientos de amarillo a rojo (niveles 2 a 4)."
+
+msgid "In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."
+msgstr "En las regiones alpinas, Regenschirm enlaza directamente al servicio regional oficial de aludes durante la temporada de invierno, sin realizar ninguna petición de red."
+
+msgid "An avalanche bulletin describes regional danger, not conditions on a specific slope. Check local terrain, weather and avalanche forecasts before going into the mountains."
+msgstr "Un boletín de aludes describe el peligro regional, no las condiciones de una ladera concreta. Consulta el terreno, la meteorología y los pronósticos de aludes antes de ir a la montaña."
+
+msgid "Regional avalanche service"
+msgstr "Servicio regional de aludes"
+
+msgid "Region"
+msgstr "Región"
+
+msgid "Danger type"
+msgstr "Tipo de peligro"
+
+msgid "Warning"
+msgstr "Aviso"
+
+msgid "Advice"
+msgstr "Consejo"
+
+msgid "Consequences"
+msgstr "Consecuencias"
+
+msgid "Avalanche problems"
+msgstr "Problemas de aludes"
+
+msgid "Terrain and travel advice"
+msgstr "Consejos de terreno y desplazamiento"
+
+msgid "Open official bulletin ↗"
+msgstr "Abrir boletín oficial ↗"
+
+msgid "Elevation ratings"
+msgstr "Valoraciones por altitud"

@@ -2050,3 +2050,60 @@ msgstr "Sademuoto ECCC GeoMetista (vain mennyt ja nykyinen tutka)"
 
 msgid "Precipitation type from NOAA MRMS (past and current radar only)"
 msgstr "Sademuoto NOAA MRMS:stä (vain mennyt ja nykyinen tutka)"
+
+msgid "Avalanche"
+msgstr "Lumivyöry"
+
+msgid "Landslide"
+msgstr "Maavyöry"
+
+msgid "Considerable"
+msgstr "Huomattava"
+
+msgid "All aspects"
+msgstr "Kaikki ilmansuunnat"
+
+msgid "Only appears in covered mountain regions when a bulletin is active."
+msgstr "Näkyy vain katetuilla vuoristoalueilla, kun tiedote on voimassa."
+
+msgid "Avalanche Canada publishes daily regional avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme), with avalanche problems and a short outlook."
+msgstr "Avalanche Canada julkaisee päivittäiset alueelliset lumivyöryvaaraluokat viisiportaisella asteikolla 1 (matala) – 5 (äärimmäinen) sekä lumivyöryongelmat ja lyhyen ennusteen."
+
+msgid "NVE / Varsom publishes daily avalanche danger ratings on a five-level scale from 1 (low) to 5 (extreme) and landslide warnings from yellow to red (levels 2 to 4)."
+msgstr "NVE / Varsom julkaisee päivittäiset lumivyöryvaaraluokat viisiportaisella asteikolla 1 (matala) – 5 (äärimmäinen) ja maanvyörymävaroitukset keltaisesta punaiseen (tasot 2–4)."
+
+msgid "In Alpine regions Regenschirm links directly to the official regional avalanche service during the winter season, without a network request."
+msgstr "Alppialueilla Regenschirm linkittää talvikaudella suoraan viralliseen alueelliseen lumivyörypalveluun ilman verkkopyyntöä."
+
+msgid "An avalanche bulletin describes regional danger, not conditions on a specific slope. Check local terrain, weather and avalanche forecasts before going into the mountains."
+msgstr "Lumivyörytiedote kuvaa alueellista vaaraa, ei yksittäisen rinteen olosuhteita. Tarkista maasto, sää ja lumivyöryennusteet ennen vuorille lähtöä."
+
+msgid "Regional avalanche service"
+msgstr "Alueellinen lumivyörypalvelu"
+
+msgid "Region"
+msgstr "Alue"
+
+msgid "Danger type"
+msgstr "Vaaran tyyppi"
+
+msgid "Warning"
+msgstr "Varoitus"
+
+msgid "Advice"
+msgstr "Ohje"
+
+msgid "Consequences"
+msgstr "Seuraukset"
+
+msgid "Avalanche problems"
+msgstr "Lumivyöryongelmat"
+
+msgid "Terrain and travel advice"
+msgstr "Maasto- ja liikkumisohjeet"
+
+msgid "Open official bulletin ↗"
+msgstr "Avaa virallinen tiedote ↗"
+
+msgid "Elevation ratings"
+msgstr "Korkeusalueiden arviot"

@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,7 @@ fun MetricDetailSheet(
 ) {
     val state by viewModel.state.collectAsState()
     val settings = state.settings
+    val uriHandler = LocalUriHandler.current
     var detail by remember(kind) { mutableStateOf<FfiMetricDetailModel?>(null) }
 
     LaunchedEffect(kind, settings?.pollenFilter, state.dataVersion) {
@@ -194,6 +196,47 @@ fun MetricDetailSheet(
                     LabelRows(model.fireDangerDays)
                 }
 
+                if (model.avalancheSummary.isNotBlank()) {
+                    SectionTitle(viewModel.tr("Avalanche"))
+                    Text(text = model.avalancheSummary, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (model.avalancheElevations.isNotEmpty()) {
+                    SectionTitle(viewModel.tr("Elevation ratings"))
+                    LabelRows(model.avalancheElevations)
+                }
+                if (model.avalancheProblems.isNotEmpty()) {
+                    SectionTitle(viewModel.tr("Avalanche problems"))
+                    StackedRows(model.avalancheProblems)
+                }
+                if (model.avalancheOutlook.isNotEmpty()) {
+                    SectionTitle(viewModel.tr("Outlook"))
+                    LabelRows(model.avalancheOutlook)
+                }
+                if (model.avalancheAdvices.isNotEmpty()) {
+                    SectionTitle(viewModel.tr("Terrain and travel advice"))
+                    model.avalancheAdvices.forEach { advice ->
+                        Text(text = advice, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+                }
+                if (model.landslideHeadline.isNotBlank() || model.landslideDetails.isNotEmpty()) {
+                    SectionTitle(viewModel.tr("Landslide"))
+                    if (model.landslideHeadline.isNotBlank()) {
+                        Text(text = model.landslideHeadline, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (model.landslideDetails.isNotEmpty()) {
+                    StackedRows(model.landslideDetails)
+                }
+                model.externalUrl?.let { url ->
+                    androidx.compose.material3.TextButton(
+                        onClick = { runCatching { uriHandler.openUri(url) } },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(text = viewModel.tr("Open official bulletin ↗"))
+                    }
+                }
+
                 if (model.scaleBands.isNotEmpty()) {
                     SectionTitle(viewModel.tr("Colors and limits"))
                     model.scaleBands.forEach { band ->
@@ -250,6 +293,28 @@ private fun SectionTitle(text: String) {
     Spacer(modifier = Modifier.height(16.dp))
     Text(text = text, style = MaterialTheme.typography.titleSmall)
     HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+}
+
+@Composable
+private fun StackedRows(rows: List<uniffi.regenschirm_ffi.FfiLabelValue>) {
+    Column {
+        rows.forEach { row ->
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                Text(
+                    text = row.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                )
+                if (row.value.isNotBlank()) {
+                    Text(
+                        text = row.value,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

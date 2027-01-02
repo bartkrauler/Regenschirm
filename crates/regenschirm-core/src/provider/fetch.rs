@@ -20,8 +20,9 @@
 //! an empty/default value or `Ok(None)` rather than an error.
 
 use super::registry::{
-    AlertsHandler, CurrentHandler, FireDangerHandler, FloodHandler, HistoryHandler, HorizonExtend,
-    RadarHandler, RainNowcastHandler, ReportHandler, WarningMapHandler, WeatherHandler,
+    AlertsHandler, AvalancheHandler, CurrentHandler, FireDangerHandler, FloodHandler,
+    HistoryHandler, HorizonExtend, RadarHandler, RainNowcastHandler, ReportHandler,
+    WarningMapHandler, WeatherHandler,
 };
 use super::time::{dwd_day_window, is_solar_day, DWD_TZ};
 use super::{
@@ -29,6 +30,7 @@ use super::{
     ProviderId,
 };
 use crate::api::{AlertsResponse, ApiResult, CurrentResponse, WeatherResponse};
+use crate::avalanche::AvalancheReport;
 use crate::biowetter::BiowetterReport;
 use crate::cache::Cache;
 use crate::fire_danger::FireDangerReport;
@@ -665,6 +667,17 @@ pub fn fire_danger(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<FireDa
         FireDangerHandler::Simple(handler) => handler(lat, lon),
         FireDangerHandler::WithCache(handler) => handler(cache, lat, lon),
     }
+}
+
+/// Avalanche or landslide bulletin where the provider offers one (Avalanche
+/// Canada, NVE Varsom); Alpine regions fall back to an offline link-only tile.
+pub fn avalanche(cache: &Cache, lat: f64, lon: f64) -> ApiResult<Option<AvalancheReport>> {
+    let report = match resolve(lat, lon).spec().avalanche {
+        AvalancheHandler::None => None,
+        AvalancheHandler::Simple(handler) => handler(lat, lon)?,
+        AvalancheHandler::WithCache(handler) => handler(cache, lat, lon)?,
+    };
+    Ok(report.or_else(|| crate::avalanche::alpine_link(lat, lon, Utc::now())))
 }
 
 /// Regional/national text forecast report; `state` is the optional German
