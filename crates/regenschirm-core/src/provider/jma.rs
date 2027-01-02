@@ -1044,11 +1044,18 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
 pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["JP"],
     tz: TzRule::Fixed(540),
-    base_credits: &[(
-        "Japan Meteorological Agency (JMA)",
-        "https://www.jma.go.jp",
-    )],
+    base_credits: &[
+        (
+            "Japan Meteorological Agency (JMA)",
+            "https://www.jma.go.jp",
+        ),
+        (
+            "NASA GIBS (Himawari-9 imagery)",
+            "https://nasa-gibs.github.io/gibs-api-docs/",
+        ),
+    ],
     forecast_days: 8,
+    map_layers: true,
     current: CurrentHandler::Native(super::jma::current_weather),
     weather: WeatherHandler::OpenMeteoHourlyByDesign(super::jma::weather),
     history: HistoryHandler::OpenMeteoByDesign,

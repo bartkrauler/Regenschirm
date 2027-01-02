@@ -1832,6 +1832,9 @@ msgstr "5-minuterskomposit"
 msgid "Hourly composite"
 msgstr "Timvis komposit"
 
+msgid "Latest available image"
+msgstr "Senaste tillgängliga bild"
+
 msgid "Infrared clouds (IR) · day and night"
 msgstr "Infraröda moln (IR) · dag och natt"
 

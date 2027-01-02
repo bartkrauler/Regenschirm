@@ -1832,6 +1832,9 @@ msgstr "5 minuutin kooste"
 msgid "Hourly composite"
 msgstr "Tuntikooste"
 
+msgid "Latest available image"
+msgstr "Uusin saatavilla oleva kuva"
+
 msgid "Infrared clouds (IR) · day and night"
 msgstr "Infrapunapilvet (IR) · päivä ja yö"
 

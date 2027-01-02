@@ -1,5 +1,5 @@
 //! Optional raster map layers from a provider WMS (DWD GeoServer, ECCC GeoMet,
-//! NOAA nowCOAST, NWS NDFD). Only providers whose WMS serves finished PNGs
+//! NOAA nowCOAST, NWS NDFD, NASA GIBS for JMA Himawari-9). Only providers whose WMS serves finished PNGs
 //! without an API key are exposed; the frontends draw the image georeferenced
 //! over the map.
 //!
@@ -14,6 +14,8 @@
 //!   GOES / global longwave infrared satellite imagery.
 //! - NWS NDFD (`digital.weather.gov/ndfd/wms`): temperature, wind barbs, and
 //!   6-hourly QPF.
+//! - JMA Himawari-9 via NASA GIBS (`gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi`):
+//!   Band 13 clean infrared imagery (`Himawari_AHI_Band13_Clean_Infrared`).
 //! - FMI (`openwms.fmi.fi`) only exposes radar layers in GetCapabilities, and
 //!   KNMI shares an anonymous rate-limited quota endpoint, so neither is enabled here.
 
@@ -107,6 +109,7 @@ pub struct MapLayer {
 
 const DWD_BASE: &str = "https://maps.dwd.de/geoserver/dwd/wms";
 const ECCC_BASE: &str = "https://geo.weather.gc.ca/geomet";
+const GIBS_BASE: &str = "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi";
 const NOWCOAST_SAT_BASE: &str = "https://nowcoast.noaa.gov/geoserver/observations/satellite/wms";
 const NDFD_BASE: &str = "https://digital.weather.gov/ndfd/wms";
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
@@ -207,6 +210,24 @@ const ECCC_PRECIP_STOPS: &[LegendStop] = &[
     LegendStop { color_hex: "#CB0000", label: "100" },
     LegendStop { color_hex: "#840000", label: "" },
     LegendStop { color_hex: "#000000", label: "150" },
+];
+
+// NASA GIBS colormap `Clean_Longwave_Infrared_Window_Band` (v1.3), sampled every 10 °C.
+const JMA_IR_STOPS: &[LegendStop] = &[
+    LegendStop { color_hex: "#8C0D87", label: "" },
+    LegendStop { color_hex: "#E6E6E6", label: "-80" },
+    LegendStop { color_hex: "#1A0000", label: "" },
+    LegendStop { color_hex: "#FF1A00", label: "-60" },
+    LegendStop { color_hex: "#E6FF00", label: "" },
+    LegendStop { color_hex: "#00EA0A", label: "-40" },
+    LegendStop { color_hex: "#00007D", label: "" },
+    LegendStop { color_hex: "#00FFFF", label: "-20" },
+    LegendStop { color_hex: "#AEAEAE", label: "" },
+    LegendStop { color_hex: "#949494", label: "0" },
+    LegendStop { color_hex: "#7A7A7A", label: "" },
+    LegendStop { color_hex: "#606060", label: "20" },
+    LegendStop { color_hex: "#464646", label: "" },
+    LegendStop { color_hex: "#2C2C2C", label: "40" },
 ];
 
 // NDFD digital.weather.gov metric temperature ramps (season=0, °C).
@@ -323,6 +344,14 @@ const ECCC_PRECIP_LEGEND: MapLayerLegend = MapLayerLegend {
     period_key: "Accumulated since model run start",
     description_key: "Cumulative forecast precipitation since the start of the HRDPS model run",
     stops: ECCC_PRECIP_STOPS,
+};
+
+const JMA_SATELLITE_LEGEND: MapLayerLegend = MapLayerLegend {
+    style: MapLayerLegendStyle::ColorScale,
+    unit: "°C",
+    period_key: "Latest available image",
+    description_key: "Infrared clouds (IR) · day and night",
+    stops: JMA_IR_STOPS,
 };
 
 const ECCC_SATELLITE_LEGEND: MapLayerLegend = MapLayerLegend {
@@ -520,6 +549,23 @@ pub const ECCC_PRECIP: MapLayer = MapLayer {
     coarse_step_hours: 0,
 };
 
+pub const JMA_SATELLITE: MapLayer = MapLayer {
+    id: "satellite",
+    title_key: "Satellite",
+    attribution: "JMA Himawari-9 / NASA GIBS",
+    kind: MapLayerKind::Satellite,
+    legend: JMA_SATELLITE_LEGEND,
+    endpoint: GIBS_BASE,
+    layer: "Himawari_AHI_Band13_Clean_Infrared",
+    style: "",
+    mercator_bbox: true,
+    supports_time: false,
+    step_hours: 0,
+    max_hours: 0,
+    coarse_after_hours: 0,
+    coarse_step_hours: 0,
+};
+
 pub const NWS_SATELLITE_GOES: MapLayer = MapLayer {
     id: "satellite",
     title_key: "Satellite",
@@ -536,6 +582,8 @@ pub const NWS_SATELLITE_GOES: MapLayer = MapLayer {
     coarse_after_hours: 0,
     coarse_step_hours: 0,
 };
+
+const JMA_LAYERS: [MapLayer; 1] = [JMA_SATELLITE];
 
 pub const NWS_SATELLITE_GLOBAL: MapLayer = MapLayer {
     legend: NOWCOAST_GLOBAL_LEGEND,
@@ -635,6 +683,7 @@ pub fn layers(lat: f64, lon: f64) -> &'static [MapLayer] {
         // Midpoint between GOES-East 75°W and GOES-West 137°W; both cover
         // Alberta/Saskatchewan.
         ProviderId::Eccc => if lon < -105.0 { &ECCC_LAYERS_WEST } else { &ECCC_LAYERS_EAST },
+        ProviderId::Jma => &JMA_LAYERS,
         ProviderId::Nws => nws_layers(lat, lon),
         _ => &[],
     }
@@ -1437,6 +1486,11 @@ mod tests {
         assert!(eccc.iter().any(|l| l.id == "model-wind" && l.max_hours == 38));
         assert!(eccc.iter().any(|l| l.id == "model-precip" && l.max_hours == 38));
 
+        let jma = layers(35.68, 139.69);
+        assert_eq!(jma, &[JMA_SATELLITE]);
+        assert_eq!(jma[0].layer, "Himawari_AHI_Band13_Clean_Infrared");
+        assert_eq!(jma[0].attribution, "JMA Himawari-9 / NASA GIBS");
+
         let west = layers(49.28, -123.12);
         let west_sat = west.iter().find(|l| l.id == "satellite").expect("GOES-West satellite");
         assert_eq!(west_sat.layer, "GOES-West_1km_DayVis-NightIR");
@@ -1452,6 +1506,16 @@ mod tests {
         let west_sat_get = |key: &str| west_sat_params.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
         assert_eq!(west_sat_get("crs"), Some("EPSG:3857"));
         assert_eq!(west_sat_get("layers"), Some("GOES-West_1km_DayVis-NightIR"));
+
+        let himawari = request(
+            &JMA_SATELLITE,
+            "15400000,4100000,15700000,4400000",
+            Some("2026-12-31T12:00:00Z"),
+        );
+        let get_h = |key: &str| himawari.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_str());
+        assert_eq!(get_h("crs"), Some("EPSG:3857"));
+        assert_eq!(get_h("layers"), Some("Himawari_AHI_Band13_Clean_Infrared"));
+        assert_eq!(get_h("time"), None);
 
         let nyc = layers(40.71, -74.0);
         assert_eq!(nyc.len(), 4);
@@ -1883,6 +1947,7 @@ mod tests {
             NWS_CONUS_LAYERS[1], NWS_CONUS_LAYERS[2], NWS_CONUS_LAYERS[3],
             NWS_ALASKA_LAYERS[1], NWS_HAWAII_LAYERS[1],
             NWS_PUERTO_RICO_LAYERS[1], NWS_GUAM_LAYERS[1],
+            JMA_SATELLITE,
         ];
         for layer in all {
             assert!(!layer.title_key.is_empty());
@@ -1902,7 +1967,7 @@ mod tests {
                     assert!(layer.legend.stops.is_empty());
                 }
             }
-            assert_eq!(layer.kind == MapLayerKind::Satellite, layer.legend.style == MapLayerLegendStyle::Qualitative);
+            assert!(layer.legend.style != MapLayerLegendStyle::Qualitative || layer.kind == MapLayerKind::Satellite);
         }
         assert_eq!(DWD_TEMP.legend.unit, "°C");
         assert_eq!(DWD_WIND.legend.style, MapLayerLegendStyle::WindBarbs);
@@ -1910,6 +1975,8 @@ mod tests {
         assert_eq!(ECCC_WIND.legend.style, MapLayerLegendStyle::WindArrows);
         assert_eq!(ECCC_PRECIP.legend.unit, "mm");
         assert_eq!(SATELLITE.legend.style, MapLayerLegendStyle::Qualitative);
+        assert_eq!(JMA_SATELLITE.legend.unit, "°C");
+        assert_eq!(JMA_SATELLITE.legend.style, MapLayerLegendStyle::ColorScale);
         for (layer, first, last) in [
             (&NWS_CONUS_LAYERS[1], "-20", "40"),
             (&NWS_HAWAII_LAYERS[1], "-20", "40"),

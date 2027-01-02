@@ -1832,6 +1832,9 @@ msgstr "Kompozyt 5-minutowy"
 msgid "Hourly composite"
 msgstr "Kompozyt godzinowy"
 
+msgid "Latest available image"
+msgstr "Najnowszy dostępny obraz"
+
 msgid "Infrared clouds (IR) · day and night"
 msgstr "Chmury w podczerwieni (IR) · dzień i noc"
 

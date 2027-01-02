@@ -1829,6 +1829,9 @@ msgstr ""
 msgid "Hourly composite"
 msgstr ""
 
+msgid "Latest available image"
+msgstr ""
+
 msgid "Infrared clouds (IR) · day and night"
 msgstr ""
 
