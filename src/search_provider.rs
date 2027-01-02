@@ -437,6 +437,8 @@ pub struct WidgetSnapshot {
     pub uv_current: Option<u8>,
     pub uv_peak: Option<u8>,
     pub aqi: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aqhi: Option<f64>,
     pub pollen: Option<WidgetPollen>,
 }
 
@@ -757,6 +759,11 @@ fn build_snapshot(
         .as_ref()
         .and_then(|air| air.current.european_aqi)
         .filter(|value| value.is_finite());
+    let aqhi = inputs
+        .air
+        .as_ref()
+        .and_then(|air| air.current.aqhi)
+        .filter(|value| value.is_finite() && *value >= 0.0);
     let pollen = inputs
         .pollen
         .as_ref()
@@ -777,6 +784,7 @@ fn build_snapshot(
         uv_current,
         uv_peak: official_peak.or(air_peak),
         aqi,
+        aqhi,
         pollen,
     }
 }
@@ -1895,6 +1903,32 @@ mod tests {
         let json = serde_json::to_string(&snapshot).unwrap();
         let round: WidgetSnapshot = serde_json::from_str(&json).unwrap();
         assert_eq!(round, snapshot);
+    }
+
+    #[test]
+    fn widget_snapshot_carries_aqhi_only_when_present() {
+        let now = utc("2026-06-21T14:30:00+02:00");
+        let with_aqhi = SnapshotInputs {
+            air: Some(serde_json::from_value(serde_json::json!({
+                "current": {"aqhi": 7.4}
+            })).unwrap()),
+            ..SnapshotInputs::default()
+        };
+        let snapshot = build_snapshot(52.52, 13.405, "Berlin", with_aqhi, false, &[], now);
+        assert_eq!(snapshot.aqhi, Some(7.4));
+        let value = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(value["aqhi"], 7.4);
+
+        let without_aqhi = SnapshotInputs {
+            air: Some(serde_json::from_value(serde_json::json!({
+                "current": {}
+            })).unwrap()),
+            ..SnapshotInputs::default()
+        };
+        let snapshot = build_snapshot(52.52, 13.405, "Berlin", without_aqhi, false, &[], now);
+        assert_eq!(snapshot.aqhi, None);
+        let value = serde_json::to_value(&snapshot).unwrap();
+        assert!(value.get("aqhi").is_none());
     }
 
     #[test]

@@ -1703,6 +1703,7 @@ mod tests {
             ("Precipitation", scale_for(MetricKind::Precipitation, u)),
             ("Sunshine", scale_for(MetricKind::Sunshine, u)),
             ("AirQuality", scale_for(MetricKind::AirQuality, u)),
+            ("AQHI", aqhi_scale()),
             ("UvIndex", scale_for(MetricKind::UvIndex, u)),
             ("PM2.5", pollutant_scale(&tint::PM2_5_LIMITS, u)),
             ("PM10", pollutant_scale(&tint::PM10_LIMITS, u)),
@@ -1727,7 +1728,8 @@ mod tests {
                 .chain(&tint::OZONE_LIMITS)
                 .chain(&tint::NITROGEN_DIOXIDE_LIMITS)
                 .chain(&UV_BOUNDS)
-                .chain(&AQI_BOUNDS);
+                .chain(&AQI_BOUNDS)
+                .chain(&[3.5, 6.5, 10.0]);
             let values = limits
                 .flat_map(|limit| [limit - 0.01, *limit, limit + 0.01])
                 .chain([
@@ -1741,6 +1743,15 @@ mod tests {
                     "expected one band in {name} at {value}, got {matches}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn aqhi_scale_matches_aqhi_level_boundaries() {
+        let bands = aqhi_scale();
+        for value in [1.0, 3.4, 3.5, 6.4, 6.5, 10.0, 10.1] {
+            let band = bands.iter().find(|b| b.contains(value)).expect("a band");
+            assert_eq!(band.meaning, tr(crate::air::aqhi_level(value).0), "AQHI {value}");
         }
     }
 

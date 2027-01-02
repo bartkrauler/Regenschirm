@@ -231,7 +231,7 @@ internal fun uvAqiPollenLabel(
     aqiValue: String? = null,
 ): Pair<String, String> = when {
     uv != null -> "UV ${uv.toInt()}" to "UV"
-    aqiValue != null -> "AQHI $aqiValue" to "AQHI"
+    aqiValue != null -> (if (aqiValue.length > 2) "AQHI$aqiValue" else "AQHI $aqiValue") to "AQHI"
     aqi != null -> "AQI ${aqi.toInt()}" to "AQI"
     else -> (pollen ?: "–") to "Pollen"
 }

@@ -188,6 +188,18 @@ assert(buildMetaLine({sun: {}, aqi: 40}, Date.now(), false) === null, 'AQI at 40
 const aqiBad = buildMetaLine({sun: {}, aqi: 91}, Date.now(), false);
 assert(aqiBad?.aqi?.text === 'AQI 91 · Very poor' && aqiBad.aqi.level === 'danger', 'very poor AQI badge');
 
+assert(buildMetaLine({sun: {}, aqi: 15, aqhi: 2.3}, Date.now(), false) === null,
+    'low AQHI stays hidden and ignores synthetic AQI');
+const aqhiMod = buildMetaLine({sun: {}, aqi: 50, aqhi: 3.5}, Date.now(), false);
+assert(aqhiMod?.aqi?.text === 'AQHI 4 · Moderate' && aqhiMod.aqi.level === 'warn', 'moderate AQHI badge');
+const aqhiHigh = buildMetaLine({sun: {}, aqi: 75, aqhi: 8.4}, Date.now(), false);
+assert(aqhiHigh?.aqi?.text === 'AQHI 8 · High' && aqhiHigh.aqi.level === 'high', 'high AQHI badge');
+const aqhiVeryHigh = buildMetaLine({sun: {}, aqi: 105, aqhi: 11.2}, Date.now(), false);
+assert(aqhiVeryHigh?.aqi?.text === 'AQHI 10+ · Very high' && aqhiVeryHigh.aqi.level === 'danger',
+    'very high AQHI badge');
+const aqhiFr = buildMetaLine({sun: {}, aqi: 105, aqhi: 11.2}, Date.now(), 'fr');
+assert(aqhiFr?.aqi?.text === 'AQHI 10+ · Très élevé', 'French AQHI badge');
+
 assert(formatPollenBadge({kind: 'Birke', level: 'moderate-high'}, true)?.text === 'Birke · Mittel–Hoch',
     'German pollen badge');
 const ragweed = formatPollenBadge({kind: 'Ambrosia', level: 'high'}, false);
