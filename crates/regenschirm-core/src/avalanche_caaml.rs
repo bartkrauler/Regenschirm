@@ -25,6 +25,8 @@ pub(crate) struct CaamlFeed {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CaamlBulletin {
     #[serde(default)]
+    start_time: Option<DateTime<Utc>>,
+    #[serde(default)]
     end_time: Option<DateTime<Utc>>,
     #[serde(default)]
     regions: Vec<CaamlRegion>,
@@ -72,6 +74,8 @@ struct RawBulletin {
 
 #[derive(Debug, Default, Deserialize)]
 struct RawValidTime {
+    #[serde(default, rename = "startTime")]
+    start_time: Option<String>,
     #[serde(default, rename = "endTime")]
     end_time: Option<String>,
 }
@@ -120,7 +124,7 @@ struct RawProblem {
 
 #[derive(Debug, Default, Deserialize)]
 struct RawProblemCustomData {
-    #[serde(default)]
+    #[serde(default, rename = "CH")]
     ch: Option<RawChCustomData>,
 }
 
@@ -381,6 +385,8 @@ pub(crate) fn parse_feed(bytes: &[u8]) -> ApiResult<CaamlFeed> {
         .map(|raw| {
             let end_time =
                 parse_end_time(raw.valid_time.as_ref().and_then(|v| v.end_time.as_deref()));
+            let start_time =
+                parse_end_time(raw.valid_time.as_ref().and_then(|v| v.start_time.as_deref()));
             let level = raw
                 .danger_ratings
                 .iter()
@@ -409,6 +415,7 @@ pub(crate) fn parse_feed(bytes: &[u8]) -> ApiResult<CaamlFeed> {
                 })
                 .collect();
             CaamlBulletin {
+                start_time,
                 end_time,
                 regions,
                 level,
@@ -421,6 +428,37 @@ pub(crate) fn parse_feed(bytes: &[u8]) -> ApiResult<CaamlFeed> {
     Ok(CaamlFeed { bulletins })
 }
 
+fn bulletin_report(
+    bulletin: &CaamlBulletin,
+    region: &CaamlRegion,
+    level: u8,
+    service: u8,
+) -> AvalancheReport {
+    let region_name = if region.name.trim().is_empty() {
+        crate::avalanche::alpine_service_name(service).to_string()
+    } else {
+        region.name.trim().to_string()
+    };
+    let bulletin_url = crate::external_advisories::avalanche_advisory(service)
+        .map(|(_, url)| url.to_string())
+        .unwrap_or_default();
+    AvalancheReport::Detailed(DetailedAvalancheReport {
+        avalanche: Some(AvalancheSection {
+            region: region_name,
+            level,
+            summary: bulletin.summary.clone(),
+            elevations: bulletin.elevations.clone(),
+            problems: bulletin.problems.clone(),
+            outlook: Vec::new(),
+            advices: Vec::new(),
+            bulletin_url,
+        }),
+        landslide: None,
+        source: AvalancheSource::Alpine(service),
+        used_kartverket: false,
+    })
+}
+
 pub(crate) fn report_for_region(
     feed: &CaamlFeed,
     region_id: &str,
@@ -431,6 +469,7 @@ pub(crate) fn report_for_region(
     if target.is_empty() {
         return None;
     }
+    let mut fallback = None;
     for bulletin in &feed.bulletins {
         if bulletin
             .end_time
@@ -445,32 +484,17 @@ pub(crate) fn report_for_region(
         else {
             continue;
         };
-        let level = bulletin.level?;
-        let region_name = if region.name.trim().is_empty() {
-            crate::avalanche::alpine_service_name(service).to_string()
-        } else {
-            region.name.trim().to_string()
+        let Some(level) = bulletin.level else {
+            continue;
         };
-        let bulletin_url = crate::external_advisories::avalanche_advisory(service)
-            .map(|(_, url)| url.to_string())
-            .unwrap_or_default();
-        return Some(AvalancheReport::Detailed(DetailedAvalancheReport {
-            avalanche: Some(AvalancheSection {
-                region: region_name,
-                level,
-                summary: bulletin.summary.clone(),
-                elevations: bulletin.elevations.clone(),
-                problems: bulletin.problems.clone(),
-                outlook: Vec::new(),
-                advices: Vec::new(),
-                bulletin_url,
-            }),
-            landslide: None,
-            source: AvalancheSource::Alpine(service),
-            used_kartverket: false,
-        }));
+        let active = bulletin.start_time.is_none_or(|start| start <= now)
+            && bulletin.end_time.is_none_or(|end| now <= end);
+        if active {
+            return Some(bulletin_report(bulletin, region, level, service));
+        }
+        fallback.get_or_insert((bulletin, region, level));
     }
-    None
+    fallback.map(|(bulletin, region, level)| bulletin_report(bulletin, region, level, service))
 }
 
 fn language_code(service: u8, lang: Lang) -> Option<&'static str> {
@@ -686,6 +710,41 @@ mod tests {
     }
 
     #[test]
+    fn falls_back_to_uppercase_ch_core_zone_text() {
+        let bytes = br#"{"bulletins":[{"validTime":{"startTime":"2027-01-02T07:00:00Z","endTime":"2027-01-02T16:00:00Z"},"regions":[{"regionID":"CH-1","name":"Test"}],"dangerRatings":[{"mainValue":"moderate"}],"avalancheProblems":[{"problemType":"wind_slab","customData":{"CH":{"coreZoneText":"Absent comment"}}},{"problemType":"new_snow","comment":"","customData":{"CH":{"coreZoneText":"Empty comment"}}}]}]}"#;
+        let report = parse(bytes, "CH-1", 0).expect("SLF report");
+        let AvalancheReport::Detailed(d) = report else {
+            panic!("expected detailed");
+        };
+        let av = d.avalanche.expect("avalanche");
+        assert_eq!(av.problems[0].comment, "Absent comment");
+        assert_eq!(av.problems[1].comment, "Empty comment");
+    }
+
+    #[test]
+    fn skips_no_rating_and_prefers_active_bulletin() {
+        let bytes = br#"{"bulletins":[
+            {"validTime":{"startTime":"2027-01-02T07:00:00Z","endTime":"2027-01-02T16:00:00Z"},"regions":[{"regionID":"X-1","name":"One"}],"dangerRatings":[{"mainValue":"no_rating"}]},
+            {"validTime":{"startTime":"2027-01-02T07:00:00Z","endTime":"2027-01-02T16:00:00Z"},"regions":[{"regionID":"X-1","name":"One"}],"dangerRatings":[{"mainValue":"moderate"}]},
+            {"validTime":{"startTime":"2027-01-02T16:00:00Z","endTime":"2027-01-03T16:00:00Z"},"regions":[{"regionID":"X-2","name":"Two"}],"dangerRatings":[{"mainValue":"low"}]},
+            {"validTime":{"startTime":"2027-01-02T07:00:00Z","endTime":"2027-01-02T16:00:00Z"},"regions":[{"regionID":"X-2","name":"Two"}],"dangerRatings":[{"mainValue":"considerable"}]}
+        ]}"#;
+        let feed = parse_feed(bytes).unwrap();
+        let AvalancheReport::Detailed(one) =
+            report_for_region(&feed, "X-1", 1, winter()).expect("X-1 report")
+        else {
+            panic!("expected detailed");
+        };
+        assert_eq!(one.avalanche.unwrap().level, 2);
+        let AvalancheReport::Detailed(two) =
+            report_for_region(&feed, "X-2", 1, winter()).expect("X-2 report")
+        else {
+            panic!("expected detailed");
+        };
+        assert_eq!(two.avalanche.unwrap().level, 3);
+    }
+
+    #[test]
     fn formats_problem_and_elevation_labels_at_render_time() {
         use crate::avalanche::{format_elevation_label, format_problem_name};
         assert_eq!(format_problem_name("wind_slab"), "Wind slab");
@@ -706,7 +765,7 @@ mod tests {
             );
             assert_eq!(
                 format_elevation_label("Above treeline (earlier)"),
-                "Über der Waldgrenze (früher)"
+                "Über der Waldgrenze (Morgens)"
             );
         });
     }

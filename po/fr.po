@@ -2135,11 +2135,5 @@ msgstr "Au-dessus de la limite des arbres"
 msgid "Below treeline"
 msgstr "En dessous de la limite des arbres"
 
-msgid " (earlier)"
-msgstr " (plus tôt)"
-
-msgid " (later)"
-msgstr " (plus tard)"
-
 msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
 msgstr "Les services régionaux d'alerte aux avalanches publient chaque jour des bulletins EAWS CAAML v6 sur l'échelle européenne à cinq niveaux, de 1 (faible) à 5 (extrême), avec les niveaux de danger par altitude, les problèmes d'avalanche, l'état du manteau neigeux et la tendance."

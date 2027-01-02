@@ -223,10 +223,10 @@ pub fn format_problem_name(name: &str) -> String {
 /// Translate a stored canonical elevation or period label at render time.
 pub fn format_elevation_label(label: &str) -> String {
     if let Some(base) = label.strip_suffix(" (earlier)") {
-        return format!("{}{}", format_elevation_label(base), tr(" (earlier)"));
+        return format!("{} ({})", format_elevation_label(base), tr("Morning"));
     }
     if let Some(base) = label.strip_suffix(" (later)") {
-        return format!("{}{}", format_elevation_label(base), tr(" (later)"));
+        return format!("{} ({})", format_elevation_label(base), tr("Afternoon"));
     }
     match label {
         "Above treeline" | "Below treeline" | "Morning" | "Afternoon" => tr(label),

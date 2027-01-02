@@ -249,8 +249,8 @@ mod tests {
             "Favourable situation",
             "Above treeline",
             "Below treeline",
-            " (earlier)",
-            " (later)",
+            "Morning",
+            "Afternoon",
         ];
         for lang in [Lang::De, Lang::Es, Lang::Fr, Lang::Sv, Lang::Nb, Lang::Da, Lang::Fi, Lang::Pl] {
             for id in ids {
