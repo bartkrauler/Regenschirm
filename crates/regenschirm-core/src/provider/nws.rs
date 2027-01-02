@@ -973,7 +973,61 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
 
 // ---- fire weather danger (NOAA SPC outlook + NWS gridpoint indices) ----
 
-fn spc_outlook_level(attrs: &serde_json::Value) -> Option<u8> {
+fn spc_probability(attrs: &serde_json::Value) -> Option<f64> {
+    let parse = |v: &serde_json::Value| match v {
+        serde_json::Value::Number(n) => n.as_f64(),
+        serde_json::Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    if let Some(v) = attrs
+        .get("LABEL")
+        .or_else(|| attrs.get("label"))
+        .and_then(parse)
+        .filter(|v| v.is_finite())
+    {
+        return Some(v);
+    }
+    attrs
+        .get("DN")
+        .or_else(|| attrs.get("dn"))
+        .and_then(parse)
+        .filter(|v| v.is_finite())
+        .map(|v| v / 100.0)
+}
+
+fn spc_outlook_level(layer_id: Option<u64>, attrs: &serde_json::Value) -> Option<u8> {
+    let label = attrs.get("LABEL").or_else(|| attrs.get("label"));
+    let probability = spc_probability(attrs);
+    if matches!(layer_id, Some(7 | 10 | 13)) {
+        let p = probability?;
+        return if p >= 0.39 {
+            Some(4)
+        } else if p >= 0.09 {
+            Some(3)
+        } else {
+            None
+        };
+    }
+    if matches!(layer_id, Some(8 | 11 | 14)) {
+        let p = probability?;
+        return if p >= 0.69 {
+            Some(4)
+        } else if p >= 0.39 {
+            Some(3)
+        } else {
+            None
+        };
+    }
+    if layer_id.is_none() && label.is_some() {
+        let p = probability?;
+        return if p >= 0.69 {
+            Some(4)
+        } else if p >= 0.09 {
+            Some(3)
+        } else {
+            None
+        };
+    }
     let raw = attrs
         .get("Outlook")
         .or_else(|| attrs.get("dn"))
@@ -998,6 +1052,7 @@ fn spc_valid_date(attrs: &serde_json::Value) -> Option<String> {
     let raw = attrs
         .get("Valid Date Time")
         .or_else(|| attrs.get("valid"))
+        .or_else(|| attrs.get("VALID"))
         .and_then(|v| v.as_str())?
         .trim();
     if raw.len() >= 8 && raw.as_bytes()[..8].iter().all(|b| b.is_ascii_digit()) {
@@ -1023,7 +1078,8 @@ fn parse_spc_fire_outlook(body: &[u8]) -> ApiResult<BTreeMap<String, u8>> {
         .unwrap_or(&[]);
     for result in results {
         let Some(attrs) = result.get("attributes") else { continue };
-        let Some(level) = spc_outlook_level(attrs) else { continue };
+        let layer_id = result.get("layerId").and_then(|v| v.as_u64());
+        let Some(level) = spc_outlook_level(layer_id, attrs) else { continue };
         let Some(date) = spc_valid_date(attrs) else { continue };
         out.entry(date)
             .and_modify(|current| *current = (*current).max(level))
@@ -1063,10 +1119,20 @@ fn fetch_spc_fire_outlook(lat: f64, lon: f64) -> ApiResult<BTreeMap<String, u8>>
 }
 
 fn grassland_level(value: f64) -> Option<u8> {
-    if !value.is_finite() || value < 1.0 {
+    if !value.is_finite() || value <= 0.0 {
         return None;
     }
-    Some((value.round() as u8).clamp(1, 5))
+    Some(if value < 3.0 {
+        1
+    } else if value < 8.0 {
+        2
+    } else if value < 20.0 {
+        3
+    } else if value < 50.0 {
+        4
+    } else {
+        5
+    })
 }
 
 fn red_flag_level(value: f64) -> Option<u8> {
@@ -1179,6 +1245,10 @@ fn combine_fire_danger(
             "SPC fire outlook: {spc_err}; NWS grid: {grid_err}"
         )),
         (spc, grid) => {
+            let failure = match (&spc, &grid) {
+                (Err(e), _) | (_, Err(e)) => Some(e.clone()),
+                _ => None,
+            };
             let mut levels: BTreeMap<String, u8> = BTreeMap::new();
             if let Ok(map) = spc {
                 for (date, level) in map {
@@ -1191,15 +1261,29 @@ fn combine_fire_danger(
             if let Ok(props) = grid {
                 merge_grid_fire_levels(&props, lat, lon, &mut levels);
             }
-            Ok(finish_fire_danger(levels, today))
+            match (finish_fire_danger(levels, today), failure) {
+                (Some(report), _) => Ok(Some(report)),
+                (None, Some(error)) => Err(error),
+                (None, None) => Ok(None),
+            }
         }
     }
 }
 
 pub fn fire_danger(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
     let today = crate::provider::local_date(lat, lon, Utc::now());
-    let spc = fetch_spc_fire_outlook(lat, lon);
-    let grid = fetch_grid_fire_props(lat, lon);
+    let (spc, grid) = std::thread::scope(|scope| {
+        let spc_task = scope.spawn(|| fetch_spc_fire_outlook(lat, lon));
+        let grid_task = scope.spawn(|| fetch_grid_fire_props(lat, lon));
+        (
+            spc_task
+                .join()
+                .unwrap_or_else(|_| Err("SPC fire outlook worker failed".into())),
+            grid_task
+                .join()
+                .unwrap_or_else(|_| Err("NWS grid worker failed".into())),
+        )
+    });
     combine_fire_danger(spc, grid, lat, lon, today)
 }
 
@@ -1442,17 +1526,42 @@ mod tests {
         assert!(err.contains("bad layers"), "{err}");
         for (raw, want) in [(serde_json::json!(5), Some(3)), (serde_json::json!("8"), Some(4)), (serde_json::json!(10), Some(5)), (serde_json::json!(3), None)] {
             let attrs = serde_json::json!({ "Outlook": raw });
-            assert_eq!(spc_outlook_level(&attrs), want);
+            assert_eq!(spc_outlook_level(None, &attrs), want);
+        }
+    }
+
+    #[test]
+    fn parses_spc_day3_to_5_identify_payloads() {
+        for (layer_id, valid, dn, label, date, want) in [
+            (7, "202701041200", 10, "0.10", "2027-01-04", 3),
+            (10, "202701051200", 40, "0.40", "2027-01-05", 4),
+            (8, "202701041200", 40, "0.40", "2027-01-04", 3),
+            (11, "202701051200", 70, "0.70", "2027-01-05", 4),
+        ] {
+            let json = serde_json::json!({
+                "results": [{
+                    "layerId": layer_id,
+                    "attributes": { "VALID": valid, "DN": dn, "LABEL": label }
+                }]
+            })
+            .to_string();
+            let levels = parse_spc_fire_outlook(json.as_bytes()).unwrap();
+            assert_eq!(levels.get(date), Some(&want), "layer {layer_id}");
+            assert_eq!(levels.len(), 1, "layer {layer_id}");
         }
     }
 
     #[test]
     fn maps_nws_grid_fire_indices() {
-        assert_eq!(grassland_level(1.0), Some(1));
-        assert_eq!(grassland_level(2.4), Some(2));
-        assert_eq!(grassland_level(4.6), Some(5));
-        assert_eq!(grassland_level(8.0), Some(5));
-        assert_eq!(grassland_level(0.9), None);
+        assert_eq!(grassland_level(0.0), None);
+        assert_eq!(grassland_level(2.9), Some(1));
+        assert_eq!(grassland_level(3.0), Some(2));
+        assert_eq!(grassland_level(7.9), Some(2));
+        assert_eq!(grassland_level(8.0), Some(3));
+        assert_eq!(grassland_level(19.9), Some(3));
+        assert_eq!(grassland_level(20.0), Some(4));
+        assert_eq!(grassland_level(49.9), Some(4));
+        assert_eq!(grassland_level(50.0), Some(5));
         assert_eq!(grassland_level(f64::NAN), None);
         for (raw, want) in [(1.0, Some(2)), (2.0, Some(2)), (3.0, Some(3)), (4.0, Some(3)), (5.0, Some(4)), (6.0, Some(4)), (7.0, Some(5)), (10.0, Some(5)), (0.0, None), (-1.0, None)] {
             assert_eq!(red_flag_level(raw), want, "red flag {raw}");
@@ -1461,8 +1570,8 @@ mod tests {
         let props: GridProps = serde_json::from_str(r#"{
             "grasslandFireDangerIndex":{"values":[
                 {"validTime":"2026-07-10T12:00:00+00:00/PT3H","value":0},
-                {"validTime":"2026-07-10T15:00:00+00:00/PT1H","value":2},
-                {"validTime":"2026-07-11T12:00:00+00:00/PT1H","value":7}
+                {"validTime":"2026-07-10T15:00:00+00:00/PT1H","value":2.9},
+                {"validTime":"2026-07-11T12:00:00+00:00/PT1H","value":20.0}
             ]},
             "redFlagThreatIndex":{"values":[
                 {"validTime":"2026-07-10T12:00:00+00:00/PT1H","value":1},
@@ -1475,7 +1584,7 @@ mod tests {
         let mut levels = BTreeMap::new();
         merge_grid_fire_levels(&props, lat, lon, &mut levels);
         assert_eq!(levels.get("2026-07-10"), Some(&5));
-        assert_eq!(levels.get("2026-07-11"), Some(&5));
+        assert_eq!(levels.get("2026-07-11"), Some(&4));
         assert!(!levels.contains_key("2026-07-12"));
     }
 
@@ -1485,9 +1594,9 @@ mod tests {
         let (lat, lon) = (39.0473, -95.6752);
         let grid_json = r#"{
             "grasslandFireDangerIndex":{"values":[
-                {"validTime":"2026-07-09T12:00:00+00:00/PT1H","value":4},
-                {"validTime":"2026-07-10T12:00:00+00:00/PT1H","value":5},
-                {"validTime":"2026-07-11T12:00:00+00:00/PT1H","value":2}
+                {"validTime":"2026-07-09T12:00:00+00:00/PT1H","value":49.9},
+                {"validTime":"2026-07-10T12:00:00+00:00/PT1H","value":50.0},
+                {"validTime":"2026-07-11T12:00:00+00:00/PT1H","value":8.0}
             ]}
         }"#;
         let grid = || serde_json::from_str::<GridProps>(grid_json).unwrap();
@@ -1519,6 +1628,10 @@ mod tests {
         assert!(combine_fire_danger(Ok(BTreeMap::new()), Ok(GridProps::default()), lat, lon, today)
             .unwrap()
             .is_none());
+        assert!(combine_fire_danger(Err("spc down".into()), Ok(GridProps::default()), lat, lon, today)
+            .is_err());
+        assert!(combine_fire_danger(Ok(BTreeMap::new()), Err("grid down".into()), lat, lon, today)
+            .is_err());
 
         let mut many = BTreeMap::new();
         for day in 10..=16 {

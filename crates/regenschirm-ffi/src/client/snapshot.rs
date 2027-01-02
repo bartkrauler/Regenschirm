@@ -24,6 +24,16 @@ impl ClientState {
         dates().filter(|d| *d <= today).max().or_else(|| dates().min())
     }
 
+    fn fire_danger_today(&self) -> chrono::NaiveDate {
+        self.place_today()
+            .or_else(|| {
+                self.lat.zip(self.lon).map(|(la, lo)| {
+                    regenschirm_core::provider::local_date(la, lo, Utc::now())
+                })
+            })
+            .unwrap_or_else(|| chrono::Local::now().date_naive())
+    }
+
     pub(crate) fn today_range(&self) -> (Option<f64>, Option<f64>) {
         let Some(w) = &self.weather else { return (None, None) };
         let Some(today) = self.place_today() else { return (None, None) };
@@ -155,7 +165,7 @@ impl ClientState {
                     ))
             }
             MetricKind::FireDanger => {
-                let today = chrono::Local::now().date_naive();
+                let today = self.fire_danger_today();
                 self.fire_danger.as_ref().and_then(|o| o.as_ref())
                     .and_then(|r| r.peak_today(today)).filter(|l| *l >= 3)
                     .map(|v| (format!("{} · {}", v, fire_danger::level_label(v)), Some(v as f64), tone::fire_danger(v).map(str::to_string)))
@@ -245,7 +255,7 @@ impl ClientState {
                 }
             }),
             MetricKind::FireDanger => {
-                let today = chrono::Local::now().date_naive();
+                let today = self.fire_danger_today();
                 self.fire_danger.as_ref().and_then(|o| o.as_ref())
                     .filter(|r| r.grassland_leads_today(today))
                     .map(|_| tr("Grassland (GLFI)"))

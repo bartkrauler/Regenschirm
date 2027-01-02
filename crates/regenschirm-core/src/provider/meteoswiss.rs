@@ -818,34 +818,33 @@ fn parse_bafu_fire_danger(
     today: NaiveDate,
     lang: crate::i18n::Lang,
 ) -> ApiResult<Option<FireDangerReport>> {
-    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
-        return Ok(None);
-    }
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|e| format!("BAFU fire danger parse: {e}"))?;
+    let features = value
+        .get("features")
+        .and_then(|f| f.as_array())
+        .ok_or("BAFU fire danger missing features")?;
     let (e, n) = super::projection::wgs84_to_lv95(lat, lon);
     let mut best: Option<(u8, String, String)> = None;
-    if let Some(features) = value.get("features").and_then(|f| f.as_array()) {
-        for feature in features {
-            let Some(p) = feature.get("properties") else { continue };
-            let Some(level) = p.get("level").and_then(bafu_level) else { continue };
-            let polys = crate::warning_map::geojson_polygons_projected(feature);
-            if polys.is_empty() || !crate::warning_map::point_in_polys(n, e, &polys) {
-                continue;
-            }
-            if best.as_ref().is_some_and(|(current, _, _)| level <= *current) {
-                continue;
-            }
-            let station_name = bafu_region_name(p, lang);
-            let issued_date = p
-                .get("valid_from")
-                .and_then(|v| v.as_str())
-                .and_then(|s| s.get(..10))
-                .filter(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok())
-                .map(str::to_string)
-                .unwrap_or_else(|| today.to_string());
-            best = Some((level, station_name, issued_date));
+    for feature in features {
+        let Some(p) = feature.get("properties") else { continue };
+        let Some(level) = p.get("level").and_then(bafu_level) else { continue };
+        if best.as_ref().is_some_and(|(current, _, _)| level <= *current) {
+            continue;
         }
+        let polys = crate::warning_map::geojson_polygons_projected(feature);
+        if polys.is_empty() || !crate::warning_map::point_in_polys(n, e, &polys) {
+            continue;
+        }
+        let station_name = bafu_region_name(p, lang);
+        let issued_date = p
+            .get("valid_from")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.get(..10))
+            .filter(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok())
+            .map(str::to_string)
+            .unwrap_or_else(|| today.to_string());
+        best = Some((level, station_name, issued_date));
     }
     Ok(best.map(|(level, station_name, issued_date)| FireDangerReport {
         station_name,
@@ -857,12 +856,14 @@ fn parse_bafu_fire_danger(
 }
 
 pub fn fire_danger(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
-    let bytes = super::cached_get_bytes(
+    let bytes = super::cached_get_bytes_if(
         BAFU_FIRE_URL,
         &[],
         BODY_LIMIT,
         Duration::from_secs(30 * 60),
-    )?;
+        |b| b.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{'),
+    )?
+    .ok_or_else(|| "BAFU fire danger response is not JSON".to_string())?;
     let today = crate::provider::local_date(lat, lon, Utc::now());
     parse_bafu_fire_danger(&bytes, lat, lon, today, crate::i18n::lang())
 }
@@ -1167,7 +1168,7 @@ mod tests {
             .is_none());
 
         assert!(parse_bafu_fire_danger(b"<html>maintenance</html>", lat, lon, today, crate::i18n::Lang::En)
-            .unwrap()
-            .is_none());
+            .is_err());
+        assert!(parse_bafu_fire_danger(b"{}", lat, lon, today, crate::i18n::Lang::En).is_err());
     }
 }

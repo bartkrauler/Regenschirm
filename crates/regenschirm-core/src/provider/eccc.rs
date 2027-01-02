@@ -1025,6 +1025,17 @@ const CWFIS_ZIP_URL: &str = "https://cwfis.cfs.nrcan.gc.ca/downloads/fire_danger
 const CWFIS_BODY_LIMIT: u64 = 4 * 1024 * 1024;
 const CWFIS_UNZIPPED_LIMIT: usize = 4 * 1024 * 1024;
 
+fn fetch_cwfis_zip() -> ApiResult<Vec<u8>> {
+    crate::provider::cached_get_bytes_if(
+        CWFIS_ZIP_URL,
+        &[],
+        CWFIS_BODY_LIMIT,
+        StdDuration::from_secs(60 * 60),
+        |b| b.starts_with(b"PK"),
+    )?
+    .ok_or_else(|| "CWFIS response is not a ZIP archive".into())
+}
+
 struct CwfisZip {
     file_date: NaiveDate,
     shp: Vec<u8>,
@@ -1326,7 +1337,9 @@ fn shp_highest_level(
         let shape_type = i32::from_le_bytes(rec[0..4].try_into().expect("slice"));
         if shape_type == 5 {
             let code = gridcodes.get(index).copied().flatten();
-            if let Some(code) = code.filter(|c| (1..=5).contains(c)) {
+            if let Some(code) = code.filter(|c| {
+                (1..=5).contains(c) && best.is_none_or(|current| *c > current)
+            }) {
                 if rec.len() < 44 {
                     return Err("SHP polygon record truncated".into());
                 }
@@ -1373,23 +1386,13 @@ fn parse_cwfis_fire_danger(
 }
 
 pub fn fire_danger(lat: f64, lon: f64) -> ApiResult<Option<FireDangerReport>> {
-    let bytes = crate::provider::cached_get_bytes(
-        CWFIS_ZIP_URL,
-        &[],
-        CWFIS_BODY_LIMIT,
-        StdDuration::from_secs(60 * 60),
-    )?;
+    let bytes = fetch_cwfis_zip()?;
     let today = crate::provider::local_date(lat, lon, Utc::now());
     parse_cwfis_fire_danger(&bytes, lat, lon, today)
 }
 
 pub fn cwfis_fire_danger_probe() -> ApiResult<String> {
-    let bytes = crate::provider::cached_get_bytes(
-        CWFIS_ZIP_URL,
-        &[],
-        CWFIS_BODY_LIMIT,
-        StdDuration::from_secs(60 * 60),
-    )?;
+    let bytes = fetch_cwfis_zip()?;
     let data = parse_cwfis_zip_members(&bytes)?;
     let gridcodes = parse_dbf_gridcodes(&data.dbf)?;
     let (x, y) = super::projection::lcc3978_forward(43.6532, -79.3832);

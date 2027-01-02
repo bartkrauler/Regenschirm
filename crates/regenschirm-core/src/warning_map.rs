@@ -137,33 +137,22 @@ pub fn geojson_polygons(value: &serde_json::Value) -> Vec<WarningPoly> {
 /// Like [`geojson_polygons`], but accepts projected coordinates such as Swiss
 /// LV95 `[easting, northing]` pairs (stored as `(northing, easting)`).
 pub fn geojson_polygons_projected(value: &serde_json::Value) -> Vec<WarningPoly> {
-    geojson_polygons_inner(value, projected_rings)
+    geojson_polygons_inner(value, |v| {
+        crate::storms::parse_rings_with(v, projected_coord)
+    })
 }
 
-fn projected_rings(v: &serde_json::Value) -> Option<Vec<Vec<(f64, f64)>>> {
-    let rings_raw = v.as_array()?;
-    let mut rings = Vec::with_capacity(rings_raw.len());
-    for ring_val in rings_raw {
-        let pts: Vec<(f64, f64)> = ring_val
-            .as_array()?
-            .iter()
-            .filter_map(|coord| {
-                let arr = coord.as_array()?;
-                let east = arr.first()?.as_f64()?;
-                let north = arr.get(1)?.as_f64()?;
-                (east.is_finite() && north.is_finite()).then_some((north, east))
-            })
-            .collect();
-        if pts.len() >= 3 {
-            rings.push(pts);
-        }
-    }
-    (!rings.is_empty()).then_some(rings)
+fn projected_coord(coord: &serde_json::Value) -> Option<(f64, f64)> {
+    let arr = coord.as_array()?;
+    let east = arr.first()?.as_f64()?;
+    let north = arr.get(1)?.as_f64()?;
+    (east.is_finite() && north.is_finite()).then_some((north, east))
 }
 
-type RingsParser = fn(&serde_json::Value) -> Option<Vec<Vec<(f64, f64)>>>;
-
-fn geojson_polygons_inner(value: &serde_json::Value, parse: RingsParser) -> Vec<WarningPoly> {
+fn geojson_polygons_inner(
+    value: &serde_json::Value,
+    parse: impl Fn(&serde_json::Value) -> Option<Vec<Vec<(f64, f64)>>>,
+) -> Vec<WarningPoly> {
     let geom = value.get("geometry").unwrap_or(value);
     let kind = geom.get("type").and_then(|t| t.as_str()).unwrap_or("");
     let Some(coords) = geom.get("coordinates") else { return Vec::new() };

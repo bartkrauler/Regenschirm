@@ -45,6 +45,7 @@ pub struct MetricDetail {
     pub fire_danger: Option<FireDangerReport>,
     pub flood: Option<FloodReport>,
     pub aurora: Option<regenschirm_core::aurora::AuroraReport>,
+    pub place_today: Option<chrono::NaiveDate>,
     pub provider: Option<regenschirm_core::provider::ProviderId>,
     pub settings: Option<Settings>,
 }
@@ -236,16 +237,19 @@ pub fn show(parent: &adw::ApplicationWindow, detail: &MetricDetail, units: Units
     if detail.kind == MetricKind::FireDanger {
         if let Some(report) = &detail.fire_danger {
             let grass = report.grassland.as_deref().filter(|g| !g.days.is_empty());
+            let today = detail
+                .place_today
+                .unwrap_or_else(|| chrono::Local::now().date_naive());
             if !report.days.is_empty() {
                 let title = if grass.is_some() {
                     tr("Woodland (WBI)")
                 } else {
                     tr("5-day forecast")
                 };
-                page.add(&fire_danger_group(report, &title, units));
+                page.add(&fire_danger_group(report, &title, units, today));
             }
             if let Some(grass) = grass {
-                page.add(&fire_danger_group(grass, &tr("Grassland (GLFI)"), units));
+                page.add(&fire_danger_group(grass, &tr("Grassland (GLFI)"), units, today));
             }
         }
     }
@@ -573,7 +577,12 @@ fn biowetter_groups(report: &BiowetterReport, de: bool) -> Vec<adw::PreferencesG
     groups
 }
 
-fn fire_danger_group(report: &FireDangerReport, title: &str, units: Units) -> adw::PreferencesGroup {
+fn fire_danger_group(
+    report: &FireDangerReport,
+    title: &str,
+    units: Units,
+    today: chrono::NaiveDate,
+) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title(title);
     let dist = units.number(report.distance_km, 1);
@@ -586,7 +595,6 @@ fn fire_danger_group(report: &FireDangerReport, title: &str, units: Units) -> ad
         ],
     ))));
 
-    let today = chrono::Local::now().date_naive();
     for day in &report.days {
         let parsed = chrono::NaiveDate::parse_from_str(&day.date, "%Y-%m-%d").ok();
         let label = match parsed {
@@ -1455,6 +1463,7 @@ mod tests {
             fire_danger: None,
             flood: None,
             aurora: None,
+            place_today: None,
             provider: None,
             settings: None,
         };

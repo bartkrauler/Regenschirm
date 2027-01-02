@@ -51,6 +51,13 @@ fn climate_line_for(s: &State) -> Option<String> {
     let mean = day.tmin.zip(day.tmax).map(|(lo, hi)| (lo + hi) / 2.0)?;
     regenschirm_core::climate::comparison_line(normals, day.date, mean, &s.units)
 }
+fn place_today(s: &State) -> chrono::NaiveDate {
+    if s.have_location {
+        regenschirm_core::provider::local_date(s.lat, s.lon, chrono::Utc::now())
+    } else {
+        chrono::Local::now().date_naive()
+    }
+}
 /// Today's forecast low/high in local time, used by the hero card.
 fn today_range(weather: Option<&api::WeatherResponse>) -> Option<(f64, f64)> {
     let today = chrono::Local::now().date_naive();
@@ -225,6 +232,7 @@ impl Ctx {
         let s = self.state.borrow();
         let units = s.units;
         let today = today_range(s.weather.as_ref());
+        let place_today = place_today(&s);
         let climate_line = climate_line_for(&s);
         if let Some(c) = &s.current {
             self.current.update(
@@ -240,6 +248,7 @@ impl Ctx {
                 s.aurora.as_ref(),
                 climate_line.as_deref(),
                 today,
+                place_today,
                 &pollen_filter,
                 s.alerts.as_ref(),
                 s.rain_nowcast.as_ref(),
@@ -315,6 +324,7 @@ impl Ctx {
         let pollen_filter = PollenKind::from_keys(&self.settings.strv("pollen-filter"));
         let s = self.state.borrow();
         let today = today_range(s.weather.as_ref());
+        let place_today = place_today(&s);
         let climate_line = climate_line_for(&s);
         if let Some(c) = &s.current {
             self.current.update(
@@ -330,6 +340,7 @@ impl Ctx {
                 s.aurora.as_ref(),
                 climate_line.as_deref(),
                 today,
+                place_today,
                 &pollen_filter,
                 s.alerts.as_ref(),
                 s.rain_nowcast.as_ref(),

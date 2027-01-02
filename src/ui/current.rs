@@ -273,6 +273,7 @@ impl CurrentSection {
         aurora: Option<&regenschirm_core::aurora::AuroraReport>,
         climate_line: Option<&str>,
         today: Option<(f64, f64)>,
+        place_today: chrono::NaiveDate,
         pollen_filter: &[PollenKind],
         alerts: Option<&api::AlertsResponse>,
         rain: Option<&Nowcast>,
@@ -289,7 +290,7 @@ impl CurrentSection {
         let w = &resp.weather;
         let solar_wm2 = w.solar_60.filter(|v| v.is_finite() && *v >= 0.0).map(|kwh| kwh * 1000.0);
         let (today_local, uv_peak_val, uv_peak_time) =
-            self.update_hero(resp, air, dwd_uv, today, units, climate_line);
+            self.update_hero(resp, air, dwd_uv, today, place_today, units, climate_line);
         let now_local = chrono::Local::now();
         let parent = self.parent.upgrade();
         let filter_keys: Vec<String> = pollen_filter.iter().map(|kind| kind.as_key().to_string()).collect();
@@ -339,6 +340,7 @@ impl CurrentSection {
                 fire_danger: (kind == MetricKind::FireDanger).then(|| fire.cloned()).flatten(),
                 flood: (kind == MetricKind::Flood).then(|| flood.cloned()).flatten(),
                 aurora: (kind == MetricKind::Aurora).then(|| aurora.cloned()).flatten(),
+                place_today: Some(today_local),
                 provider: self.provider.get(),
                 settings: Some(settings.clone()),
             };
@@ -755,6 +757,7 @@ impl CurrentSection {
         air: Option<&AirResponse>,
         dwd_uv: Option<&DwdUvReport>,
         today: Option<(f64, f64)>,
+        place_today: chrono::NaiveDate,
         units: &Units,
         climate_line: Option<&str>,
     ) -> (chrono::NaiveDate, Option<u8>, Option<String>) {
@@ -813,7 +816,7 @@ impl CurrentSection {
             None => self.climate_line.set_visible(false),
         }
 
-        let today_local = chrono::Local::now().date_naive();
+        let today_local = place_today;
         let om_peak = air.and_then(|a| a.today_uv_peak());
         let uv_peak_time = om_peak.as_ref().map(|(_, hhmm)| format_hhmm(hhmm, units.clock_12h));
         let uv_peak_val = dwd_uv
@@ -998,6 +1001,7 @@ fn moon_detail(parts: &MoonParts, settings: &Settings) -> MetricDetail {
         fire_danger: None,
         flood: None,
         aurora: None,
+        place_today: None,
         provider: None,
         settings: Some(settings.clone()),
     }

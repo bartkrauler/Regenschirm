@@ -934,22 +934,29 @@ pub(crate) fn parse_coord(v: &Value) -> Option<(f64, f64)> {
     }
 }
 
-/// Parse GeoJSON polygon rings (exterior first, then holes), dropping
-/// degenerate rings with fewer than three points.
-pub(crate) fn parse_rings(v: &Value) -> Option<Vec<Vec<(f64, f64)>>> {
+pub(crate) fn parse_rings_with(
+    v: &Value,
+    coord: fn(&Value) -> Option<(f64, f64)>,
+) -> Option<Vec<Vec<(f64, f64)>>> {
     let rings_raw = v.as_array()?;
     let mut rings = Vec::with_capacity(rings_raw.len());
     for ring_val in rings_raw {
         let pts: Vec<(f64, f64)> = ring_val
             .as_array()?
             .iter()
-            .filter_map(parse_coord)
+            .filter_map(coord)
             .collect();
         if pts.len() >= 3 {
             rings.push(pts);
         }
     }
     (!rings.is_empty()).then_some(rings)
+}
+
+/// Parse GeoJSON polygon rings (exterior first, then holes), dropping
+/// degenerate rings with fewer than three points.
+pub(crate) fn parse_rings(v: &Value) -> Option<Vec<Vec<(f64, f64)>>> {
+    parse_rings_with(v, parse_coord)
 }
 
 fn parse_polygon(v: &Value) -> Option<LightningArea> {
