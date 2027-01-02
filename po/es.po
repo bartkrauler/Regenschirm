@@ -2144,3 +2144,18 @@ msgstr "Por debajo del límite de vegetación"
 
 msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
 msgstr "Los servicios regionales de alerta de aludes publican boletines diarios EAWS CAAML v6 en la escala europea de cinco niveles de 1 (bajo) a 5 (extremo), con niveles de peligro por altitud, problemas de aludes, estado del manto nivoso y tendencia."
+
+msgid "Hail probability (POH)"
+msgstr "Probabilidad de granizo (POH)"
+
+msgid "Hail size (MESHS)"
+msgstr "Tamaño del granizo (MESHS)"
+
+msgid "5-minute radar composite"
+msgstr "Compuesto de radar cada 5 minutos"
+
+msgid "Probability of hail at ground (POH)"
+msgstr "Probabilidad de granizo en el suelo (POH)"
+
+msgid "Maximum expected severe hail size (MESHS)"
+msgstr "Tamaño máximo esperado de granizo severo (MESHS)"

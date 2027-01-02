@@ -2140,3 +2140,18 @@ msgstr "Unter der Waldgrenze"
 
 msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
 msgstr "Die regionalen Lawinenwarndienste veröffentlichen täglich EAWS-CAAML-v6-Lageberichte auf der fünfstufigen europäischen Gefahrenskala von 1 (gering) bis 5 (sehr groß), mit Gefahrenstufen nach Höhenlage, Lawinenproblemen, Schneedeckenaufbau und Tendenz."
+
+msgid "Hail probability (POH)"
+msgstr "Hagelwahrscheinlichkeit (POH)"
+
+msgid "Hail size (MESHS)"
+msgstr "Hagelgröße (MESHS)"
+
+msgid "5-minute radar composite"
+msgstr "5-Minuten-Radarkomposit"
+
+msgid "Probability of hail at ground (POH)"
+msgstr "Wahrscheinlichkeit für Hagel am Boden (POH)"
+
+msgid "Maximum expected severe hail size (MESHS)"
+msgstr "Maximal erwartete schwere Hagelgröße (MESHS)"

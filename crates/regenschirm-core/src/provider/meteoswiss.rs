@@ -15,7 +15,7 @@
 //! species-independent thresholds; upgrade if MeteoSwiss publishes official
 //! thresholds for the automatic measurements.
 
-use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FireDangerHandler, FloodHandler, HistoryHandler, StationMarkersHandler, WeatherHandler};
+use super::registry::{ProviderSpec, TzRule, AlertsHandler, CurrentHandler, FireDangerHandler, FloodHandler, HistoryHandler, RadarHandler, StationMarkersHandler, WeatherHandler};
 use crate::api::{
     ApiResult, CurrentResponse, CurrentWeather, DailyForecast, WeatherSource, WeatherResponse,
     get_bytes_url, get_bytes_url_optional, get_json_url_limited,
@@ -24,7 +24,7 @@ use crate::cache::Cache;
 use crate::fire_danger::{FireDangerDay, FireDangerReport};
 use crate::pollen::{PollenKind, PollenLevel, PollenReport, PollenSeries};
 use crate::provider::{ProviderId, trusted_provider_url};
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
@@ -36,6 +36,18 @@ const LF_BASE: &str = "https://data.geo.admin.ch/ch.meteoschweiz.ogd-local-forec
 const SMN_BASE: &str = "https://data.geo.admin.ch/ch.meteoschweiz.ogd-smn";
 const POLLEN_BASE: &str = "https://data.geo.admin.ch/ch.meteoschweiz.ogd-pollen";
 const BAFU_FIRE_URL: &str = "https://data.geo.admin.ch/ch.bafu.gefahren-waldbrand_warnung/gefahren-waldbrand_warnung/gefahren-waldbrand_warnung_2056.geojson";
+const RADAR_PRECIP_COLLECTION: &str =
+    "https://data.geo.admin.ch/api/stac/v1/collections/ch.meteoschweiz.ogd-radar-precip";
+const RADAR_PRECIP_BASE: &str =
+    "https://data.geo.admin.ch/ch.meteoschweiz.ogd-radar-precip";
+const RADAR_HAIL_COLLECTION: &str =
+    "https://data.geo.admin.ch/api/stac/v1/collections/ch.meteoschweiz.ogd-radar-hail";
+const RADAR_HAIL_BASE: &str =
+    "https://data.geo.admin.ch/ch.meteoschweiz.ogd-radar-hail";
+const RADAR_META_LIMIT: u64 = 2 * 1024 * 1024;
+const RADAR_BODY_LIMIT: u64 = 2 * 1024 * 1024;
+const RADAR_STAC_TTL: Duration = Duration::from_secs(60);
+const RADAR_CACHE_TTL: Duration = Duration::from_secs(300);
 const BODY_LIMIT: u64 = 4 * 1024 * 1024;
 /// The historical SwissMetNet daily file is ~3.8 MB.
 const BIG_BODY_LIMIT: u64 = 8 * 1024 * 1024;
@@ -882,6 +894,796 @@ pub fn station_markers_in_bbox(_north: f64, _south: f64, _west: f64, _east: f64)
         .collect())
 }
 
+
+// ---- MeteoSwiss OGD ODIM_H5 radar (precipitation + hail) ----
+
+#[derive(Debug)]
+struct OdimGrid {
+    values: Vec<f64>,
+    width: u32,
+    height: u32,
+}
+
+fn slice_at(buf: &[u8], off: usize, len: usize) -> Option<&[u8]> {
+    buf.get(off..off.checked_add(len)?)
+}
+
+fn u16_at(buf: &[u8], off: usize) -> Option<u16> {
+    let b = slice_at(buf, off, 2)?;
+    Some(u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn u32_at(buf: &[u8], off: usize) -> Option<u32> {
+    let b = slice_at(buf, off, 4)?;
+    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn u64_at(buf: &[u8], off: usize) -> Option<u64> {
+    let b = slice_at(buf, off, 8)?;
+    Some(u64::from_le_bytes(b.try_into().ok()?))
+}
+
+/// Read an object header's messages, following v1 continuation blocks.
+fn hdf5_messages(buf: &[u8], addr: u64) -> Result<Vec<(u16, &[u8])>, String> {
+    let start = usize::try_from(addr).map_err(|_| "HDF5 address overflow".to_string())?;
+    if buf.get(start) != Some(&1) {
+        return Err("HDF5 object header version".into());
+    }
+    let hdr_size = u32_at(buf, start.checked_add(8).ok_or("HDF5 address overflow")?)
+        .ok_or("HDF5 truncated object header")? as usize;
+    let mut out = Vec::new();
+    let mut chunks = vec![(start.checked_add(16).ok_or("HDF5 address overflow")?, hdr_size)];
+    let mut next_chunk = 0usize;
+    let mut hops = 0usize;
+    while next_chunk < chunks.len() {
+        let (mut off, len) = chunks[next_chunk];
+        next_chunk += 1;
+        let end = off.checked_add(len).ok_or("HDF5 chunk overflow")?;
+        if end > buf.len() {
+            return Err("HDF5 truncated object header chunk".into());
+        }
+        while off < end {
+            if off.checked_add(8).is_none_or(|e| e > end) {
+                return Err("HDF5 truncated message header".into());
+            }
+            let mtype = u16_at(buf, off).ok_or("HDF5 truncated message header")?;
+            let msize = u16_at(buf, off + 2).ok_or("HDF5 truncated message header")? as usize;
+            let data_start = off + 8;
+            let data_end = data_start.checked_add(msize).ok_or("HDF5 message overflow")?;
+            if data_end > end {
+                return Err("HDF5 truncated message".into());
+            }
+            let data = &buf[data_start..data_end];
+            if mtype == 0x0010 {
+                if data.len() < 16 {
+                    return Err("HDF5 truncated continuation message".into());
+                }
+                let c_off = u64_at(data, 0).ok_or("HDF5 truncated continuation message")?;
+                let c_len = u64_at(data, 8).ok_or("HDF5 truncated continuation message")?;
+                hops += 1;
+                if hops > 64 {
+                    return Err("HDF5 continuation cycle".into());
+                }
+                let c_off = usize::try_from(c_off)
+                    .map_err(|_| "HDF5 continuation address overflow".to_string())?;
+                let c_len = usize::try_from(c_len)
+                    .map_err(|_| "HDF5 continuation length overflow".to_string())?;
+                if c_off.checked_add(c_len).is_none_or(|e| e > buf.len()) {
+                    return Err("HDF5 truncated continuation chunk".into());
+                }
+                chunks.push((c_off, c_len));
+            } else {
+                out.push((mtype, data));
+            }
+            off = data_end;
+        }
+    }
+    Ok(out)
+}
+
+fn hdf5_find_message<'a>(msgs: &[(u16, &'a [u8])], mtype: u16) -> Option<&'a [u8]> {
+    msgs.iter().find(|(t, _)| *t == mtype).map(|(_, data)| *data)
+}
+
+fn hdf5_symbol_table(buf: &[u8], group_addr: u64) -> Result<(u64, u64), String> {
+    let msgs = hdf5_messages(buf, group_addr)?;
+    let data = hdf5_find_message(&msgs, 0x0011)
+        .ok_or("HDF5 group missing symbol table message")?;
+    if data.len() < 16 {
+        return Err("HDF5 truncated symbol table message".into());
+    }
+    Ok((
+        u64_at(data, 0).ok_or("HDF5 truncated symbol table message")?,
+        u64_at(data, 8).ok_or("HDF5 truncated symbol table message")?,
+    ))
+}
+
+fn hdf5_heap_data_addr(buf: &[u8], heap_addr: u64) -> Result<usize, String> {
+    let h = usize::try_from(heap_addr).map_err(|_| "HDF5 heap address overflow".to_string())?;
+    if slice_at(buf, h, 4) != Some(b"HEAP") {
+        return Err("HDF5 local heap magic".into());
+    }
+    let data = u64_at(buf, h.checked_add(24).ok_or("HDF5 heap overflow")?)
+        .ok_or("HDF5 truncated local heap")?;
+    usize::try_from(data).map_err(|_| "HDF5 heap data address overflow".into())
+}
+
+fn hdf5_snod_lookup(
+    buf: &[u8],
+    addr: u64,
+    heap_data: usize,
+    want: &str,
+) -> Result<Option<u64>, String> {
+    let a = usize::try_from(addr).map_err(|_| "HDF5 SNOD address overflow".to_string())?;
+    if slice_at(buf, a, 4) != Some(b"SNOD") {
+        return Err("HDF5 SNOD magic".into());
+    }
+    let count = u16_at(buf, a.checked_add(6).ok_or("HDF5 SNOD overflow")?)
+        .ok_or("HDF5 truncated SNOD")? as usize;
+    let start = a.checked_add(8).ok_or("HDF5 SNOD overflow")?;
+    let size = count.checked_mul(40).ok_or("HDF5 SNOD overflow")?;
+    if start.checked_add(size).is_none_or(|e| e > buf.len()) {
+        return Err("HDF5 truncated SNOD".into());
+    }
+    for i in 0..count {
+        let entry = start + i * 40;
+        let name_off = u64_at(buf, entry).ok_or("HDF5 truncated SNOD entry")?;
+        let obj_addr = u64_at(buf, entry + 8).ok_or("HDF5 truncated SNOD entry")?;
+        let name_start = usize::try_from(name_off)
+            .ok()
+            .and_then(|off| heap_data.checked_add(off))
+            .ok_or("HDF5 symbol name address overflow")?;
+        let rest = buf.get(name_start..).ok_or("HDF5 symbol name out of range")?;
+        let len = rest
+            .iter()
+            .position(|&b| b == 0)
+            .ok_or("HDF5 unterminated symbol name")?;
+        if &rest[..len] == want.as_bytes() {
+            return Ok(Some(obj_addr));
+        }
+    }
+    Ok(None)
+}
+
+fn hdf5_group_btree(
+    buf: &[u8],
+    addr: u64,
+    depth: usize,
+    visited: &mut usize,
+    heap_data: usize,
+    want: &str,
+) -> Result<Option<u64>, String> {
+    if depth > 16 {
+        return Err("HDF5 group B-tree depth limit exceeded".into());
+    }
+    *visited += 1;
+    if *visited > 4096 {
+        return Err("HDF5 group B-tree node limit exceeded".into());
+    }
+    let a = usize::try_from(addr).map_err(|_| "HDF5 B-tree address overflow".to_string())?;
+    if slice_at(buf, a, 4) != Some(b"TREE") {
+        return Err("HDF5 group B-tree magic".into());
+    }
+    if buf.get(a.checked_add(4).ok_or("HDF5 B-tree overflow")?) != Some(&0) {
+        return Err("HDF5 group B-tree type".into());
+    }
+    let level = *buf.get(a + 5).ok_or("HDF5 truncated group B-tree")?;
+    let entries = u16_at(buf, a.checked_add(6).ok_or("HDF5 B-tree overflow")?)
+        .ok_or("HDF5 truncated group B-tree")? as usize;
+    let start = a.checked_add(24).ok_or("HDF5 B-tree overflow")?;
+    let size = entries.checked_mul(16).ok_or("HDF5 B-tree overflow")?;
+    if start.checked_add(size).is_none_or(|e| e > buf.len()) {
+        return Err("HDF5 truncated group B-tree".into());
+    }
+    for i in 0..entries {
+        let entry = start + i * 16;
+        let child = u64_at(buf, entry + 8).ok_or("HDF5 truncated group B-tree entry")?;
+        if level == 0 {
+            *visited += 1;
+            if *visited > 4096 {
+                return Err("HDF5 group B-tree node limit exceeded".into());
+            }
+            if let Some(found) = hdf5_snod_lookup(buf, child, heap_data, want)? {
+                return Ok(Some(found));
+            }
+        } else if let Some(found) =
+            hdf5_group_btree(buf, child, depth + 1, visited, heap_data, want)?
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+fn hdf5_group_child(buf: &[u8], group_addr: u64, want: &str) -> Result<Option<u64>, String> {
+    let (btree, heap) = hdf5_symbol_table(buf, group_addr)?;
+    let heap_data = hdf5_heap_data_addr(buf, heap)?;
+    let mut visited = 0usize;
+    hdf5_group_btree(buf, btree, 0, &mut visited, heap_data, want)
+}
+
+fn hdf5_attr_f64(data: &[u8], want: &str) -> Option<f64> {
+    if data.len() < 8 || data[0] != 1 {
+        return None;
+    }
+    let name_size = u16_at(data, 2)? as usize;
+    let dt_size = u16_at(data, 4)? as usize;
+    let ds_size = u16_at(data, 6)? as usize;
+    let name = data.get(8..8 + name_size)?;
+    let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())];
+    if name != want.as_bytes() {
+        return None;
+    }
+    let name_pad = (name_size + 7) & !7;
+    let dt_start = 8 + name_pad;
+    let dt = data.get(dt_start..dt_start + dt_size)?;
+    if dt.len() < 8 || (dt[0] & 0x0F) != 1 {
+        return None;
+    }
+    let big_endian = (dt[1] & 1) != 0;
+    if u32_at(dt, 4)? as usize != 8 {
+        return None;
+    }
+    let dt_pad = (dt_size + 7) & !7;
+    let ds_pad = (ds_size + 7) & !7;
+    let data_start = dt_start + dt_pad + ds_pad;
+    let bytes = data.get(data_start..data_start + 8)?;
+    let arr: [u8; 8] = bytes.try_into().ok()?;
+    let value = if big_endian {
+        f64::from_be_bytes(arr)
+    } else {
+        f64::from_le_bytes(arr)
+    };
+    value.is_finite().then_some(value)
+}
+
+fn hdf5_what_attr(buf: &[u8], data1_addr: u64, want: &str) -> Option<f64> {
+    let what = hdf5_group_child(buf, data1_addr, "what").ok().flatten()?;
+    let msgs = hdf5_messages(buf, what).ok()?;
+    msgs.iter()
+        .filter(|(mtype, _)| *mtype == 0x000C)
+        .find_map(|(_, data)| hdf5_attr_f64(data, want))
+}
+
+fn hdf5_has_deflate_filter(data: &[u8]) -> bool {
+    if data.len() < 2 {
+        return false;
+    }
+    let version = data[0];
+    let count = data[1] as usize;
+    if version == 1 {
+        let mut off = 8usize;
+        for _ in 0..count {
+            let Some(header) = data.get(off..off + 8) else {
+                return false;
+            };
+            let id = u16::from_le_bytes([header[0], header[1]]);
+            if id == 1 {
+                return true;
+            }
+            let name_len = u16::from_le_bytes([header[2], header[3]]) as usize;
+            let cd_nvals = u16::from_le_bytes([header[6], header[7]]) as usize;
+            let name_pad = (name_len + 7) & !7;
+            let Some(next) = off
+                .checked_add(8)
+                .and_then(|o| o.checked_add(name_pad))
+                .and_then(|o| o.checked_add(cd_nvals.checked_mul(4)?))
+            else {
+                return false;
+            };
+            off = next;
+        }
+    } else if version == 2 {
+        let mut off = 2usize;
+        for _ in 0..count {
+            let Some(header) = data.get(off..off + 6) else {
+                return false;
+            };
+            let id = u16::from_le_bytes([header[0], header[1]]);
+            if id == 1 {
+                return true;
+            }
+            let cd_nvals = u16::from_le_bytes([header[4], header[5]]) as usize;
+            let Some(next) = off
+                .checked_add(6)
+                .and_then(|o| o.checked_add(cd_nvals.checked_mul(4)?))
+            else {
+                return false;
+            };
+            off = next;
+        }
+    }
+    false
+}
+
+fn hdf5_read_float(bytes: &[u8], elem_size: usize, big_endian: bool) -> Option<f64> {
+    if elem_size == 8 {
+        let arr: [u8; 8] = bytes.get(..8)?.try_into().ok()?;
+        Some(if big_endian {
+            f64::from_be_bytes(arr)
+        } else {
+            f64::from_le_bytes(arr)
+        })
+    } else {
+        let arr: [u8; 4] = bytes.get(..4)?.try_into().ok()?;
+        Some(if big_endian {
+            f32::from_be_bytes(arr) as f64
+        } else {
+            f32::from_le_bytes(arr) as f64
+        })
+    }
+}
+
+fn hdf5_scale(value: f64, gain: f64, offset: f64) -> f64 {
+    if value.is_finite() {
+        value * gain + offset
+    } else {
+        value
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn hdf5_chunk_btree(
+    buf: &[u8],
+    addr: u64,
+    depth: usize,
+    visited: &mut usize,
+    ndims: usize,
+    chunk_h: usize,
+    chunk_w: usize,
+    elem_size: usize,
+    big_endian: bool,
+    has_deflate: bool,
+    grid_w: usize,
+    grid_h: usize,
+    expected_chunk: usize,
+    gain: f64,
+    offset: f64,
+    values: &mut [f64],
+) -> Result<(), String> {
+    if depth > 16 {
+        return Err("HDF5 chunk B-tree depth limit exceeded".into());
+    }
+    *visited += 1;
+    if *visited > 4096 {
+        return Err("HDF5 chunk B-tree node limit exceeded".into());
+    }
+    let a = usize::try_from(addr).map_err(|_| "HDF5 chunk B-tree address overflow".to_string())?;
+    if slice_at(buf, a, 4) != Some(b"TREE") {
+        return Err("HDF5 chunk B-tree magic".into());
+    }
+    if buf.get(a.checked_add(4).ok_or("HDF5 chunk B-tree overflow")?) != Some(&1) {
+        return Err("HDF5 chunk B-tree type".into());
+    }
+    let level = *buf.get(a + 5).ok_or("HDF5 truncated chunk B-tree")?;
+    let entries = u16_at(buf, a.checked_add(6).ok_or("HDF5 chunk B-tree overflow")?)
+        .ok_or("HDF5 truncated chunk B-tree")? as usize;
+    let key_sz = 8usize
+        .checked_add(ndims.checked_mul(8).ok_or("HDF5 chunk key overflow")?)
+        .ok_or("HDF5 chunk key overflow")?;
+    let entry_sz = key_sz.checked_add(8).ok_or("HDF5 chunk key overflow")?;
+    let start = a.checked_add(24).ok_or("HDF5 chunk B-tree overflow")?;
+    let size = entries.checked_mul(entry_sz).ok_or("HDF5 chunk B-tree overflow")?;
+    if start.checked_add(size).is_none_or(|e| e > buf.len()) {
+        return Err("HDF5 truncated chunk B-tree".into());
+    }
+    for i in 0..entries {
+        let entry = start + i * entry_sz;
+        let child = u64_at(buf, entry + key_sz).ok_or("HDF5 truncated chunk B-tree entry")?;
+        if level == 0 {
+            let chunk_size = u32_at(buf, entry).ok_or("HDF5 truncated chunk key")? as usize;
+            let filter_mask = u32_at(buf, entry + 4).ok_or("HDF5 truncated chunk key")?;
+            let chunk_y = u64_at(buf, entry + 8).ok_or("HDF5 truncated chunk key")?;
+            let chunk_x = u64_at(buf, entry + 16).ok_or("HDF5 truncated chunk key")?;
+            let caddr = usize::try_from(child)
+                .map_err(|_| "HDF5 chunk address overflow".to_string())?;
+            let cend = caddr.checked_add(chunk_size).ok_or("HDF5 chunk overflow")?;
+            if cend > buf.len() {
+                return Err("HDF5 truncated chunk data".into());
+            }
+            let decompressed = if has_deflate && filter_mask == 0 {
+                use std::io::Read;
+                let mut out = Vec::new();
+                flate2::read::ZlibDecoder::new(&buf[caddr..cend])
+                    .take((expected_chunk as u64).saturating_add(1))
+                    .read_to_end(&mut out)
+                    .map_err(|e| format!("HDF5 deflate: {e}"))?;
+                if out.len() != expected_chunk {
+                    return Err("HDF5 chunk size mismatch".into());
+                }
+                Some(out)
+            } else {
+                if chunk_size != expected_chunk {
+                    return Err("HDF5 chunk size mismatch".into());
+                }
+                None
+            };
+            let data = match &decompressed {
+                Some(out) => out.as_slice(),
+                None => &buf[caddr..cend],
+            };
+            let y0 = usize::try_from(chunk_y).map_err(|_| "HDF5 chunk offset overflow")?;
+            let x0 = usize::try_from(chunk_x).map_err(|_| "HDF5 chunk offset overflow")?;
+            if y0 >= grid_h || x0 >= grid_w {
+                continue;
+            }
+            for ry in 0..chunk_h {
+                let Some(gy) = y0.checked_add(ry) else { break };
+                if gy >= grid_h {
+                    break;
+                }
+                for rx in 0..chunk_w {
+                    let Some(gx) = x0.checked_add(rx) else { break };
+                    if gx >= grid_w {
+                        break;
+                    }
+                    let local = (ry * chunk_w + rx) * elem_size;
+                    let bytes = data
+                        .get(local..local + elem_size)
+                        .ok_or("HDF5 truncated chunk sample")?;
+                    let value = hdf5_read_float(bytes, elem_size, big_endian)
+                        .ok_or("HDF5 truncated chunk sample")?;
+                    values[gy * grid_w + gx] = hdf5_scale(value, gain, offset);
+                }
+            }
+        } else {
+            hdf5_chunk_btree(
+                buf, child, depth + 1, visited, ndims, chunk_h, chunk_w, elem_size,
+                big_endian, has_deflate, grid_w, grid_h, expected_chunk, gain, offset,
+                values,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn decode_odim_h5_f64(buf: &[u8]) -> ApiResult<OdimGrid> {
+    if slice_at(buf, 0, 8) != Some(b"\x89HDF\r\n\x1a\n") {
+        return Err("HDF5 bad magic".into());
+    }
+    if buf.get(8) != Some(&0) || buf.get(13) != Some(&8) || buf.get(14) != Some(&8) {
+        return Err("HDF5 unsupported superblock layout".into());
+    }
+    let root = u64_at(buf, 64).ok_or("HDF5 truncated superblock")?;
+    let dataset1 = hdf5_group_child(buf, root, "dataset1")?
+        .ok_or("HDF5 missing /dataset1")?;
+    let data1 = hdf5_group_child(buf, dataset1, "data1")?
+        .ok_or("HDF5 missing /dataset1/data1")?;
+    let data_addr = hdf5_group_child(buf, data1, "data")?
+        .ok_or("HDF5 missing /dataset1/data1/data")?;
+    let gain = hdf5_what_attr(buf, data1, "gain").unwrap_or(1.0);
+    let offset = hdf5_what_attr(buf, data1, "offset").unwrap_or(0.0);
+    let msgs = hdf5_messages(buf, data_addr)?;
+    let dataspace = hdf5_find_message(&msgs, 0x0001)
+        .ok_or("HDF5 dataset missing dataspace")?;
+    if dataspace.len() < 24 || dataspace[1] != 2 {
+        return Err("HDF5 datatype is not a 2-D grid".into());
+    }
+    let height = u64_at(dataspace, 8).ok_or("HDF5 truncated dataspace")?;
+    let width = u64_at(dataspace, 16).ok_or("HDF5 truncated dataspace")?;
+    if width == 0 || height == 0 {
+        return Err("HDF5 empty dataset".into());
+    }
+    let cells = width.checked_mul(height).ok_or("HDF5 dataset dimensions overflow")?;
+    if cells > 4096 * 4096 {
+        return Err("HDF5 dataset too large".into());
+    }
+    let grid_w = usize::try_from(width).map_err(|_| "HDF5 width overflow")?;
+    let grid_h = usize::try_from(height).map_err(|_| "HDF5 height overflow")?;
+    let width_u32 = u32::try_from(width).map_err(|_| "HDF5 width overflow")?;
+    let height_u32 = u32::try_from(height).map_err(|_| "HDF5 height overflow")?;
+    let datatype = hdf5_find_message(&msgs, 0x0003)
+        .ok_or("HDF5 dataset missing datatype")?;
+    if datatype.len() < 8 || (datatype[0] & 0x0F) != 1 {
+        return Err("HDF5 dataset datatype is not IEEE float".into());
+    }
+    let big_endian = (datatype[1] & 1) != 0;
+    let elem_size = u32_at(datatype, 4).ok_or("HDF5 truncated datatype")? as usize;
+    if elem_size != 4 && elem_size != 8 {
+        return Err("HDF5 unsupported float width".into());
+    }
+    let has_deflate = hdf5_find_message(&msgs, 0x000B)
+        .is_some_and(hdf5_has_deflate_filter);
+    let layout = hdf5_find_message(&msgs, 0x0008)
+        .ok_or("HDF5 dataset missing layout")?;
+    if layout.len() < 2 || layout[0] != 3 {
+        return Err("HDF5 unsupported dataset layout version".into());
+    }
+    match layout[1] {
+        1 => {
+            if layout.len() < 18 {
+                return Err("HDF5 truncated contiguous layout".into());
+            }
+            let data_addr = u64_at(layout, 2).ok_or("HDF5 truncated contiguous layout")?;
+            let data_size = u64_at(layout, 10).ok_or("HDF5 truncated contiguous layout")?;
+            let expected = grid_w
+                .checked_mul(grid_h)
+                .and_then(|n| n.checked_mul(elem_size))
+                .ok_or("HDF5 contiguous size overflow")?;
+            if data_size < expected as u64 {
+                return Err("HDF5 contiguous data truncated".into());
+            }
+            let start = usize::try_from(data_addr)
+                .map_err(|_| "HDF5 contiguous address overflow".to_string())?;
+            let size = usize::try_from(data_size)
+                .map_err(|_| "HDF5 contiguous size overflow".to_string())?;
+            let end = start.checked_add(size).ok_or("HDF5 contiguous overflow")?;
+            if end > buf.len() {
+                return Err("HDF5 truncated contiguous data".into());
+            }
+            let raw = &buf[start..start + expected];
+            let mut values = Vec::with_capacity(grid_w * grid_h);
+            for sample in raw.chunks_exact(elem_size) {
+                let value = hdf5_read_float(sample, elem_size, big_endian)
+                    .ok_or("HDF5 truncated contiguous sample")?;
+                values.push(hdf5_scale(value, gain, offset));
+            }
+            Ok(OdimGrid { values, width: width_u32, height: height_u32 })
+        }
+        2 => {
+            if layout.len() < 19 {
+                return Err("HDF5 truncated chunked layout".into());
+            }
+            let ndims = layout[2] as usize;
+            if ndims < 2 {
+                return Err("HDF5 chunked layout dimensions".into());
+            }
+            let btree = u64_at(layout, 3).ok_or("HDF5 truncated chunked layout")?;
+            let chunk_h = u32_at(layout, 11).ok_or("HDF5 truncated chunked layout")? as usize;
+            let chunk_w = u32_at(layout, 15).ok_or("HDF5 truncated chunked layout")? as usize;
+            if chunk_h == 0 || chunk_w == 0 {
+                return Err("HDF5 empty chunk".into());
+            }
+            let expected_chunk = chunk_h
+                .checked_mul(chunk_w)
+                .and_then(|n| n.checked_mul(elem_size))
+                .ok_or("HDF5 chunk size overflow")?;
+            if expected_chunk > 4096 * 4096 * 8 {
+                return Err("HDF5 chunk too large".into());
+            }
+            let mut values = vec![f64::NAN; grid_w * grid_h];
+            let mut visited = 0usize;
+            hdf5_chunk_btree(
+                buf, btree, 0, &mut visited, ndims, chunk_h, chunk_w, elem_size,
+                big_endian, has_deflate, grid_w, grid_h, expected_chunk, gain, offset,
+                &mut values,
+            )?;
+            Ok(OdimGrid { values, width: width_u32, height: height_u32 })
+        }
+        _ => Err("HDF5 unsupported dataset layout class".into()),
+    }
+}
+
+fn parse_radar_asset_timestamp(name: &str, prefix: &str) -> Option<DateTime<Utc>> {
+    if !name.ends_with(".h5") {
+        return None;
+    }
+    let rest = name.strip_prefix(prefix)?;
+    let digits = |start: usize, end: usize| -> Option<u32> {
+        let text = rest.get(start..end)?;
+        if !text.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        text.parse().ok()
+    };
+    let yy = digits(0, 2)?;
+    let ddd = digits(2, 5)?;
+    let hh = digits(5, 7)?;
+    let mm = digits(7, 9)?;
+    let date = NaiveDate::from_yo_opt(2000 + yy as i32, ddd)?;
+    let time = NaiveTime::from_hms_opt(hh, mm, 0)?;
+    Some(DateTime::from_naive_utc_and_offset(date.and_time(time), Utc))
+}
+
+fn parse_radar_assets(
+    feature: &StacFeature,
+    prefix: &str,
+    base: &str,
+) -> Vec<(DateTime<Utc>, String)> {
+    let mut out = Vec::new();
+    for (name, asset) in &feature.assets {
+        if !trusted_provider_url(base, &asset.href) {
+            continue;
+        }
+        let Some(timestamp) = parse_radar_asset_timestamp(name, prefix) else {
+            continue;
+        };
+        out.push((timestamp, asset.href.clone()));
+    }
+    out.sort_by_key(|(timestamp, _)| *timestamp);
+    out.dedup_by_key(|(timestamp, _)| *timestamp);
+    out
+}
+
+fn radar_item_assets(
+    collection: &str,
+    base: &str,
+    prefix: &str,
+    date: NaiveDate,
+) -> ApiResult<Vec<(DateTime<Utc>, String)>> {
+    let url = format!("{collection}/items/{}-ch", date.format("%Y%m%d"));
+    let bytes = crate::provider::cached_get_bytes(&url, &[], RADAR_META_LIMIT, RADAR_STAC_TTL)?;
+    let item: StacFeature = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("MeteoSwiss radar STAC parse: {e}"))?;
+    Ok(parse_radar_assets(&item, prefix, base))
+}
+
+fn radar_assets(
+    collection: &str,
+    base: &str,
+    prefix: &str,
+    today: NaiveDate,
+    needed: usize,
+) -> ApiResult<Vec<(DateTime<Utc>, String)>> {
+    let yesterday = today - chrono::Duration::days(1);
+    let mut assets = match radar_item_assets(collection, base, prefix, today) {
+        Ok(assets) => assets,
+        Err(err) => match radar_item_assets(collection, base, prefix, yesterday) {
+            Ok(assets) => return Ok(assets),
+            Err(_) => return Err(err),
+        },
+    };
+    if assets.len() < needed
+        && let Ok(mut older) = radar_item_assets(collection, base, prefix, yesterday)
+    {
+        assets.append(&mut older);
+        assets.sort_by_key(|(timestamp, _)| *timestamp);
+        assets.dedup_by_key(|(timestamp, _)| *timestamp);
+    }
+    Ok(assets)
+}
+
+fn radar_timestamp(ts: DateTime<Utc>, lat: f64, lon: f64) -> String {
+    crate::provider::to_local_rfc3339(
+        &ts.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        ProviderId::MeteoSwiss,
+        lat,
+        lon,
+    )
+}
+
+fn radar_precip_color(rate: f64) -> Option<[u8; 4]> {
+    (rate > 0.0).then(|| {
+        crate::radar::color_rgba_for(
+            (rate / 0.12).round().clamp(1.0, i16::MAX as f64) as i16,
+        )
+    })
+}
+
+fn radar_frames_limited(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    widget: Option<crate::radar::WidgetRadarRequest>,
+) -> ApiResult<crate::radar::RadarFrames> {
+    let assets = radar_assets(
+        RADAR_PRECIP_COLLECTION,
+        RADAR_PRECIP_BASE,
+        "rzc",
+        now.date_naive(),
+        12,
+    )?;
+    if assets.is_empty() {
+        return Err("MeteoSwiss radar listing has no frames".into());
+    }
+    let start = assets.len().saturating_sub(12);
+    let mut items: Vec<(String, String)> = assets
+        .into_iter()
+        .skip(start)
+        .map(|(ts, href)| (radar_timestamp(ts, lat, lon), href))
+        .collect();
+    if widget.is_some() {
+        let timestamps: Vec<String> = items.iter().map(|(ts, _)| ts.clone()).collect();
+        items = crate::provider::limit_radar_frames(
+            items,
+            &timestamps,
+            now,
+            widget,
+            crate::radar::WIDGET_FALLBACK_5MIN,
+        );
+    }
+    let frames: Vec<(String, crate::radar::RadarFrameData)> =
+        crate::provider::map_ordered(&items, 4, |(ts, href)| {
+            let bytes = crate::provider::cached_get_bytes(
+                href,
+                &[],
+                RADAR_BODY_LIMIT,
+                RADAR_CACHE_TTL,
+            )
+            .ok()?;
+            let grid = decode_odim_h5_f64(&bytes).ok()?;
+            let overlay = crate::radar::meteoswiss_lv95_to_mercator(
+                &grid.values,
+                grid.width,
+                grid.height,
+                896,
+                radar_precip_color,
+            )?;
+            Some((ts.clone(), crate::radar::RadarFrameData::Overlay(overlay)))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+    if frames.is_empty() {
+        return Err("MeteoSwiss radar frames unavailable".into());
+    }
+    Ok(crate::radar::RadarFrames { frames, has_forecast: false, quota: None })
+}
+
+pub fn radar_frames(lat: f64, lon: f64) -> ApiResult<crate::radar::RadarFrames> {
+    radar_frames_limited(lat, lon, Utc::now(), None)
+}
+
+pub(crate) fn widget_radar_frames(
+    lat: f64,
+    lon: f64,
+    now: DateTime<Utc>,
+    request: crate::radar::WidgetRadarRequest,
+) -> ApiResult<crate::radar::RadarFrames> {
+    radar_frames_limited(lat, lon, now, Some(request))
+}
+
+pub fn radar_probe() -> ApiResult<String> {
+    let now = Utc::now();
+    let assets = radar_assets(
+        RADAR_PRECIP_COLLECTION,
+        RADAR_PRECIP_BASE,
+        "rzc",
+        now.date_naive(),
+        12,
+    )?;
+    let count = assets.len();
+    let (_, href) = assets
+        .last()
+        .ok_or_else(|| "MeteoSwiss radar listing has no frames".to_string())?;
+    let bytes = crate::provider::cached_get_bytes(href, &[], RADAR_BODY_LIMIT, RADAR_CACHE_TTL)?;
+    let grid = decode_odim_h5_f64(&bytes)?;
+    let overlay = crate::radar::meteoswiss_lv95_to_mercator(
+        &grid.values,
+        grid.width,
+        grid.height,
+        896,
+        radar_precip_color,
+    )
+    .ok_or_else(|| "MeteoSwiss radar overlay could not be built".to_string())?;
+    Ok(format!("{}x{}, {count} frames", overlay.width, overlay.height))
+}
+
+pub(crate) fn fetch_hail_overlay(
+    prefix: &str,
+    color: fn(f64) -> Option<[u8; 4]>,
+) -> ApiResult<crate::map_layers::MapLayerImage> {
+    let now = Utc::now();
+    let assets = radar_assets(
+        RADAR_HAIL_COLLECTION,
+        RADAR_HAIL_BASE,
+        prefix,
+        now.date_naive(),
+        1,
+    )?;
+    let (_, href) = assets
+        .last()
+        .ok_or_else(|| "MeteoSwiss hail radar listing has no frames".to_string())?;
+    let bytes = crate::provider::cached_get_bytes(href, &[], RADAR_BODY_LIMIT, RADAR_CACHE_TTL)?;
+    let grid = decode_odim_h5_f64(&bytes)?;
+    let overlay = crate::radar::meteoswiss_lv95_to_mercator(
+        &grid.values,
+        grid.width,
+        grid.height,
+        768,
+        color,
+    )
+    .ok_or_else(|| "MeteoSwiss hail overlay could not be built".to_string())?;
+    let png = crate::radar::encode_png_rgba(overlay.width, overlay.height, &overlay.rgba)?;
+    Ok(crate::map_layers::MapLayerImage {
+        png,
+        north: overlay.north,
+        south: overlay.south,
+        west: overlay.west,
+        east: overlay.east,
+    })
+}
+
 pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     iso_codes: &["CH"],
     tz: TzRule::EuDst(60),
@@ -898,6 +1700,11 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     fire_danger: FireDangerHandler::Simple(super::meteoswiss::fire_danger),
     flood: FloodHandler::SharedFlood,
     pollen: Some(super::meteoswiss::pollen),
+    radar: RadarHandler::National {
+        frames: super::meteoswiss::radar_frames,
+        widget: Some(super::meteoswiss::widget_radar_frames),
+    },
+    map_layers: true,
     station_markers: StationMarkersHandler::Bbox(super::meteoswiss::station_markers_in_bbox),
     ..ProviderSpec::new(super::ProviderId::MeteoSwiss, "meteoswiss", "MeteoSwiss")
 };
@@ -1171,5 +1978,395 @@ mod tests {
         assert!(parse_bafu_fire_danger(b"<html>maintenance</html>", lat, lon, today, crate::i18n::Lang::En)
             .is_err());
         assert!(parse_bafu_fire_danger(b"{}", lat, lon, today, crate::i18n::Lang::En).is_err());
+    }
+
+    struct H5Fixture {
+        values: Vec<f64>,
+        width: usize,
+        height: usize,
+        deflate: bool,
+        big_endian: bool,
+        elem_size: usize,
+        gain: Option<f64>,
+        offset: Option<f64>,
+    }
+
+    struct H5Writer {
+        buf: Vec<u8>,
+    }
+
+    impl H5Writer {
+        fn new() -> Self {
+            let mut buf = vec![0u8; 96];
+            buf[..8].copy_from_slice(b"\x89HDF\r\n\x1a\n");
+            buf[13] = 8;
+            buf[14] = 8;
+            Self { buf }
+        }
+
+        fn alloc(&mut self, size: usize) -> usize {
+            let off = self.buf.len();
+            self.buf.resize(off + size, 0);
+            off
+        }
+
+        fn put(&mut self, off: usize, bytes: &[u8]) {
+            self.buf[off..off + bytes.len()].copy_from_slice(bytes);
+        }
+
+        fn put_u16(&mut self, off: usize, value: u16) {
+            self.put(off, &value.to_le_bytes());
+        }
+
+        fn put_u32(&mut self, off: usize, value: u32) {
+            self.put(off, &value.to_le_bytes());
+        }
+
+        fn put_u64(&mut self, off: usize, value: u64) {
+            self.put(off, &value.to_le_bytes());
+        }
+
+        fn write_oh(&mut self, addr: usize, messages: &[(u16, Vec<u8>)]) {
+            self.buf[addr] = 1;
+            let size: usize = messages.iter().map(|(_, data)| 8 + data.len()).sum();
+            self.put_u32(addr + 8, size as u32);
+            let mut pos = addr + 16;
+            for (mtype, data) in messages {
+                self.put_u16(pos, *mtype);
+                self.put_u16(pos + 2, data.len() as u16);
+                pos += 8;
+                self.put(pos, data);
+                pos += data.len();
+            }
+        }
+
+        fn write_group(&mut self, oh_addr: usize, entries: &[(&str, u64)]) {
+            let heap = self.alloc(32);
+            self.put(heap, b"HEAP");
+            let mut names = Vec::new();
+            let mut offsets = Vec::new();
+            for (name, obj) in entries {
+                offsets.push((names.len() as u64, *obj));
+                names.extend_from_slice(name.as_bytes());
+                names.push(0);
+            }
+            let data_seg = self.alloc(names.len());
+            self.put(data_seg, &names);
+            self.put_u64(heap + 24, data_seg as u64);
+            let btree = self.alloc(24 + 16);
+            self.put(btree, b"TREE");
+            self.buf[btree + 4] = 0;
+            self.buf[btree + 5] = 0;
+            self.put_u16(btree + 6, 1);
+            let snod = self.alloc(8 + entries.len() * 40);
+            self.put(snod, b"SNOD");
+            self.put_u16(snod + 6, entries.len() as u16);
+            for (i, (name_off, obj_addr)) in offsets.iter().enumerate() {
+                let entry = snod + 8 + i * 40;
+                self.put_u64(entry, *name_off);
+                self.put_u64(entry + 8, *obj_addr);
+            }
+            self.put_u64(btree + 24, 0);
+            self.put_u64(btree + 32, snod as u64);
+            let mut msg = Vec::with_capacity(16);
+            msg.extend_from_slice(&(btree as u64).to_le_bytes());
+            msg.extend_from_slice(&(heap as u64).to_le_bytes());
+            self.write_oh(oh_addr, &[(0x0011, msg)]);
+        }
+
+        fn f64_attr(&mut self, name: &str, value: f64, big_endian: bool) -> Vec<u8> {
+            let name_size = name.len() + 1;
+            let mut name_bytes = name.as_bytes().to_vec();
+            name_bytes.push(0);
+            while !name_bytes.len().is_multiple_of(8) {
+                name_bytes.push(0);
+            }
+            let mut dt = vec![0u8; 8];
+            dt[0] = 0x11;
+            dt[1] = if big_endian { 0x21 } else { 0x20 };
+            dt[4..8].copy_from_slice(&8u32.to_le_bytes());
+            let ds = [0u8, 0, 0, 0, 1, 0, 0, 0];
+            let mut data = Vec::new();
+            data.extend_from_slice(&[1, 0]);
+            data.extend_from_slice(&(name_size as u16).to_le_bytes());
+            data.extend_from_slice(&(dt.len() as u16).to_le_bytes());
+            data.extend_from_slice(&(ds.len() as u16).to_le_bytes());
+            data.extend_from_slice(&name_bytes);
+            data.extend_from_slice(&dt);
+            data.extend_from_slice(&ds);
+            if big_endian {
+                data.extend_from_slice(&value.to_be_bytes());
+            } else {
+                data.extend_from_slice(&value.to_le_bytes());
+            }
+            data
+        }
+    }
+
+    fn build_h5(f: &H5Fixture) -> Vec<u8> {
+        assert_eq!(f.values.len(), f.width * f.height);
+        let mut w = H5Writer::new();
+        let root = w.alloc(256);
+        let dataset1 = w.alloc(256);
+        let data1 = w.alloc(256);
+        let data = w.alloc(256);
+        let what = (f.gain.is_some() || f.offset.is_some()).then(|| w.alloc(256));
+        w.put_u64(64, root as u64);
+
+        let mut raw = Vec::new();
+        for value in &f.values {
+            if f.elem_size == 8 {
+                if f.big_endian {
+                    raw.extend_from_slice(&value.to_be_bytes());
+                } else {
+                    raw.extend_from_slice(&value.to_le_bytes());
+                }
+            } else {
+                let value = *value as f32;
+                if f.big_endian {
+                    raw.extend_from_slice(&value.to_be_bytes());
+                } else {
+                    raw.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+
+        let layout = if f.deflate {
+            use flate2::write::ZlibEncoder;
+            use std::io::Write;
+            let mut encoder = ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+            encoder.write_all(&raw).unwrap();
+            let compressed = encoder.finish().unwrap();
+            let chunk = w.alloc(compressed.len());
+            w.put(chunk, &compressed);
+            let btree = w.alloc(24 + 32 + 8);
+            w.put(btree, b"TREE");
+            w.buf[btree + 4] = 1;
+            w.buf[btree + 5] = 0;
+            w.put_u16(btree + 6, 1);
+            let entry = btree + 24;
+            w.put_u32(entry, compressed.len() as u32);
+            w.put_u32(entry + 4, 0);
+            w.put_u64(entry + 8, 0);
+            w.put_u64(entry + 16, 0);
+            w.put_u64(entry + 24, 0);
+            w.put_u64(entry + 32, chunk as u64);
+            let mut layout = vec![3u8, 2, 3];
+            layout.extend_from_slice(&(btree as u64).to_le_bytes());
+            layout.extend_from_slice(&(f.height as u32).to_le_bytes());
+            layout.extend_from_slice(&(f.width as u32).to_le_bytes());
+            layout.extend_from_slice(&(f.elem_size as u32).to_le_bytes());
+            layout
+        } else {
+            let data_addr = w.alloc(raw.len());
+            w.put(data_addr, &raw);
+            let mut layout = vec![3u8, 1];
+            layout.extend_from_slice(&(data_addr as u64).to_le_bytes());
+            layout.extend_from_slice(&(raw.len() as u64).to_le_bytes());
+            layout
+        };
+
+        let mut dataspace = vec![1u8, 2, 1, 0, 0, 0, 0, 0];
+        dataspace.extend_from_slice(&(f.height as u64).to_le_bytes());
+        dataspace.extend_from_slice(&(f.width as u64).to_le_bytes());
+        let mut datatype = vec![0u8; 8];
+        datatype[0] = 0x11;
+        datatype[1] = if f.big_endian { 0x21 } else { 0x20 };
+        datatype[4..8].copy_from_slice(&(f.elem_size as u32).to_le_bytes());
+        let mut messages = vec![(0x0001, dataspace), (0x0003, datatype)];
+        if f.deflate {
+            let mut filter = vec![1u8, 1, 0, 0, 0, 0, 0, 0];
+            filter.extend_from_slice(&[1, 0, 8, 0, 1, 0, 1, 0]);
+            filter.extend_from_slice(b"deflate\0");
+            filter.extend_from_slice(&6u32.to_le_bytes());
+            filter.extend_from_slice(&0u32.to_le_bytes());
+            messages.push((0x000B, filter));
+        }
+        messages.push((0x0008, layout));
+        w.write_oh(data, &messages);
+
+        if let Some(what_addr) = what {
+            let mut attrs = Vec::new();
+            if let Some(gain) = f.gain {
+                let data = w.f64_attr("gain", gain, f.big_endian);
+                attrs.push((0x000C, data));
+            }
+            if let Some(offset) = f.offset {
+                let data = w.f64_attr("offset", offset, f.big_endian);
+                attrs.push((0x000C, data));
+            }
+            w.write_oh(what_addr, &attrs);
+        }
+        let mut data1_entries = vec![("data", data as u64)];
+        if let Some(what_addr) = what {
+            data1_entries.push(("what", what_addr as u64));
+        }
+        w.write_group(data1, &data1_entries);
+        w.write_group(dataset1, &[("data1", data1 as u64)]);
+        w.write_group(root, &[("dataset1", dataset1 as u64)]);
+        w.buf
+    }
+
+    #[test]
+    fn odim_h5_decodes_deflate_big_endian_f64_with_nan_and_scale() {
+        let values = vec![0.0, 2.5, f64::NAN, -1.0, 4.0, 100.0];
+        let buf = build_h5(&H5Fixture {
+            values: values.clone(),
+            width: 3,
+            height: 2,
+            deflate: true,
+            big_endian: true,
+            elem_size: 8,
+            gain: Some(2.0),
+            offset: Some(1.0),
+        });
+        let grid = decode_odim_h5_f64(&buf).expect("decode chunked HDF5");
+        assert_eq!((grid.width, grid.height), (3, 2));
+        assert_eq!(grid.values.len(), 6);
+        for (got, raw) in grid.values.iter().zip(values) {
+            if raw.is_nan() {
+                assert!(got.is_nan());
+            } else {
+                assert!((got - (raw * 2.0 + 1.0)).abs() < 1e-12, "{got} vs {raw}");
+            }
+        }
+        // NaN nodata stays NaN even with scaling attributes.
+        assert!(grid.values[2].is_nan());
+    }
+
+    #[test]
+    fn odim_h5_decodes_contiguous_little_endian_f32() {
+        let values = vec![1.5, -2.25, 0.0, 3.5];
+        let buf = build_h5(&H5Fixture {
+            values: values.clone(),
+            width: 2,
+            height: 2,
+            deflate: false,
+            big_endian: false,
+            elem_size: 4,
+            gain: None,
+            offset: None,
+        });
+        let grid = decode_odim_h5_f64(&buf).expect("decode contiguous HDF5");
+        assert_eq!((grid.width, grid.height), (2, 2));
+        for (got, raw) in grid.values.iter().zip(values) {
+            let expected = raw as f32 as f64;
+            assert!((got - expected).abs() < 1e-6, "{got} vs {expected}");
+        }
+    }
+
+    #[test]
+    fn odim_h5_rejects_corrupt_and_oversized_inputs() {
+        let valid = build_h5(&H5Fixture {
+            values: vec![1.0, 2.0, 3.0, 4.0],
+            width: 2,
+            height: 2,
+            deflate: true,
+            big_endian: true,
+            elem_size: 8,
+            gain: None,
+            offset: None,
+        });
+        let mut bad_magic = valid.clone();
+        bad_magic[0] = 0;
+        assert!(decode_odim_h5_f64(&bad_magic).is_err());
+        for cut in [20usize, 64, 100, valid.len() / 2, valid.len() - 1] {
+            assert!(decode_odim_h5_f64(&valid[..cut]).is_err(), "cut {cut}");
+        }
+
+        let mut oversized = valid.clone();
+        let pos = oversized
+            .windows(24)
+            .position(|w| {
+                w[0] == 1
+                    && w[1] == 2
+                    && w[2] == 1
+                    && w[3..8] == [0; 5]
+                    && w[8..16] == 2u64.to_le_bytes()
+                    && w[16..24] == 2u64.to_le_bytes()
+            })
+            .expect("dataspace message");
+        oversized[pos + 8..pos + 16].copy_from_slice(&5000u64.to_le_bytes());
+        oversized[pos + 16..pos + 24].copy_from_slice(&5000u64.to_le_bytes());
+        assert!(decode_odim_h5_f64(&oversized).is_err());
+
+        let mut cyclic = vec![0u8; 96 + 64];
+        cyclic[..8].copy_from_slice(b"\x89HDF\r\n\x1a\n");
+        cyclic[13] = 8;
+        cyclic[14] = 8;
+        cyclic[64..72].copy_from_slice(&96u64.to_le_bytes());
+        cyclic[96] = 1;
+        cyclic[104..108].copy_from_slice(&24u32.to_le_bytes());
+        cyclic[112..114].copy_from_slice(&0x0010u16.to_le_bytes());
+        cyclic[114..116].copy_from_slice(&16u16.to_le_bytes());
+        cyclic[120..128].copy_from_slice(&112u64.to_le_bytes());
+        cyclic[128..136].copy_from_slice(&24u64.to_le_bytes());
+        let err = decode_odim_h5_f64(&cyclic).expect_err("continuation cycle");
+        assert!(err.contains("continuation"), "{err}");
+    }
+
+    fn stac_feature(assets: Vec<(&str, String)>) -> StacFeature {
+        StacFeature {
+            id: "20270102-ch".into(),
+            assets: assets
+                .into_iter()
+                .map(|(name, href)| (name.to_string(), StacAsset { href }))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn radar_assets_parse_prefix_timestamps_sort_dedup_and_reject_untrusted() {
+        let rzc = |name: &str| format!("{RADAR_PRECIP_BASE}/20270102-ch/{name}");
+        let feature = stac_feature(vec![
+            ("rzc270021805vl.001.h5", rzc("rzc270021805vl.001.h5")),
+            ("rzc240600000vl.001.h5", rzc("rzc240600000vl.001.h5")),
+            ("rzc270020000vl.001.h5", rzc("rzc270020000vl.001.h5")),
+            ("rzc270020000vl.002.h5", rzc("rzc270020000vl.002.h5")),
+            (
+                "rzc270020005vl.001.h5",
+                "https://evil.example/rzc270020005vl.001.h5".to_string(),
+            ),
+            ("bzc270021805vl.845.h5", rzc("bzc270021805vl.845.h5")),
+            ("rzc270022400vl.001.h5", rzc("rzc270022400vl.001.h5")),
+        ]);
+        let assets = parse_radar_assets(&feature, "rzc", RADAR_PRECIP_BASE);
+        let times: Vec<String> = assets
+            .iter()
+            .map(|(ts, _)| ts.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+            .collect();
+        assert_eq!(
+            times,
+            vec![
+                "2024-02-29T00:00:00Z",
+                "2027-01-02T00:00:00Z",
+                "2027-01-02T18:05:00Z",
+            ]
+        );
+
+        let hail = stac_feature(vec![
+            (
+                "bzc270021805vl.845.h5",
+                format!("{RADAR_HAIL_BASE}/20270102-ch/bzc270021805vl.845.h5"),
+            ),
+            (
+                "mzc270021805vl.850.h5",
+                format!("{RADAR_HAIL_BASE}/20270102-ch/mzc270021805vl.850.h5"),
+            ),
+            (
+                "bzc270020000vl.845.json",
+                format!("{RADAR_HAIL_BASE}/20270102-ch/bzc270020000vl.845.json"),
+            ),
+            (
+                "bzc270020000vl.845.h5",
+                "https://data.geo.admin.ch/other/bzc270020000vl.845.h5".to_string(),
+            ),
+        ]);
+        let bzc = parse_radar_assets(&hail, "bzc", RADAR_HAIL_BASE);
+        assert_eq!(bzc.len(), 1);
+        assert_eq!(bzc[0].0.format("%Y-%m-%dT%H:%M:%SZ").to_string(), "2027-01-02T18:05:00Z");
+        let mzc = parse_radar_assets(&hail, "mzc", RADAR_HAIL_BASE);
+        assert_eq!(mzc.len(), 1);
+        assert_eq!(mzc[0].0.format("%Y-%m-%dT%H:%M:%SZ").to_string(), "2027-01-02T18:05:00Z");
     }
 }

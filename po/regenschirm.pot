@@ -2134,3 +2134,18 @@ msgstr ""
 
 msgid "The regional avalanche warning services publish daily EAWS CAAML v6 bulletins on the five-level European danger scale from 1 (low) to 5 (extreme), with danger ratings by elevation, avalanche problems, the snowpack situation and a tendency."
 msgstr ""
+
+msgid "Hail probability (POH)"
+msgstr ""
+
+msgid "Hail size (MESHS)"
+msgstr ""
+
+msgid "5-minute radar composite"
+msgstr ""
+
+msgid "Probability of hail at ground (POH)"
+msgstr ""
+
+msgid "Maximum expected severe hail size (MESHS)"
+msgstr ""

@@ -20,9 +20,10 @@ pub use overlay::{
     overlay_from_png, overlay_is_wet, paint_overlay_argb32,
 };
 pub use projection::{
+    METEOSWISS_RADAR_E0, METEOSWISS_RADAR_E1, METEOSWISS_RADAR_N0, METEOSWISS_RADAR_N1,
     SMHI_RADAR_E0, SMHI_RADAR_E1, SMHI_RADAR_N0, SMHI_RADAR_N1, ViewportLut, full_pixel,
-    mercator_m_bbox_to_latlon, render_mercator_rgba, smhi_tm_to_mercator, stereographic,
-    tile_pixel_latlon, tm_forward, tm_inverse,
+    mercator_m_bbox_to_latlon, meteoswiss_lv95_to_mercator, render_mercator_rgba,
+    smhi_tm_to_mercator, stereographic, tile_pixel_latlon, tm_forward, tm_inverse,
 };
 pub(crate) use projection::mercator_xy;
 pub use nowcast::{
@@ -32,7 +33,7 @@ pub use nowcast::{
 pub use nowcast::RAIN_THRESHOLD;
 pub(crate) use nowcast::nowcast_from_samples_with_horizon;
 
-use overlay::encode_png_rgba;
+pub(crate) use overlay::encode_png_rgba;
 
 /// A decoded radar sub-grid together with its origin in full-grid pixels.
 #[derive(Clone)]
