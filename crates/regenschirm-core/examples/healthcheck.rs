@@ -774,6 +774,9 @@ fn main() {
         report_outcome(provider::nws::report(US.0, US.1))
     });
     run(&mut rows, "NWS", "WMS RIDGE2 radar (1 PNG)", || nws_radar_probe(now));
+    run(&mut rows, "NWS", "WMS OpenGeo MRMS precip type (1 PNG)", || {
+        nws_precip_type_probe()
+    });
     run(&mut rows, "NOAA NWPS", "GET gauges bbox (flood categories)", || {
         flood_outcome(flood::report(US.0, US.1), "endpoint ok (no active flood category)")
     });
@@ -813,6 +816,15 @@ fn main() {
     run(&mut rows, "ECCC", "WMS radar extrapolation (1 PNG)", || {
         eccc_radar_probe(now, true)
     });
+    run(&mut rows, "ECCC", "WMS Radar_1km_SfcPrecipType (1 PNG)", || {
+        eccc_precip_type_probe()
+    });
+    run(&mut rows, "ECCC", "GET hydrometric-realtime (flood)", || {
+        flood_outcome(flood::report(CA.0, CA.1), "endpoint ok (no active flood warning)")
+    });
+    run(&mut rows, "ECCC", "GET hydrometric-realtime stations", || {
+        ok_or_fail(flood::ca_hydrometric_probe(CA.0, CA.1), |detail| detail)
+    });
     run(&mut rows, "NRCan CWFIS", "GET fdr_current.zip shapefile", || {
         ok_or_fail(provider::eccc::cwfis_fire_danger_probe(), |detail| detail)
     });
@@ -844,6 +856,12 @@ fn main() {
             Ok(None) => Outcome::Warn("no current fire danger data".to_string()),
             Err(e) => Outcome::Fail(e),
         }
+    });
+    run(&mut rows, "BAFU", "GET hydroweb danger stations (CH)", || {
+        ok_or_fail(flood::bafu_gefahren_probe(CH.0, CH.1), |detail| detail)
+    });
+    run(&mut rows, "BAFU", "GET hydroweb gauges (flood)", || {
+        flood_outcome(flood::report(CH.0, CH.1), "endpoint ok (no elevated gauge)")
     });
 
     // ---- Africa: national CAP v1.2 warning feeds (Open-Meteo forecasts) ----
@@ -1455,6 +1473,32 @@ fn eccc_radar_probe(now: DateTime<Utc>, future: bool) -> Outcome {
     };
     let url = format!(
         "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS={layer}&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={},{},{},{}&WIDTH=512&HEIGHT=512&TIME={time}",
+        x - half,
+        y - half,
+        x + half,
+        y + half
+    );
+    png_outcome(http_get(&url, &[], BODY_LIMIT))
+}
+
+fn nws_precip_type_probe() -> Outcome {
+    let (x, y) = mercator_xy(US.0, US.1);
+    let half = 50_000.0;
+    let url = format!(
+        "https://opengeo.ncep.noaa.gov/geoserver/conus/conus_pcpn_typ/ows?service=WMS&version=1.3.0&request=GetMap&layers=conus_pcpn_typ&bbox={},{},{},{}&width=512&height=512&crs=EPSG:3857&format=image/png&transparent=true",
+        x - half,
+        y - half,
+        x + half,
+        y + half
+    );
+    png_outcome(http_get(&url, &[], BODY_LIMIT))
+}
+
+fn eccc_precip_type_probe() -> Outcome {
+    let (x, y) = mercator_xy(CA.0, CA.1);
+    let half = 100_000.0;
+    let url = format!(
+        "https://geo.weather.gc.ca/geomet?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Radar_1km_SfcPrecipType&STYLES=SfcPrecipType_Dis&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={},{},{},{}&WIDTH=512&HEIGHT=512",
         x - half,
         y - half,
         x + half,

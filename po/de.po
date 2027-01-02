@@ -2023,3 +2023,27 @@ msgstr "Natural Resources Canada (CWFIS) veröffentlicht die tägliche kanadisch
 
 msgid "NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high)."
 msgstr "Die Feuerwetterausblicke des NOAA SPC und die Feuergefahrenindizes des NWS werden auf eine fünfstufige Skala von 1 (sehr gering) bis 5 (sehr hoch) abgebildet."
+
+msgid "Mixed rain/snow"
+msgstr "Schneeregen"
+
+msgid "Warm stratiform rain"
+msgstr "Warmer Schichtregen"
+
+msgid "Cool stratiform rain"
+msgstr "Kühler Schichtregen"
+
+msgid "Convective rain"
+msgstr "Konvektiver Regen"
+
+msgid "Tropical stratiform rain"
+msgstr "Tropischer Schichtregen"
+
+msgid "Tropical convective rain"
+msgstr "Tropischer konvektiver Regen"
+
+msgid "Precipitation type from ECCC GeoMet (past and current radar only)"
+msgstr "Niederschlagsart aus ECCC GeoMet (nur vergangenes und aktuelles Radar)"
+
+msgid "Precipitation type from NOAA MRMS (past and current radar only)"
+msgstr "Niederschlagsart aus NOAA MRMS (nur vergangenes und aktuelles Radar)"

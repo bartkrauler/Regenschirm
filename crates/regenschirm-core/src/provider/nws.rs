@@ -831,19 +831,29 @@ fn parse_afd(v: &serde_json::Value, wfo: &str, lat: f64, lon: f64) -> Option<Tex
 
 // ---- RIDGE2 radar WMS ----
 
-/// RIDGE2 WMS splits coverage into Alaska, Hawaii and CONUS layers; these
-/// bounding boxes pick the right one.
-fn wms_layer(lat: f64, lon: f64) -> &'static str {
+/// RIDGE2 WMS splits coverage into Alaska, Hawaii, Guam, Caribbean and CONUS
+/// workspaces; these bounding boxes pick the right one.
+pub(crate) fn radar_region(lat: f64, lon: f64) -> &'static str {
     if lat < 25.0 && lon > 140.0 {
-        "guam/guam_bref_qcd:guam_bref_qcd"
+        "guam"
     } else if lat > 51.0 && (lon < -130.0 || lon > 140.0) {
-        "alaska/alaska_bref_qcd:alaska_bref_qcd"
+        "alaska"
     } else if (18.0..=23.0).contains(&lat) && (-161.0..=-154.0).contains(&lon) {
-        "hawaii/hawaii_bref_qcd:hawaii_bref_qcd"
+        "hawaii"
     } else if lat < 20.0 && lon > -70.0 {
-        "carib/carib_bref_qcd:carib_bref_qcd"
+        "carib"
     } else {
-        "conus/conus_bref_qcd:conus_bref_qcd"
+        "conus"
+    }
+}
+
+fn wms_layer(lat: f64, lon: f64) -> &'static str {
+    match radar_region(lat, lon) {
+        "guam" => "guam/guam_bref_qcd:guam_bref_qcd",
+        "alaska" => "alaska/alaska_bref_qcd:alaska_bref_qcd",
+        "hawaii" => "hawaii/hawaii_bref_qcd:hawaii_bref_qcd",
+        "carib" => "carib/carib_bref_qcd:carib_bref_qcd",
+        _ => "conus/conus_bref_qcd:conus_bref_qcd",
     }
 }
 
@@ -1304,6 +1314,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     forecast_days: 7,
     civil_alerts: true,
     map_layers: true,
+    precip_type_radar: true,
     current: CurrentHandler::Native(super::nws::current_weather),
     weather: WeatherHandler::Native(super::nws::weather),
     history: HistoryHandler::OpenMeteoByDesign,

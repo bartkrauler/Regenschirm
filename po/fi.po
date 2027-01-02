@@ -2026,3 +2026,27 @@ msgstr "Natural Resources Canada (CWFIS) julkaisee Kanadan päivittäisen metsä
 
 msgid "NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high)."
 msgstr "NOAA SPC:n metsäpalosääennusteet ja NWS:n metsäpalovaaraindeksit muunnetaan viisiportaiselle asteikolle 1 (erittäin alhainen) – 5 (erittäin korkea)."
+
+msgid "Mixed rain/snow"
+msgstr "Räntä / vesi- ja lumisade"
+
+msgid "Warm stratiform rain"
+msgstr "Lämmin kerrossade"
+
+msgid "Cool stratiform rain"
+msgstr "Viileä kerrossade"
+
+msgid "Convective rain"
+msgstr "Konvektiivinen sade"
+
+msgid "Tropical stratiform rain"
+msgstr "Trooppinen kerrossade"
+
+msgid "Tropical convective rain"
+msgstr "Trooppinen konvektiivinen sade"
+
+msgid "Precipitation type from ECCC GeoMet (past and current radar only)"
+msgstr "Sademuoto ECCC GeoMetista (vain mennyt ja nykyinen tutka)"
+
+msgid "Precipitation type from NOAA MRMS (past and current radar only)"
+msgstr "Sademuoto NOAA MRMS:stä (vain mennyt ja nykyinen tutka)"

@@ -442,6 +442,25 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
     }
 
     #[test]
+    fn flood_metadata_credits_swiss_and_canadian_services() {
+        use crate::provider::ProviderId;
+        let open = description_for(MetricKind::Flood, Some(ProviderId::OpenMeteo));
+        let open_know = good_to_know_for(MetricKind::Flood, Some(ProviderId::OpenMeteo));
+        for (provider, source) in [
+            (ProviderId::MeteoSwiss, "FOEN / BAFU Hydrodata"),
+            (ProviderId::Eccc, "Environment and Climate Change Canada"),
+        ] {
+            assert_eq!(source_text_for(MetricKind::Flood, false, Some(provider)), source);
+            let description = description_for(MetricKind::Flood, Some(provider));
+            let know = good_to_know_for(MetricKind::Flood, Some(provider));
+            assert_eq!(description, open);
+            assert_eq!(know, open_know);
+            assert!(!description.contains("PEGELONLINE"));
+            assert!(!know.contains("mean high-water"));
+        }
+    }
+
+    #[test]
     fn hourly_overview_hides_missing_data() {
         let u = test_units();
         assert_eq!(hourly_overview(&[], false, &u), "");

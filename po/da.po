@@ -2026,3 +2026,27 @@ msgstr "Natural Resources Canada (CWFIS) offentliggør den daglige canadiske vur
 
 msgid "NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high)."
 msgstr "NOAA SPC's skovbrandvejrudsigter og NWS' brandfareindekser knyttes til en femtrins skala fra 1 (meget lav) til 5 (meget høj)."
+
+msgid "Mixed rain/snow"
+msgstr "Slud / blandet regn og sne"
+
+msgid "Warm stratiform rain"
+msgstr "Varm stratiform regn"
+
+msgid "Cool stratiform rain"
+msgstr "Kølig stratiform regn"
+
+msgid "Convective rain"
+msgstr "Konvektiv regn"
+
+msgid "Tropical stratiform rain"
+msgstr "Tropisk stratiform regn"
+
+msgid "Tropical convective rain"
+msgstr "Tropisk konvektiv regn"
+
+msgid "Precipitation type from ECCC GeoMet (past and current radar only)"
+msgstr "Nedbørstype fra ECCC GeoMet (kun tidligere og aktuel radar)"
+
+msgid "Precipitation type from NOAA MRMS (past and current radar only)"
+msgstr "Nedbørstype fra NOAA MRMS (kun tidligere og aktuel radar)"

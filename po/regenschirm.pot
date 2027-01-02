@@ -2017,4 +2017,27 @@ msgid "Natural Resources Canada (CWFIS) publishes the daily Canadian fire danger
 msgstr ""
 
 msgid "NOAA SPC fire weather outlooks and NWS fire danger indices are mapped to a five-level scale from 1 (very low) to 5 (very high)."
+
+msgid "Mixed rain/snow"
+msgstr ""
+
+msgid "Warm stratiform rain"
+msgstr ""
+
+msgid "Cool stratiform rain"
+msgstr ""
+
+msgid "Convective rain"
+msgstr ""
+
+msgid "Tropical stratiform rain"
+msgstr ""
+
+msgid "Tropical convective rain"
+msgstr ""
+
+msgid "Precipitation type from ECCC GeoMet (past and current radar only)"
+msgstr ""
+
+msgid "Precipitation type from NOAA MRMS (past and current radar only)"
 msgstr ""

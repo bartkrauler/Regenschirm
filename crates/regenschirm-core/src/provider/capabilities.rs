@@ -63,7 +63,8 @@ pub struct Capabilities {
     pub flood: bool,
     /// DWD SWSMOS road-weather point forecasts are available.
     pub road_weather: bool,
-    /// DWD HymecNG precipitation-type composite is available for past/current radar.
+    /// Precipitation-type radar composite is available for past/current radar
+    /// (DWD HymecNG, ECCC GeoMet, NOAA MRMS/OpenGeo).
     pub precip_type_radar: bool,
     /// DWD WCS 10 m wind grid is available for animated wind-flow particles.
     pub wind_particles: bool,
@@ -196,12 +197,12 @@ mod tests {
             "Dwd station=true days=10 radar=true rain=true warn=true map=true civil=true storms=true lightning=true history=true report=true pollen=true bio=true fire=true layers=true flood=true road=true precip=true wind=true horizon=false",
             "GeoSphere station=true days=3 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=true",
             "Smhi station=true days=10 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=false report=false pollen=true bio=false fire=true layers=false flood=false road=false precip=false wind=false horizon=false",
-            "Nws station=true days=7 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=true report=true pollen=false bio=false fire=true layers=true flood=true road=false precip=false wind=false horizon=false",
-            "Eccc station=true days=7 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=true layers=true flood=false road=false precip=false wind=false horizon=false",
+            "Nws station=true days=7 radar=true rain=false warn=true map=true civil=true storms=false lightning=false history=true report=true pollen=false bio=false fire=true layers=true flood=true road=false precip=true wind=false horizon=false",
+            "Eccc station=true days=7 radar=true rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=true layers=true flood=true road=false precip=true wind=false horizon=false",
             "MetNo station=false days=9 radar=false rain=true warn=true map=true civil=false storms=false lightning=false history=true report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
             "Dmi station=true days=3 radar=false rain=false warn=false map=false civil=false storms=true lightning=true history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=true",
             "Fmi station=true days=10 radar=false rain=false warn=true map=true civil=false storms=true lightning=true history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
-            "MeteoSwiss station=true days=9 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=true bio=false fire=true layers=false flood=false road=false precip=false wind=false horizon=false",
+            "MeteoSwiss station=true days=9 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=true bio=false fire=true layers=false flood=true road=false precip=false wind=false horizon=false",
             "MetEireann station=true days=10 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=false report=true pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
             "Imgw station=true days=10 radar=false rain=false warn=true map=false civil=false storms=false lightning=false history=false report=false pollen=false bio=false fire=false layers=false flood=true road=false precip=false wind=false horizon=false",
             "Lhmt station=true days=7 radar=false rain=false warn=true map=true civil=false storms=false lightning=false history=true report=false pollen=false bio=false fire=false layers=false flood=false road=false precip=false wind=false horizon=false",
