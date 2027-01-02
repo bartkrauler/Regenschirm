@@ -404,7 +404,9 @@ impl RegenschirmClient {
             east: grid.east,
             u: grid.u,
             v: grid.v,
-            attribution: regenschirm_core::wind_field::ATTRIBUTION.to_string(),
+            attribution: regenschirm_core::wind_field::attribution_for(lat, lon)
+                .unwrap_or(regenschirm_core::wind_field::ATTRIBUTION)
+                .to_string(),
         })
     }
 

@@ -2009,8 +2009,8 @@ msgstr "Rodzaj opadów z DWD HymecNG (tylko przeszły i bieżący radar)"
 msgid "Precipitation type is available for past & current radar only"
 msgstr "Rodzaj opadów jest dostępny tylko dla przeszłego i bieżącego radaru"
 
-msgid "Wind flow (ICON)"
-msgstr "Przepływ wiatru (ICON)"
+msgid "Wind flow"
+msgstr "Przepływ wiatru"
 
 msgid "10 m wind flow"
 msgstr "Przepływ wiatru na 10 m"

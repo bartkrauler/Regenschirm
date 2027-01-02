@@ -1161,11 +1161,15 @@ fn precip_type_radar_capability_covers_dwd_eccc_and_nws() {
 }
 
 #[test]
-fn wind_particles_capability_is_dwd_only() {
-    let dwd = capabilities(ProviderId::Dwd);
-    assert!(dwd.wind_particles);
-    assert!(capabilities_for(52.52, 13.405).wind_particles);
-    for id in [ProviderId::OpenMeteo, ProviderId::MeteoSwiss, ProviderId::Smhi, ProviderId::Eccc] {
+fn wind_particles_capability_covers_dwd_and_eccc() {
+    for (id, (lat, lon)) in [
+        (ProviderId::Dwd, (52.52, 13.405)),
+        (ProviderId::Eccc, (43.65, -79.38)),
+    ] {
+        assert!(capabilities(id).wind_particles, "{id:?}");
+        assert!(capabilities_for(lat, lon).wind_particles, "{id:?}");
+    }
+    for id in [ProviderId::OpenMeteo, ProviderId::MeteoSwiss, ProviderId::Smhi] {
         assert!(!capabilities(id).wind_particles, "{id:?}");
     }
     assert!(!capabilities_for(48.8566, 2.3522).wind_particles);

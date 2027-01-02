@@ -1,8 +1,9 @@
-//! DWD ICON 10 m wind field from the GeoServer WCS as a small GeoTIFF.
+//! 10 m wind field GeoTIFFs from DWD ICON (Germany) and ECCC HRDPS (Canada).
 //!
-//! The DWD WCS returns a compact uncompressed GeoTIFF (hourly, 0.25° grid)
-//! with two interleaved IEEE-float samples `(u, v)` in m/s. This module parses
-//! that TIFF without any image-format crate, bilinearly samples the grid for
+//! Both WCS services return compact uncompressed GeoTIFFs with IEEE-float
+//! samples: DWD serves two interleaved `(u, v)` components per pixel, ECCC
+//! serves separate speed and direction coverages. This module parses those
+//! TIFFs without any image-format crate, bilinearly samples the grid for
 //! animated particles and caches recent grids in memory.
 
 use crate::api::{parse_ts, ApiResult};
@@ -20,12 +21,35 @@ use std::time::{Duration, Instant};
 pub const WCS_URL: &str = "https://maps.dwd.de/geoserver/dwd/wcs";
 pub const WCS_COVERAGE: &str = "dwd__Icon_reg025_fd_sl_UV10M";
 pub const ATTRIBUTION: &str = "DWD GeoServer · ICON";
+pub const ECCC_WCS_URL: &str = "https://geo.weather.gc.ca/geomet";
+pub const ECCC_WSPD_COVERAGE: &str = "HRDPS.CONTINENTAL_WSPD";
+pub const ECCC_WD_COVERAGE: &str = "HRDPS.CONTINENTAL_WD";
+pub const ECCC_ATTRIBUTION: &str = "ECCC GeoMet · HRDPS";
+const ECCC_DOMAIN_SOUTH: f64 = 27.3;
+const ECCC_DOMAIN_NORTH: f64 = 70.6;
+const ECCC_DOMAIN_WEST: f64 = -152.7;
+const ECCC_DOMAIN_EAST: f64 = -40.7;
+const ECCC_CRS: &str = "http://www.opengis.net/def/crs/EPSG/0/4326";
 pub const BODY_LIMIT: u64 = 512 * 1024;
 pub const MAX_GRID_SIDE: u32 = 512;
 pub const MAX_WIND_SPEED_MPS: f32 = 150.0;
 const MAX_BLOCK_BYTES: usize = 16 * 1024 * 1024;
 const CACHE_MAX_ENTRIES: usize = 16;
 const CACHE_TTL: Duration = Duration::from_secs(60 * 60);
+
+/// Attribution label for providers that serve animated wind particles.
+pub fn attribution_for_provider(id: ProviderId) -> Option<&'static str> {
+    match id {
+        ProviderId::Dwd => Some(ATTRIBUTION),
+        ProviderId::Eccc => Some(ECCC_ATTRIBUTION),
+        _ => None,
+    }
+}
+
+/// Attribution label for the wind provider at a coordinate.
+pub fn attribution_for(lat: f64, lon: f64) -> Option<&'static str> {
+    attribution_for_provider(crate::provider::resolve(lat, lon))
+}
 
 /// A decoded wind grid. Bounds are outer grid edges; cell centres sit half a
 /// cell inside them, matching the GeoTIFF `ModelTransformation` georeference.
@@ -308,8 +332,18 @@ fn sanitize(value: f64) -> f32 {
     }
 }
 
-/// Parse a DWD WCS GeoTIFF with two interleaved float wind components.
-pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
+struct DecodedTiff {
+    width: usize,
+    height: usize,
+    north: f64,
+    south: f64,
+    west: f64,
+    east: f64,
+    bands: usize,
+    values: Vec<f64>,
+}
+
+fn decode_geotiff(bytes: &[u8]) -> ApiResult<DecodedTiff> {
     let (le, magic_offset) = match bytes.get(..2) {
         Some(b"II") => (true, 2),
         Some(b"MM") => (false, 2),
@@ -357,23 +391,26 @@ pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
     }
     let width = width as usize;
     let height = height as usize;
-    let cells = width * height;
 
+    let bands = tiff.scalar_opt(277)?.unwrap_or(1);
+    if !matches!(bands, 1 | 2) {
+        return Err(format!("wind grid must have 1 or 2 samples per pixel, got {bands}"));
+    }
+    let bands = bands as usize;
     let bits = tiff.ints_opt(258)?.ok_or("GeoTIFF missing BitsPerSample")?;
-    if bits.len() < 2 || bits[0] != bits[1] || !matches!(bits[0], 32 | 64) {
-        return Err("wind grid must have two 32/64-bit samples".into());
+    if bits.len() < bands
+        || bits[..bands].iter().any(|&b| b != bits[0])
+        || !matches!(bits[0], 32 | 64)
+    {
+        return Err("wind grid samples must be 32/64-bit".into());
     }
     let bits_per_sample = bits[0] as usize;
     let sample_bytes = bits_per_sample / 8;
-    let pixel_bytes = sample_bytes * 2;
+    let pixel_bytes = sample_bytes * bands;
 
     let compression = tiff.scalar_opt(259)?.unwrap_or(1);
     if !matches!(compression, 1 | 8 | 32946) {
         return Err(format!("unsupported GeoTIFF compression {compression}"));
-    }
-    let samples = tiff.scalar_opt(277)?.unwrap_or(1);
-    if samples != 2 {
-        return Err(format!("wind grid must have 2 samples per pixel, got {samples}"));
     }
     let planar = tiff.scalar_opt(284)?.unwrap_or(1);
     if planar != 1 {
@@ -384,7 +421,7 @@ pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
         return Err(format!("unsupported GeoTIFF predictor {predictor}"));
     }
     let formats = tiff.ints_opt(339)?.ok_or("GeoTIFF missing SampleFormat")?;
-    if formats.is_empty() || formats.iter().any(|&format| format != 3) {
+    if formats.len() < bands || formats.iter().any(|&format| format != 3) {
         return Err("wind grid samples must be IEEE floats".into());
     }
 
@@ -425,8 +462,9 @@ pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
         return Err("invalid wind grid bounds".into());
     }
 
-    let mut u = vec![0.0f32; cells];
-    let mut v = vec![0.0f32; cells];
+    let cells = width.checked_mul(height).ok_or("GeoTIFF dimensions overflow")?;
+    let total = cells.checked_mul(bands).ok_or("GeoTIFF sample count overflow")?;
+    let mut values = vec![0.0f64; total];
     let tiled = tiff.entries.contains_key(&324) || tiff.entries.contains_key(&325);
     if tiled {
         let tile_w = tiff.scalar_opt(322)?.ok_or("GeoTIFF missing TileWidth")? as usize;
@@ -462,10 +500,15 @@ pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
                     let x = tile_x * tile_w + local_x;
                     if x >= width { continue; }
                     let pos = (local_y * tile_w + local_x) * pixel_bytes;
-                    let uu = Tiff::read_float(&raw, pos, sample_bytes, le)?;
-                    let vv = Tiff::read_float(&raw, pos + sample_bytes, sample_bytes, le)?;
-                    u[y * width + x] = sanitize(uu);
-                    v[y * width + x] = sanitize(vv);
+                    let cell = (y * width + x) * bands;
+                    for band in 0..bands {
+                        values[cell + band] = Tiff::read_float(
+                            &raw,
+                            pos + band * sample_bytes,
+                            sample_bytes,
+                            le,
+                        )?;
+                    }
                 }
             }
         }
@@ -494,22 +537,104 @@ pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
                 let y = row0 + local_y;
                 for x in 0..width {
                     let pos = (local_y * width + x) * pixel_bytes;
-                    let uu = Tiff::read_float(&raw, pos, sample_bytes, le)?;
-                    let vv = Tiff::read_float(&raw, pos + sample_bytes, sample_bytes, le)?;
-                    u[y * width + x] = sanitize(uu);
-                    v[y * width + x] = sanitize(vv);
+                    let cell = (y * width + x) * bands;
+                    for band in 0..bands {
+                        values[cell + band] = Tiff::read_float(
+                            &raw,
+                            pos + band * sample_bytes,
+                            sample_bytes,
+                            le,
+                        )?;
+                    }
                 }
             }
         }
     }
 
-    Ok(WindGrid {
-        width: width as u32,
-        height: height as u32,
+    Ok(DecodedTiff {
+        width,
+        height,
         north,
         south,
         west,
         east,
+        bands,
+        values,
+    })
+}
+
+/// Parse a two-band interleaved `(u, v)` wind GeoTIFF (DWD ICON).
+pub fn parse_geotiff(bytes: &[u8]) -> ApiResult<WindGrid> {
+    let decoded = decode_geotiff(bytes)?;
+    if decoded.bands != 2 {
+        return Err(format!(
+            "wind grid must have 2 samples per pixel, got {}",
+            decoded.bands
+        ));
+    }
+    let cells = decoded.width * decoded.height;
+    let mut u = Vec::with_capacity(cells);
+    let mut v = Vec::with_capacity(cells);
+    for pair in decoded.values.as_chunks::<2>().0 {
+        u.push(sanitize(pair[0]));
+        v.push(sanitize(pair[1]));
+    }
+    Ok(WindGrid {
+        width: decoded.width as u32,
+        height: decoded.height as u32,
+        north: decoded.north,
+        south: decoded.south,
+        west: decoded.west,
+        east: decoded.east,
+        u,
+        v,
+    })
+}
+
+/// Parse separate single-band speed (m/s) and meteorological wind-direction
+/// (degrees the wind blows from) GeoTIFFs (ECCC HRDPS).
+pub fn parse_speed_dir_geotiffs(speed_bytes: &[u8], dir_bytes: &[u8]) -> ApiResult<WindGrid> {
+    let speed = decode_geotiff(speed_bytes)?;
+    let dir = decode_geotiff(dir_bytes)?;
+    if speed.bands != 1 || dir.bands != 1 {
+        return Err("speed/direction GeoTIFFs must be single-band".into());
+    }
+    if speed.width != dir.width || speed.height != dir.height {
+        return Err("speed/direction GeoTIFF dimensions differ".into());
+    }
+    const BOUNDS_TOLERANCE: f64 = 1e-4;
+    if (speed.north - dir.north).abs() > BOUNDS_TOLERANCE
+        || (speed.south - dir.south).abs() > BOUNDS_TOLERANCE
+        || (speed.west - dir.west).abs() > BOUNDS_TOLERANCE
+        || (speed.east - dir.east).abs() > BOUNDS_TOLERANCE
+    {
+        return Err("speed/direction GeoTIFF bounds differ".into());
+    }
+    let cells = speed.width * speed.height;
+    let mut u = vec![0.0f32; cells];
+    let mut v = vec![0.0f32; cells];
+    for i in 0..cells {
+        let speed_ms = speed.values[i];
+        let dir_deg = dir.values[i];
+        if !speed_ms.is_finite()
+            || speed_ms < 0.0
+            || speed_ms > MAX_WIND_SPEED_MPS as f64
+            || !dir_deg.is_finite()
+            || !(0.0..=360.0).contains(&dir_deg)
+        {
+            continue;
+        }
+        let rad = dir_deg.to_radians();
+        u[i] = sanitize(-speed_ms * rad.sin());
+        v[i] = sanitize(-speed_ms * rad.cos());
+    }
+    Ok(WindGrid {
+        width: speed.width as u32,
+        height: speed.height as u32,
+        north: speed.north,
+        south: speed.south,
+        west: speed.west,
+        east: speed.east,
         u,
         v,
     })
@@ -631,16 +756,16 @@ pub fn hour_key(time_iso: Option<&str>) -> String {
         .to_string()
 }
 
-/// Fetch and decode the ICON wind grid around a coordinate. The request adds
-/// a one-degree margin on every side so particles keep flowing while panning.
+/// Fetch and decode the wind grid around a coordinate. The request adds a
+/// one-degree margin on every side so particles keep flowing while panning.
 pub fn fetch(
     lat: f64,
     lon: f64,
     radius_m: f64,
     time_iso: Option<&str>,
 ) -> ApiResult<WindGrid> {
-    fetch_with(lat, lon, radius_m, time_iso, |params| {
-        crate::api::get_bytes_url_raw(WCS_URL, params, BODY_LIMIT)
+    fetch_with(lat, lon, radius_m, time_iso, |url, params| {
+        crate::api::get_bytes_url_raw(url, params, BODY_LIMIT)
     })
 }
 
@@ -652,16 +777,23 @@ fn fetch_with<F>(
     download: F,
 ) -> ApiResult<WindGrid>
 where
-    F: Fn(&[(&str, String)]) -> Result<Vec<u8>, ureq::Error>,
+    F: Fn(&str, &[(&str, String)]) -> Result<Vec<u8>, ureq::Error> + Sync,
 {
-    if crate::provider::resolve(lat, lon) != ProviderId::Dwd {
-        return Err("wind flow is only available from DWD".into());
+    let provider = crate::provider::resolve(lat, lon);
+    if !matches!(provider, ProviderId::Dwd | ProviderId::Eccc) {
+        return Err("wind flow is not available for this location".into());
     }
     let (_, _, _, _, north, south, west, east) = wms_mercator_box(lat, lon, radius_m);
-    let north = (north + 1.0).clamp(-90.0, 90.0);
-    let south = (south - 1.0).clamp(-90.0, 90.0);
-    let west = (west - 1.0).clamp(-180.0, 180.0);
-    let east = (east + 1.0).clamp(-180.0, 180.0);
+    let mut north = (north + 1.0).clamp(-90.0, 90.0);
+    let mut south = (south - 1.0).clamp(-90.0, 90.0);
+    let mut west = (west - 1.0).clamp(-180.0, 180.0);
+    let mut east = (east + 1.0).clamp(-180.0, 180.0);
+    if provider == ProviderId::Eccc {
+        north = north.clamp(ECCC_DOMAIN_SOUTH, ECCC_DOMAIN_NORTH);
+        south = south.clamp(ECCC_DOMAIN_SOUTH, ECCC_DOMAIN_NORTH);
+        west = west.clamp(ECCC_DOMAIN_WEST, ECCC_DOMAIN_EAST);
+        east = east.clamp(ECCC_DOMAIN_WEST, ECCC_DOMAIN_EAST);
+    }
     if north.partial_cmp(&south) != Some(Ordering::Greater)
         || east.partial_cmp(&west) != Some(Ordering::Greater)
     {
@@ -669,7 +801,8 @@ where
     }
     let timestamp = hour_key(time_iso);
     let key = format!(
-        "{timestamp}|{south:.4}|{north:.4}|{west:.4}|{east:.4}"
+        "{}|{timestamp}|{south:.4}|{north:.4}|{west:.4}|{east:.4}",
+        provider.as_key()
     );
 
     let (flight, leader) = {
@@ -705,25 +838,82 @@ where
     }
 
     let guard = FlightGuard { state: &STATE, key: key.clone(), flight, finished: false };
-    let params = [
-        ("service", "WCS".to_string()),
-        ("version", "2.0.1".to_string()),
-        ("request", "GetCoverage".to_string()),
-        ("coverageId", WCS_COVERAGE.to_string()),
-        ("subset", format!("Lat({south:.4},{north:.4})")),
-        ("subset", format!("Long({west:.4},{east:.4})")),
-        ("subset", format!("time(\"{timestamp}\")")),
-        ("format", "image/tiff".to_string()),
-    ];
-    let result = match download(&params) {
-        Ok(bytes) => parse_geotiff(&bytes),
-        Err(error) => {
-            if crate::api::should_trip_breaker(&error) {
-                let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-                state.note_failure(&key);
+    let result = match provider {
+        ProviderId::Dwd => {
+            let params = [
+                ("service", "WCS".to_string()),
+                ("version", "2.0.1".to_string()),
+                ("request", "GetCoverage".to_string()),
+                ("coverageId", WCS_COVERAGE.to_string()),
+                ("subset", format!("Lat({south:.4},{north:.4})")),
+                ("subset", format!("Long({west:.4},{east:.4})")),
+                ("subset", format!("time(\"{timestamp}\")")),
+                ("format", "image/tiff".to_string()),
+            ];
+            match download(WCS_URL, &params) {
+                Ok(bytes) => parse_geotiff(&bytes),
+                Err(error) => {
+                    if crate::api::should_trip_breaker(&error) {
+                        let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                        state.note_failure(&key);
+                    }
+                    Err(format!("request failed: {error}"))
+                }
             }
-            Err(format!("request failed: {error}"))
         }
+        ProviderId::Eccc => {
+            let params = |coverage: &str| {
+                [
+                    ("service", "WCS".to_string()),
+                    ("version", "2.0.1".to_string()),
+                    ("request", "GetCoverage".to_string()),
+                    ("coverageId", coverage.to_string()),
+                    ("subsettingCrs", ECCC_CRS.to_string()),
+                    ("outputCrs", ECCC_CRS.to_string()),
+                    ("subset", format!("x({west:.4},{east:.4})")),
+                    ("subset", format!("y({south:.4},{north:.4})")),
+                    ("scaleSize", "x(64),y(64)".to_string()),
+                    ("TIME", timestamp.clone()),
+                    ("format", "image/tiff".to_string()),
+                ]
+            };
+            let wspd_params = params(ECCC_WSPD_COVERAGE);
+            let wd_params = params(ECCC_WD_COVERAGE);
+            let deadline = crate::api::http_deadline();
+            let (wspd_result, wd_result) = std::thread::scope(|scope| {
+                let wspd = scope.spawn(|| {
+                    crate::api::with_http_deadline_at(deadline, || {
+                        download(ECCC_WCS_URL, &wspd_params)
+                    })
+                });
+                let wd = crate::api::with_http_deadline_at(deadline, || {
+                    download(ECCC_WCS_URL, &wd_params)
+                });
+                (
+                    wspd.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+                    wd,
+                )
+            });
+            match (wspd_result, wd_result) {
+                (Ok(speed_bytes), Ok(dir_bytes)) => {
+                    parse_speed_dir_geotiffs(&speed_bytes, &dir_bytes)
+                }
+                (wspd_result, wd_result) => {
+                    let trip = matches!(&wspd_result, Err(error) if crate::api::should_trip_breaker(error))
+                        || matches!(&wd_result, Err(error) if crate::api::should_trip_breaker(error));
+                    if trip {
+                        let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+                        state.note_failure(&key);
+                    }
+                    let error = match (wspd_result, wd_result) {
+                        (Err(error), _) | (_, Err(error)) => error,
+                        _ => unreachable!(),
+                    };
+                    Err(format!("request failed: {error}"))
+                }
+            }
+        }
+        _ => unreachable!(),
     };
     match result {
         Ok(grid) => {
@@ -875,8 +1065,9 @@ mod tests {
         order: ByteOrder,
         width: u16,
         height: u16,
+        bands: u16,
         bits: u16,
-        samples: Vec<(f32, f32)>,
+        samples: Vec<f32>,
         tiled: bool,
         tile_w: u16,
         tile_h: u16,
@@ -889,17 +1080,15 @@ mod tests {
 
     fn build_tiff(f: &Fixture) -> Vec<u8> {
         let order = f.order;
-        let pixel_bytes = if f.bits == 64 { 16 } else { 8 };
-        let bytes_per_sample = pixel_bytes / 2;
-        let encode_values = |pixels: &[(f32, f32)]| -> Vec<u8> {
-            let mut out = Vec::with_capacity(pixels.len() * pixel_bytes);
-            for &(u, v) in pixels {
+        let bands = f.bands as usize;
+        let bytes_per_sample = if f.bits == 64 { 8 } else { 4 };
+        let encode_values = |values: &[f32]| -> Vec<u8> {
+            let mut out = Vec::with_capacity(values.len() * bytes_per_sample);
+            for &value in values {
                 if bytes_per_sample == 8 {
-                    out.extend_from_slice(&order.f64(u as f64));
-                    out.extend_from_slice(&order.f64(v as f64));
+                    out.extend_from_slice(&order.f64(value as f64));
                 } else {
-                    out.extend_from_slice(&order.f32(u));
-                    out.extend_from_slice(&order.f32(v));
+                    out.extend_from_slice(&order.f32(value));
                 }
             }
             out
@@ -926,17 +1115,20 @@ mod tests {
             let down = image_height.div_ceil(th);
             for ty in 0..down {
                 for tx in 0..across {
-                    let mut tile_pixels = vec![(0.0f32, 0.0f32); tw * th];
+                    let mut tile_values = vec![0.0f32; tw * th * bands];
                     for ly in 0..th {
                         for lx in 0..tw {
                             let x = tx * tw + lx;
                             let y = ty * th + ly;
                             if x < image_width && y < image_height {
-                                tile_pixels[ly * tw + lx] = f.samples[y * image_width + x];
+                                let src = (y * image_width + x) * bands;
+                                let dst = (ly * tw + lx) * bands;
+                                tile_values[dst..dst + bands]
+                                    .copy_from_slice(&f.samples[src..src + bands]);
                             }
                         }
                     }
-                    let raw = encode_values(&tile_pixels);
+                    let raw = encode_values(&tile_values);
                     blocks.push(compress(&raw));
                 }
             }
@@ -946,7 +1138,9 @@ mod tests {
             for strip in 0..strips {
                 let y0 = strip * rows_per_strip;
                 let rows = rows_per_strip.min(image_height - y0);
-                let raw = encode_values(&f.samples[y0 * image_width..(y0 + rows) * image_width]);
+                let raw = encode_values(
+                    &f.samples[y0 * image_width * bands..(y0 + rows) * image_width * bands],
+                );
                 blocks.push(compress(&raw));
             }
         }
@@ -1020,13 +1214,23 @@ mod tests {
             let b = order.u16(value);
             [b[0], b[1], 0, 0]
         };
+        let bits_tag = if bands == 1 {
+            Tag { tag: 258, typ: 3, count: 1, value: short(f.bits, order) }
+        } else {
+            Tag { tag: 258, typ: 3, count: 2, value: inline_pair(f.bits, f.bits) }
+        };
+        let format_tag = if bands == 1 {
+            Tag { tag: 339, typ: 3, count: 1, value: short(3, order) }
+        } else {
+            Tag { tag: 339, typ: 3, count: 2, value: inline_pair(3, 3) }
+        };
         let mut tags = vec![
             Tag { tag: 256, typ: 3, count: 1, value: short(f.width, order) },
             Tag { tag: 257, typ: 3, count: 1, value: short(f.height, order) },
-            Tag { tag: 258, typ: 3, count: 2, value: inline_pair(f.bits, f.bits) },
+            bits_tag,
             Tag { tag: 259, typ: 3, count: 1, value: short(f.compression, order) },
-            Tag { tag: 277, typ: 3, count: 1, value: short(2, order) },
-            Tag { tag: 339, typ: 3, count: 2, value: inline_pair(3, 3) },
+            Tag { tag: 277, typ: 3, count: 1, value: short(f.bands, order) },
+            format_tag,
         ];
         if f.tiled {
             tags.extend([
@@ -1081,14 +1285,16 @@ mod tests {
     fn fixture(order: ByteOrder, tiled: bool) -> Fixture {
         // 3x2 cells: u and v are linear in col/row so bilinear interpolation
         // can be checked exactly.
-        let samples = vec![
+        let pairs = [
             (10.0, 1.0), (20.0, 2.0), (30.0, 3.0),
             (40.0, 4.0), (50.0, 5.0), (60.0, 6.0),
         ];
+        let samples = pairs.into_iter().flat_map(|(u, v)| [u, v]).collect();
         Fixture {
             order,
             width: 3,
             height: 2,
+            bands: 2,
             bits: 64,
             samples,
             tiled,
@@ -1104,6 +1310,33 @@ mod tests {
             ]),
             scale: None,
             tiepoint: None,
+        }
+    }
+
+    fn scalar_fixture(
+        order: ByteOrder,
+        values: Vec<f32>,
+        width: u16,
+        height: u16,
+        west: f64,
+        north: f64,
+        scale: f64,
+    ) -> Fixture {
+        Fixture {
+            order,
+            width,
+            height,
+            bands: 1,
+            bits: 32,
+            samples: values,
+            tiled: false,
+            tile_w: 0,
+            tile_h: 0,
+            rows_per_strip: height,
+            compression: 1,
+            transform: None,
+            scale: Some([scale, scale, 0.0]),
+            tiepoint: Some([0.0, 0.0, 0.0, west, north, 0.0]),
         }
     }
 
@@ -1148,7 +1381,7 @@ mod tests {
         f.tile_w = 4;
         f.tile_h = 2;
         f.samples = (0..10)
-            .map(|i| ((i * 10 + 10) as f32, (i + 1) as f32))
+            .flat_map(|i| [(i * 10 + 10) as f32, (i + 1) as f32])
             .collect();
         let grid = parse_geotiff(&build_tiff(&f)).unwrap();
         assert_eq!((grid.width, grid.height), (5, 2));
@@ -1212,9 +1445,12 @@ mod tests {
     #[test]
     fn non_finite_and_extreme_values_are_normalized_to_zero() {
         let mut f = fixture(ByteOrder::Big, true);
-        f.samples[0] = (f32::NAN, 2.0);
-        f.samples[1] = (f32::INFINITY, 999.0);
-        f.samples[2] = (10.0, -500.0);
+        f.samples[0] = f32::NAN;
+        f.samples[1] = 2.0;
+        f.samples[2] = f32::INFINITY;
+        f.samples[3] = 999.0;
+        f.samples[4] = 10.0;
+        f.samples[5] = -500.0;
         let grid = parse_geotiff(&build_tiff(&f)).unwrap();
         assert_eq!((grid.u[0], grid.v[0]), (0.0, 2.0));
         assert_eq!((grid.u[1], grid.v[1]), (0.0, 0.0));
@@ -1228,16 +1464,14 @@ mod tests {
         assert!(parse_geotiff(b"not a tiff at all").is_err());
         let mut oversized = fixture(ByteOrder::Big, true);
         oversized.width = (MAX_GRID_SIDE + 1) as u16;
-        oversized.samples = vec![(0.0, 0.0); oversized.width as usize * oversized.height as usize];
+        oversized.samples = vec![0.0; oversized.width as usize * oversized.height as usize * 2];
         assert!(parse_geotiff(&build_tiff(&oversized)).is_err());
         let mut rotated = fixture(ByteOrder::Big, true);
         if let Some(matrix) = rotated.transform.as_mut() {
             matrix[1] = 0.1;
         }
         assert!(parse_geotiff(&build_tiff(&rotated)).is_err());
-        let mut bad_samples = fixture(ByteOrder::Big, true);
-        bad_samples.samples[0] = (1.0, 2.0);
-        let mut raw = build_tiff(&bad_samples);
+        let mut raw = build_tiff(&fixture(ByteOrder::Big, true));
         // Corrupt the TIFF magic.
         raw[2] = 0;
         raw[3] = 0;
@@ -1284,8 +1518,8 @@ mod tests {
     }
 
     #[test]
-    fn wind_fetch_is_gated_to_dwd() {
-        // Paris resolves to a non-DWD provider and must fail before HTTP.
+    fn wind_fetch_is_gated_to_supported_providers() {
+        // Paris resolves to a provider without wind flow and must fail before HTTP.
         assert!(fetch(48.8566, 2.3522, 100_000.0, None).is_err());
     }
 
@@ -1302,14 +1536,14 @@ mod tests {
         let calls = std::sync::atomic::AtomicUsize::new(0);
         let count = || calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // A 5xx failure opens the cooldown for this exact request only.
-        let error = fetch_with(lat, lon, radius, slot0, |_| {
+        let error = fetch_with(lat, lon, radius, slot0, |_, _| {
             count();
             Err(ureq::Error::StatusCode(503))
         })
         .unwrap_err();
         assert!(error.contains("request failed"), "{error}");
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        let error = fetch_with(lat, lon, radius, slot0, |_| {
+        let error = fetch_with(lat, lon, radius, slot0, |_, _| {
             count();
             Ok(Vec::new())
         })
@@ -1318,13 +1552,13 @@ mod tests {
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         // A 4xx rejection and a corrupt GeoTIFF do not open the cooldown.
-        let error = fetch_with(lat, lon, radius, slot1, |_| {
+        let error = fetch_with(lat, lon, radius, slot1, |_, _| {
             count();
             Err(ureq::Error::StatusCode(400))
         })
         .unwrap_err();
         assert!(error.contains("request failed"), "{error}");
-        let error = fetch_with(lat, lon, radius, slot1, |_| {
+        let error = fetch_with(lat, lon, radius, slot1, |_, _| {
             count();
             Ok(b"not a tiff".to_vec())
         })
@@ -1334,7 +1568,7 @@ mod tests {
 
         // A manual reset clears the cooldown for the failed request.
         reset_backoff();
-        let grid = fetch_with(lat, lon, radius, slot0, |_| {
+        let grid = fetch_with(lat, lon, radius, slot0, |_, _| {
             count();
             Ok(build_tiff(&fixture(ByteOrder::Big, true)))
         })
@@ -1343,10 +1577,10 @@ mod tests {
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
 
         // Another hour keeps failing fast only for its own failed request.
-        let error = fetch_with(lat, lon, radius, slot2, |_| Err(ureq::Error::StatusCode(500)))
+        let error = fetch_with(lat, lon, radius, slot2, |_, _| Err(ureq::Error::StatusCode(500)))
             .unwrap_err();
         assert!(error.contains("request failed"), "{error}");
-        assert!(fetch_with(lat, lon, radius, slot2, |_| Ok(Vec::new()))
+        assert!(fetch_with(lat, lon, radius, slot2, |_, _| Ok(Vec::new()))
             .unwrap_err()
             .contains("backoff"));
         reset_backoff();
@@ -1361,14 +1595,15 @@ mod tests {
         let bytes = Arc::new(build_tiff(&fixture(ByteOrder::Big, true)));
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
         let leader = {
             let calls = Arc::clone(&calls);
             let bytes = Arc::clone(&bytes);
             std::thread::spawn(move || {
-                fetch_with(lat, lon, radius, slot, |_| {
+                fetch_with(lat, lon, radius, slot, |_, _| {
                     calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     started_tx.send(()).unwrap();
-                    release_rx.recv().unwrap();
+                    release_rx.lock().unwrap().recv().unwrap();
                     Ok(bytes.as_ref().clone())
                 })
                 .unwrap()
@@ -1382,7 +1617,7 @@ mod tests {
             let calls = Arc::clone(&calls);
             let bytes = Arc::clone(&bytes);
             std::thread::spawn(move || {
-                fetch_with(lat, lon, radius, slot, |_| {
+                fetch_with(lat, lon, radius, slot, |_, _| {
                     calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     Ok(bytes.as_ref().clone())
                 })
@@ -1409,5 +1644,441 @@ mod tests {
         assert_eq!(leader.join().unwrap(), 3);
         assert_eq!(waiter.join().unwrap(), 3);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn speed_and_direction_geotiffs_convert_cardinals_to_uv() {
+        let speed = build_tiff(&scalar_fixture(
+            ByteOrder::Little,
+            vec![10.0; 4],
+            4,
+            1,
+            10.0,
+            50.0,
+            1.0,
+        ));
+        let dir = build_tiff(&scalar_fixture(
+            ByteOrder::Little,
+            vec![0.0, 90.0, 180.0, 270.0],
+            4,
+            1,
+            10.0,
+            50.0,
+            1.0,
+        ));
+        let grid = parse_speed_dir_geotiffs(&speed, &dir).unwrap();
+        assert_eq!((grid.width, grid.height), (4, 1));
+        assert!((grid.west - 10.0).abs() < 1e-12);
+        assert!((grid.east - 14.0).abs() < 1e-12);
+        assert!((grid.north - 50.0).abs() < 1e-12);
+        assert!((grid.south - 49.0).abs() < 1e-12);
+        let expected = [(0.0, -10.0), (-10.0, 0.0), (0.0, 10.0), (10.0, 0.0)];
+        for (i, (expected_u, expected_v)) in expected.into_iter().enumerate() {
+            assert!((grid.u[i] - expected_u).abs() < 1e-4, "u{i}={}", grid.u[i]);
+            assert!((grid.v[i] - expected_v).abs() < 1e-4, "v{i}={}", grid.v[i]);
+        }
+    }
+
+    #[test]
+    fn speed_direction_nodata_and_invalid_values_become_zero() {
+        let speeds = vec![
+            10.0,
+            -3.4028e38,
+            9.999e20,
+            -1.0,
+            10.0,
+            10.0,
+            f32::NAN,
+            10.0,
+        ];
+        let dirs = vec![
+            0.0,
+            0.0,
+            90.0,
+            180.0,
+            -3.4028e38,
+            9.999e20,
+            0.0,
+            f32::NAN,
+        ];
+        let speed = build_tiff(&scalar_fixture(
+            ByteOrder::Little,
+            speeds,
+            4,
+            2,
+            10.0,
+            50.0,
+            1.0,
+        ));
+        let dir = build_tiff(&scalar_fixture(
+            ByteOrder::Little,
+            dirs,
+            4,
+            2,
+            10.0,
+            50.0,
+            1.0,
+        ));
+        let grid = parse_speed_dir_geotiffs(&speed, &dir).unwrap();
+        assert!(grid.u[0].abs() < 1e-4);
+        assert!((grid.v[0] + 10.0).abs() < 1e-4);
+        for i in 1..8 {
+            assert_eq!((grid.u[i], grid.v[i]), (0.0, 0.0), "cell {i}");
+        }
+    }
+
+    #[test]
+    fn speed_direction_geotiffs_must_match() {
+        let speed = build_tiff(&scalar_fixture(
+            ByteOrder::Little,
+            vec![10.0; 4],
+            2,
+            2,
+            10.0,
+            50.0,
+            1.0,
+        ));
+        let wrong_dims = build_tiff(&scalar_fixture(
+            ByteOrder::Little,
+            vec![0.0; 4],
+            1,
+            4,
+            10.0,
+            50.0,
+            1.0,
+        ));
+        assert!(parse_speed_dir_geotiffs(&speed, &wrong_dims).is_err());
+        let wrong_bounds = build_tiff(&scalar_fixture(
+            ByteOrder::Little,
+            vec![0.0; 4],
+            2,
+            2,
+            10.1,
+            50.0,
+            1.0,
+        ));
+        assert!(parse_speed_dir_geotiffs(&speed, &wrong_bounds).is_err());
+        let two_band = build_tiff(&fixture(ByteOrder::Big, true));
+        assert!(parse_speed_dir_geotiffs(&two_band, &two_band).is_err());
+    }
+
+    #[test]
+    fn wind_attribution_is_provider_specific() {
+        assert_eq!(attribution_for_provider(ProviderId::Dwd), Some(ATTRIBUTION));
+        assert_eq!(attribution_for_provider(ProviderId::Eccc), Some(ECCC_ATTRIBUTION));
+        assert_eq!(attribution_for_provider(ProviderId::OpenMeteo), None);
+        assert_eq!(attribution_for(52.52, 13.405), Some(ATTRIBUTION));
+        assert_eq!(attribution_for(43.6532, -79.3832), Some(ECCC_ATTRIBUTION));
+        assert_eq!(attribution_for(48.8566, 2.3522), None);
+    }
+
+    fn eccc_fixture_pair() -> (Vec<u8>, Vec<u8>) {
+        let speed = build_tiff(&scalar_fixture(
+            ByteOrder::Little,
+            vec![10.0; 64 * 64],
+            64,
+            64,
+            -80.0,
+            44.0,
+            1.0 / 64.0,
+        ));
+        let dir = build_tiff(&scalar_fixture(
+            ByteOrder::Little,
+            vec![0.0; 64 * 64],
+            64,
+            64,
+            -80.0,
+            44.0,
+            1.0 / 64.0,
+        ));
+        (speed, dir)
+    }
+
+    #[test]
+    fn eccc_fetch_sends_wcs_requests_for_speed_and_direction() {
+        let _guard = WIND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_backoff();
+        let (lat, lon, radius) = (43.6532, -79.3832, 150_000.0);
+        let slot = Some("2032-04-01T00:00:00Z");
+        let (speed_tiff, dir_tiff) = eccc_fixture_pair();
+        let calls = Mutex::new(Vec::<(String, Vec<(String, String)>)>::new());
+        let (_, _, _, _, north, south, west, east) = wms_mercator_box(lat, lon, radius);
+        let expected_south = (south - 1.0).clamp(ECCC_DOMAIN_SOUTH, ECCC_DOMAIN_NORTH);
+        let expected_north = (north + 1.0).clamp(ECCC_DOMAIN_SOUTH, ECCC_DOMAIN_NORTH);
+        let expected_west = (west - 1.0).clamp(ECCC_DOMAIN_WEST, ECCC_DOMAIN_EAST);
+        let expected_east = (east + 1.0).clamp(ECCC_DOMAIN_WEST, ECCC_DOMAIN_EAST);
+        let grid = fetch_with(lat, lon, radius, slot, |url, params| {
+            calls.lock().unwrap().push((
+                url.to_string(),
+                params
+                    .iter()
+                    .map(|(key, value)| (key.to_string(), value.clone()))
+                    .collect(),
+            ));
+            let coverage = params
+                .iter()
+                .find(|(key, _)| *key == "coverageId")
+                .map(|(_, value)| value.as_str());
+            Ok(if coverage == Some(ECCC_WSPD_COVERAGE) {
+                speed_tiff.clone()
+            } else {
+                dir_tiff.clone()
+            })
+        })
+        .unwrap();
+        assert_eq!((grid.width, grid.height), (64, 64));
+        assert!(grid.u[0].abs() < 1e-4);
+        assert!((grid.v[0] + 10.0).abs() < 1e-4);
+
+        let calls = calls.into_inner().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|(url, _)| url == ECCC_WCS_URL));
+        let coverage_ids: Vec<&str> = calls
+            .iter()
+            .filter_map(|(_, params)| {
+                params
+                    .iter()
+                    .find(|(key, _)| key == "coverageId")
+                    .map(|(_, value)| value.as_str())
+            })
+            .collect();
+        assert!(coverage_ids.contains(&ECCC_WSPD_COVERAGE));
+        assert!(coverage_ids.contains(&ECCC_WD_COVERAGE));
+        let x_subset = format!("x({expected_west:.4},{expected_east:.4})");
+        let y_subset = format!("y({expected_south:.4},{expected_north:.4})");
+        for (_, params) in &calls {
+            let values = |key: &str| -> Vec<&str> {
+                params
+                    .iter()
+                    .filter(|(k, _)| k == key)
+                    .map(|(_, value)| value.as_str())
+                    .collect()
+            };
+            assert_eq!(values("service"), vec!["WCS"]);
+            assert_eq!(values("version"), vec!["2.0.1"]);
+            assert_eq!(values("request"), vec!["GetCoverage"]);
+            assert_eq!(values("subsettingCrs"), vec![ECCC_CRS]);
+            assert_eq!(values("outputCrs"), vec![ECCC_CRS]);
+            assert_eq!(values("scaleSize"), vec!["x(64),y(64)"]);
+            assert_eq!(values("TIME"), vec!["2032-04-01T00:00:00Z"]);
+            assert_eq!(values("format"), vec!["image/tiff"]);
+            let subsets = values("subset");
+            assert_eq!(subsets.len(), 2);
+            assert!(subsets.contains(&x_subset.as_str()));
+            assert!(subsets.contains(&y_subset.as_str()));
+            assert!(!params
+                .iter()
+                .any(|(key, value)| key == "subset" && value.contains("time")));
+        }
+    }
+
+    #[test]
+    fn eccc_fetch_clamps_to_hrdps_domain() {
+        let _guard = WIND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_backoff();
+        // Yellowknife with a large radius reaches past the 70.6°N HRDPS edge.
+        let (lat, lon, radius) = (62.4540, -114.3718, 1_500_000.0);
+        let slot = Some("2032-04-02T00:00:00Z");
+        let (speed_tiff, dir_tiff) = eccc_fixture_pair();
+        let (_, _, _, _, north, south, west, east) = wms_mercator_box(lat, lon, radius);
+        assert!(north + 1.0 > ECCC_DOMAIN_NORTH);
+        let expected_south = (south - 1.0).clamp(ECCC_DOMAIN_SOUTH, ECCC_DOMAIN_NORTH);
+        let expected_west = (west - 1.0).clamp(ECCC_DOMAIN_WEST, ECCC_DOMAIN_EAST);
+        let expected_east = (east + 1.0).clamp(ECCC_DOMAIN_WEST, ECCC_DOMAIN_EAST);
+        let subsets = Mutex::new(Vec::<String>::new());
+        fetch_with(lat, lon, radius, slot, |_, params| {
+            for (key, value) in params {
+                if *key == "subset" {
+                    subsets.lock().unwrap().push(value.clone());
+                }
+            }
+            let coverage = params
+                .iter()
+                .find(|(key, _)| *key == "coverageId")
+                .map(|(_, value)| value.as_str());
+            Ok(if coverage == Some(ECCC_WSPD_COVERAGE) {
+                speed_tiff.clone()
+            } else {
+                dir_tiff.clone()
+            })
+        })
+        .unwrap();
+        let subsets = subsets.into_inner().unwrap();
+        assert!(
+            subsets.contains(&format!("y({expected_south:.4},{:.4})", ECCC_DOMAIN_NORTH)),
+            "{subsets:?}"
+        );
+        assert!(
+            subsets.contains(&format!("x({expected_west:.4},{expected_east:.4})")),
+            "{subsets:?}"
+        );
+        assert!(subsets
+            .iter()
+            .any(|subset| subset.starts_with("y(") && subset.ends_with(",70.6000)")));
+    }
+
+    #[test]
+    fn eccc_fetch_rejects_out_of_domain_without_downloading() {
+        let _guard = WIND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_backoff();
+        let (lat, lon) = (82.5018, -62.3481); // Alert, Nunavut
+        assert_eq!(crate::provider::resolve(lat, lon), ProviderId::Eccc);
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let error = fetch_with(
+            lat,
+            lon,
+            150_000.0,
+            Some("2032-04-03T00:00:00Z"),
+            |_, _| {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(Vec::new())
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("empty wind grid request box"), "{error}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn eccc_download_failures_trip_backoff_only_for_the_request() {
+        let _guard = WIND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_backoff();
+        let (lat, lon, radius) = (43.6532, -79.3832, 150_000.0);
+        let slot0 = Some("2032-05-01T00:00:00Z");
+        let slot1 = Some("2032-05-01T01:00:00Z");
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let error = fetch_with(lat, lon, radius, slot0, |_, params| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if params
+                .iter()
+                .any(|(key, value)| *key == "coverageId" && value == ECCC_WD_COVERAGE)
+            {
+                Err(ureq::Error::StatusCode(503))
+            } else {
+                Ok(eccc_fixture_pair().0)
+            }
+        })
+        .unwrap_err();
+        assert!(error.contains("request failed"), "{error}");
+        let first_calls = calls.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(first_calls, 2);
+        let error = fetch_with(lat, lon, radius, slot0, |_, _| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Vec::new())
+        })
+        .unwrap_err();
+        assert!(error.contains("backoff"), "{error}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), first_calls);
+
+        // Another hour is independent and a 4xx/corrupt body does not open the cooldown.
+        let error = fetch_with(lat, lon, radius, slot1, |_, _| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(ureq::Error::StatusCode(400))
+        })
+        .unwrap_err();
+        assert!(error.contains("request failed"), "{error}");
+        let error = fetch_with(lat, lon, radius, slot1, |_, _| Ok(Vec::new())).unwrap_err();
+        assert!(error.contains("TIFF"), "{error}");
+        reset_backoff();
+    }
+
+    #[test]
+    fn concurrent_eccc_wind_fetches_share_one_download_pair() {
+        let _guard = WIND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_backoff();
+        let (lat, lon, radius) = (43.6532, -79.3832, 150_000.0);
+        let slot = Some("2032-06-01T00:00:00Z");
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (speed_tiff, dir_tiff) = eccc_fixture_pair();
+        let speed_tiff = Arc::new(speed_tiff);
+        let dir_tiff = Arc::new(dir_tiff);
+        let started = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let leader = {
+            let calls = Arc::clone(&calls);
+            let speed_tiff = Arc::clone(&speed_tiff);
+            let dir_tiff = Arc::clone(&dir_tiff);
+            let started = Arc::clone(&started);
+            let release = Arc::clone(&release);
+            std::thread::spawn(move || {
+                fetch_with(lat, lon, radius, slot, |_, params| {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    {
+                        let (lock, cv) = &*started;
+                        *lock.lock().unwrap() = true;
+                        cv.notify_all();
+                    }
+                    {
+                        let (lock, cv) = &*release;
+                        let mut go = lock.lock().unwrap();
+                        while !*go {
+                            go = cv.wait(go).unwrap();
+                        }
+                    }
+                    let coverage = params
+                        .iter()
+                        .find(|(key, _)| *key == "coverageId")
+                        .map(|(_, value)| value.as_str());
+                    Ok(if coverage == Some(ECCC_WSPD_COVERAGE) {
+                        speed_tiff.as_ref().clone()
+                    } else {
+                        dir_tiff.as_ref().clone()
+                    })
+                })
+                .unwrap()
+                .width
+            })
+        };
+        {
+            let (lock, cv) = &*started;
+            let mut seen = lock.lock().unwrap();
+            while !*seen {
+                seen = cv.wait(seen).unwrap();
+            }
+        }
+        let waiter = {
+            let calls = Arc::clone(&calls);
+            let speed_tiff = Arc::clone(&speed_tiff);
+            let dir_tiff = Arc::clone(&dir_tiff);
+            std::thread::spawn(move || {
+                fetch_with(lat, lon, radius, slot, |_, params| {
+                    calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let coverage = params
+                        .iter()
+                        .find(|(key, _)| *key == "coverageId")
+                        .map(|(_, value)| value.as_str());
+                    Ok(if coverage == Some(ECCC_WSPD_COVERAGE) {
+                        speed_tiff.as_ref().clone()
+                    } else {
+                        dir_tiff.as_ref().clone()
+                    })
+                })
+                .unwrap()
+                .width
+            })
+        };
+        let mut joined = false;
+        for _ in 0..1000 {
+            let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            if state
+                .flights
+                .values()
+                .any(|f| f.waiters.load(std::sync::atomic::Ordering::SeqCst) > 0)
+            {
+                joined = true;
+                break;
+            }
+            drop(state);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        {
+            let (lock, cv) = &*release;
+            *lock.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        assert!(joined, "second call did not wait on the in-flight request");
+        assert_eq!(leader.join().unwrap(), 64);
+        assert_eq!(waiter.join().unwrap(), 64);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 }

@@ -2006,8 +2006,8 @@ msgstr "Niederschlagsart aus DWD HymecNG (nur vergangenes und aktuelles Radar)"
 msgid "Precipitation type is available for past & current radar only"
 msgstr "Die Niederschlagsart ist nur für vergangenes und aktuelles Radar verfügbar"
 
-msgid "Wind flow (ICON)"
-msgstr "Windströmung (ICON)"
+msgid "Wind flow"
+msgstr "Windströmung"
 
 msgid "10 m wind flow"
 msgstr "Windströmung in 10 m"
