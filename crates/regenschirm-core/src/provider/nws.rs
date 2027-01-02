@@ -37,6 +37,20 @@ const MAX_EXPANDED_HOURS: usize = 100_000;
 // ---- /points lookup (cached per rounded coordinate) ----
 
 #[derive(Debug, Clone, Default, Deserialize)]
+struct RelativeLocationProps {
+    #[serde(default)]
+    city: String,
+    #[serde(default)]
+    state: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct RelativeLocation {
+    #[serde(default)]
+    properties: RelativeLocationProps,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 struct PointsProps {
     #[serde(default, rename = "gridId")]
     grid_id: String,
@@ -50,6 +64,8 @@ struct PointsProps {
     forecast_grid: String,
     #[serde(default, rename = "observationStations")]
     obs_stations: String,
+    #[serde(default, rename = "relativeLocation")]
+    relative_location: RelativeLocation,
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,6 +119,113 @@ fn points(lat: f64, lon: f64) -> ApiResult<PointsProps> {
     }
     map.insert(key, (Instant::now(), p.clone()));
     Ok(p)
+}
+
+// ---- official UV (EPA Envirofacts, city/state from /points) ----
+
+const EPA_UV_BASE: &str = "https://data.epa.gov/efservice/getEnvirofactsUVDAILY";
+
+/// RFC 3986 path-segment encoding: unreserved bytes stay, everything else `%XX`.
+fn encode_path_segment(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.as_bytes() {
+        let b = *byte;
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[derive(Debug, Deserialize)]
+struct EpaUvEntry {
+    #[serde(default, rename = "CITY")]
+    city: Option<String>,
+    #[serde(default, rename = "STATE")]
+    state: Option<String>,
+    #[serde(default, rename = "UV_INDEX")]
+    uv_index: Option<serde_json::Value>,
+    #[serde(default, rename = "DATE")]
+    date: Option<String>,
+}
+
+fn epa_uv_value(value: &serde_json::Value) -> Option<u8> {
+    match value {
+        serde_json::Value::String(s) => s.trim().parse::<u8>().ok(),
+        serde_json::Value::Number(n) => n.as_u64().and_then(|v| u8::try_from(v).ok()),
+        _ => None,
+    }
+}
+
+fn parse_epa_uv(body: &str) -> ApiResult<Option<crate::uv::OfficialUvReport>> {
+    let entries: Vec<EpaUvEntry> =
+        serde_json::from_str(body).map_err(|e| format!("EPA UV parse failed: {e}"))?;
+    let Some(entry) = entries.first() else {
+        return Ok(None);
+    };
+    let today = entry
+        .uv_index
+        .as_ref()
+        .and_then(epa_uv_value)
+        .ok_or_else(|| "EPA UV entry has an invalid UV_INDEX".to_string())?;
+    let date = entry
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "EPA UV entry has no DATE".to_string())?;
+    let parsed = NaiveDate::parse_from_str(date, "%b/%d/%Y")
+        .map_err(|e| format!("EPA UV date parse failed: {e}"))?;
+    let city = entry.city.as_deref().map(str::trim).unwrap_or("");
+    let state = entry.state.as_deref().map(str::trim).unwrap_or("");
+    let station = match (city.is_empty(), state.is_empty()) {
+        (false, false) => format!("{city}, {state}"),
+        (false, true) => city.to_string(),
+        (true, false) => state.to_string(),
+        (true, true) => return Err("EPA UV entry has no location".to_string()),
+    };
+    let forecast_day = parsed.to_string();
+    Ok(Some(crate::uv::OfficialUvReport {
+        last_update: forecast_day.clone(),
+        forecast_day,
+        station,
+        today,
+        tomorrow: None,
+        dayafter: None,
+    }))
+}
+
+fn epa_uv_missing_status(error: &str) -> bool {
+    error.contains("http status: 404") || error.contains("http status: 500")
+}
+
+pub fn official_uv(lat: f64, lon: f64) -> ApiResult<Option<crate::uv::OfficialUvReport>> {
+    let p = points(lat, lon)?;
+    let city = p.relative_location.properties.city.trim();
+    let state = p.relative_location.properties.state.trim();
+    if city.is_empty() || state.is_empty() {
+        return Ok(None);
+    }
+    let url = format!(
+        "{EPA_UV_BASE}/CITY/{}/STATE/{}/JSON",
+        encode_path_segment(city),
+        encode_path_segment(state),
+    );
+    let bytes = match crate::provider::cached_get_bytes(
+        &url,
+        &[],
+        64 * 1024,
+        std::time::Duration::from_secs(3600),
+    ) {
+        Ok(bytes) => bytes,
+        // EPA returns HTTP 500 for unknown city names; keep Open-Meteo UV as
+        // the seamless fallback instead of surfacing an error.
+        Err(error) if epa_uv_missing_status(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    parse_epa_uv(&String::from_utf8_lossy(&bytes))
 }
 
 // ---- icon helpers ----
@@ -1323,6 +1446,7 @@ pub(crate) const SPEC: ProviderSpec = ProviderSpec {
     warning_map: Some(WarningMapHandler::Coords(super::nws::warning_map)),
     report: ReportHandler::Simple(super::nws::report),
     flood: FloodHandler::SharedFlood,
+    official_uv: Some(super::nws::official_uv),
     radar: RadarHandler::Coverage {
         frames: super::nws::radar_frames,
         widget: super::nws::widget_radar_frames,
@@ -1344,6 +1468,8 @@ mod tests {
         let pts: PointsResp = serde_json::from_str(include_str!("../../../../tests/fixtures/nws_points.json")).unwrap();
         assert_eq!(pts.properties.grid_id, "TOP");
         assert!(!pts.properties.forecast_hourly.is_empty());
+        assert_eq!(pts.properties.relative_location.properties.city, "Linn");
+        assert_eq!(pts.properties.relative_location.properties.state, "KS");
         let obs: ObsResp = serde_json::from_str(include_str!("../../../../tests/fixtures/nws_observation.json")).unwrap();
         let resp = observation_to_current(&obs.properties, 39.07, -95.8);
         assert!(resp.weather.temperature.is_some());
@@ -1672,6 +1798,51 @@ mod tests {
         let mut past = BTreeMap::new();
         past.insert("2026-07-09".to_string(), 3);
         assert!(finish_fire_danger(past, today).is_none());
+    }
+
+    #[test]
+    fn parses_epa_uv_string_and_numeric_values() {
+        let string = r#"[{"CITY":"Topeka","STATE":"KS","UV_INDEX":"1","UV_ALERT":"0","DATE":"Jan/02/2027"}]"#;
+        let report = parse_epa_uv(string).unwrap().expect("report");
+        assert_eq!(report.station, "Topeka, KS");
+        assert_eq!(report.forecast_day, "2027-01-02");
+        assert_eq!(report.last_update, "2027-01-02");
+        assert_eq!(report.today, 1);
+        assert_eq!(report.tomorrow, None);
+        assert_eq!(report.dayafter, None);
+
+        let numeric = r#"[{"CITY":"New York","STATE":"NY","UV_INDEX":7,"DATE":"Jul/04/2027"}]"#;
+        let report = parse_epa_uv(numeric).unwrap().expect("report");
+        assert_eq!(report.station, "New York, NY");
+        assert_eq!(report.today, 7);
+        assert_eq!(parse_epa_uv("[]").unwrap(), None);
+
+        let city_only = r#"[{"CITY":"Topeka","UV_INDEX":"1","DATE":"Jan/02/2027"}]"#;
+        assert_eq!(parse_epa_uv(city_only).unwrap().unwrap().station, "Topeka");
+        let state_only = r#"[{"STATE":"KS","UV_INDEX":"1","DATE":"Jan/02/2027"}]"#;
+        assert_eq!(parse_epa_uv(state_only).unwrap().unwrap().station, "KS");
+        assert!(parse_epa_uv(r#"[{"UV_INDEX":"1","DATE":"Jan/02/2027"}]"#).is_err());
+        assert!(parse_epa_uv(r#"[{"CITY":"Topeka","STATE":"KS","UV_INDEX":"x","DATE":"Jan/02/2027"}]"#).is_err());
+        assert!(parse_epa_uv(r#"[{"CITY":"Topeka","STATE":"KS","UV_INDEX":"1","DATE":"01/02/2027"}]"#).is_err());
+        assert!(parse_epa_uv("not json").is_err());
+    }
+
+    #[test]
+    fn epa_uv_paths_encode_city_and_state_segments() {
+        assert_eq!(encode_path_segment("New York"), "New%20York");
+        assert_eq!(encode_path_segment("St. Louis"), "St.%20Louis");
+        assert_eq!(encode_path_segment("Coeur d'Alene"), "Coeur%20d%27Alene");
+        assert_eq!(encode_path_segment("A-Z_0.9~"), "A-Z_0.9~");
+        assert_eq!(encode_path_segment("../x"), "..%2Fx");
+        assert!(epa_uv_missing_status("request failed: http status: 500"));
+        assert!(epa_uv_missing_status("request failed: http status: 404"));
+        assert!(!epa_uv_missing_status("request failed: http status: 503"));
+        assert!(!epa_uv_missing_status("request failed: timed out"));
+    }
+
+    #[test]
+    fn nws_supports_official_uv_in_the_us() {
+        assert!(crate::provider::supports_official_uv(39.0473, -95.6752));
     }
 }
 

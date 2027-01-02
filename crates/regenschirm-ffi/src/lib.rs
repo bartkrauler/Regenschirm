@@ -520,6 +520,16 @@ mod tests {
             "Europe/Berlin".into(),
         );
         assert!(berlin.external_advisories.is_empty());
+        let nyc = client.set_location(
+            40.7128,
+            -74.0060,
+            "New York".into(),
+            false,
+            "America/New_York".into(),
+        );
+        assert!(nyc.external_advisories.iter().any(|a| {
+            a.kind == FfiAdvisoryKind::StormSurge && a.provider == "NOAA CO-OPS"
+        }));
     }
 
     #[test]

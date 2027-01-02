@@ -383,6 +383,12 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
             source_text_for(MetricKind::UvIndex, false, Some(ProviderId::Eccc)),
             "Open-Meteo (CAMS)"
         );
+        let nws_uv = source_text_for(MetricKind::UvIndex, true, Some(ProviderId::Nws));
+        assert!(nws_uv.contains("NOAA / EPA"), "{nws_uv}");
+        assert_eq!(
+            source_text_for(MetricKind::Avalanche, false, Some(ProviderId::Nws)),
+            "avalanche.org"
+        );
         assert_eq!(
             source_text_for(MetricKind::Wind, false, Some(ProviderId::Smhi)),
             "SMHI"

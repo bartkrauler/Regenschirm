@@ -455,7 +455,10 @@ pub fn source_text_for_sources(
             ),
             MetricKind::UvIndex if has_official_uv => tr_fmt(
                 "{provider}; hourly curve: Open-Meteo (CAMS)",
-                &[("provider", provider_name)],
+                &[(
+                    "provider",
+                    if id == ProviderId::Nws { "NOAA / EPA" } else { provider_name },
+                )],
             ),
             MetricKind::UvIndex => "Open-Meteo (CAMS)".to_string(),
             MetricKind::AirQuality => match air_source {
@@ -492,6 +495,7 @@ pub fn source_text_for_sources(
             MetricKind::Avalanche => match id {
                 ProviderId::Eccc => "Avalanche Canada".to_string(),
                 ProviderId::MetNo => "NVE / Varsom".to_string(),
+                ProviderId::Nws => "avalanche.org".to_string(),
                 _ => tr("Regional avalanche service"),
             },
             _ if id.spec().current_open_meteo_by_design() => "Open-Meteo".to_string(),

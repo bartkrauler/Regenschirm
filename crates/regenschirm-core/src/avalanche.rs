@@ -172,9 +172,10 @@ pub fn landslide_level_label(level: u8) -> String {
     }
 }
 
-/// Link-only alpine avalanche advisory for the winter season (Nov–May).
+/// Link-only alpine / US avalanche advisory for the winter season (Nov–May).
 pub fn alpine_link(lat: f64, lon: f64, now: chrono::DateTime<Utc>) -> Option<AvalancheReport> {
-    let advisory = crate::external_advisories::alpine_avalanche_advisory(lat, lon, now)?;
+    let advisory = crate::external_advisories::alpine_avalanche_advisory(lat, lon, now)
+        .or_else(|| crate::external_advisories::us_avalanche_advisory(lat, lon, now))?;
     Some(AvalancheReport::LinkOnly {
         service_name: advisory.provider,
         url: advisory.url.to_string(),
@@ -1483,5 +1484,21 @@ mod tests {
         assert_eq!(service_name, "LfU Bayern");
         assert_eq!(url, crate::external_advisories::LFU_BAVARIA_URL);
         assert!(alpine_link(47.4917, 11.0955, Utc.with_ymd_and_hms(2027, 7, 15, 12, 0, 0).single().unwrap()).is_none());
+    }
+
+    #[test]
+    fn us_avalanche_link_is_seasonal() {
+        let (lat, lon) = (39.6403, -106.3742);
+        let link = effective_avalanche(None, Some(lat), Some(lon), winter())
+            .expect("Vail avalanche link");
+        assert_eq!(
+            link,
+            AvalancheReport::LinkOnly {
+                service_name: "avalanche.org".into(),
+                url: crate::external_advisories::AVALANCHE_ORG_URL.into(),
+            }
+        );
+        let summer = Utc.with_ymd_and_hms(2027, 7, 15, 12, 0, 0).single().unwrap();
+        assert!(effective_avalanche(None, Some(lat), Some(lon), summer).is_none());
     }
 }
